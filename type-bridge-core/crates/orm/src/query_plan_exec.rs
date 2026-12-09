@@ -3424,7 +3424,7 @@ mod tests {
                 "query_plan_negated_given_iid_unsupported"
             );
         }
-        for version in ["3.14.0", "3.16.0"] {
+        for version in ["3.16.0-rc0", "3.16.0"] {
             check_provider(&negative, Some(version.parse().unwrap())).unwrap();
         }
         for optional in [false, true] {

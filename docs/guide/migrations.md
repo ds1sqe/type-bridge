@@ -46,7 +46,7 @@ and `migration upgrade-profile` run on workspace semantic profile
 `typedb-3.13.6/v1` against any server the connection admits: TypeDB 3.14 up
 to 3.16 (tested on 3.16), or a newer line with one warning per connection that
 it is "not tested or supported by this TypeBridge release". The connection
-refuses anything older than 3.14.0 with `provider_version_unsupported`; the
+refuses anything older than 3.16.0-rc0 with `provider_version_unsupported`; the
 migration adds no version check of its own. Offline authoring remains available for supported semantic profiles.
 
 ## Author and apply a change

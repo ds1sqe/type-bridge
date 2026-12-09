@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Require band 9 to bind the newest stable official driver and protocol.
+"""Require band 10 to bind the newest stable official driver and protocol.
 
-The band-9 driver series is ``EXPECTED_SERIES``. The check also fails when crates.io publishes a stable ``typedb-driver`` on a newer minor line, so a new
+The band-10 driver series is ``EXPECTED_SERIES``. The check also fails when crates.io publishes a stable ``typedb-driver`` on a newer minor line, so a new
 TypeDB minor is noticed and reviewed (window, semantic profile, driver series)
 instead of silently ignored.
 """
@@ -36,7 +36,7 @@ REGISTRY_DEPENDENCY_FIELDS = frozenset({"version", "optional", "default-features
 
 
 class ValidationError(RuntimeError):
-    """The local pin or upstream release metadata violates the band-9 contract."""
+    """The local pin or upstream release metadata violates the band-10 contract."""
 
 
 def _read_json(path: Path) -> object:
@@ -142,21 +142,21 @@ def _feature_activated_driver_dependencies(
     return activated
 
 
-def _validate_band9_feature(manifest: dict[str, Any], dependencies: dict[str, Any]) -> None:
+def _validate_band10_feature(manifest: dict[str, Any], dependencies: dict[str, Any]) -> None:
     features = manifest.get("features")
     if not isinstance(features, dict):
         raise ValidationError("typedb-runtime manifest has no [features] table")
     default = features.get("default")
-    if not isinstance(default, list) or "band9" not in default:
-        raise ValidationError("typedb-runtime default features must include band9")
-    band9 = features.get("band9")
-    if not isinstance(band9, list) or band9.count(f"dep:{CRATE_NAME}") != 1:
-        raise ValidationError(f"band9 must directly activate exactly dep:{CRATE_NAME}")
-    activated = _feature_activated_driver_dependencies(features, dependencies, "band9")
+    if not isinstance(default, list) or "band10" not in default:
+        raise ValidationError("typedb-runtime default features must include band10")
+    band10 = features.get("band10")
+    if not isinstance(band10, list) or band10.count(f"dep:{CRATE_NAME}") != 1:
+        raise ValidationError(f"band10 must directly activate exactly dep:{CRATE_NAME}")
+    activated = _feature_activated_driver_dependencies(features, dependencies, "band10")
     if activated != {CRATE_NAME}:
         rendered = ", ".join(sorted(activated)) or "none"
         raise ValidationError(
-            f"band9 must activate only the official {CRATE_NAME} dependency; activated: {rendered}"
+            f"band10 must activate only the official {CRATE_NAME} dependency; activated: {rendered}"
         )
 
 
@@ -165,14 +165,14 @@ def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
     dependencies = manifest.get("dependencies")
     if not isinstance(dependencies, dict) or CRATE_NAME not in dependencies:
         raise ValidationError(
-            f"band 9 must use the exact dependency key {CRATE_NAME!r}; aliases are not allowed"
+            f"band 10 must use the exact dependency key {CRATE_NAME!r}; aliases are not allowed"
         )
     aliases = [
         key for key, value in dependencies.items() if key != CRATE_NAME and _is_driver_alias(value)
     ]
     if aliases:
         raise ValidationError(
-            f"band 9 must use only the exact dependency key {CRATE_NAME!r}; "
+            f"band 10 must use only the exact dependency key {CRATE_NAME!r}; "
             f"package aliases are not allowed: {', '.join(sorted(aliases))}"
         )
     dependency: Any = dependencies[CRATE_NAME]
@@ -189,15 +189,15 @@ def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
         requirement = dependency
     if not isinstance(requirement, str) or not requirement.startswith("="):
         raise ValidationError(
-            f"band 9 must use one concrete exact {CRATE_NAME} pin, not {requirement!r}"
+            f"band 10 must use one concrete exact {CRATE_NAME} pin, not {requirement!r}"
         )
     version = requirement[1:]
     parsed = _stable_tuple(version)
     if parsed is None or parsed[:2] != EXPECTED_SERIES:
         raise ValidationError(
-            f"band 9 must exact-pin a stable {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
+            f"band 10 must exact-pin a stable {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
         )
-    _validate_band9_feature(manifest, dependencies)
+    _validate_band10_feature(manifest, dependencies)
     return version, parsed
 
 
@@ -321,7 +321,7 @@ def _locked_package(
         if crate == CRATE_NAME:
             raise ValidationError(
                 f"workspace Cargo.lock resolves {crate} {package.get('version')!r}, "
-                f"but band 9 pins ={version}"
+                f"but band 10 pins ={version}"
             )
         raise ValidationError(
             f"workspace Cargo.lock resolves {crate} {package.get('version')!r}, "
@@ -470,7 +470,7 @@ def _reject_newer_upstream_line(metadata: object) -> None:
     """Fail when crates.io has a stable driver on a minor line past the series.
 
     The comparison is keyed to ``EXPECTED_SERIES``, the newest TypeDB line
-    band 9 targets. A newer line needs a deliberate support
+    band 10 targets. A newer line needs a deliberate support
     decision, not a silent patch-only refresh.
     """
     versions = metadata.get("versions") if isinstance(metadata, dict) else None
@@ -490,7 +490,7 @@ def _reject_newer_upstream_line(metadata: object) -> None:
         raise ValidationError(
             f"crates.io publishes stable {CRATE_NAME} {newest} on the {major}.{minor} line, "
             f"newer than the supported {series} series; review TypeDB {major}.{minor} "
-            "support before moving band 9"
+            "support before moving band 10"
         )
 
 
@@ -628,7 +628,7 @@ def validate(
         latest, parsed_latest, _ = _latest_upstream(driver_metadata)
         if parsed_pin != parsed_latest:
             raise ValidationError(
-                f"band 9 pins {CRATE_NAME} ={pin}, but the newest non-yanked stable "
+                f"band 10 pins {CRATE_NAME} ={pin}, but the newest non-yanked stable "
                 f"{SERIES_TEXT} release is {latest}"
             )
         _reject_newer_upstream_line(driver_metadata)
@@ -724,7 +724,7 @@ def main(argv: list[str] | None = None) -> int:
         "committed-cutoff official" if arguments.committed_cutoff else "newest stable upstream"
     )
     print(
-        f"band 9 exact-pins {relationship} {CRATE_NAME} {SERIES_TEXT}: ={pin}; "
+        f"band 10 exact-pins {relationship} {CRATE_NAME} {SERIES_TEXT}: ={pin}; "
         f"official {PROTOCOL_CRATE_NAME} provenance is bound"
     )
     return 0

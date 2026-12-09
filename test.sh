@@ -1298,8 +1298,8 @@ run_tls_transport_steps() {
                 TYPE_BRIDGE_TLS_LIVE_REQUIRED=1 \
                 TYPE_BRIDGE_TLS_NATIVE_ROOTS=1 \
                 TYPE_BRIDGE_TLS_EXPECTED_SERVER_VERSION="$lane_server" \
-                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_BAND=9 \
-                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_VERSION=3.14.0 \
+                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_BAND=10 \
+                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_VERSION=3.16.0-rc0 \
             cargo test --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-typedb-runtime --test tls_live \
                 -- --nocapture --test-threads=1

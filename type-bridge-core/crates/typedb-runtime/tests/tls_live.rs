@@ -250,8 +250,8 @@ fn assert_expected_topology(runtime: &TypeDBRuntime, context: &LiveTlsContext) {
 
     assert_eq!(
         runtime.supports_given_rows(),
-        expected.driver_band == 9,
-        "only the active official band-9 driver can transport given rows"
+        expected.driver_band == 10,
+        "only the active official band-10 driver can transport given rows"
     );
 }
 
@@ -818,7 +818,7 @@ async fn closed_port_reports_unavailable_live() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a closed test port");
     let address = listener.local_addr().unwrap().to_string();
     drop(listener);
-    let version = "3.14.0";
+    let version = "3.16.0";
     let error = TypeDBRuntime::connect_secure(&address, "admin", "SECRET_SENTINEL", {
         let mut options = SecureConnectOptions::default();
         options.http_port = 1;

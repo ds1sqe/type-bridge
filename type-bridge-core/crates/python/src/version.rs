@@ -8,7 +8,7 @@
 //! | Symbol | Kind | Description |
 //! |--------|------|-------------|
 //! | `VersionError` | exception | Raised for window, band-mismatch, probe, and parse failures |
-//! | `min_supported_version` | function | Returns the floor as `"3.14.0"` |
+//! | `min_supported_version` | function | Returns the floor as `"3.16.0-rc0"` |
 //! | `max_supported_line` | function | Returns the newest measured line as `"3.16"` |
 //! | `band` | function | Protocol-band lookup; `None` for unmapped versions |
 //! | `check_supported` | function | Window + band gate (installed driver); raises `VersionError` on failure |
@@ -92,7 +92,7 @@ impl PyCustomRootCaSnapshot {
 // Window accessors
 // ---------------------------------------------------------------------------
 
-/// Return the minimum supported TypeDB version as a string (`"3.14.0"`).
+/// Return the minimum supported TypeDB version as a string (`"3.16.0-rc0"`).
 ///
 /// This value is the floor of the declared compatibility window.
 #[pyfunction]
@@ -165,7 +165,7 @@ pub fn embedded_driver_version() -> &'static str {
 /// protocol band.
 ///
 /// Returns a Python `dict` mapping `int` band → `str` version for every band
-/// feature compiled into this build. The default build returns `{9: "3.14.0"}`.
+/// feature compiled into this build. The default build returns `{10: "3.16.0-rc0"}`.
 /// The dict is derived from the compiled runtime features.
 ///
 /// Use [`embedded_driver_version`] for the retained driver's pin.
@@ -217,7 +217,7 @@ pub fn check_server_supported(server: &str) -> PyResult<()> {
 
 /// Query the TypeDB HTTP API for the server version.
 ///
-/// Returns the detected version as a string (e.g. `"3.14.0"`).
+/// Returns the detected version as a string (e.g. `"3.16.0"`).
 ///
 /// The `address` is a gRPC-style address (`"host:1729"` or bare `"host"`).
 /// `http_port` defaults to `8000`; `tls` defaults to `False`.

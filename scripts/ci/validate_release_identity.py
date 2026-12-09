@@ -97,7 +97,7 @@ UNPUBLISHED_BINDING_CRATES = tuple(
 )
 PYTHON_NPM_UNPUBLISHED_CRATES = UNPUBLISHED_CORE_CRATES + UNPUBLISHED_BINDING_CRATES
 TYPEDB_RUNTIME_BAND9_PIN_PATTERN = re.compile(
-    r'^pub const PINNED_DRIVER_VERSION_B9: &str = "([^"]+)";$',
+    r'^pub const PINNED_DRIVER_VERSION_B10: &str = "([^"]+)";$',
     re.MULTILINE,
 )
 CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1079,7 +1079,7 @@ def validate_typedb_runtime_driver_pins(package: CargoPackage) -> str:
     if any(name.startswith("type-bridge-typedb-") for name in dependencies):
         raise ValidationError("TypeDB runtime must not depend on namespaced driver forks")
     features = manifest.get("features")
-    if not isinstance(features, dict) or set(features) != {"default", "band9"}:
+    if not isinstance(features, dict) or set(features) != {"default", "band10"}:
         raise ValidationError("TypeDB runtime must declare only the retained band feature")
     specification = dependencies.get(TYPEDB_BAND9_DEPENDENCY)
     if not isinstance(specification, dict):
@@ -1103,7 +1103,7 @@ def validate_typedb_runtime_driver_pins(package: CargoPackage) -> str:
             "TypeDB runtime typedb-driver dependency must exactly match its runtime pin: "
             f"actual={requirement!r}, expected={expected_requirement!r}"
         )
-    if source_text.count("pub const PINNED_DRIVER_VERSION: &str = PINNED_DRIVER_VERSION_B9;") != 1:
+    if source_text.count("pub const PINNED_DRIVER_VERSION: &str = PINNED_DRIVER_VERSION_B10;") != 1:
         raise ValidationError("TypeDB runtime compatibility pin must alias its retained driver pin")
     return pinned_version
 

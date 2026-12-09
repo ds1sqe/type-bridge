@@ -780,7 +780,7 @@ mod tests {
         fn new(metrics: Arc<BackendMetrics>) -> Self {
             Self {
                 metrics,
-                server_version: type_bridge_core_lib::version::Version::new(3, 14, 0),
+                server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
             }
         }
     }

@@ -2,9 +2,9 @@
 //!
 //! This module is only compiled when the `typedb` feature is enabled.
 
-#[cfg(not(feature = "band9"))]
+#[cfg(not(feature = "band10"))]
 compile_error!(
-    "type-bridge-orm: the `typedb` machinery requires the `band9` feature (enabled by default)"
+    "type-bridge-orm: the `typedb` machinery requires the `band10` feature (enabled by default)"
 );
 
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use type_bridge_core_lib::ast::{TypedFetchRows, TypedRootScan};
 use type_bridge_typedb_runtime as runtime;
 
 pub use runtime::{
-    ConnectOptions, PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9, PreparedSecureConnectOptions,
+    ConnectOptions, PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10, PreparedSecureConnectOptions,
     SecureConnectError, SecureConnectOptions, SecureResult, TlsMode, embedded_driver_versions,
 };
 

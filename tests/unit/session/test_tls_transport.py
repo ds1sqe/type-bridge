@@ -242,7 +242,7 @@ def test_malformed_root_rejects_before_python_native_host_with_version_override(
 
     database = Database(
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=invalid,
     )
@@ -259,21 +259,21 @@ def test_low_level_python_tls_configuration_errors_are_typed(tmp_path: Path) -> 
         type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.14.0",
+            server_version="3.16.0",
             tls_root_ca=str(missing),
         )
     with pytest.raises(TypeError, match="tls must be True, False, or None"):
         type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.14.0",
+            server_version="3.16.0",
             tls=1,  # type: ignore[arg-type]
         )
     with pytest.raises(TypeBridgeError, match="tls_custom_root_ca_unreadable"):
         type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.14.0",
+            server_version="3.16.0",
             tls=True,
             tls_root_ca=str(missing),
         )
@@ -288,7 +288,7 @@ def test_driver_options_lower_custom_roots_for_each_driver_api(
     custom_tls = object()
     tls_config = MagicMock()
     tls_config.enabled_with_root_ca.return_value = custom_tls
-    banded_version = "3.14.0"
+    banded_version = "3.16.0"
     monkeypatch.setattr(typedb_driver, "driver_version", lambda: banded_version)
     monkeypatch.setattr(typedb_driver, "_load_tls_config", lambda: tls_config)
 
@@ -300,7 +300,7 @@ def test_driver_options_lower_custom_roots_for_each_driver_api(
 def test_custom_root_version_probe_uses_typed_native_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    probe = MagicMock(return_value="3.14.0")
+    probe = MagicMock(return_value="3.16.0")
     monkeypatch.setattr(typedb_driver._core, "server_version", probe)
 
     assert (
@@ -310,7 +310,7 @@ def test_custom_root_version_probe_uses_typed_native_path(
             tls=True,
             tls_root_ca="root.pem",
         )
-        == "3.14.0"
+        == "3.16.0"
     )
     probe.assert_called_once_with("db.example.com:1729", 8443, True, "root.pem")
 
@@ -344,7 +344,7 @@ def test_direct_python_driver_uses_the_same_exact_inference(
     option_calls: list[dict[str, object]] = []
     driver_calls: list[str] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session,
         "create_driver_options",
@@ -361,7 +361,7 @@ def test_direct_python_driver_uses_the_same_exact_inference(
     fake_type_db.driver.side_effect = fake_driver
     monkeypatch.setattr(session, "TypeDB", fake_type_db)
 
-    db = Database(address=address, database="tls_unit", server_version="3.14.0", tls=tls)
+    db = Database(address=address, database="tls_unit", server_version="3.16.0", tls=tls)
     _ = db.driver
 
     assert driver_calls == ["db.example.com:1729"]
@@ -378,7 +378,7 @@ def test_direct_python_driver_pins_one_custom_root_snapshot(
     configured.write_bytes(VALID_ROOT_CA)
     observed: list[tuple[str, Path, bytes]] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -396,7 +396,7 @@ def test_direct_python_driver_pins_one_custom_root_snapshot(
         snapshot = Path(tls_root_ca)
         observed.append(("probe", snapshot, snapshot.read_bytes()))
         configured.write_bytes(b"replacement is not a certificate")
-        return "3.14.0"
+        return "3.16.0"
 
     def options(*, is_tls_enabled: bool, tls_root_ca: str) -> object:
         assert is_tls_enabled
@@ -464,7 +464,7 @@ def test_rust_connect_and_lazy_python_driver_share_one_custom_root_snapshot(
         "core_module",
         lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -488,7 +488,7 @@ def test_rust_connect_and_lazy_python_driver_share_one_custom_root_snapshot(
     database = Database(
         address="localhost:1729",
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
@@ -519,7 +519,7 @@ def test_python_driver_and_later_rust_connect_share_one_custom_root_snapshot(
     python_observed: list[bytes] = []
     rust_observed: list[bytes] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -552,7 +552,7 @@ def test_python_driver_and_later_rust_connect_share_one_custom_root_snapshot(
 
     database = Database(
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
@@ -604,7 +604,7 @@ def test_second_backend_rejects_connection_identity_mutation(
         database="tls_unit",
         username="admin",
         password="password",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
@@ -630,7 +630,7 @@ def test_failed_first_connect_discards_snapshot_for_corrected_retry(
     configured.write_bytes(VALID_ROOT_CA)
     observed: list[bytes] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -650,7 +650,7 @@ def test_failed_first_connect_discards_snapshot_for_corrected_retry(
 
     database = Database(
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
@@ -694,7 +694,7 @@ def test_close_waits_for_inflight_rust_connect_and_then_cleans_snapshot(
     )
     database = Database(
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
@@ -736,7 +736,7 @@ def test_close_waits_for_inflight_python_host_and_then_closes_it(
     failures: list[BaseException] = []
     driver = MagicMock()
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.14.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -763,7 +763,7 @@ def test_close_waits_for_inflight_python_host_and_then_closes_it(
     monkeypatch.setattr(session, "TypeDB", fake_type_db)
     database = Database(
         database="tls_unit",
-        server_version="3.14.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
@@ -893,7 +893,7 @@ def test_generated_connection_retains_tls_identity_and_root_snapshot(
 
     monkeypatch.setattr("type_bridge.session.create_driver_options", driver_options)
     monkeypatch.setattr(
-        "type_bridge.session.typedb_driver.server_version", lambda *a, **kw: "3.14.0"
+        "type_bridge.session.typedb_driver.server_version", lambda *a, **kw: "3.16.0"
     )
     monkeypatch.setattr("type_bridge.session.TypeDB.driver", MagicMock())
     try:

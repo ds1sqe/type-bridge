@@ -6,9 +6,9 @@
 
 #![deny(missing_docs)]
 
-#[cfg(not(feature = "band9"))]
+#[cfg(not(feature = "band10"))]
 compile_error!(
-    "type-bridge-typedb-runtime requires at least one band feature; enable `band9` (the default)"
+    "type-bridge-typedb-runtime requires at least one band feature; enable `band10` (the default)"
 );
 
 use std::future::Future;
@@ -25,19 +25,19 @@ use tracing::Instrument;
 use type_bridge_core_lib::version as core_version;
 use type_bridge_core_lib::version::DEFAULT_HTTP_PORT;
 
-#[cfg(feature = "band9")]
-use typedb_driver as driver_b9;
-#[cfg(feature = "band9")]
-use typedb_driver::answer::QueryAnswer as B9QueryAnswer;
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
+use typedb_driver as driver_b10;
+#[cfg(feature = "band10")]
+use typedb_driver::answer::QueryAnswer as B10QueryAnswer;
+#[cfg(feature = "band10")]
 use typedb_driver::{
-    Addresses as B9Addresses, Credentials as B9Credentials, DriverOptions as B9DriverOptions,
-    DriverTlsConfig as B9DriverTlsConfig, TransactionOptions as B9TransactionOptions,
-    TransactionType as B9TransactionType, TypeDBDriver as B9Driver,
+    Addresses as B10Addresses, Credentials as B10Credentials, DriverOptions as B10DriverOptions,
+    DriverTlsConfig as B10DriverTlsConfig, TransactionOptions as B10TransactionOptions,
+    TransactionType as B10TransactionType, TypeDBDriver as B10Driver,
 };
 
 /// Unchecked raw TypeQL with the provider's HTTP query-answer encoding.
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 pub mod raw;
 
 /// Typed provider failure classification and redaction.
@@ -217,12 +217,12 @@ fn server_commit_certainty(code: &str) -> CommitFailureCertainty {
     }
 }
 
-#[cfg(feature = "band9")]
-fn band9_commit_failure(error: driver_b9::Error) -> RuntimeCommitError {
+#[cfg(feature = "band10")]
+fn band10_commit_failure(error: driver_b10::Error) -> RuntimeCommitError {
     let failure = failure::classify_commit(
         &error.code(),
         &error.to_string(),
-        matches!(&error, driver_b9::Error::Server(_)),
+        matches!(&error, driver_b10::Error::Server(_)),
     );
     let certainty = if failure.retry_safe() {
         CommitFailureCertainty::DefinitelyAborted
@@ -235,20 +235,20 @@ fn band9_commit_failure(error: driver_b9::Error) -> RuntimeCommitError {
     )
 }
 
-#[cfg(feature = "band9")]
-fn band9_query_error(error: driver_b9::Error) -> RuntimeError {
-    band9_query_error_with_operation(error, "Query failed")
+#[cfg(feature = "band10")]
+fn band10_query_error(error: driver_b10::Error) -> RuntimeError {
+    band10_query_error_with_operation(error, "Query failed")
 }
 
-#[cfg(feature = "band9")]
-fn band9_query_error_with_operation(
-    error: driver_b9::Error,
+#[cfg(feature = "band10")]
+fn band10_query_error_with_operation(
+    error: driver_b10::Error,
     operation: &'static str,
 ) -> RuntimeError {
     let message = failure::classify_query(
         &error.code(),
         &error.to_string(),
-        matches!(&error, driver_b9::Error::Server(_)),
+        matches!(&error, driver_b10::Error::Server(_)),
     )
     .map(|failure| format!("{operation}: {}", redacted_failure(&failure)))
     .unwrap_or_else(|| redact_provider_error(&error, operation));
@@ -300,14 +300,14 @@ mod commit_failure_tests {
                         assert!(failure.into_runtime_error().to_string().contains(code));
                     }};
                 }
-                #[cfg(feature = "band9")]
-                check_band!(driver_b9, band9_commit_failure);
+                #[cfg(feature = "band10")]
+                check_band!(driver_b10, band10_commit_failure);
             }
             // CNT9 was raised during query execution, not commit. Only its
             // structural root code is under test here.
-            #[cfg(feature = "band9")]
+            #[cfg(feature = "band10")]
             assert_eq!(
-                driver_b9::Error::from(fixture_status("CNT9", &messages["cnt9_query"])).code(),
+                driver_b10::Error::from(fixture_status("CNT9", &messages["cnt9_query"])).code(),
                 "CNT9"
             );
             assert!(messages["paused"].starts_with("[CXN06]"));
@@ -331,9 +331,9 @@ mod commit_failure_tests {
             );
         }
         // A known rejection in Display cannot override the structural code.
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert!(matches!(
-            band9_commit_failure(driver_b9::Error::from(fixture_status(
+            band10_commit_failure(driver_b10::Error::from(fixture_status(
                 "NEW999",
                 "[STC2] value"
             ))),
@@ -360,9 +360,9 @@ mod commit_failure_tests {
 
     #[test]
     fn non_server_driver_errors_remain_unknown_even_with_a_rejection_token() {
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert!(matches!(
-            band9_commit_failure(driver_b9::Error::Other("[STC2] untrusted text".into())),
+            band10_commit_failure(driver_b10::Error::Other("[STC2] untrusted text".into())),
             RuntimeCommitError::Driver {
                 certainty: CommitFailureCertainty::Unknown,
                 ..
@@ -396,10 +396,10 @@ mod commit_failure_tests {
         }
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
-    fn band9_opaque_commit_failure_is_unknown() {
-        let error = band9_commit_failure(driver_b9::Error::Other("transport".into()));
+    fn band10_opaque_commit_failure_is_unknown() {
+        let error = band10_commit_failure(driver_b10::Error::Other("transport".into()));
         assert!(matches!(
             error,
             RuntimeCommitError::Driver {
@@ -682,9 +682,9 @@ impl TransactionOptions {
         self
     }
 
-    #[cfg(feature = "band9")]
-    fn band9(self) -> B9TransactionOptions {
-        let mut options = B9TransactionOptions::new();
+    #[cfg(feature = "band10")]
+    fn band10(self) -> B10TransactionOptions {
+        let mut options = B10TransactionOptions::new();
         if let Some(timeout) = self.transaction_timeout {
             options = options.transaction_timeout(timeout);
         }
@@ -758,13 +758,13 @@ pub struct GivenRowsSpec {
 
 /// The compile-pinned active driver version resolved in `Cargo.lock`.
 ///
-/// This compatibility name follows the supported band-9 driver.
-pub const PINNED_DRIVER_VERSION: &str = PINNED_DRIVER_VERSION_B9;
+/// This compatibility name follows the supported band-10 driver.
+pub const PINNED_DRIVER_VERSION: &str = PINNED_DRIVER_VERSION_B10;
 
-/// The compile-pinned upstream band-9 `typedb-driver` version.
+/// The compile-pinned upstream band-10 `typedb-driver` version.
 ///
-/// Refresh this with the dependency; `tests::cargo_lock_pin_b9` checks the lock.
-pub const PINNED_DRIVER_VERSION_B9: &str = "3.16.0-rc0";
+/// Refresh this with the dependency; `tests::cargo_lock_pin_b10` checks the lock.
+pub const PINNED_DRIVER_VERSION_B10: &str = "3.16.0-rc0";
 
 /// Protocol bands this build embeds a driver for, derived from the compiled-in
 /// band features.  This is the `embedded_bands` argument to
@@ -773,25 +773,25 @@ pub const PINNED_DRIVER_VERSION_B9: &str = "3.16.0-rc0";
 ///
 /// Each element is individually cfg-gated so the set reflects exactly the bands
 /// the build can construct; there is no hardcoded band-set literal (master-plan
-/// I6).  The default build compiles band9, so the set is `{9}`.
+/// I6).  The default build compiles band10, so the set is `{10}`.
 const EMBEDDED_BANDS: &[u8] = &[
-    #[cfg(feature = "band9")]
-    9,
+    #[cfg(feature = "band10")]
+    10,
 ];
 
 /// Return the driver versions compiled into this build, keyed by protocol band.
 ///
 /// Each entry is `(band, version_string)` and is individually cfg-gated so only
 /// compiled-in bands appear in the slice (master-plan I6 — no hardcoded
-/// band-set literal).  The default build embeds band9 and returns `[(9, "3.14.0")]`.
+/// band-set literal).  The default build embeds band10 and returns `[(10, "3.16.0-rc0")]`.
 ///
 /// This is the Rust-side source of truth for the Python `embedded_driver_versions()`
 /// binding — `crates/python/src/version.rs` wraps this function and exposes it
 /// as a Python dict `{int: str}`.
 pub fn embedded_driver_versions() -> &'static [(u8, &'static str)] {
     &[
-        #[cfg(feature = "band9")]
-        (9, PINNED_DRIVER_VERSION_B9),
+        #[cfg(feature = "band10")]
+        (10, PINNED_DRIVER_VERSION_B10),
     ]
 }
 
@@ -1140,8 +1140,8 @@ pub type SecureResult<T> = std::result::Result<T, SecureConnectError>;
 #[derive(Clone, Debug)]
 struct ResolvedTlsMode {
     probe_mode: ResolvedTlsProbeMode,
-    #[cfg(feature = "band9")]
-    band9: B9DriverTlsConfig,
+    #[cfg(feature = "band10")]
+    band10: B10DriverTlsConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -1486,28 +1486,28 @@ impl ResolvedTlsMode {
             return Err(core_version::TlsConfigurationError::ClientConfiguration.into());
         }
 
-        #[cfg(feature = "band9")]
-        let band9 = match &mode {
-            TlsMode::Disabled => B9DriverTlsConfig::disabled(),
-            TlsMode::NativeRoots => B9DriverTlsConfig::enabled_with_native_root_ca(),
+        #[cfg(feature = "band10")]
+        let band10 = match &mode {
+            TlsMode::Disabled => B10DriverTlsConfig::disabled(),
+            TlsMode::NativeRoots => B10DriverTlsConfig::enabled_with_native_root_ca(),
             TlsMode::CustomRootCa(_) => custom_root
                 .ok_or(core_version::TlsConfigurationError::ClientConfiguration)?
-                .with_driver_root_path(B9DriverTlsConfig::enabled_with_root_ca)?
-                .map_err(|_| SecureConnectError::DriverTlsConfiguration { band: 9 })?,
+                .with_driver_root_path(B10DriverTlsConfig::enabled_with_root_ca)?
+                .map_err(|_| SecureConnectError::DriverTlsConfiguration { band: 10 })?,
         };
 
         Ok(Self {
             probe_mode,
-            #[cfg(feature = "band9")]
-            band9,
+            #[cfg(feature = "band10")]
+            band10,
         })
     }
 }
 
 /// Band-tagged driver state. Crate-private; no driver type escapes the crate.
 enum DriverHandleInner {
-    #[cfg(feature = "band9")]
-    B9(B9Driver),
+    #[cfg(feature = "band10")]
+    B10(B10Driver),
 }
 
 fn contain_driver_shutdown(shutdown: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -1600,10 +1600,10 @@ const DRIVER_CLOSING: u8 = 1;
 const DRIVER_CLOSED: u8 = 2;
 
 impl DriverHandle {
-    #[cfg(feature = "band9")]
-    fn band9(driver: B9Driver) -> Self {
+    #[cfg(feature = "band10")]
+    fn band10(driver: B10Driver) -> Self {
         Self {
-            inner: DriverHandleInner::B9(driver),
+            inner: DriverHandleInner::B10(driver),
             state: AtomicU8::new(DRIVER_OPEN),
             active_transactions: AtomicUsize::new(0),
             close_lock: Mutex::new(()),
@@ -1616,8 +1616,8 @@ impl DriverHandle {
 
     fn band(&self) -> u8 {
         match &self.inner {
-            #[cfg(feature = "band9")]
-            DriverHandleInner::B9(_) => 9,
+            #[cfg(feature = "band10")]
+            DriverHandleInner::B10(_) => 10,
         }
     }
 
@@ -1653,8 +1653,8 @@ impl DriverHandle {
             });
         }
         run_driver_shutdown_locked(&self.state, || match &self.inner {
-            #[cfg(feature = "band9")]
-            DriverHandleInner::B9(driver) => driver.force_close().map_err(|error| {
+            #[cfg(feature = "band10")]
+            DriverHandleInner::B10(driver) => driver.force_close().map_err(|error| {
                 RuntimeError::Connection(redact_provider_error(&error, "force close failed"))
             }),
         })
@@ -1886,11 +1886,11 @@ async fn driver_for_server_version(
 
     trace_version_gate_passed(address, band, server_version);
 
-    #[cfg(feature = "band9")]
-    if band == 9 {
-        return connect_band9_driver(address, username, password, tls, meter)
+    #[cfg(feature = "band10")]
+    if band == 10 {
+        return connect_band10_driver(address, username, password, tls, meter)
             .await
-            .map(DriverHandle::band9);
+            .map(DriverHandle::band10);
     }
 
     // Unreachable by invariant: the gate already rejected any server whose
@@ -1903,22 +1903,22 @@ async fn driver_for_server_version(
     .into())
 }
 
-#[cfg(feature = "band9")]
-async fn connect_band9_driver(
+#[cfg(feature = "band10")]
+async fn connect_band10_driver(
     address: &str,
     username: &str,
     password: &str,
     tls: &ResolvedTlsMode,
     meter: &mut ConnectionMeter,
-) -> SecureResult<B9Driver> {
-    let addresses = B9Addresses::try_from_address_str(address)
+) -> SecureResult<B10Driver> {
+    let addresses = B10Addresses::try_from_address_str(address)
         .map_err(|e| RuntimeError::Connection(failure::redact_address_error(&e)))?;
     meter.charge_statement()?;
     let result = await_connection_work(
-        B9Driver::new(
+        B10Driver::new(
             addresses,
-            B9Credentials::new(username, password),
-            B9DriverOptions::new(tls.band9.clone()),
+            B10Credentials::new(username, password),
+            B10DriverOptions::new(tls.band10.clone()),
         ),
         meter.control(),
     )
@@ -2068,8 +2068,8 @@ impl TypeDBRuntime {
     /// Every supported driver transports these rows natively.
     pub fn supports_given_rows(&self) -> bool {
         match self.driver.inner() {
-            #[cfg(feature = "band9")]
-            DriverHandleInner::B9(_) => true,
+            #[cfg(feature = "band10")]
+            DriverHandleInner::B10(_) => true,
         }
     }
 }
@@ -2329,14 +2329,14 @@ impl TypeDBRuntime {
                 .ensure_open()
                 .map_err(TransactionOpenError::Runtime)?;
             match driver_lease.inner() {
-                #[cfg(feature = "band9")]
-                DriverHandleInner::B9(d) => {
+                #[cfg(feature = "band10")]
+                DriverHandleInner::B10(d) => {
                     let typedb_tx_type = match tx_type {
-                        TxType::Read => B9TransactionType::Read,
-                        TxType::Write => B9TransactionType::Write,
-                        TxType::Schema => B9TransactionType::Schema,
+                        TxType::Read => B10TransactionType::Read,
+                        TxType::Write => B10TransactionType::Write,
+                        TxType::Schema => B10TransactionType::Schema,
                     };
-                    let options = options.band9();
+                    let options = options.band10();
                     let transaction = d
                         .transaction_with_options(&db, typedb_tx_type, options)
                         .await
@@ -2349,7 +2349,7 @@ impl TypeDBRuntime {
                     .map_err(TransactionOpenError::Runtime)?;
                     Ok(RuntimeTransaction {
                         statement_dispatch_observer: None,
-                        inner: RuntimeTransactionInner::B9(Some(transaction)),
+                        inner: RuntimeTransactionInner::B10(Some(transaction)),
                         driver_lease: Some(driver_lease),
                     })
                 }
@@ -2364,8 +2364,8 @@ impl TypeDBRuntime {
             return false;
         }
         match self.driver.inner() {
-            #[cfg(feature = "band9")]
-            DriverHandleInner::B9(d) => d.is_open(),
+            #[cfg(feature = "band10")]
+            DriverHandleInner::B10(d) => d.is_open(),
         }
     }
 
@@ -2375,8 +2375,8 @@ impl TypeDBRuntime {
         Box::pin(async move {
             self.driver.ensure_open()?;
             match self.driver.inner() {
-                #[cfg(feature = "band9")]
-                DriverHandleInner::B9(d) => d.databases().contains(database).await.map_err(|e| {
+                #[cfg(feature = "band10")]
+                DriverHandleInner::B10(d) => d.databases().contains(database).await.map_err(|e| {
                     RuntimeError::Connection(redact_provider_error(&e, "Database lookup failed"))
                 }),
             }
@@ -2389,8 +2389,8 @@ impl TypeDBRuntime {
         Box::pin(async move {
             self.driver.ensure_open()?;
             match self.driver.inner() {
-                #[cfg(feature = "band9")]
-                DriverHandleInner::B9(d) => d.databases().create(database).await.map_err(|e| {
+                #[cfg(feature = "band10")]
+                DriverHandleInner::B10(d) => d.databases().create(database).await.map_err(|e| {
                     RuntimeError::Connection(redact_provider_error(&e, "Database create failed"))
                 }),
             }
@@ -2403,8 +2403,8 @@ impl TypeDBRuntime {
         Box::pin(async move {
             self.driver.ensure_open()?;
             match self.driver.inner() {
-                #[cfg(feature = "band9")]
-                DriverHandleInner::B9(d) => {
+                #[cfg(feature = "band10")]
+                DriverHandleInner::B10(d) => {
                     let db = d.databases().get(database).await.map_err(|e| {
                         RuntimeError::Connection(redact_provider_error(
                             &e,
@@ -2428,8 +2428,8 @@ impl TypeDBRuntime {
         Box::pin(async move {
             self.driver.ensure_open()?;
             match self.driver.inner() {
-                #[cfg(feature = "band9")]
-                DriverHandleInner::B9(d) => {
+                #[cfg(feature = "band10")]
+                DriverHandleInner::B10(d) => {
                     let db = d.databases().get(&database).await.map_err(|e| {
                         RuntimeError::Connection(redact_provider_error(
                             &e,
@@ -2451,8 +2451,8 @@ impl TypeDBRuntime {
 /// (`.take()`) while the outer `&mut RuntimeTransaction` satisfies the trait's
 /// `&mut self`.  A `None` after `.take()` marks the transaction as consumed.
 enum RuntimeTransactionInner {
-    #[cfg(feature = "band9")]
-    B9(Option<typedb_driver::Transaction>),
+    #[cfg(feature = "band10")]
+    B10(Option<typedb_driver::Transaction>),
 }
 
 /// Open TypeDB transaction owned by the shared runtime.
@@ -2591,7 +2591,7 @@ fn runtime_accept(
     Ok(control)
 }
 
-#[cfg(any(feature = "band9", test))]
+#[cfg(any(feature = "band10", test))]
 async fn runtime_consume_stream<S>(
     mut stream: S,
     kind: RuntimeAnswerKind,
@@ -2664,8 +2664,8 @@ impl RuntimeTransaction {
     /// `given` input rows.
     pub fn supports_given_rows(&self) -> bool {
         match &self.inner {
-            #[cfg(feature = "band9")]
-            RuntimeTransactionInner::B9(_) => true,
+            #[cfg(feature = "band10")]
+            RuntimeTransactionInner::B10(_) => true,
         }
     }
 
@@ -2815,17 +2815,17 @@ impl RuntimeTransaction {
             self.ensure_driver_open()?;
             runtime_check(&limits)?;
             match &self.inner {
-                #[cfg(feature = "band9")]
-                RuntimeTransactionInner::B9(opt) => {
+                #[cfg(feature = "band10")]
+                RuntimeTransactionInner::B10(opt) => {
                     let tx = opt.as_ref().ok_or_else(|| {
                         RuntimeError::Transaction("Transaction already consumed".into())
                     })?;
                     let answer = runtime_await(
                         async {
                             let options = if limits.is_unbounded() {
-                                driver_b9::QueryOptions::new()
+                                driver_b10::QueryOptions::new()
                             } else {
-                                driver_b9::QueryOptions::new()
+                                driver_b10::QueryOptions::new()
                                     .prefetch_size(bounded_query_prefetch_size(limits.max_items))
                             };
                             if let Some(statement) = statement_display {
@@ -2836,12 +2836,12 @@ impl RuntimeTransaction {
                             }
                             tx.query_with_options(&tql, options)
                                 .await
-                                .map_err(band9_query_error)
+                                .map_err(band10_query_error)
                         },
                         &limits,
                     )
                     .await?;
-                    consume_answer_b9(
+                    consume_answer_b10(
                         answer,
                         &limits,
                         max_collection_members,
@@ -2858,7 +2858,7 @@ impl RuntimeTransaction {
     /// Execute TypeQL with `given`-stage input rows within this transaction.
     ///
     /// Rows travel through the driver API, not the query string, so this
-    /// path uses the supported band-9 driver.
+    /// path uses the supported band-10 driver.
     pub fn query_with_rows(
         &mut self,
         typeql: &str,
@@ -2937,7 +2937,7 @@ impl RuntimeTransaction {
             max_collection_members,
         } = limits;
         let tql = typeql.to_owned();
-        #[cfg(not(feature = "band9"))]
+        #[cfg(not(feature = "band10"))]
         let _ = (
             &tql,
             &rows,
@@ -2949,18 +2949,18 @@ impl RuntimeTransaction {
             self.ensure_driver_open()?;
             runtime_check(&limits)?;
             match &self.inner {
-                #[cfg(feature = "band9")]
-                RuntimeTransactionInner::B9(opt) => {
+                #[cfg(feature = "band10")]
+                RuntimeTransactionInner::B10(opt) => {
                     let tx = opt.as_ref().ok_or_else(|| {
                         RuntimeError::Transaction("Transaction already consumed".into())
                     })?;
-                    let given_rows = given_rows_b9(rows)?;
+                    let given_rows = given_rows_b10(rows)?;
                     let answer = runtime_await(
                         async {
                             let options = if limits.is_unbounded() {
-                                driver_b9::QueryOptions::new()
+                                driver_b10::QueryOptions::new()
                             } else {
-                                driver_b9::QueryOptions::new()
+                                driver_b10::QueryOptions::new()
                                     .prefetch_size(bounded_query_prefetch_size(limits.max_items))
                             };
                             if let Some(statement) = statement_display {
@@ -2971,12 +2971,12 @@ impl RuntimeTransaction {
                             }
                             tx.query_with_options_and_rows(&tql, options, Some(given_rows))
                                 .await
-                                .map_err(band9_query_error)
+                                .map_err(band10_query_error)
                         },
                         &limits,
                     )
                     .await?;
-                    consume_answer_b9(
+                    consume_answer_b10(
                         answer,
                         &limits,
                         max_collection_members,
@@ -3004,8 +3004,8 @@ impl RuntimeTransaction {
         // transaction by value into commit(self) — both bands consume self.
         let driver_lease = self.driver_lease.clone();
         match &mut self.inner {
-            #[cfg(feature = "band9")]
-            RuntimeTransactionInner::B9(opt) => {
+            #[cfg(feature = "band10")]
+            RuntimeTransactionInner::B10(opt) => {
                 let tx = opt.take();
                 let work = async move {
                     if let Some(driver) = &driver_lease {
@@ -3016,7 +3016,7 @@ impl RuntimeTransaction {
                             "Transaction already consumed".into(),
                         ))
                     })?;
-                    t.commit().await.map_err(band9_commit_failure)
+                    t.commit().await.map_err(band10_commit_failure)
                 };
                 Box::pin(work.instrument(commit_span()))
             }
@@ -3027,8 +3027,8 @@ impl RuntimeTransaction {
     pub fn rollback(&mut self) -> BoxFuture<'_, Result<()>> {
         let driver_lease = self.driver_lease.clone();
         match &mut self.inner {
-            #[cfg(feature = "band9")]
-            RuntimeTransactionInner::B9(opt) => {
+            #[cfg(feature = "band10")]
+            RuntimeTransactionInner::B10(opt) => {
                 let tx = opt.as_ref();
                 let work = async move {
                     if let Some(driver) = &driver_lease {
@@ -3053,8 +3053,8 @@ impl RuntimeTransaction {
     pub fn close(&mut self) -> BoxFuture<'_, Result<()>> {
         let driver_lease = self.driver_lease.clone();
         match &mut self.inner {
-            #[cfg(feature = "band9")]
-            RuntimeTransactionInner::B9(opt) => {
+            #[cfg(feature = "band10")]
+            RuntimeTransactionInner::B10(opt) => {
                 let tx = opt.take();
                 let work = async move {
                     let Some(t) = tx else {
@@ -3448,20 +3448,20 @@ macro_rules! define_driver_json_conversion {
 }
 
 define_driver_json_conversion!(
-    "band9",
-    driver_b9,
-    document_to_json_b9,
-    document_node_to_json_b9,
-    document_leaf_to_json_b9,
-    value_to_json_b9
+    "band10",
+    driver_b10,
+    document_to_json_b10,
+    document_node_to_json_b10,
+    document_leaf_to_json_b10,
+    value_to_json_b10
 );
 
-/// Lower a portable [`GivenRowsSpec`] onto the band-9 driver's `GivenRows`.
+/// Lower a portable [`GivenRowsSpec`] onto the band-10 driver's `GivenRows`.
 ///
 /// Fails when a row's width does not match the header or a temporal string
 /// does not parse — both are caller mistakes reported before any wire I/O.
-#[cfg(feature = "band9")]
-fn given_rows_b9(spec: GivenRowsSpec) -> Result<typedb_driver::given::GivenRows> {
+#[cfg(feature = "band10")]
+fn given_rows_b10(spec: GivenRowsSpec) -> Result<typedb_driver::given::GivenRows> {
     use typedb_driver::given::GivenRows;
 
     let mut given = GivenRows::new(spec.variables.clone(), spec.rows.len());
@@ -3475,7 +3475,7 @@ fn given_rows_b9(spec: GivenRowsSpec) -> Result<typedb_driver::given::GivenRows>
             .variables
             .iter()
             .zip(row)
-            .map(|(column, value)| given_entry_b9(column, value))
+            .map(|(column, value)| given_entry_b10(column, value))
             .collect::<Result<Vec<_>>>()?;
         given.push_row(entries).map_err(|_| {
             RuntimeError::QueryExecution(
@@ -3486,16 +3486,16 @@ fn given_rows_b9(spec: GivenRowsSpec) -> Result<typedb_driver::given::GivenRows>
     Ok(given)
 }
 
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 fn invalid_given_value(column: &str, value_type: &'static str) -> RuntimeError {
     RuntimeError::QueryExecution(format!("Invalid given {value_type} in column {column:?}"))
 }
 
-/// Convert one portable [`GivenValue`] to a band-9 driver row entry.
-#[cfg(feature = "band9")]
-fn given_entry_b9(column: &str, value: GivenValue) -> Result<typedb_driver::given::GivenRowEntry> {
+/// Convert one portable [`GivenValue`] to a band-10 driver row entry.
+#[cfg(feature = "band10")]
+fn given_entry_b10(column: &str, value: GivenValue) -> Result<typedb_driver::given::GivenRowEntry> {
     use chrono::{NaiveDate, NaiveDateTime};
-    use typedb_driver::concept::value::TimeZone as B9TimeZone;
+    use typedb_driver::concept::value::TimeZone as B10TimeZone;
     use typedb_driver::concept::value::{Decimal, Duration};
     use typedb_driver::given::GivenRowEntry;
 
@@ -3521,14 +3521,14 @@ fn given_entry_b9(column: &str, value: GivenValue) -> Result<typedb_driver::give
             let dt = parse_given_datetime_tz(&s)
                 .map_err(|_| invalid_given_value(column, "datetime-tz"))?;
             let offset = *dt.offset();
-            GivenRowEntry::from(dt.with_timezone(&B9TimeZone::Fixed(offset)))
+            GivenRowEntry::from(dt.with_timezone(&B10TimeZone::Fixed(offset)))
         }
         GivenValue::DatetimeTzExact {
             local,
             named_zone,
             effective_offset_seconds,
         } => GivenRowEntry::from(
-            exact_given_datetime_tz_b9(&local, named_zone.as_deref(), effective_offset_seconds)
+            exact_given_datetime_tz_b10(&local, named_zone.as_deref(), effective_offset_seconds)
                 .map_err(|_| invalid_given_value(column, "datetime-tz"))?,
         ),
         GivenValue::Decimal(s) => {
@@ -3555,19 +3555,19 @@ fn given_entry_b9(column: &str, value: GivenValue) -> Result<typedb_driver::give
     })
 }
 
-#[cfg(feature = "band9")]
-fn exact_given_datetime_tz_b9(
+#[cfg(feature = "band10")]
+fn exact_given_datetime_tz_b10(
     local: &str,
     named_zone: Option<&str>,
     effective_offset_seconds: i32,
 ) -> Result<chrono::DateTime<typedb_driver::concept::value::TimeZone>> {
     use chrono::{FixedOffset, LocalResult, NaiveDateTime, TimeZone as _};
-    use typedb_driver::concept::value::TimeZone as B9TimeZone;
+    use typedb_driver::concept::value::TimeZone as B10TimeZone;
 
     let local = local.parse::<NaiveDateTime>().map_err(|_| {
         RuntimeError::QueryExecution("Invalid given exact datetime-tz local".to_owned())
     })?;
-    let matches_offset = |value: &chrono::DateTime<B9TimeZone>| {
+    let matches_offset = |value: &chrono::DateTime<B10TimeZone>| {
         value
             .naive_local()
             .signed_duration_since(value.naive_utc())
@@ -3577,7 +3577,7 @@ fn exact_given_datetime_tz_b9(
     if let Some(name) = named_zone {
         let timezone = type_bridge_contract::temporal::typedb_named_zone(name)
             .and_then(|canonical| canonical.parse().ok())
-            .map(B9TimeZone::IANA)
+            .map(B10TimeZone::IANA)
             .ok_or_else(|| {
                 RuntimeError::QueryExecution(
                     "Invalid given exact datetime-tz named zone".to_owned(),
@@ -3600,7 +3600,7 @@ fn exact_given_datetime_tz_b9(
     let offset = FixedOffset::east_opt(effective_offset_seconds).ok_or_else(|| {
         RuntimeError::QueryExecution("Invalid given exact datetime-tz fixed offset".to_owned())
     })?;
-    B9TimeZone::Fixed(offset)
+    B10TimeZone::Fixed(offset)
         .from_local_datetime(&local)
         .single()
         .ok_or_else(|| {
@@ -3615,7 +3615,7 @@ fn exact_given_datetime_tz_b9(
 /// Chrono's RFC-3339 parser deliberately accepts only four-digit years and
 /// minute-resolution offsets. TypeDB's scalar domain is wider, so parse the
 /// canonical local datetime and an optional seconds component separately.
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 fn parse_given_datetime_tz(
     value: &str,
 ) -> std::result::Result<chrono::DateTime<chrono::FixedOffset>, &'static str> {
@@ -3647,7 +3647,7 @@ fn parse_given_datetime_tz(
         .ok_or("local datetime is out of range")
 }
 
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 fn parse_fixed_offset(value: &str) -> Option<i32> {
     let bytes = value.as_bytes();
     if !matches!(
@@ -3685,20 +3685,20 @@ fn parse_fixed_offset(value: &str) -> Option<i32> {
     })
 }
 
-/// Convert and consume a band-9 answer without materializing its stream.
-#[cfg(feature = "band9")]
-async fn consume_answer_b9(
-    answer: B9QueryAnswer,
+/// Convert and consume a band-10 answer without materializing its stream.
+#[cfg(feature = "band10")]
+async fn consume_answer_b10(
+    answer: B10QueryAnswer,
     limits: &RuntimeAnswerLimits,
     max_collection_members: u64,
     scalar_encoding: ScalarJsonEncoding,
     consumer: &mut (dyn FnMut(RuntimeAnswerItem) -> Result<RuntimeAnswerControl> + Send),
 ) -> Result<RuntimeAnswerStats> {
     match answer {
-        B9QueryAnswer::Ok(_) => Ok(RuntimeAnswerStats::new(RuntimeAnswerKind::Ok)),
-        B9QueryAnswer::ConceptRowStream(_, stream) => {
+        B10QueryAnswer::Ok(_) => Ok(RuntimeAnswerStats::new(RuntimeAnswerKind::Ok)),
+        B10QueryAnswer::ConceptRowStream(_, stream) => {
             let stream = stream
-                .map_err(|error| band9_query_error_with_operation(error, "Row stream failed"))
+                .map_err(|error| band10_query_error_with_operation(error, "Row stream failed"))
                 .and_then(move |row| {
                     let _stage = decode_span().entered();
                     let result = (|| -> Result<RuntimeAnswerItem> {
@@ -3708,7 +3708,7 @@ async fn consume_answer_b9(
                                 .row
                                 .get(i)
                                 .and_then(|c| c.as_ref())
-                                .map(|concept| concept_to_json_b9(concept, scalar_encoding))
+                                .map(|concept| concept_to_json_b10(concept, scalar_encoding))
                                 .transpose()?
                                 .unwrap_or(serde_json::Value::Null);
                             obj.insert(col.clone(), value);
@@ -3719,13 +3719,13 @@ async fn consume_answer_b9(
                 });
             runtime_consume_stream(stream, RuntimeAnswerKind::Rows, limits, consumer).await
         }
-        B9QueryAnswer::ConceptDocumentStream(_, stream) => {
+        B10QueryAnswer::ConceptDocumentStream(_, stream) => {
             let mut collection_members = 0_u64;
             let stream = stream
-                .map_err(|error| band9_query_error_with_operation(error, "Document stream failed"))
+                .map_err(|error| band10_query_error_with_operation(error, "Document stream failed"))
                 .and_then(move |document| {
                     let _stage = decode_span().entered();
-                    let result = document_to_json_b9(
+                    let result = document_to_json_b10(
                         &document,
                         &mut collection_members,
                         max_collection_members,
@@ -3739,11 +3739,11 @@ async fn consume_answer_b9(
     }
 }
 
-/// Convert a band-9 TypeDB concept to a JSON value.
+/// Convert a band-10 TypeDB concept to a JSON value.
 ///
 /// Common concepts retain the shared JSON output shape.
-#[cfg(feature = "band9")]
-fn concept_to_json_b9(
+#[cfg(feature = "band10")]
+fn concept_to_json_b10(
     concept: &typedb_driver::concept::Concept,
     scalar_encoding: ScalarJsonEncoding,
 ) -> Result<serde_json::Value> {
@@ -3760,7 +3760,7 @@ fn concept_to_json_b9(
         obj.insert("iid".into(), serde_json::Value::String(iid.to_string()));
     }
     if let Some(value) = concept.try_get_value() {
-        obj.insert("value".into(), value_to_json_b9(value, scalar_encoding)?);
+        obj.insert("value".into(), value_to_json_b10(value, scalar_encoding)?);
     }
     if let Some(vt) = concept.try_get_value_type() {
         obj.insert(
@@ -3810,9 +3810,9 @@ mod tests {
                 schema_lock_acquire_timeout: Some(Duration::from_secs(4)),
             },
         ] {
-            #[cfg(feature = "band9")]
+            #[cfg(feature = "band10")]
             {
-                let driver = options.band9();
+                let driver = options.band10();
                 assert_eq!(driver.transaction_timeout, options.transaction_timeout);
                 assert_eq!(
                     driver.schema_lock_acquire_timeout,
@@ -3917,7 +3917,7 @@ mod tests {
         statements.0.lock().unwrap().clone()
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn refused_materialized_and_raw_queries_do_not_trace_statements() {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -3929,7 +3929,7 @@ mod tests {
                     runtime.block_on(async {
                         let mut tx = RuntimeTransaction {
                             statement_dispatch_observer: None,
-                            inner: RuntimeTransactionInner::B9(None),
+                            inner: RuntimeTransactionInner::B10(None),
                             driver_lease: None,
                         };
                         let rows = given.then(|| GivenRowsSpec {
@@ -3974,25 +3974,24 @@ mod tests {
     #[test]
     fn post_credential_connection_traces_drop_raw_address_identity() {
         const ADDRESS_SENTINEL: &str = "TB_POST_CREDENTIAL_ADDRESS_SECRET";
-        let server_version = core_version::Version::new(3, 14, 0);
+        let server_version = core_version::Version::new(3, 16, 0);
         let output = capture_traces(|| {
-            trace_version_gate_passed(ADDRESS_SENTINEL, 9, server_version.clone());
-            trace_runtime_connected(ADDRESS_SENTINEL, 9, Some(server_version));
+            trace_version_gate_passed(ADDRESS_SENTINEL, 10, server_version.clone());
+            trace_runtime_connected(ADDRESS_SENTINEL, 10, Some(server_version));
         });
 
         assert!(!output.contains(ADDRESS_SENTINEL), "{output}");
         assert!(output.contains(TRACE_CODE_VERSION_GATE_PASSED), "{output}");
         assert!(output.contains(TRACE_CODE_CONNECTED), "{output}");
-        assert!(output.contains("3.14.0"), "{output}");
+        assert!(output.contains("3.16.0"), "{output}");
     }
 
     #[test]
     fn retained_server_trace_is_warning_free() {
         for (driver_band, server_version) in [
-            (9, Some(core_version::Version::new(3, 14, 0))),
-            (9, Some(core_version::Version::new(3, 15, 0))),
-            (9, Some("3.16.0-rc0".parse().unwrap())),
-            (9, None),
+            (10, Some(core_version::Version::new(3, 16, 0))),
+            (10, Some("3.16.0-rc0".parse().unwrap())),
+            (10, None),
         ] {
             let output =
                 capture_traces(|| trace_runtime_connected("redacted", driver_band, server_version));
@@ -4069,7 +4068,7 @@ mod tests {
             .credential_safe_diagnostic()
             .expect("closed version diagnostics remain actionable");
         assert!(diagnostic.contains("server version 3.10.4"), "{diagnostic}");
-        assert!(diagnostic.contains("3.14.0 or newer"), "{diagnostic}");
+        assert!(diagnostic.contains("3.16.0-rc0 or newer"), "{diagnostic}");
     }
 
     #[test]
@@ -4259,27 +4258,27 @@ mod tests {
     }
 
     row_and_document_scalar_regression!(
-        "band9",
-        band9_rows_and_documents_preserve_lossless_scalars,
-        driver_b9,
-        concept_to_json_b9,
-        document_node_to_json_b9,
-        driver_b9::concept::value::Decimal::from_parts(1234, 5_600_000_000_000_000_000)
+        "band10",
+        band10_rows_and_documents_preserve_lossless_scalars,
+        driver_b10,
+        concept_to_json_b10,
+        document_node_to_json_b10,
+        driver_b10::concept::value::Decimal::from_parts(1234, 5_600_000_000_000_000_000)
     );
 
     /// A vector reads as a JSON array of its float32 elements widened to f64,
     /// in a row and in a fetch document alike, and a `given` vector reaches
     /// the driver unchanged.
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn vectors_cross_rows_documents_and_given_inputs_unchanged() {
-        use driver_b9::answer::concept_document::{Leaf, Node};
-        use driver_b9::concept::{Concept, Value};
+        use driver_b10::answer::concept_document::{Leaf, Node};
+        use driver_b10::concept::{Concept, Value};
 
         let stored = vec![0.9_f32, 0.1, 0.0, -1.0];
         let printed = serde_json::json!([0.8999999761581421, 0.10000000149011612, 0.0, -1.0]);
 
-        let row = concept_to_json_b9(
+        let row = concept_to_json_b10(
             &Concept::Value(Value::Vector(stored.clone())),
             ScalarJsonEncoding::Canonical,
         )
@@ -4291,7 +4290,7 @@ mod tests {
             stored.clone(),
         )))));
         let mut collection_members = 0;
-        let document = document_node_to_json_b9(
+        let document = document_node_to_json_b10(
             &document,
             &mut collection_members,
             u64::MAX,
@@ -4300,7 +4299,7 @@ mod tests {
         .unwrap();
         assert_eq!(document, printed);
 
-        let entry = given_entry_b9("q", GivenValue::Vector(stored.clone())).unwrap();
+        let entry = given_entry_b10("q", GivenValue::Vector(stored.clone())).unwrap();
         assert!(matches!(
             entry,
             typedb_driver::given::GivenRowEntry::Value(Value::Vector(elements)) if elements == stored
@@ -4381,11 +4380,11 @@ mod tests {
     }
 
     datetime_tz_evidence_regression!(
-        "band9",
-        band9_rows_and_documents_preserve_exact_datetime_tz_evidence,
-        driver_b9,
-        concept_to_json_b9,
-        document_leaf_to_json_b9
+        "band10",
+        band10_rows_and_documents_preserve_exact_datetime_tz_evidence,
+        driver_b10,
+        concept_to_json_b10,
+        document_leaf_to_json_b10
     );
 
     macro_rules! datetime_tz_local_range_regression {
@@ -4470,11 +4469,11 @@ mod tests {
     }
 
     datetime_tz_local_range_regression!(
-        "band9",
-        band9_datetime_tz_local_range_errors_are_propagated,
-        driver_b9,
-        concept_to_json_b9,
-        document_leaf_to_json_b9
+        "band10",
+        band10_datetime_tz_local_range_errors_are_propagated,
+        driver_b10,
+        concept_to_json_b10,
+        document_leaf_to_json_b10
     );
 
     macro_rules! exact_temporal_evidence_regression {
@@ -4560,21 +4559,21 @@ mod tests {
     }
 
     exact_temporal_evidence_regression!(
-        "band9",
-        band9_rows_and_documents_preserve_exact_datetime_and_duration_evidence,
-        driver_b9,
-        concept_to_json_b9,
-        document_leaf_to_json_b9
+        "band10",
+        band10_rows_and_documents_preserve_exact_datetime_and_duration_evidence,
+        driver_b10,
+        concept_to_json_b10,
+        document_leaf_to_json_b10
     );
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn document_list_limit_rejects_before_json_collection() {
-        use driver_b9::answer::concept_document::{Leaf, Node};
+        use driver_b10::answer::concept_document::{Leaf, Node};
         let document = Node::List(vec![Node::Leaf(Some(Leaf::Empty)), Node::Leaf(None)]);
         let mut members = 0;
         let error =
-            document_node_to_json_b9(&document, &mut members, 1, ScalarJsonEncoding::Canonical)
+            document_node_to_json_b10(&document, &mut members, 1, ScalarJsonEncoding::Canonical)
                 .expect_err("the list exceeds its conversion budget");
         assert!(matches!(
             error,
@@ -4586,18 +4585,18 @@ mod tests {
         assert_eq!(members, 0, "rejected lists are not partially charged");
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn unexpected_document_thing_is_a_typed_error_not_a_panic() {
-        use driver_b9::answer::concept_document::{Leaf, Node};
-        use driver_b9::concept::{Concept, Entity};
+        use driver_b10::answer::concept_document::{Leaf, Node};
+        use driver_b10::concept::{Concept, Entity};
 
         let document = Node::Leaf(Some(Leaf::Concept(Concept::Entity(Entity {
             iid: vec![1_u8].into(),
             type_: None,
         }))));
         let mut members = 0;
-        let error = document_node_to_json_b9(
+        let error = document_node_to_json_b10(
             &document,
             &mut members,
             u64::MAX,
@@ -4792,12 +4791,12 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
-    fn band9_transaction_reports_given_row_transport_support() {
+    fn band10_transaction_reports_given_row_transport_support() {
         let transaction = RuntimeTransaction {
             statement_dispatch_observer: None,
-            inner: RuntimeTransactionInner::B9(None),
+            inner: RuntimeTransactionInner::B10(None),
             driver_lease: None,
         };
 
@@ -4914,7 +4913,7 @@ mod tests {
         ));
         direct.charge_statement().unwrap(); // HTTP version probe
         direct.charge_version_evidence(version.clone()).unwrap();
-        direct.charge_statement().unwrap(); // authoritative band-9 constructor
+        direct.charge_statement().unwrap(); // authoritative band-10 constructor
         direct.admit_connection().unwrap();
         assert_eq!(direct.statements, 2);
         assert_eq!(direct.response_bytes, version_bytes);
@@ -5173,25 +5172,25 @@ mod tests {
     fn enabled_driver_lowers_to_tls_without_plaintext() {
         let disabled = ResolvedTlsMode::from_configured_path(TlsMode::Disabled).unwrap();
         assert!(!disabled.probe_mode.is_enabled());
-        #[cfg(feature = "band9")]
-        assert!(!disabled.band9.is_enabled());
+        #[cfg(feature = "band10")]
+        assert!(!disabled.band10.is_enabled());
 
         let native = ResolvedTlsMode::from_configured_path(TlsMode::NativeRoots).unwrap();
         assert!(native.probe_mode.is_enabled());
-        #[cfg(feature = "band9")]
-        assert!(native.band9.is_enabled());
+        #[cfg(feature = "band10")]
+        assert!(native.band10.is_enabled());
 
         let root_ca = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/root-ca.pem");
         let custom =
             ResolvedTlsMode::from_configured_path(TlsMode::CustomRootCa(root_ca.clone())).unwrap();
         assert!(custom.probe_mode.is_enabled());
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         let expected_root = std::fs::read(&root_ca).unwrap();
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         {
-            assert!(custom.band9.is_enabled());
+            assert!(custom.band10.is_enabled());
             assert_eq!(
-                std::fs::read(custom.band9.root_ca_path().unwrap()).unwrap(),
+                std::fs::read(custom.band10.root_ca_path().unwrap()).unwrap(),
                 expected_root
             );
         }
@@ -5233,9 +5232,9 @@ mod tests {
         )
         .expect("all bands must lower the retained original material");
 
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert_eq!(
-            std::fs::read(resolved.band9.root_ca_path().unwrap()).unwrap(),
+            std::fs::read(resolved.band10.root_ca_path().unwrap()).unwrap(),
             original
         );
 
@@ -5280,9 +5279,9 @@ mod tests {
         )
         .expect("all bands must lower the retained parent/file material");
 
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert_eq!(
-            std::fs::read(resolved.band9.root_ca_path().unwrap()).unwrap(),
+            std::fs::read(resolved.band10.root_ca_path().unwrap()).unwrap(),
             original
         );
 
@@ -5317,9 +5316,9 @@ mod tests {
         )
         .expect("all bands must lower the captured-byte snapshot");
 
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert_eq!(
-            std::fs::read(resolved.band9.root_ca_path().unwrap()).unwrap(),
+            std::fs::read(resolved.band10.root_ca_path().unwrap()).unwrap(),
             original
         );
 
@@ -5352,9 +5351,9 @@ mod tests {
             Err(_) => assert_eq!(std::fs::read(&configured).unwrap(), original),
         }
 
-        #[cfg(feature = "band9")]
+        #[cfg(feature = "band10")]
         assert_eq!(
-            std::fs::read(prepared.resolved_tls.band9.root_ca_path().unwrap()).unwrap(),
+            std::fs::read(prepared.resolved_tls.band10.root_ca_path().unwrap()).unwrap(),
             original
         );
 
@@ -5549,7 +5548,7 @@ mod tests {
             },
             move |_addr, port, _tls| {
                 *captured.lock().unwrap() = Some(port);
-                Ok(core_version::Version::new(3, 14, 0))
+                Ok(core_version::Version::new(3, 16, 0))
             },
         )
         .await;
@@ -5638,11 +5637,11 @@ mod tests {
             ConnectOptions {
                 http_port: 9123,
                 tls: false,
-                server_version: Some(core_version::Version::new(3, 14, 0)),
+                server_version: Some(core_version::Version::new(3, 16, 0)),
             },
             move |_addr, _port, _tls| {
                 *captured.lock().unwrap() = true;
-                Ok(core_version::Version::new(3, 14, 0))
+                Ok(core_version::Version::new(3, 16, 0))
             },
         )
         .await;
@@ -5699,9 +5698,9 @@ mod tests {
         }
     }
 
-    /// Portable given-rows lower onto the band-9 driver structures, including
+    /// Portable given-rows lower onto the band-10 driver structures, including
     /// temporal string parsing; malformed rows fail before any wire I/O.
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_rows_lowering() {
         let spec = GivenRowsSpec {
@@ -5711,24 +5710,24 @@ mod tests {
                 vec![GivenValue::String("bob".into()), GivenValue::Integer(26)],
             ],
         };
-        let rows = given_rows_b9(spec).expect("valid spec must lower");
+        let rows = given_rows_b10(spec).expect("valid spec must lower");
         let (header, rows) = rows.into_parts();
         assert_eq!(header.width(), 2);
         assert_eq!(rows.len(), 2);
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_rows_lowering_rejects_width_mismatch() {
         let spec = GivenRowsSpec {
             variables: vec!["n".into(), "a".into()],
             rows: vec![vec![GivenValue::String("alice".into())]],
         };
-        let err = given_rows_b9(spec).expect_err("short row must be rejected");
+        let err = given_rows_b10(spec).expect_err("short row must be rejected");
         assert!(matches!(err, RuntimeError::QueryExecution(_)), "{err}");
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_entry_temporal_parsing() {
         for value in [
@@ -5762,19 +5761,19 @@ mod tests {
             GivenValue::Boolean(true),
             GivenValue::Double(1.5),
         ] {
-            given_entry_b9("test_input", value.clone())
+            given_entry_b10("test_input", value.clone())
                 .unwrap_or_else(|e| panic!("{value:?} must convert: {e}"));
         }
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn exact_given_entries_preserve_named_timezone_and_duration_components() {
         use typedb_driver::concept::Value;
         use typedb_driver::concept::value::TimeZone;
         use typedb_driver::given::GivenRowEntry;
 
-        let named = given_entry_b9(
+        let named = given_entry_b10(
             "test_input",
             GivenValue::DatetimeTzExact {
                 local: "2024-10-27T01:30:00".into(),
@@ -5799,7 +5798,7 @@ mod tests {
             3_600
         );
 
-        let lower_case = given_entry_b9(
+        let lower_case = given_entry_b10(
             "test_input",
             GivenValue::DatetimeTzExact {
                 local: "2024-07-01T12:00:00".into(),
@@ -5820,7 +5819,7 @@ mod tests {
             "the provider canonicalizes accepted authored case"
         );
 
-        let duration = given_entry_b9(
+        let duration = given_entry_b10(
             "test_input",
             GivenValue::Duration {
                 months: u32::MAX,
@@ -5837,7 +5836,7 @@ mod tests {
         assert_eq!(duration.nanos, u64::MAX);
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_entry_rejects_malformed_temporal() {
         for value in [
@@ -5857,7 +5856,7 @@ mod tests {
             },
             GivenValue::Decimal("1.00000000000000000000".into()),
         ] {
-            let err = given_entry_b9("test_input", value.clone())
+            let err = given_entry_b10("test_input", value.clone())
                 .expect_err("malformed temporal string must be rejected");
             assert!(
                 err.to_string().contains("Invalid given"),
@@ -5866,7 +5865,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_conversion_errors_identify_column_and_type_without_values() {
         let secret = "private-input-sentinel";
@@ -5892,7 +5891,7 @@ mod tests {
                 "datetime-tz",
             ),
         ] {
-            let error = given_rows_b9(GivenRowsSpec {
+            let error = given_rows_b10(GivenRowsSpec {
                 variables: vec!["valid_column".into(), "birth_date".into()],
                 rows: vec![vec![GivenValue::Integer(1), value]],
             })
@@ -5906,7 +5905,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     #[test]
     fn given_row_width_errors_do_not_expose_or_ignore_extra_values() {
         for row in [
@@ -5916,7 +5915,7 @@ mod tests {
                 GivenValue::Date("private-input-sentinel".into()),
             ],
         ] {
-            let error = given_rows_b9(GivenRowsSpec {
+            let error = given_rows_b10(GivenRowsSpec {
                 variables: vec!["column".into()],
                 rows: vec![row],
             })
@@ -5930,8 +5929,8 @@ mod tests {
     }
 
     #[test]
-    fn cargo_lock_pin_b9() {
-        assert_eq!(PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9);
+    fn cargo_lock_pin_b10() {
+        assert_eq!(PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10);
         let lock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
         let lock_contents = std::fs::read_to_string(lock_path)
             .expect("Cargo.lock not found relative to crate root");
@@ -5952,18 +5951,18 @@ mod tests {
             .expect("typedb-driver entry not found in Cargo.lock");
 
         assert_eq!(
-            lock_version, PINNED_DRIVER_VERSION_B9,
+            lock_version, PINNED_DRIVER_VERSION_B10,
             "Cargo.lock resolves typedb-driver {lock_version} but \
-             PINNED_DRIVER_VERSION_B9 is {PINNED_DRIVER_VERSION_B9}; update the runtime constant"
+             PINNED_DRIVER_VERSION_B10 is {PINNED_DRIVER_VERSION_B10}; update the runtime constant"
         );
 
-        // The pinned driver speaks band 9 to the window's newest line.
+        // The pinned driver speaks band 10 to the window's newest line.
         let (top_major, top_minor) = core_version::MAX_SUPPORTED_LINE;
         assert_eq!(
             core_version::band(&core_version::Version::new(top_major, top_minor, 0)),
-            Some(9),
-            "the window's newest line no longer negotiates band 9; \
-             review the band-9 driver pin"
+            Some(10),
+            "the window's newest line no longer negotiates band 10; \
+             review the band-10 driver pin"
         );
     }
 

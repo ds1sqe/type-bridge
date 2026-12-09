@@ -136,7 +136,7 @@ jobs:
 
       # These namespaced 3.12.0 keys are historical 1.5.x compatibility
       # artifacts, never current graph inputs.
-      - name: Verify historical band-9 registry compatibility keys
+      - name: Verify historical band-10 registry compatibility keys
         run: python scripts/ci/validate_historical_band9_registry.py
 
       - name: Build the exact Cargo release candidate
@@ -1058,7 +1058,7 @@ jobs:
         run: >-
           cargo build --manifest-path type-bridge-core/Cargo.toml
           --release -p type-bridge-server --no-default-features
-          --features band9,axum-transport
+          --features band10,axum-transport
           --example staged_smoke_server
 
       - name: Upload immutable staged smoke server
@@ -1305,7 +1305,7 @@ jobs:
           production_binary_serves_staged_and_removed_routes
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-server --no-default-features
-          --features band9,axum-transport
+          --features band10,axum-transport
           --test raw_integration_tests
 
       - name: Run external generated Rust application through the exact image

@@ -208,7 +208,7 @@ pub(crate) fn redacted_commit_failure(failure: &Failure, error: &impl ProviderEr
 // (tonic 0.12, h2, rustls); it drops `ServerIsNotInitialised` and reports a
 // server's gRPC `Unavailable` status as `ConnectionError::ServerUnavailable`
 // instead of `Error::Server`.
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 const DRIVER_TRANSPORT_TEMPLATES: &[(&str, TransportKind)] = &[
     (
         "http2 error: transport error: http2 error: keep-alive timed out: operation timed out",
@@ -228,7 +228,7 @@ const DRIVER_TRANSPORT_TEMPLATES: &[(&str, TransportKind)] = &[
     ),
 ];
 
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 fn other_transport_kind(message: &str) -> TransportKind {
     DRIVER_TRANSPORT_TEMPLATES
         .iter()
@@ -340,8 +340,8 @@ macro_rules! driver_error_adapter {
         }
     };
 }
-#[cfg(feature = "band9")]
-driver_error_adapter!(driver_b9, other_transport_kind);
+#[cfg(feature = "band10")]
+driver_error_adapter!(driver_b10, other_transport_kind);
 
 /// Discard free text while retaining a structural code, fixed kind and owned operation.
 pub(crate) fn redact_provider_error(error: &impl ProviderError, operation: &'static str) -> String {
@@ -544,9 +544,9 @@ mod tests {
             }
         };
     }
-    driver_transport_tests!("band9", driver_b9);
+    driver_transport_tests!("band10", driver_b10);
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     macro_rules! pinned_transport_test {
         ($name:ident, $index:expr) => {
             #[test]
@@ -564,21 +564,21 @@ mod tests {
             }
         };
     }
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_wrapped_h2_keepalive, 0);
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_h2_keepalive, 1);
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_tonic_h2_keepalive, 2);
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_unknown_certificate_issuer, 3);
 
     #[test]
     fn address_errors_use_fixed_guidance_without_the_address() {
         let messages = [
-            #[cfg(feature = "band9")]
-            crate::driver_b9::Addresses::try_from_address_str("SECRET_SENTINEL:not-a-port")
+            #[cfg(feature = "band10")]
+            crate::driver_b10::Addresses::try_from_address_str("SECRET_SENTINEL:not-a-port")
                 .map(|_| ())
                 .map_err(|error| redact_address_error(&error)),
         ];

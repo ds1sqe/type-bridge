@@ -102,7 +102,7 @@ impl OwnedTransaction {
 
     /// Execute a TypeQL query with `given`-stage input rows.
     ///
-    /// Requires a band-9 (TypeDB 3.12+) connection; see
+    /// Requires a connection whose provider transports `given` rows; see
     /// [`Database::check_given_stage_support`](super::database::Database::check_given_stage_support).
     pub async fn query_with_rows(
         &mut self,

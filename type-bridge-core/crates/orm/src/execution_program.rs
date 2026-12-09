@@ -1018,7 +1018,7 @@ mod tests {
         for version in [
             None,
             Some(Version::new(3, 12, 3)),
-            Some(Version::new(3, 14, 0)),
+            Some(Version::new(3, 16, 0)),
         ] {
             let result = ExecutionProgram::Bound(std::slice::from_ref(&plan)).explain_for(
                 PlanInspector::Native {
@@ -1026,7 +1026,7 @@ mod tests {
                     version: version.clone(),
                 },
             );
-            if version == Some(Version::new(3, 14, 0)) {
+            if version == Some(Version::new(3, 16, 0)) {
                 assert!(result.is_ok());
             } else {
                 assert_eq!(

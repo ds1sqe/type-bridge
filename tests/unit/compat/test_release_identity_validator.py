@@ -1052,8 +1052,8 @@ def test_band9_runtime_constant_drift_hard_fails(tmp_path: Path) -> None:
     source = workspace.parent / "crates/typedb-runtime/src/lib.rs"
     source.write_text(
         source.read_text().replace(
-            'pub const PINNED_DRIVER_VERSION_B9: &str = "3.14.0";',
-            'pub const PINNED_DRIVER_VERSION_B9: &str = "3.14.1";',
+            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.0";',
+            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.1";',
             1,
         )
     )
@@ -1091,8 +1091,8 @@ def test_band9_pin_refresh_cannot_leave_native_provenance_stale(tmp_path: Path) 
     runtime_source = workspace.parent / "crates/typedb-runtime/src/lib.rs"
     runtime_source.write_text(
         runtime_source.read_text().replace(
-            'pub const PINNED_DRIVER_VERSION_B9: &str = "3.14.0";',
-            'pub const PINNED_DRIVER_VERSION_B9: &str = "3.14.1";',
+            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.0";',
+            'pub const PINNED_DRIVER_VERSION_B10: &str = "3.14.1";',
             1,
         )
     )

@@ -91,7 +91,7 @@ codes! {
     C_DATABASE_CUSTOM_ROOT_MUST_BE_EMPTY = "c_database_custom_root_must_be_empty", InvalidInput, "Custom-root bytes must be canonical-empty outside custom-root TLS mode";
     C_DATABASE_CUSTOM_ROOT_VIEW_INVALID = "c_database_custom_root_view_invalid", InvalidInput, "The captured custom-root PEM byte view is invalid";
     C_DATABASE_DELETION_PLAN_CLOSED = "c_database_deletion_plan_closed", InvalidContract, "The database deletion plan is already closed or consumed";
-    C_DATABASE_GIVEN_ROWS_UNSUPPORTED = "c_database_given_rows_unsupported", UnsupportedCapability, "C database configuration version 2 requires the active band-9 GivenRows provider capability";
+    C_DATABASE_GIVEN_ROWS_UNSUPPORTED = "c_database_given_rows_unsupported", UnsupportedCapability, "C database configuration version 2 requires the active GivenRows provider capability";
     C_DATABASE_MULTI_ENDPOINT_UNSUPPORTED = "c_database_multi_endpoint_unsupported", UnsupportedCapability, "C database configuration version 2 supports exactly one provider endpoint";
     C_DATABASE_SEMANTIC_PROFILE_UNSUPPORTED = "c_database_semantic_profile_unsupported", UnsupportedCapability, "The verified schema package targets a semantic profile unsupported by C database configuration version 2";
     C_DATABASE_SERVER_VERSION_NOT_EXACT = "c_database_server_version_not_exact", UnsupportedCapability, "The C database ABI could not detect the TypeDB server version";

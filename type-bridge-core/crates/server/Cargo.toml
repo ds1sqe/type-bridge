@@ -22,13 +22,13 @@ path = "src/main.rs"
 required-features = ["typedb", "axum-transport"]
 
 [features]
-default = ["band9", "axum-transport"]
+default = ["band10", "axum-transport"]
 typedb = [
     "dep:type-bridge-typedb-runtime",
-    "type-bridge-typedb-runtime/band9",
-    "type-bridge-orm/band9",
+    "type-bridge-typedb-runtime/band10",
+    "type-bridge-orm/band10",
 ]
-band9 = ["typedb"]
+band10 = ["typedb"]
 axum-transport = [
     "dep:axum",
     "dep:axum-server",

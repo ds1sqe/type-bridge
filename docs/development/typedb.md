@@ -2,19 +2,22 @@
 
 ## Server and driver compatibility
 
-TypeBridge supports TypeDB 3.14 up to 3.16. Only 3.16 is tested (today
-`3.16.0-rc0`, container `typedb/typedb:3.16.0-rc0`, moving to `3.16.0` when
-TypeDB releases it). 3.14 and 3.15 are admitted but untested: their support is
-unofficial. Pre-release versions are accepted and order by SemVer, so
-`3.16.0-rc0` is below `3.16.0` and `3.14.0-rc1` is below the window.
+TypeBridge supports TypeDB 3.16, from `3.16.0-rc0` (container
+`typedb/typedb:3.16.0-rc0`, moving to `3.16.0` when TypeDB releases it). The
+window is what the embedded driver reaches: typedb-driver 3.16.0-rc0 speaks
+network protocol 8.3, and a server accepts only a driver whose protocol is not
+newer than its own, so 3.14 and 3.15 (protocol 8.2) refuse it. The 3.14.0
+driver reached 3.14 to 3.16 but cannot carry vectors: on 3.16 it hangs on any
+answer that holds one. Pre-release versions order by SemVer, so `3.16.0-rc0`
+is below `3.16.0` and `3.16.0-alpha` is below the window.
 
-The connection is the one version check. A server older than 3.14.0 is refused
-at connect with `provider_version_unsupported` ("3.14.0 or newer"), before
-TypeBridge opens an application data transaction. A server newer than 3.16 is
-admitted with one warning per connection, `typedb_runtime_unmeasured_server`:
-"not tested or supported by this TypeBridge release". It reuses
-`typedb-3.13.6/v1`, protocol band 9 and the accepted-band set `[9]`; admission
-does not guarantee compatibility. Generated packages, the C runtime and
+The connection is the one version check. A server older than 3.16.0-rc0 is
+refused at connect with `provider_version_unsupported` ("3.16.0-rc0 or
+newer"), before TypeBridge opens an application data transaction. A server
+newer than 3.16 is admitted with one warning per connection,
+`typedb_runtime_unmeasured_server`: "not tested or supported by this
+TypeBridge release". It reuses `typedb-3.13.6/v1`, protocol band 10 and the
+accepted-band set `[10, 9]`; admission does not guarantee compatibility. Generated packages, the C runtime and
 migrations have no second version gate: they run on whatever the connection
 admits. Generated Python, TypeScript/Node, Rust and C use the same Rust rule.
 Earlier releases' windows are listed in
@@ -22,12 +25,12 @@ Earlier releases' windows are listed in
 
 | Dimension | Supported value |
 | --- | --- |
-| Supported TypeDB window | 3.14 up to 3.16 |
+| Supported TypeDB window | 3.16 (from `3.16.0-rc0`) |
 | Tested server | 3.16 (`3.16.0-rc0` until `3.16.0` is released) |
-| Admitted, untested | 3.14, 3.15; newer than 3.16 with a warning |
-| Refused at connect | below 3.14.0 |
+| Admitted, untested | newer than 3.16, with a warning |
+| Refused at connect | below 3.16.0-rc0 |
 | Semantic profile | `typedb-3.13.6/v1` (identifier, not a server requirement) |
-| Protocol providers | band 9 |
+| Protocol providers | band 10 (protocol 8.3) |
 | CPython | 3.12–3.14 |
 | Node | 18+; primary lane 20 |
 | Public Rust SDK | Rust 1.88+ |
@@ -48,9 +51,16 @@ TypeBridge 2.3.x has bridged them, see
 
 ### Protocol providers
 
-The native runtime uses the official `typedb-driver` 3.14.0 provider for
-protocol band 9 on every admitted server. No application-side provider
-selection is required.
+The native runtime uses the official `typedb-driver` 3.16.0-rc0 provider for
+protocol band 10 (network protocol 8.3) on every admitted server. No
+application-side provider selection is required. Band 9 is protocol 8.2, the
+3.14.0 driver's; a 3.16 server accepts both, a 3.14 server only band 9.
+
+A vector value (`vector(N, "float32")`) crosses the runtime as its float32
+elements: a `given` input is `GivenValue::Vector`, and a row value or a fetch
+document holds a JSON array of the elements widened to f64, the same numbers
+TypeDB's own fetch prints (`0.9` stored as float32 reads back as
+`0.8999999761581421`).
 
 The engine builds and parses TypeQL with the `typeql` crate, pinned to
 `=3.15.0`: the first line of the support window that can spell every query
@@ -59,7 +69,7 @@ does not depend on `typeql`, so the two pins move independently;
 `scripts/ci/validate_latest_typedb_driver_pin.py` enforces the `typeql` line.
 
 The Python `typedb-driver` extra is independent of generated ORM execution. It
-exists for direct driver calls and accepts `typedb-driver>=3.14.0,<3.15` on all
+exists for direct driver calls and accepts `typedb-driver>=3.16.0rc0,<3.17` on all
 supported interpreters. The embedded TypeBridge runtime admits newer servers
 using the measured driver, with the warning above and without a compatibility
 guarantee.
@@ -159,7 +169,7 @@ operations. Repeated `close()` calls are safe.
 The connection check determines whether TypeBridge can attempt a connection;
 individual features may have a higher minimum. The current gated features,
 `@doc` / `@meta` schema annotations and `given` rows, exist from TypeDB 3.12,
-below the 3.14.0 window floor, so every admitted server passes them.
+below the 3.16.0-rc0 window floor, so every admitted server passes them.
 
 Feature gates live in the Rust version authority and are consumed by all
 bindings. A too-old server produces the same actionable TypeBridge diagnostic

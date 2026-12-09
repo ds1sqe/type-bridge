@@ -140,7 +140,7 @@ async fn mismatching_bulk_documents_roll_back_direct_and_signed_proxy_writes() {
             true
         }
         fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-            "3.14.0".parse().ok()
+            "3.16.0".parse().ok()
         }
         fn schema_text(&self, _: &str) -> BoxFuture<'_, Result<String, OrmError>> {
             let schema = race::SCHEMA_TYPEQL

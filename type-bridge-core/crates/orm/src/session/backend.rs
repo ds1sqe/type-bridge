@@ -658,8 +658,8 @@ pub trait TransactionOps: Send {
     /// Execute a TypeQL query with `given`-stage input rows.
     ///
     /// Rows travel through the driver API, not the query string. Defaults to
-    /// an error for backends without given-stage support (mocks, pre-band-9
-    /// drivers); the real backend overrides this on band-9 connections.
+    /// an error for backends without given-stage support (mocks, drivers
+    /// without row transport); the real backend overrides this.
     fn query_with_rows(
         &mut self,
         typeql: &str,
@@ -1318,7 +1318,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn typed_statements_route_one_given_row_only_on_lossless_band9_values() {
+    async fn typed_statements_route_one_given_row_only_on_lossless_band10_values() {
         let string_fetch = typed_literal_fetch(TypedLiteral::String("Alice".into()));
         let mut consumer = |_item| Ok(AnswerControl::Continue);
 
@@ -1339,14 +1339,14 @@ mod tests {
             );
         }
 
-        let mut band9 = TypedRouteTransaction::new(true);
-        band9
+        let mut band10 = TypedRouteTransaction::new(true);
+        band10
             .query_typed_bounded(&string_fetch, BoundedAnswerLimits::default(), &mut consumer)
             .await
             .unwrap();
-        assert!(band9.plain.is_empty());
-        assert_eq!(band9.prepared.len(), 1);
-        let (typeql, rows) = &band9.prepared[0];
+        assert!(band10.plain.is_empty());
+        assert_eq!(band10.prepared.len(), 1);
+        let (typeql, rows) = &band10.prepared[0];
         assert!(typeql.starts_with("given $g0: string; match"));
         assert!(typeql.contains("$f0 == $g0"));
         assert_eq!(rows.variables, ["g0"]);
@@ -1361,7 +1361,7 @@ mod tests {
             offset: None,
             limit: Some(1),
         };
-        band9
+        band10
             .query_root_typed_bounded(&root, BoundedAnswerLimits::default(), &mut consumer)
             .await
             .unwrap();
@@ -1373,19 +1373,19 @@ mod tests {
             root_concept_ids: vec!["0x01".into()],
             collection_orders: vec![],
         };
-        band9
+        band10
             .rematch_page_typed_bounded(&rematch, BoundedAnswerLimits::default(), &mut consumer)
             .await
             .unwrap();
-        assert_eq!(band9.prepared.len(), 3);
-        assert!(band9.prepared[1].0.starts_with("given $g0: string; match"));
-        assert!(band9.prepared[2].0.starts_with("given $g0: string; match"));
-        assert!(band9.prepared.iter().all(|(_, rows)| rows.rows.len() == 1));
+        assert_eq!(band10.prepared.len(), 3);
+        assert!(band10.prepared[1].0.starts_with("given $g0: string; match"));
+        assert!(band10.prepared[2].0.starts_with("given $g0: string; match"));
+        assert!(band10.prepared.iter().all(|(_, rows)| rows.rows.len() == 1));
 
         let temporal_fetch = typed_literal_fetch(TypedLiteral::DateTimeTz(
             "1987-12-22T17:29 Asia/Kolkata".into(),
         ));
-        band9
+        band10
             .query_typed_bounded(
                 &temporal_fetch,
                 BoundedAnswerLimits::default(),
@@ -1393,9 +1393,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(band9.prepared.len(), 3);
-        assert_eq!(band9.plain.len(), 1);
-        assert!(band9.plain[0].contains("1987-12-22T17:29 Asia/Kolkata"));
+        assert_eq!(band10.prepared.len(), 3);
+        assert_eq!(band10.plain.len(), 1);
+        assert!(band10.plain[0].contains("1987-12-22T17:29 Asia/Kolkata"));
     }
 
     #[test]

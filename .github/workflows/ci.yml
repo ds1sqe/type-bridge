@@ -1649,9 +1649,9 @@ jobs:
         typedb-server:
           - "typedb/typedb:3.16.0-rc0"
         include:
-          # The band-9 installed driver a user of this server has.
+          # The band-10 installed driver a user of this server has.
           - typedb-server: "typedb/typedb:3.16.0-rc0"
-            python-driver: "3.14.0"
+            python-driver: "3.16.0rc0"
             semantic-profile: "typedb-3.13.6/v1"
 
     # Start TypeDB as a service container (runs first, before steps)
@@ -1958,7 +1958,7 @@ jobs:
 
       # The raw-pair test compares against the official Python driver.
       - name: Install the raw-pair oracle driver
-        run: python -m pip install "typedb-driver==3.14.0"
+        run: python -m pip install "typedb-driver==3.16.0rc0"
 
       - name: Run generated projection live smoke
         env:
@@ -2010,13 +2010,13 @@ jobs:
         include:
           - cell: NEG-http-discovery
             typedb-server: "typedb/typedb:3.16.0-rc0"
-            python-driver: "3.14.0"
+            python-driver: "3.16.0rc0"
             probe: connect
             http-port: 1
             expect: discovery
           - cell: NEG-window
             typedb-server: "typedb/typedb:3.10.4"
-            python-driver: "3.14.0"
+            python-driver: "3.16.0rc0"
             probe: connect
             http-port: 8000
             expect: window
@@ -2099,12 +2099,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: band9-upstream
+          - lane: band10-upstream
             typedb-server: "typedb/typedb:3.16.0-rc0"
             server-version: "3.16.0-rc0"
             semantic-profile: "typedb-3.13.6/v1"
-            driver-band: "9"
-            driver-version: "3.14.0"
+            driver-band: "10"
+            driver-version: "3.16.0-rc0"
 
     steps:
       - name: Checkout code
@@ -2252,9 +2252,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - band: band9
-            features: band9,axum-transport
-            required_driver: typedb-driver v3.14.0
+          - band: band10
+            features: band10,axum-transport
+            required_driver: typedb-driver v3.16.0-rc0
             forbidden_driver: type-bridge-typedb-driver-
     steps:
       - name: Checkout code

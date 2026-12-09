@@ -21,7 +21,7 @@ authoring source; emitted authority artifacts are generated outputs.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Resolution accepts the frozen TypeDB 3.13.6 semantic profile (and the retired 3.12.1 profile for recorded migration history); database-facing TypeBridge components
-support TypeDB 3.14 up to 3.16.
+support TypeDB 3.16.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema/3.0.0) ·

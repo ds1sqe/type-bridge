@@ -159,7 +159,7 @@ def plan_authority_from_schema_authority(
 
 # Version gate — SSOT in crates/core/src/version.rs, re-exported here.
 def min_supported_version() -> str:
-    """Return the minimum supported TypeDB version as ``"3.14.0"``."""
+    """Return the minimum supported TypeDB version as ``"3.16.0-rc0"``."""
     ...
 
 def max_supported_line() -> str:
@@ -193,7 +193,7 @@ def embedded_driver_versions() -> dict[int, str]:
 
     Returns a dict mapping ``int`` band → ``str`` version for every band
     feature compiled into this build.  The default build returns
-    ``{9: "3.14.0"}``.
+    ``{10: "3.16.0-rc0"}``.
     """
     ...
 
@@ -217,7 +217,7 @@ def server_version(
 ) -> str:
     """Query the TypeDB HTTP API for the server version.
 
-    Returns the detected version as a string (e.g. ``"3.14.0"``).
+    Returns the detected version as a string (e.g. ``"3.16.0"``).
     Raises ``VersionError`` when the endpoint is unreachable or the response
     cannot be parsed, and ``ValueError`` for invalid custom-root configuration.
     """

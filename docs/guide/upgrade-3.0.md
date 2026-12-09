@@ -42,7 +42,7 @@ at the end includes every 3.0 Breaking entry and its replacement.
 only selectable and generated semantic profile; its name is an identifier, not
 a server requirement. A workspace naming `typedb-3.12.1/v1` is refused with
 "workspace requires the frozen TypeDB 3.13.6 semantic profile". The Python
-`typedb-driver` extra requires `>=3.14.0,<3.15`.
+`typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
 
 Before (2.3.x, TypeDB 3.12.3):
 

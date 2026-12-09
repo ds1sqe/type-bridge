@@ -408,7 +408,7 @@
     {
       "category": "unsupported_capability",
       "code": "c_database_given_rows_unsupported",
-      "message": "C database configuration version 2 requires the active band-9 GivenRows provider capability"
+      "message": "C database configuration version 2 requires the active GivenRows provider capability"
     },
     {
       "category": "unsupported_capability",

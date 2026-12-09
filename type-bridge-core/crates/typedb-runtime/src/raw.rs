@@ -7,7 +7,7 @@ use typedb_driver::concept::Concept;
 
 use crate::{
     RuntimeTransaction, RuntimeTransactionInner, ScalarJsonEncoding, TxType, TypeDBRuntime,
-    document_to_json_b9, value_to_json_b9,
+    document_to_json_b10, value_to_json_b10,
 };
 
 /// Provider error returned by an unchecked raw query or its transaction.
@@ -205,7 +205,7 @@ impl RuntimeTransaction {
             return false;
         }
         match &self.inner {
-            RuntimeTransactionInner::B9(transaction) => {
+            RuntimeTransactionInner::B10(transaction) => {
                 transaction.as_ref().is_some_and(|tx| tx.is_open())
             }
         }
@@ -225,7 +225,7 @@ impl RuntimeTransaction {
         maximum: Option<usize>,
     ) -> Result<Vec<u8>, RawQueryError> {
         self.ensure_driver_open().map_err(RawQueryError::runtime)?;
-        let RuntimeTransactionInner::B9(transaction) = &self.inner;
+        let RuntimeTransactionInner::B10(transaction) = &self.inner;
         let transaction = transaction.as_ref().ok_or_else(|| RawQueryError {
             code: "transaction_closed".into(),
             message: "transaction already consumed".into(),
@@ -245,7 +245,7 @@ impl RuntimeTransaction {
 
     /// Close without committing, preserving the provider error. Repeated close is harmless.
     pub async fn close_raw(&mut self) -> Result<(), RawQueryError> {
-        let RuntimeTransactionInner::B9(transaction) = &mut self.inner;
+        let RuntimeTransactionInner::B10(transaction) = &mut self.inner;
         let Some(transaction) = transaction.take() else {
             return Ok(());
         };
@@ -259,7 +259,7 @@ impl RuntimeTransaction {
     /// Commit unchecked writes, preserving provider details and durability certainty.
     pub async fn commit_raw(&mut self) -> Result<(), RawQueryError> {
         self.ensure_driver_open().map_err(RawQueryError::runtime)?;
-        let RuntimeTransactionInner::B9(transaction) = &mut self.inner;
+        let RuntimeTransactionInner::B10(transaction) = &mut self.inner;
         let transaction = transaction.take().ok_or_else(|| RawQueryError {
             code: "transaction_closed".into(),
             message: "transaction already consumed".into(),
@@ -375,7 +375,7 @@ async fn http_answer_bytes(
             output.push(br#"{"answerType":"conceptDocuments","answers":["#)?;
             let mut members = 0;
             while let Some(document) = stream.try_next().await.map_err(RawQueryError::driver)? {
-                let document = document_to_json_b9(
+                let document = document_to_json_b10(
                     &document,
                     &mut members,
                     u64::MAX,
@@ -417,10 +417,10 @@ fn http_concept(concept: &Concept) -> Result<Value, RawQueryError> {
             json!({"kind":"relation","iid":relation.iid.to_string(),"type":relation.type_.as_ref().map(|t|type_value("relationType",&t.label))})
         }
         Concept::Attribute(attribute) => {
-            json!({"kind":"attribute","iid":attribute.iid.to_string(),"type":attribute.type_.as_ref().map(attribute_type),"valueType":attribute.value.get_type_name(),"value":value_to_json_b9(&attribute.value,ScalarJsonEncoding::DriverDisplay).map_err(RawQueryError::runtime)?})
+            json!({"kind":"attribute","iid":attribute.iid.to_string(),"type":attribute.type_.as_ref().map(attribute_type),"valueType":attribute.value.get_type_name(),"value":value_to_json_b10(&attribute.value,ScalarJsonEncoding::DriverDisplay).map_err(RawQueryError::runtime)?})
         }
         Concept::Value(value) => {
-            json!({"kind":"value","valueType":value.get_type_name(),"value":value_to_json_b9(value,ScalarJsonEncoding::DriverDisplay).map_err(RawQueryError::runtime)?})
+            json!({"kind":"value","valueType":value.get_type_name(),"value":value_to_json_b10(value,ScalarJsonEncoding::DriverDisplay).map_err(RawQueryError::runtime)?})
         }
     };
     Ok(value)

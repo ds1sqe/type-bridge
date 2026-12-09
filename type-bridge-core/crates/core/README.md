@@ -52,7 +52,7 @@ cargo test -p type-bridge-core-lib
 
 This crate is released in lockstep with TypeBridge 3.0.0 and requires Rust
 1.88+. Database-facing TypeBridge components support TypeDB
-3.14 up to 3.16, tested on 3.16.
+3.16.
 
 [API documentation](https://docs.rs/type-bridge-core-lib/3.0.0) ·
 [Repository](https://github.com/ds1sqe/type-bridge)

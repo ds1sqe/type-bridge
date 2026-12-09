@@ -261,7 +261,7 @@ capability-advertisement trust.
 | Symptom | Check |
 | --- | --- |
 | Connect or protocol failure | TypeDB version, accepted driver band, address, credentials, TLS scheme/options |
-| Feature rejected before I/O | Feature gate and the TypeDB version window (3.14 to 3.16) |
+| Feature rejected before I/O | Feature gate and the TypeDB version window (3.16) |
 | Schema conflict | Existing types and migration history; do not jump to force recreation |
 | Missing type during CRUD | Ensure the schema migration was applied before data operations |
 | Relation player cannot be matched | Supply a hydrated IID or every key attribute |

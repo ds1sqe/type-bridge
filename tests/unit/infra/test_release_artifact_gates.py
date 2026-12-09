@@ -872,7 +872,7 @@ def test_fresh_runtime_probe_cannot_reuse_the_workspace_lock() -> None:
     assert "Official typedb-driver typedb-protocol requirement is not exact" in probe
     assert "Unexpected downstream driver fork" in probe
     assert 'not source.startswith("registry+")' in probe
-    assert '{"default", "band9"}' in probe
+    assert '{"default", "band10"}' in probe
     assert 'if "band7" in features:' in probe
     assert "Fresh downstream resolution escaped {name} pin" in probe
     assert 'env RUSTFLAGS="-Dwarnings" "$cargo_bin" check' in probe
@@ -1187,7 +1187,7 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert (
         "cargo build --manifest-path type-bridge-core/Cargo.toml "
         "--release -p type-bridge-server --no-default-features "
-        "--features band9,axum-transport "
+        "--features band10,axum-transport "
         "--example staged_smoke_server"
     ) in " ".join(smoke_server.split())
     assert "name: staged-smoke-server" in smoke_server

@@ -12,7 +12,7 @@
 
 use type_bridge_core_lib::version::{self as core_version, VersionError};
 use type_bridge_orm::error::OrmError;
-use type_bridge_orm::session::real_driver::{PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9};
+use type_bridge_orm::session::real_driver::{PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10};
 
 /// A retired line below both the admission floor and the 3.12 feature floor
 /// of `@doc`/`@meta` and `given`.
@@ -25,21 +25,21 @@ fn previous_server_line() -> core_version::Version {
 /// The compatibility pin follows the retained provider's lock-checked pin.
 #[test]
 fn cargo_lock_pin() {
-    assert_eq!(PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9);
+    assert_eq!(PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10);
     assert_eq!(
         core_version::band(&PINNED_DRIVER_VERSION.parse().unwrap()),
-        Some(9)
+        Some(10)
     );
 }
 
-/// Assert that `PINNED_DRIVER_VERSION_B9` matches the
+/// Assert that `PINNED_DRIVER_VERSION_B10` matches the
 /// upstream `typedb-driver` entry in `Cargo.lock`, and that the pinned version
 /// falls in the expected protocol band (9).
 ///
-/// If this test breaks after a driver refresh, update `PINNED_DRIVER_VERSION_B9`
+/// If this test breaks after a driver refresh, update `PINNED_DRIVER_VERSION_B10`
 /// in `crates/typedb-runtime/src/lib.rs` to the new value.
 #[test]
-fn cargo_lock_pin_b9() {
+fn cargo_lock_pin_b10() {
     let lock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
     let lock_contents =
         std::fs::read_to_string(lock_path).expect("Cargo.lock not found relative to crate root");
@@ -61,19 +61,19 @@ fn cargo_lock_pin_b9() {
         .expect("could not parse typedb-driver version from Cargo.lock");
 
     assert_eq!(
-        lock_version, PINNED_DRIVER_VERSION_B9,
-        "PINNED_DRIVER_VERSION_B9 ({PINNED_DRIVER_VERSION_B9}) does not match \
+        lock_version, PINNED_DRIVER_VERSION_B10,
+        "PINNED_DRIVER_VERSION_B10 ({PINNED_DRIVER_VERSION_B10}) does not match \
          Cargo.lock typedb-driver version ({lock_version}); \
          update the constant in crates/typedb-runtime/src/lib.rs"
     );
 
-    // The pinned band-9 driver speaks band 9 to the window's newest line.
+    // The pinned band-10 driver speaks band 10 to the window's newest line.
     let (top_major, top_minor) = core_version::MAX_SUPPORTED_LINE;
     assert_eq!(
         core_version::band(&core_version::Version::new(top_major, top_minor, 0)),
-        Some(9),
-        "the window's newest line no longer negotiates band 9; \
-         update PINNED_DRIVER_VERSION_B9 and review the compatibility window"
+        Some(10),
+        "the window's newest line no longer negotiates band 10; \
+         update PINNED_DRIVER_VERSION_B10 and review the compatibility window"
     );
 }
 
@@ -117,7 +117,7 @@ fn orm_error_band_mismatch_message_preserved() {
     // Protocol-band NUMBERS must never surface — the explanation stays in
     // human versions ("not protocol-compatible" prose is fine; "band 7" is not).
     assert!(
-        !msg.contains(&format!("band {}", 8)) && !msg.contains("band 9"),
+        !msg.contains(&format!("band {}", 8)) && !msg.contains("band 10"),
         "OrmError message exposes protocol band numbers: {msg}"
     );
     assert!(
@@ -152,8 +152,8 @@ fn orm_error_window_negative_server_3_10_4() {
     // The window boundary must be mentioned so the user knows what is
     // acceptable.
     assert!(
-        msg.contains("3.14"),
-        "OrmError message missing window floor 3.14: {msg}"
+        msg.contains("3.16.0-rc0"),
+        "OrmError message missing window floor 3.16.0-rc0: {msg}"
     );
 }
 
@@ -305,7 +305,9 @@ fn given_stage_gate_requires_a_provider_with_given_transport() {
         .check_given_stage_support()
         .expect_err("a custom backend without given transport must not advertise it");
     assert!(
-        error.to_string().contains("active band-9 provider"),
+        error
+            .to_string()
+            .contains("a provider that transports rows"),
         "unexpected error: {error}"
     );
     assert!(!db.supports_given_stage());

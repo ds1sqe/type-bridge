@@ -16,7 +16,7 @@ RUNTIME_MANIFEST = REPO_ROOT / "type-bridge-core/crates/typedb-runtime/Cargo.tom
 WORKSPACE_MANIFEST = REPO_ROOT / "type-bridge-core/Cargo.toml"
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/ci.yml"
 
-EXPECTED_DRIVERS = {9: "3.14.0"}
+EXPECTED_DRIVERS = {10: "3.16.0-rc0"}
 EXPECTED_SERVERS = {"typedb/typedb:3.16.0-rc0"}
 
 
@@ -27,7 +27,7 @@ def _ci_jobs() -> dict[str, Any]:
 
 def test_native_runtime_exposes_exactly_the_retained_driver_pins() -> None:
     assert type_bridge_core.embedded_driver_versions() == EXPECTED_DRIVERS
-    assert type_bridge_core.embedded_driver_version() == EXPECTED_DRIVERS[9]
+    assert type_bridge_core.embedded_driver_version() == EXPECTED_DRIVERS[10]
 
 
 @pytest.mark.parametrize(
@@ -42,6 +42,8 @@ def test_native_runtime_exposes_exactly_the_retained_driver_pins() -> None:
         "3.12.99",
         "3.13.0",
         "3.13.6",
+        "3.14.0",
+        "3.15.0",
     ],
 )
 def test_retired_server_lines_fail_the_native_gate(server: str) -> None:
@@ -49,7 +51,7 @@ def test_retired_server_lines_fail_the_native_gate(server: str) -> None:
         type_bridge_core.check_server_supported(server)
 
 
-@pytest.mark.parametrize("server", ["3.14.0", "3.15.0", "3.16.0", "3.16.0-rc0"])
+@pytest.mark.parametrize("server", ["3.16.0", "3.16.0-rc0"])
 def test_retained_server_lines_pass_the_native_gate(server: str) -> None:
     type_bridge_core.check_server_supported(server)
 
@@ -59,9 +61,9 @@ def test_runtime_manifest_has_only_the_retained_band_feature() -> None:
     features = runtime["features"]
     dependencies = runtime["dependencies"]
 
-    assert features["default"] == ["band9"]
-    assert set(features) == {"default", "band9"}
-    assert dependencies["typedb-driver"]["version"] == "=3.14.0"
+    assert features["default"] == ["band10"]
+    assert set(features) == {"default", "band10"}
+    assert dependencies["typedb-driver"]["version"] == "=3.16.0-rc0"
     assert all(not name.startswith("type-bridge-typedb-") for name in dependencies)
 
 
@@ -79,9 +81,9 @@ def test_single_feature_ci_compiles_each_retained_band() -> None:
     include = _ci_jobs()["band-feature-check"]["strategy"]["matrix"]["include"]
     assert include == [
         {
-            "band": "band9",
-            "features": "band9,axum-transport",
-            "required_driver": "typedb-driver v3.14.0",
+            "band": "band10",
+            "features": "band10,axum-transport",
+            "required_driver": "typedb-driver v3.16.0-rc0",
             "forbidden_driver": "type-bridge-typedb-driver-",
         },
     ]
@@ -102,7 +104,7 @@ def test_python_live_matrix_pairs_each_server_with_its_driver() -> None:
     assert include == [
         {
             "typedb-server": "typedb/typedb:3.16.0-rc0",
-            "python-driver": "3.14.0",
+            "python-driver": "3.16.0rc0",
             "semantic-profile": "typedb-3.13.6/v1",
         },
     ]
@@ -115,12 +117,12 @@ def test_tls_matrix_covers_exactly_the_retained_topologies() -> None:
     include = _ci_jobs()["tls-transport-matrix"]["strategy"]["matrix"]["include"]
     assert include == [
         {
-            "lane": "band9-upstream",
+            "lane": "band10-upstream",
             "typedb-server": "typedb/typedb:3.16.0-rc0",
             "server-version": "3.16.0-rc0",
             "semantic-profile": "typedb-3.13.6/v1",
-            "driver-band": "9",
-            "driver-version": "3.14.0",
+            "driver-band": "10",
+            "driver-version": "3.16.0-rc0",
         },
     ]
 
@@ -174,8 +176,8 @@ def test_optional_python_driver_groups_exclude_retired_lines() -> None:
         "optional-dependencies"
     ]
     expected = {
-        "dev": {"typedb-driver==3.14.0"},
-        "typedb-driver": {"typedb-driver>=3.14.0,<3.15"},
+        "dev": {"typedb-driver==3.16.0rc0"},
+        "typedb-driver": {"typedb-driver>=3.16.0rc0,<3.17"},
     }
     for group, requirements in expected.items():
         actual = {item for item in groups[group] if item.startswith("typedb-driver")}

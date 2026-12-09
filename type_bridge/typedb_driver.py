@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import os
+import re
 import sys
 from enum import Enum
 from typing import TYPE_CHECKING, Never
@@ -85,16 +86,16 @@ def _ensure_driver_interpreter_supported(installed: str) -> int | None:
     Driver metadata import can succeed even when its bundled native library is
     incompatible with the running interpreter. Keep this check ahead of every
     native constructor so a manually installed retired wheel cannot crash
-    CPython 3.14 before TypeBridge can report the supported band-9 driver path.
+    CPython 3.14 before TypeBridge can report the supported driver line.
     """
     import type_bridge.version as _version  # local import avoids circular dependency
 
     driver_band = _version.band(installed)
-    if sys.version_info >= (3, 14) and driver_band != 9:
+    if sys.version_info >= (3, 14) and driver_band != 10:
         raise _version.UnsupportedVersionError(
             f"Installed typedb-driver {installed!r} has no compatible native wheel "
             "for CPython 3.14. Install `type-bridge[typedb-driver]` "
-            "(a band-9 driver line) and target TypeDB 3.14 or newer."
+            "(the 3.16 driver line) and target TypeDB 3.16 or newer."
         )
     return driver_band
 
@@ -119,7 +120,7 @@ def create_driver_options(
     """Create TypeDB driver options for the retained driver lines.
 
     The same band map that drives the version gate drives option construction.
-    Supported 3.14 drivers use the positional
+    Supported 3.16 drivers use the positional
     ``DriverOptions(tls_config)`` form.
 
     Args:
@@ -142,7 +143,7 @@ def create_driver_options(
     installed = driver_version()
     b = _ensure_driver_interpreter_supported(installed)
 
-    if b in (8, 9):
+    if b in (9, 10):
         driver_tls_config = _load_tls_config()
         if root_ca_path is not None:
             tls_config = driver_tls_config.enabled_with_root_ca(root_ca_path)
@@ -158,8 +159,8 @@ def create_driver_options(
     max_l = _version.max_supported_line()
     if sys.version_info >= (3, 14):
         remediation = (
-            "Install `type-bridge[typedb-driver]` (a band-9 driver line on "
-            "CPython 3.14) and target TypeDB 3.14 or newer."
+            "Install `type-bridge[typedb-driver]` (the 3.16 driver line on "
+            "CPython 3.14) and target TypeDB 3.16 or newer."
         )
     else:
         remediation = (
@@ -177,10 +178,20 @@ def driver_version() -> str:
     """Return the installed typedb-driver package version.
 
     This is the one version fact Python computes itself: a Python-runtime
-    metadata query that Rust cannot observe.  The result matches whatever
-    ``typedb-driver`` release is installed in the current environment.
+    metadata query that Rust cannot observe.  The result names whatever
+    ``typedb-driver`` release is installed in the current environment, with a
+    PEP 440 pre-release (``3.16.0rc0``) spelled as the SemVer pre-release the
+    version gate reads (``3.16.0-rc0``).
     """
-    return importlib.metadata.version("typedb-driver")
+    return _semver_spelling(importlib.metadata.version("typedb-driver"))
+
+
+_PEP440_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
+
+
+def _semver_spelling(version: str) -> str:
+    match = _PEP440_PRERELEASE.fullmatch(version)
+    return version if match is None else f"{match[1]}-{match[2]}{match[3]}"
 
 
 def embedded_driver_version() -> str:
@@ -191,7 +202,7 @@ def embedded_driver_version() -> str:
     driver. The latter is consulted only for direct ``typedb.driver`` access.
     Delegates to ``type_bridge_core.embedded_driver_version``.
 
-    Returns the retained band-9 pin.  Use
+    Returns the embedded driver pin.  Use
     :func:`embedded_driver_versions` to get all compiled-in bands.
     """
     return _core.embedded_driver_version()
@@ -201,7 +212,7 @@ def embedded_driver_versions() -> dict[int, str]:
     """Return all driver versions compiled into the Rust runtime, keyed by band.
 
     Delegates to ``type_bridge_core.embedded_driver_versions``.  The default
-    build returns ``{9: "3.14.0"}``.
+    build returns ``{10: "3.16.0-rc0"}``.
     """
     return _core.embedded_driver_versions()
 

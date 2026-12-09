@@ -17,11 +17,11 @@ name = "type_bridge_orm"
 path = "src/lib.rs"
 
 [features]
-default = ["band9"]
+default = ["band10"]
 typedb = ["dep:type-bridge-typedb-runtime"]
-band9 = ["typedb", "type-bridge-typedb-runtime/band9"]
+band10 = ["typedb", "type-bridge-typedb-runtime/band10"]
 internal-eager = []
-integration-tests = ["band9"]
+integration-tests = ["band10"]
 
 [dependencies]
 type-bridge-contract = { path = "../contract", version = "3.0.0" }

@@ -16,7 +16,7 @@ a matching shadow report only as evidence for the explicitly shared domain.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0, requires Rust 1.88+, and evaluates schemas against the TypeDB 3.13.6
-semantic baseline. The wider runtime supports TypeDB 3.14 up to 3.16.
+semantic baseline. The wider runtime supports TypeDB 3.16.
 
 ## Corpus completion criterion
 

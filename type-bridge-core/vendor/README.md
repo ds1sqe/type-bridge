@@ -1,14 +1,14 @@
 # TypeDB runtime provenance
 
 The native runtime consumes the official crates.io `typedb-driver` and
-`typedb-protocol` packages; currently that is 3.14.0, exercised against
-TypeDB Server 3.14.0. There is no active, consumed, or release-input TypeBridge
+`typedb-protocol` packages; currently that is 3.16.0-rc0, exercised against
+TypeDB Server 3.16.0-rc0. There is no active, consumed, or release-input TypeBridge
 band-9 fork. Historical band-9 trees are forbidden for consumption and are not
 release inputs.
 
 | Band | Runtime packages | Upstream source | Registry disposition |
 | --- | --- | --- | --- |
-| 9 | official `typedb-driver` and `typedb-protocol` 3.14.0 | official crates.io packages | consume upstream directly; never publish a TypeBridge fork |
+| 10 | official `typedb-driver` and `typedb-protocol` 3.16.0-rc0 | official crates.io packages | consume upstream directly; never publish a TypeBridge fork |
 
 TypeDB remains the upstream project and original source.
 

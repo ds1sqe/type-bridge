@@ -98,7 +98,7 @@ operations atomically. Native database, transaction, prepared-request, and
 reply handles are one-shot/lease-aware and reject use after close or consume.
 
 Provider selection first obtains or accepts an exact server version, admits
-3.14.0 or newer, and then uses band 9. Lines newer than the 3.14 to 3.16
+3.16.0-rc0 or newer, and then uses band 10. Lines newer than the 3.16
 window reuse the same profile with one warning per connection; older versions
 fail at connect, before application data work. See
 [TypeDB integration](typedb.md).
@@ -121,7 +121,7 @@ TOML conversion requires 2.3.x before upgrading; 3.0 uses Split-YAML.
 The release graph is closed:
 
 - TypeBridge product crates share the exact product version.
-- TypeDB band 9 is the only active provider.
+- TypeDB band 10 (protocol 8.3) is the only active provider.
 - Python, npm, and Cargo archive validators inspect exact member sets and
   reject removed authoring/provider payloads.
 - Native notices are generated from the packaged Cargo graph.

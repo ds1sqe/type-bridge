@@ -17,8 +17,8 @@ name = "type_bridge_typedb_runtime"
 path = "src/lib.rs"
 
 [features]
-default = ["band9"]
-band9 = ["dep:typedb-driver", "dep:chrono"]
+default = ["band10"]
+band10 = ["dep:typedb-driver", "dep:chrono"]
 
 [dependencies]
 type-bridge-contract = { path = "../contract", version = "3.0.0" }
@@ -30,7 +30,7 @@ thiserror = "2"
 tracing = "0.1"
 futures = "0.3"
 typedb-driver = { version = "=3.16.0-rc0", optional = true }
-# Driver-band temporal bridging: parse GivenValue on band 9 and preserve exact
+# Driver-band temporal bridging: parse GivenValue on band 10 and preserve exact
 # datetime-tz evidence across every supported driver band.
 chrono = { version = "0.4", optional = true }
 

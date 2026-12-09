@@ -23,7 +23,7 @@ Serde JSON backend checks and is not required by normal consumers.
 
 All first-party TypeBridge Rust crates are released in version lockstep and
 require Rust 1.88+. Database-facing TypeBridge components support TypeDB
-3.14 up to 3.16, tested on 3.16.
+3.16.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-contract/3.0.0) ·

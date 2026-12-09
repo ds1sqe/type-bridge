@@ -34,7 +34,7 @@ table.
 The official 3.14.0 Rust driver is currently the newest non-yanked stable
 3.14.x release and is exercised against TypeDB Server 3.14.0. There is no
 active, consumed, or release-input TypeBridge band-9 driver or protocol fork.
-Band 9 consumes the exact official upstream packages listed above.
+The runtime consumes the exact official upstream packages listed above.
 
 ## Corresponding source and archive provenance
 

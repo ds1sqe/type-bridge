@@ -17,9 +17,9 @@ name = "type_bridge"
 path = "src/lib.rs"
 
 [features]
-default = ["typedb", "band9"]
+default = ["typedb", "band10"]
 typedb = ["type-bridge-orm/typedb", "dep:type-bridge-schema-migration-typedb"]
-band9 = ["typedb", "type-bridge-orm/band9"]
+band10 = ["typedb", "type-bridge-orm/band10"]
 test-harness = []
 
 [dependencies]

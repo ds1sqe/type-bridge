@@ -128,7 +128,7 @@ projected exact-live parity; the C runtime and generated C CRUD; the staged C
 ABI plans and the four-language writes suites; and the CLI workspace and
 migration recovery lifecycles. Steps bound to the SDK conformance contracts
 run because the SDK version matrix pairs `typedb-3.13.6/v1` with the lane's
-server. TLS steps (`--tls`) assert the band-9 driver and apply a workspace
+server. TLS steps (`--tls`) assert the band-10 driver and apply a workspace
 migration.
 
 A compiled generated C17 consumer independently

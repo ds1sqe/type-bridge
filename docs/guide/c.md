@@ -7,7 +7,7 @@ publication and platform claims follow the [C release procedure](../development/
 
 The SDK shares Rust-owned schema, statement, migration, serialization,
 cancellation, diagnostics and resource policies with the other SDKs. It
-supports TypeDB 3.14 up to 3.16 and is tested on 3.16; see
+supports TypeDB 3.16; see
 [TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
 The selected distribution does not cover static linking or other platforms.
 

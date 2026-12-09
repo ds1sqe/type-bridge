@@ -30,7 +30,7 @@ generate their own schema packages. See the [C SDK guide](docs/guide/c.md).
 - Node 18+ for the Node package; the primary development matrix uses Node 20
 - CMake 3.20+ plus C17 and C++17 compilers when changing the C
   schema package or native runtime; Unix checks also require `pkg-config`
-- TypeDB 3.16 for integration tests (the supported window is 3.14 to 3.16)
+- TypeDB 3.16 for integration tests (the supported window is 3.16)
 - Podman or Docker for the default isolated live suite
 
 ## Set up the source tree
@@ -92,9 +92,9 @@ duplicated directory snapshot here.
 - Split-YAML is the only active schema/model authoring authority. Python,
   TypeScript/Node, Rust, and C applications consume generated projections.
 - Rust releases resolve a complete, version-locked crates.io graph.
-- TypeBridge supports TypeDB 3.14 up to 3.16 and tests only 3.16; 3.14 and
-  3.15 are admitted but untested. The connection is the one version check:
-  servers below 3.14.0 are refused with `provider_version_unsupported`, and
+- TypeBridge supports TypeDB 3.16 from 3.16.0-rc0, the reach of its
+  embedded driver. The connection is the one version check:
+  servers below 3.16.0-rc0 are refused with `provider_version_unsupported`, and
   servers newer than 3.16 are admitted with one warning per connection.
   Generated packages, the C runtime and migrations add no second gate. See
   [TypeDB integration](docs/development/typedb.md#server-and-driver-compatibility).

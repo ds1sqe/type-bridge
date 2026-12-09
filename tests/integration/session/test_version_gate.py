@@ -340,11 +340,11 @@ class TestGivenStageLive:
         return (major, minor) >= (3, 12)
 
     def test_supports_given_stage_requires_syntax_and_row_transport(self, clean_db: Database):
-        """Live legs negotiate B9; servers before 3.12 cannot advertise given rows."""
+        """Live legs negotiate the embedded driver, which transports given rows."""
         if self._live_server_supports_given_syntax():
             assert clean_db.supports_given_stage(), (
                 "the integration leg must upgrade its validated discovery "
-                "connection to the band-9 row-transport provider"
+                "connection to the row-transport provider"
             )
         else:
             assert not clean_db.supports_given_stage()

@@ -1,4 +1,4 @@
-"""Band 9 must consume the latest stable official TypeDB 3.14 driver; typeql is on 3.15."""
+"""Band 10 must consume the latest stable official TypeDB 3.14 driver; typeql is on 3.15."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _run_validator(
     manifest = tmp_path / "Cargo.toml"
     dependency = dependency or (f'typedb-driver = {{ version = "{requirement}", optional = true }}')
     if feature_block is None:
-        feature_block = '[features]\ndefault = ["band9"]\nband9 = ["dep:typedb-driver"]\n'
+        feature_block = '[features]\ndefault = ["band10"]\nband10 = ["dep:typedb-driver"]\n'
     manifest.write_text(
         '[package]\nname = "probe"\nversion = "0.0.0"\n'
         f"[dependencies]\n{dependency}\n\n{feature_block}\n{manifest_suffix}",
@@ -453,19 +453,19 @@ def test_rejects_a_package_alias_beside_the_exact_dependency_key(tmp_path: Path)
     assert "package aliases are not allowed: driver-alias" in result.stderr
 
 
-def test_rejects_default_features_that_do_not_include_band9(tmp_path: Path) -> None:
+def test_rejects_default_features_that_do_not_include_band10(tmp_path: Path) -> None:
     result = _run_validator(
         tmp_path,
         "=3.14.0",
         [_version("3.14.0")],
-        feature_block=('[features]\ndefault = []\nband9 = ["dep:typedb-driver"]\n'),
+        feature_block=('[features]\ndefault = []\nband10 = ["dep:typedb-driver"]\n'),
     )
 
     assert result.returncode == 1
-    assert "default features must include band9" in result.stderr
+    assert "default features must include band10" in result.stderr
 
 
-def test_rejects_band9_without_a_direct_official_driver_activation(tmp_path: Path) -> None:
+def test_rejects_band10_without_a_direct_official_driver_activation(tmp_path: Path) -> None:
     result = _run_validator(
         tmp_path,
         "=3.14.0",
@@ -474,14 +474,14 @@ def test_rejects_band9_without_a_direct_official_driver_activation(tmp_path: Pat
             'typedb-driver = { version = "=3.14.0", optional = true }\n'
             'synthetic-driver = { version = "=3.14.0", optional = true }'
         ),
-        feature_block=('[features]\ndefault = ["band9"]\nband9 = ["dep:synthetic-driver"]\n'),
+        feature_block=('[features]\ndefault = ["band10"]\nband10 = ["dep:synthetic-driver"]\n'),
     )
 
     assert result.returncode == 1
-    assert "band9 must directly activate exactly dep:typedb-driver" in result.stderr
+    assert "band10 must directly activate exactly dep:typedb-driver" in result.stderr
 
 
-def test_rejects_a_transitive_retired_driver_activation_from_band9(tmp_path: Path) -> None:
+def test_rejects_a_transitive_retired_driver_activation_from_band10(tmp_path: Path) -> None:
     result = _run_validator(
         tmp_path,
         "=3.14.0",
@@ -491,14 +491,14 @@ def test_rejects_a_transitive_retired_driver_activation_from_band9(tmp_path: Pat
             'synthetic-driver = { package = "type-bridge-typedb-driver-retired", version = "=3.14.0", optional = true }'
         ),
         feature_block=(
-            '[features]\ndefault = ["band9"]\n'
+            '[features]\ndefault = ["band10"]\n'
             'legacy = ["dep:synthetic-driver"]\n'
-            'band9 = ["dep:typedb-driver", "legacy"]\n'
+            'band10 = ["dep:typedb-driver", "legacy"]\n'
         ),
     )
 
     assert result.returncode == 1
-    assert "band9 must activate only the official typedb-driver dependency" in result.stderr
+    assert "band10 must activate only the official typedb-driver dependency" in result.stderr
 
 
 def test_rejects_a_lockfile_version_that_does_not_match_the_pin(tmp_path: Path) -> None:
@@ -510,7 +510,7 @@ def test_rejects_a_lockfile_version_that_does_not_match_the_pin(tmp_path: Path) 
     )
 
     assert result.returncode == 1
-    assert "resolves typedb-driver '3.14.1', but band 9 pins =3.14.0" in result.stderr
+    assert "resolves typedb-driver '3.14.1', but band 10 pins =3.14.0" in result.stderr
 
 
 @pytest.mark.parametrize(

@@ -146,7 +146,7 @@ def stage_manifest(stage: Path, name: str, kind: str) -> Path:
         else:
             options: dict[str, Any] = {"default-features": False}
             if kind == "live":
-                options["features"] = ["band9"]
+                options["features"] = ["band10"]
             dependencies.update(
                 {
                     "type-bridge": path_dependency("rust", **options),

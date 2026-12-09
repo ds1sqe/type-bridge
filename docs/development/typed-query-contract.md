@@ -415,7 +415,7 @@ wildcard. `like` is the regular-expression operator on the generated query facad
 ## TypeDB Parameter Transport
 
 Predicate values remain typed Rust values through request validation and
-compiler lowering. On a negotiated band-9 connection, the compiler emits
+compiler lowering. On a negotiated connection, the compiler emits
 deterministic `$g0`, `$g1`, ... variables and the executor supplies one
 `given` row through the driver's bounded streaming path. Values never cross a
 Python or TypeScript raw-query boundary.

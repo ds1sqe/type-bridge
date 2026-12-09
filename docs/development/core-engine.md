@@ -13,7 +13,7 @@ The engine supports the exact operation set recorded in
 - concise filters and immutable multi-model direct/remote queries;
 - rows, pages, count/existence, reducers, and grouping;
 - caller-owned transactions and exact generated hydration;
-- TypeDB provider selection: the 3.14 to 3.16 window, refused below 3.14.0
+- TypeDB provider selection: the 3.16 window, refused below 3.16.0-rc0
   at connect, and a warning for lines newer than 3.16.
 
 Private dynamic managers and descriptors are execution machinery for verified

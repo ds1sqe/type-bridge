@@ -55,7 +55,7 @@ dependencies = payload.get("dependencies", {})
 authorities = (
     (
         "typedb-driver",
-        "PINNED_DRIVER_VERSION_B9",
+        "PINNED_DRIVER_VERSION_B10",
     ),
 )
 for dependency, constant in authorities:
@@ -270,7 +270,7 @@ runtime_nodes = [
 if len(runtime_nodes) != 1:
     raise SystemExit(f"Expected one runtime resolve node, found: {runtime_nodes!r}")
 features = set(runtime_nodes[0].get("features", []))
-if features != {"default", "band9"}:
+if features != {"default", "band10"}:
     raise SystemExit(f"Fresh runtime did not activate its default retained-driver graph: {features!r}")
 if "band7" in features:
     raise SystemExit(f"Fresh runtime activated the retired band-7 feature: {features!r}")

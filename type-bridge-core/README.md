@@ -84,7 +84,7 @@ TypeBridge-authored code is MIT licensed. The native distributions also embed
 Apache-2.0 TypeDB driver code, MPL-2.0 TypeDB protocol code, and the
 BSD-3-Clause `ed25519-dalek`/`curve25519-dalek` reply-authentication
 implementation. The runtime consumes the official crates.io `typedb-driver`
-and `typedb-protocol` packages, exact-pinned (currently 3.14.0). See
+and `typedb-protocol` packages, exact-pinned (currently 3.16.0-rc0). See
 [`vendor/README.md`](vendor/README.md) and the packaged
 `THIRD_PARTY_NOTICES.md` for exact versions, immutable source, and license
 texts.

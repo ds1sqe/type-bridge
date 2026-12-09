@@ -954,7 +954,7 @@ impl Database {
             .map_err(crate::error::OrmError::UnsupportedVersion)?;
         if !self.backend.supports_given_rows() {
             return Err(crate::error::OrmError::QueryExecution(
-                "given-stage input rows require an active band-9 provider; the connected server supports the syntax but the negotiated provider cannot transport rows"
+                "given-stage input rows require a provider that transports rows; the connected server supports the syntax but the negotiated provider cannot transport rows"
                     .into(),
             ));
         }
@@ -1328,7 +1328,7 @@ mod tests {
             let mut options = super::super::real_driver::SecureConnectOptions::default();
             options.http_port = 8123;
             options.tls_mode = super::super::real_driver::TlsMode::Disabled;
-            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 14, 0));
+            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 16, 0));
             options
         }
         .prepare_transport()
@@ -1373,7 +1373,7 @@ mod tests {
             let mut options = super::super::real_driver::SecureConnectOptions::default();
             options.http_port = 8123;
             options.tls_mode = super::super::real_driver::TlsMode::Disabled;
-            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 14, 0));
+            options.server_version = Some(type_bridge_core_lib::version::Version::new(3, 16, 0));
             options
         }
         .prepare_transport()

@@ -1650,7 +1650,7 @@ unsafe fn database_open_with_query_limits(
                 SdkExecutionDiagnostic::new(
                     ErrorCode::C_DATABASE_GIVEN_ROWS_UNSUPPORTED,
                     message(
-                        "C database configuration version 2 requires the active band-9 GivenRows provider capability",
+                        "C database configuration version 2 requires the active GivenRows provider capability",
                     ),
                 ),
                 out_diagnostics,
@@ -4021,7 +4021,7 @@ entities:
     }
 
     #[test]
-    fn database_requires_band9_and_transactions_intersect_and_inherit_answer_policy() {
+    fn database_requires_band10_and_transactions_intersect_and_inherit_answer_policy() {
         let state = Arc::new(FakeState::default());
         state.lacks_given_rows.store(true, Ordering::Release);
         let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));

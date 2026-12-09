@@ -302,7 +302,7 @@ def test_metadata_rejects_source_tree_or_non_registry_resolution(tmp_path: Path)
     (
         ([], False, True),
         (["axum-transport", "axum-transport"], True, True),
-        (["default", "band9", "typedb", "axum-transport"], True, False),
+        (["default", "band10", "typedb", "axum-transport"], True, False),
         ([], True, False),
     ),
 )

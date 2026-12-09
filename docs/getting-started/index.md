@@ -15,8 +15,8 @@ remote server later without changing semantic systems.
 
 ## Before connecting
 
-TypeBridge supports TypeDB 3.14 up to 3.16 and is tested on 3.16; run 3.16.
-3.14 and 3.15 are admitted but untested. Servers older than 3.14.0 are refused
+TypeBridge supports TypeDB 3.16 from `3.16.0-rc0`; run 3.16. Servers older
+than 3.16.0-rc0 are refused
 at connect. Newer servers are admitted with a warning that they are
 "not tested or supported by this TypeBridge release" and no compatibility
 guarantee. The exact interpreter, native-target, provider-band, and server

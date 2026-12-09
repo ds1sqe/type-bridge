@@ -142,7 +142,7 @@ impl TransactionOptions {
 pub struct StagedQuery {
     /// TypeQL statement.
     pub typeql: String,
-    /// Optional band-9 given rows.
+    /// Optional given rows.
     pub rows: Option<GivenRowsSpec>,
     /// Whether the statement may write.
     pub writes: bool,

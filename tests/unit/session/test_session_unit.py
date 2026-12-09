@@ -64,7 +64,7 @@ class TestDatabaseConfiguration:
         from type_bridge_core import PyDatabase
 
         with pytest.raises(ValueError, match="username and password"):
-            PyDatabase.connect("127.0.0.1:1", "unused", username, password, server_version="3.14.0")
+            PyDatabase.connect("127.0.0.1:1", "unused", username, password, server_version="3.16.0")
 
     def test_native_constructor_reports_a_malformed_server_version_as_input(self):
         from type_bridge_core import PyDatabase, TypeBridgeError, VersionError
@@ -121,7 +121,7 @@ class TestDatabaseConfiguration:
         )
         assert database.http_port == 43129
         assert database.username == username and database.password == password
-        probe = MagicMock(return_value="3.14.0")
+        probe = MagicMock(return_value="3.16.0")
         factory = MagicMock(side_effect=RuntimeError("transport refused"))
         credentials_factory = MagicMock(return_value=object())
         monkeypatch.setattr("type_bridge.session.Credentials", credentials_factory)

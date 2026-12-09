@@ -48,7 +48,7 @@ let provider = TypeDbMigrationProvider::new(&binding, plan.schema_authorities())
 
 `TypeDbExecutionBinding` validates the exact managed/journal pair, that both
 report a negotiated TypeDB server version, and `ManagedDeltaContext`. The
-connection is the one version check: it refuses servers older than 3.14.0 with
+connection is the one version check: it refuses servers older than 3.16.0-rc0 with
 `provider_version_unsupported`, and migrations run on whatever it admits. The store binds each lease
 it issues to this process-local identity; the store and provider reject an
 unbound lease or a lease from any independently constructed binding before
@@ -64,7 +64,7 @@ or journal ad hoc.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Connected migrations run
-`typedb-3.13.6/v1` on TypeDB 3.14 up to 3.16.
+`typedb-3.13.6/v1` on TypeDB 3.16.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0) ·

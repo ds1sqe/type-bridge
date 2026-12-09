@@ -54,7 +54,7 @@ async fn live_database(stem: &str) -> Option<Database> {
     )
     .await
     .unwrap();
-    // Plan inputs travel as `given` rows (TypeDB 3.12+ over band 9).
+    // Plan inputs travel as `given` rows (TypeDB 3.12+ over band 10).
     if !db.supports_given_stage() {
         println!("skipped: TypeDB at {address} cannot carry the given stage plans need");
         return None;
