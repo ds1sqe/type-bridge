@@ -190,10 +190,23 @@ def refresh(*, check: bool, updates: list[str], toolchain: str) -> int:
             manifest = stage_manifest(Path(temporary) / str(number), name, kind)
             staged = manifest.with_name("Cargo.lock")
             staged.write_bytes(original)
-            cargo(
-                toolchain,
-                ["metadata", "--offline", "--format-version=1", "--manifest-path", str(manifest)],
-            )
+            metadata = ["metadata", "--offline", "--format-version=1", "--manifest-path"]
+            try:
+                cargo(toolchain, [*metadata, str(manifest)])
+            except ValueError:
+                # A selected package's new exact pins can conflict with pins the
+                # old lock keeps for a path package; only `cargo update` unlocks them.
+                # They are unlocked together: one alone can still conflict.
+                pinned = registry_specs(original)
+                selected = [spec for spec in updates if spec in pinned]
+                if not selected:
+                    raise
+                packages = [argument for spec in selected for argument in ("--package", spec)]
+                cargo(
+                    toolchain,
+                    ["update", "--offline", "--manifest-path", str(manifest), *packages],
+                )
+                cargo(toolchain, [*metadata, str(manifest)])
             # A changed manifest can retire a pin during the initial resolution.
             # It still needs explicit authorization, but Cargo cannot update it.
             resolved = registry_specs(staged.read_bytes())

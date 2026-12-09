@@ -68,6 +68,35 @@ def test_refresh_accepts_explicitly_retired_pins(
     assert path.read_bytes() == resolved
 
 
+def test_refresh_updates_a_selected_pin_that_metadata_cannot_unlock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # typeql 3.16.0-rc0 pins regex exactly, while the old lock keeps an
+    # older regex for a path package: metadata refuses, update resolves.
+    path = tmp_path / "Cargo.lock"
+    path.write_bytes(lock(("typeql", "3.15.0", "old"), ("regex", "1.13.1", "old")))
+    resolved = lock(("typeql", "3.16.0-rc0", "new"), ("regex", "1.13.2", "new"))
+    monkeypatch.setattr(consumer_locks, "ROOT", tmp_path)
+    monkeypatch.setattr(consumer_locks, "FIXTURES", [("Cargo.lock", "probe", "provider")])
+    calls: list[str] = []
+
+    def resolve(_toolchain: str, arguments: list[str]) -> None:
+        calls.append(arguments[0])
+        staged = Path(arguments[arguments.index("--manifest-path") + 1]).with_name("Cargo.lock")
+        if arguments[0] == "update":
+            staged.write_bytes(resolved)
+        elif staged.read_bytes() != resolved:
+            raise ValueError("failed to select a version for `regex`")
+
+    monkeypatch.setattr(consumer_locks, "cargo", resolve)
+    assert consumer_locks.refresh(check=False, updates=["typeql", "regex"], toolchain="1.94.1") == 0
+    assert path.read_bytes() == resolved
+    assert calls[:2] == ["metadata", "update"]
+    with pytest.raises(ValueError, match="regex"):
+        path.write_bytes(lock(("typeql", "3.15.0", "old"), ("regex", "1.13.1", "old")))
+        consumer_locks.refresh(check=False, updates=[], toolchain="1.94.1")
+
+
 def test_every_maintained_consumer_lock_is_covered() -> None:
     repository = Path(__file__).resolve().parents[3]
     audit = (repository / "scripts/ci/check_dependency_security.sh").read_text()
