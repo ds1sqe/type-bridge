@@ -9,8 +9,10 @@ async fn staged_atomicity_and_rollback_reuse() {
     let Ok(address) = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS") else {
         return;
     };
+    let prefix = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_PREFIX")
+        .unwrap_or_else(|_| "tb_staged_".into());
     let name = format!(
-        "tb_staged_{}_{}",
+        "{prefix}{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

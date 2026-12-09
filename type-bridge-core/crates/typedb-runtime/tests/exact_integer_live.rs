@@ -39,7 +39,9 @@ async fn integers_beyond_two_to_the_53_round_trip_exactly() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let database = format!("tb_exact_integer_{}_{nonce}", std::process::id());
+    let prefix = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_PREFIX")
+        .unwrap_or_else(|_| "tb_exact_integer_".into());
+    let database = format!("{prefix}{}_{nonce}", std::process::id());
     runtime.create_database(&database).await.unwrap();
     let result = async {
         let mut schema = runtime.open_transaction(&database, TxType::Schema).await?;
