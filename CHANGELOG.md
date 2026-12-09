@@ -1795,9 +1795,58 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   trailing `_`. C keeps its explicit sort and root arguments until the typed
   C wrappers. Canonical plans are unchanged.
 
+- Python model JSON follows TypeDB's `fetch`. In JSON mode
+  (`model_dump_json()`, `model_dump(mode="json")`) a decimal prints
+  as `"1.25dec"` where it printed `"1.25"`, a duration as
+  `"P1Y2M3DT4H5M6.789000000S"` where it printed
+  `"P14M3DT14706.789S"`, a datetime carries nine fraction digits, and
+  a fixed offset prints `+00:00` where it printed `Z`.
+  `model_json_schema()` names properties by the schema's labels
+  (`in-stock`), and `by_alias=True` output, which FastAPI uses by
+  default, prints labels. `model_validate_json` no longer loads
+  `"1.25"` as a decimal or a bracketed zone without an offset, and
+  `Model.model_validate_json(text)` refuses a document that names a
+  key twice (`record_json_malformed`); through a `TypeAdapter`,
+  inside another model's JSON or from a dict, pydantic keeps the last
+  value as before. Every other text the old version printed loads as
+  the same value.
+
 <!-- --8<-- [end:breaking-3-0] -->
 
 ### Added
+
+- Models travel as the JSON TypeDB's `fetch { $x.* }` prints, in all
+  four SDKs, read and printed by the core: keys are the schema's
+  labels and values are spelled as `fetch` spells them. A feed
+  document becomes a model, is put, is read back and prints the same
+  document. Loading checks every rule the schema declares and refuses
+  a broken document with the core's code before anything is sent
+  (new codes `json_value_invalid`, `record_json_malformed`,
+  `record_json_unknown_key`). A datetime with a named zone prints its
+  offset beside the zone (`...+01:00[Europe/London]`), so both
+  instants of a fall-back hour stay apart. Relations are not loaded
+  this way yet.
+  - Core: `ProjectedCreate::try_from_json` and
+    `ProjectedThing::to_json`.
+  - Rust: `type_bridge::Create<M>` loads from that JSON
+    (`Create::from_json`, or `serde_json`), entity models print it
+    with `serde_json` (these serde impls are for `serde_json` only),
+    and generated `put_from` / `insert_from` write a loaded value or
+    a read model with every field it holds.
+  - TypeScript: generated step models gain `fromJson(text)` and
+    `toJson(row)`, which keep integers exact, and `insert` / `put`
+    of an entity take a loaded value or a read model.
+  - Python: generated pydantic models accept labels beside field
+    names, and `Item.insert(item)` / `Item.put(item)` write one
+    entity model, loaded or read.
+  - C: generated packages gain `<m>_values_from_json` (entities whose
+    fields each hold one value) and `<m>_view_to_json`; the runtime
+    adds `type_bridge_record_json_load_v1`, its four field readers,
+    `type_bridge_record_json_close` and
+    `type_bridge_rows_result_view_json`. A named-zone datetime in a
+    fall-back hour keeps its offset beside the zone in C text
+    (`2026-10-25T01:30:00+01:00[Europe/London]`), and C's
+    datetime-tz constructors read it.
 
 - The query-plan format accepts stages in any order TypeQL accepts: a
   write after a `reduce`, a match after any stage, `limit` before
@@ -2613,6 +2662,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `query_plan_answer_shape`.
 
 ### Fixed
+
+- A read no longer merges two zoned datetimes of the same instant at
+  different offsets into one value; TypeDB stores both.
+- A TypeQL zone offset written as hours only (`+05`) is refused, as
+  TypeDB refuses it.
 
 - `update_many`, `put_many` and other writes that clear or set an
   optional field no longer crash TypeDB 3.16.0-rc0. That server panics
