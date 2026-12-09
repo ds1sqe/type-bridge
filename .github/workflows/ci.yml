@@ -550,6 +550,16 @@ jobs:
           cargo test --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-typedb-runtime --test exact_integer_live
 
+      # A vector embedding is written, read as a row and a fetch document,
+      # found by a search with a given query vector, replaced and deleted.
+      - name: Run vector round trip
+        env:
+          TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          cargo test --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge-typedb-runtime --test vector_live
+
       - name: Run production staged server live smoke
         env:
           TYPEDB_ADDRESS: localhost:1729

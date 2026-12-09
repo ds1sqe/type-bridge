@@ -879,7 +879,7 @@ run_live_lane() {
         cargo test --manifest-path type-bridge-core/Cargo.toml \
             -p type-bridge-typedb-runtime -p type-bridge-orm \
             --test transaction_options_live --test staged_transaction_live \
-            --test exact_integer_live
+            --test exact_integer_live --test vector_live
 
 
     if [[ "$lane_given_rows" == 1 ]]; then
