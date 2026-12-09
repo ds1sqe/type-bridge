@@ -54,10 +54,76 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
     or roles in one statement reads the product of their old values,
     and each later write runs once per row.
   - After a `select` or a `delete`, a dropped thing named again is
-    matched afresh: `plan([b.delete(), b.step()])` answers no rows
-    where it answered the deleted snapshot, and `b.delete()` alone
-    still answers it. Reads after a delete are no longer refused
-    with `query_plan_step_write_value`.
+    matched afresh, and the handles its own conditions read are read
+    afresh on the new thing: `plan([b.delete(), b.step()])` answers
+    no rows where it answered the deleted snapshot, and `b.delete()`
+    alone still answers it. Any other value read before a `delete`
+    keeps what it read, as TypeDB keeps the variable: the deleted
+    items' prices answer 5 and 19, and their sum 26.
+  - A write's answer can hold value columns and things its steps did
+    not touch, as TypeDB answers them: selling one of each item and
+    selecting the stock read before the write beside a new read of
+    it answers Pen 3 and 2, Mug 4 and 3, Coke 9 and 8.
+    `query_plan_step_write_value` is removed.
+  - A value handle is one TypeQL variable, bound in the innermost
+    block that holds every read of it while it is live. Read only
+    inside one `not`, `or` branch or column `try`, it is bound there;
+    read anywhere else too, it is bound at the top level of the first
+    match that reads it, whatever order the conditions are written
+    in. Read by a condition and used again (a reducer, an answer
+    column, a sort key, a write's value) it keeps what the condition
+    read: setting the dearer items' price to 1 and summing the
+    condition's handle answers 43, the old prices, and a new handle
+    of the field answers 3. A handle lives until a `select` drops it
+    or a `reduce` ends it, and reading it never names its thing
+    again. Two handles of one field are two variables everywhere,
+    as group keys, columns, sort keys and write values included.
+    The reference's "Stages run in order" lists each shape beside
+    the TypeQL it sends and TypeDB's answer.
+  - `Thing::optional_field(attribute)` reads a field in TypeQL's
+    `try`: the row keeps its place with the value absent, as a sort
+    key, an answer cell, a group key or a reducer's input. A sort on
+    an optional column's thing after a `select` stage keeps the rows
+    without the thing.
+  - A multi-valued field binds one row per value wherever a step
+    reads it: as a sort key, a group key, a reducer's input or a
+    write's value (the last row wins, as in TypeDB).
+    `query_plan_step_write_multiplies` is removed, and step sorts
+    and groups no longer refuse a multi-valued field.
+  - A select of only optional or constant columns answers the rows
+    its `try` makes. A constant is bound with `let`, and a select of
+    constants alone answers count, exists, first, one, distinct and
+    windows. `query_plan_step_required_thing` is removed. A write's
+    `exists()` is its count above zero.
+  - A `select` keeps the plan inputs later stages read, an optional
+    input included, as TypeDB does. `query_plan_input_after_select`
+    is now `query_plan_input_after_reduce` and refuses only an input
+    read after a reduce; `plan_returning_models_optional_input` is
+    removed.
+  - A `count()` or `reduce()` followed by another step is TypeQL's
+    `reduce` stage: the rows after it are its groups and outputs.
+    Outputs come from `Step::outputs()` and are values later steps
+    read (a condition, a sort, a write, another reduce); a group may
+    be a thing (`Value::thing`), and a group thing of an optional
+    column keeps its `try`, so an absent group is a row. Every other
+    handle ends at the reduce and is read afresh if read again. A
+    `select` or `distinct` after it runs as TypeDB runs it. Only
+    `exists` must end a statement (`query_plan_step_result_early`);
+    an output read outside the steps after its reduce is
+    `query_plan_reduce_dropped_binding`. A later step that names a
+    group thing again keeps its conditions whatever ends the
+    statement, and a bare later step makes an optional group thing
+    required, as a later TypeQL `match` does. `first()` and `one()`
+    on a grouped reduce are a `limit` after it and need a sort
+    written after the reduce; a caller's own `limit` or `offset`
+    after a reduce with no sort is still refused.
+  - A reducer refuses an input of a value type TypeDB refuses
+    (`query_plan_reduce_input_type`, TypeDB's `QUA15`): `sum`,
+    `mean`, `median` and `std` take integer, double or decimal;
+    `min` and `max` also take string, date, datetime and
+    datetime-tz; `count` takes any input.
+  - Two columns may read one binding (`select $x, $x`), for example a
+    model and an optional refinement of the same matched thing.
   - A thing read only by an answer value or a sort key, a `get`
     lookup included, is matched like any other thing: a missing key
     leaves no rows, so a selection answers `[]` and a count 0. Write
@@ -177,8 +243,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `database_not_found` instead of `transaction_state_invalid`. A
   statement TypeDB refuses reports its own operation (`read` or
   `write`) and path on both routes. A `select` with no columns is
-  refused (`query_plan_output_limit`), and one with no required thing
-  with `query_plan_step_required_thing`. TypeScript's `lt`, `le`, `gt`
+  refused (`query_plan_output_limit`). TypeScript's `lt`, `le`, `gt`
   and `ge` no longer accept boolean or duration fields.
 - `QueryPattern::Links` gains `include_subtypes: bool`. Rust code that
   builds the variant with a struct literal sets it (`false` keeps the
@@ -1870,7 +1935,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   optional binding; one that reads none is valid and runs in every
   row.
 - Scope after a `reduce` follows TypeDB: a plan input is not readable
-  after a reduce (`query_plan_input_after_select`; group by a binding
+  after a reduce (`query_plan_input_after_reduce`; group by a binding
   and read that); a reduce cannot assign a visible binding, and a
   match cannot declare a visible value as a thing
   (`query_plan_reduce_assigned_bound`), nor assign one by a function
@@ -1885,14 +1950,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   columns' rows. Several collected columns may join the same row. A
   collected thing read outside its column is refused
   (`query_plan_step_collect_scope`), and so is a collect in a plan that
-  writes (`query_plan_step_collect_write`). Every cell of the statement
+  writes (`query_plan_step_collect_write`, the library's limit: TypeDB
+  answers it). Every cell of the statement
   counts against `collection_members` (`collected_concept_limit`). An
   optional model column that does not match in a row answers absent; a
   value column that reads an optional thing is refused
   (`query_plan_step_optional_value`). `PlanBuilder::rematch()` starts a
-  match stage after the stages so far, and a stage after a `select`
-  reads the plan's inputs through kept forwards; an input no forward can
-  reach is refused (`query_plan_input_after_select`).
+  match stage after the stages so far, and a `select` keeps the plan
+  inputs later stages read.
 - Staged plan entries may carry `answer_rows: {min, max}`; the server
   refuses an answer with another number of rows before it commits
   (`query_model_exactly_one`), so a step write ending in `.one()` rolls
@@ -1914,9 +1979,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   the rows the write sees; a window after the last shapes the answer.
   `get` matches a `@key` equal to a literal or an input; `get` on a
   field that is not a key is refused (`query_plan_step_get_non_key`).
-  Every value a write, a sort or a reducer reads is single: a
-  multi-valued field read by a write's value or by a writing
-  statement's sort is `query_plan_step_write_multiplies`. The
+  A multi-valued field read by a write's value or a sort binds one
+  row per value. The
   statement answers one row per row it ran on, with the models it
   wrote, read or created, `first`, `one`, a count (the rows that
   reach its end) or a reduce. Over a proxy every result check that
