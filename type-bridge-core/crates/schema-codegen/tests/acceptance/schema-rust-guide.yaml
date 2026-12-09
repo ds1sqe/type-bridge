@@ -19,11 +19,17 @@ attributes:
   gender: { value: string }
   doc-id: { value: string }
   status: { value: string }
+  embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
 entities:
   doctor:
     owns: { name: {}, on-call: {} }
   item:
-    owns: { item-id: { key: true }, sku: {}, stock: {}, price: {} }
+    owns:
+      item-id: { key: true }
+      sku: {}
+      stock: {}
+      price: {}
+      embedding: { card: { min: 0, max: 1 } }
   account:
     owns: { account-id: { key: true }, balance: {} }
   identified-person:

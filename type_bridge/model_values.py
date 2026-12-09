@@ -56,6 +56,7 @@ __all__ = [
     "Relation",
     "Role",
     "String",
+    "Vector",
 ]
 
 
@@ -199,6 +200,7 @@ class Attribute(_Scalar):
             "integer": core_schema.int_schema(),
             "double": core_schema.float_schema(),
             "boolean": core_schema.bool_schema(),
+            "vector": core_schema.list_schema(core_schema.float_schema()),
         }.get(cls._domain, core_schema.str_schema())
         return core_schema.with_info_plain_validator_function(
             validate,
@@ -255,6 +257,16 @@ class DateTimeTZ(_Ordered, Attribute):
 
 class Duration(Attribute):
     _domain = "duration"
+
+
+class Vector(Attribute):
+    """TypeDB's `vector(N, "float32")`: compared by equality only, as TypeDB does."""
+
+    _domain = "vector"
+
+    def __init__(self, value: object) -> None:
+        # Held as a tuple, so the value stays as written and hashable.
+        super().__init__(tuple(cast(list[float], value)) if type(value) is list else value)
 
 
 class Many[A: Attribute](_Fraction, _Text):

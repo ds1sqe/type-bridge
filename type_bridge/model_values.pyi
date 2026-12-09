@@ -344,6 +344,16 @@ class Duration(Attribute):
     def __eq__(self, other: Duration | timedelta | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __ne__(self, other: Duration | timedelta | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
 
+class Vector(Attribute):
+    """TypeDB's `vector(N, "float32")`: compared by equality only, as TypeDB does."""
+
+    __hash__ = Attribute.__hash__
+    @property
+    def value(self) -> tuple[float, ...]: ...
+    def __init__(self, value: Sequence[float], /) -> None: ...
+    def __eq__(self, other: Vector | Sequence[float]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+
 class Many[A: Attribute](_Scalar):
     def desc(
         self: Many[String | Boolean | Integer | Double | Decimal | Date | DateTime | DateTimeTZ],

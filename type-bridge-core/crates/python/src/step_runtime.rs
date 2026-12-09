@@ -190,6 +190,10 @@ impl PyStepThing {
 pub(crate) struct PyStepValue(Value);
 
 fn literal_value(domain: &str, value: &Bound<'_, PyAny>) -> PyResult<CanonicalValue> {
+    // `vector` names the family: a vector literal has its elements' length.
+    if domain == "vector" {
+        return crate::plan_runtime::python_vector(value);
+    }
     let tag = plan_value_type(domain).map_err(|error| contract_error(&error))?;
     crate::plan_builder_runtime::plan_scalar(tag, value)
 }
@@ -203,9 +207,13 @@ impl PyStepValue {
     ) -> PyResult<Self> {
         let field = owns_id(owns_json)?;
         let value = literal_value(domain, value)?;
-        projection
-            .validate_canonical_field_value(field.owner(), &field, &value)
-            .map_err(|error| crate::errors::sdk_error(&error))?;
+        // A vector's length is part of its type, which the plan compares with
+        // the field's (the one check); a vector takes no value constraint.
+        if !matches!(value, CanonicalValue::Vector(_)) {
+            projection
+                .validate_canonical_field_value(field.owner(), &field, &value)
+                .map_err(|error| crate::errors::sdk_error(&error))?;
+        }
         Ok(Self(Value::literal(value)))
     }
 }

@@ -2481,6 +2481,21 @@ def test_generated_step_loaded_equality_live(
     assert different.iid == equal.iid and different != equal
 
 
+@contextmanager
+def _routed(
+    clean_db: Database, m: ModuleType, define: str, tmp_path: Path, route: str
+) -> Iterator[StepConnection]:
+    clean_db.execute_query((ACCEPTANCE_DIRECTORY / define).read_text(), transaction_type="schema")
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if route == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+        yield db
+
+
 @pytest.fixture(params=["direct", "proxy"])
 def inheritance_connection(
     clean_db: Database,
@@ -2488,19 +2503,59 @@ def inheritance_connection(
     tmp_path: Path,
     request: pytest.FixtureRequest,
 ) -> Iterator[StepConnection]:
-    m = inheritance_models
-    clean_db.execute_query(
-        (ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.tql").read_text(),
-        transaction_type="schema",
-    )
-    with ExitStack() as stack:
-        db: StepConnection = clean_db
-        if request.param == "proxy":
-            endpoint = stack.enter_context(
-                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
-            )
-            db = m.connect_proxy(endpoint)
+    with _routed(
+        clean_db, inheritance_models, "schema-python-step-inheritance.tql", tmp_path, request.param
+    ) as db:
         yield db
+
+
+@pytest.fixture(scope="module")
+def embedding_shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
+    with _step_package(
+        tmp_path_factory.mktemp("step-embedding"), "schema-shop-embedding.yaml", "embedding_shop"
+    ) as models:
+        yield models
+
+
+@pytest.mark.parametrize("route", ["direct", "proxy"])
+def test_cokes_embedding_is_written_replaced_and_cleared_live(
+    clean_db: Database, embedding_shop: ModuleType, tmp_path: Path, route: str
+) -> None:
+    """The shop's Coke carries an embedding (TypeDB 3.16): written by an
+    insert, read back with the same float32 bits, found by equality, replaced
+    by `set` and cleared by `set(embedding=None)`. A length-3 embedding is
+    refused before anything is sent."""
+
+    def float32_bits(values: tuple[float, ...] | list[float]) -> bytes:
+        return struct.pack(f"<{len(values)}f", *values)
+
+    m = embedding_shop
+    with _routed(clean_db, m, "schema-shop-embedding.tql", tmp_path, route) as db:
+        coke = [0.9, 0.1, 0.0, 0.0]
+        db.write(m.Item.insert(name="Coke", embedding=coke))
+        db.write(m.Item.insert(name="Pen"))
+        (read,) = db.read(m.Item.get("Coke"))
+        assert float32_bits(read.embedding.value) == float32_bits(coke)
+
+        # TypeDB takes no vector in a `let`: the value is written as it is.
+        drink = [0.0, 1.0, 0.0, 0.0]
+        replace = m.Item.get("Coke").set(embedding=drink)
+        assert "update $item has embedding == $embedding;" in str(replace.explain())
+        db.write(replace)
+        (read,) = db.read(m.Item.get("Coke"))
+        assert read.embedding.value == (0.0, 1.0, 0.0, 0.0)
+        # A vector compares by equality: only Coke has this one.
+        assert db.read(m.Item.where(m.Item.embedding == drink)) == [read]
+
+        # A length-3 embedding is a different value type: refused before sending.
+        with pytest.raises(TypeBridgeError) as refused:
+            db.write(m.Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
+        assert refused.value.code == "query_plan_write_value_type", refused.value
+        assert db.read(m.Item.get("Coke")) == [read]
+
+        db.write(m.Item.get("Coke").set(embedding=None))
+        (read,) = db.read(m.Item.get("Coke"))
+        assert read.embedding is None
 
 
 def test_generated_step_optional_owner_field_live(

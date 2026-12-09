@@ -146,6 +146,32 @@ TypeQL statement. TypeBridge keeps typed-query and manager evidence checks
 within one numeric domain rather than approximating that undocumented
 cross-type comparator.
 
+### Vectors
+
+A vector attribute (TypeDB 3.16, see [Attributes](attributes.md))
+is a Python field of floats, written, replaced and cleared like any other and
+read back as a tuple with the same float32 bits. TypeDB orders no vectors, so a
+vector field compares by `==` and `!=` only. A vector of another length is
+another value type: the plan is refused with `query_plan_write_value_type`
+before anything is sent. The shop's story, run live on TypeDB 3.16:
+
+```python
+from app_models import Item
+from type_bridge import TypeBridgeError
+
+db.write(Item.insert(item_id="Coke", embedding=[0.9, 0.1, 0.0, 0.0]))
+db.write(Item.get("Coke").set(embedding=[0.0, 1.0, 0.0, 0.0]))
+(coke,) = db.read(Item.where(Item.embedding == [0.0, 1.0, 0.0, 0.0]))
+assert coke.embedding.value == (0.0, 1.0, 0.0, 0.0)
+try:
+    db.write(Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
+except TypeBridgeError as refused:
+    assert refused.code == "query_plan_write_value_type"
+else:
+    raise AssertionError("a length-3 embedding is refused")
+db.write(Item.get("Coke").set(embedding=None))  # cleared
+```
+
 ## Native plans
 
 In Python use `plan(...)` to compose dependent writes, `cross(...)` for a

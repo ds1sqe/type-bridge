@@ -260,6 +260,7 @@ def main() -> None:
         (HERE / "schema.yaml", "generated_package"),
         (HERE / "schema-python-step-shop.yaml", "shop"),
         (HERE / "schema-python-step-inheritance.yaml", "rv"),
+        (HERE / "schema-shop-embedding.yaml", "embedding_shop"),
         (CORE / "crates/cli/tests/migration_user_steps_live/person.yaml", "no_relations"),
         (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
     ):

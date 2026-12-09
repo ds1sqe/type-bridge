@@ -664,7 +664,7 @@ has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector of another length
 is another value type: the plan is refused with `query_plan_write_value_type`
 before anything is sent. The shop's story, run live on TypeDB 3.16:
 
-```rust,ignore
+```rust
 db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;
 db.write(Item::get("Coke").set(Item::EMBEDDING, vec![0.0_f32, 1.0, 0.0, 0.0])).await?;
 let found = db.read(Item::where_(Item::EMBEDDING.eq(vec![0.0_f32, 1.0, 0.0, 0.0]))).await?;

@@ -395,7 +395,8 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
 
 /// The shop's items carry an embedding. A generator that does not spell a
 /// vector field yet refuses the schema with one code instead of emitting a
-/// package that cannot carry the value; Rust spells it as `Vec<f32>`.
+/// package that cannot carry the value; Rust spells it as `Vec<f32>`, Python
+/// as a `Vector` attribute holding `tuple[float, ...]`.
 #[test]
 fn every_generator_refuses_an_embedding_until_it_spells_vectors() {
     const SHOP: &str = r#"format: typebridge.schema/v2
@@ -421,15 +422,6 @@ entities:
     let rust = RustEmitter::new();
     let c = CEmitter::new();
     let refusals = [
-        python.emit(
-            &projection(
-                BindingTarget::Python,
-                &ProjectionConfig::python(),
-                &python.generator_handlers_for(&resolved),
-                &python.code_resources_for(&resolved).unwrap(),
-            ),
-            &authority,
-        ),
         typescript.emit(
             &projection(
                 BindingTarget::TypeScript,
@@ -466,6 +458,26 @@ entities:
     assert!(
         read.contains("pub struct Embedding {\n  value: Vec<f32>,\n}"),
         "{read}"
+    );
+    let python = python
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &python.generator_handlers_for(&resolved),
+                &python.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let attributes = std::str::from_utf8(python.get("models/_attributes_0.pyi").unwrap()).unwrap();
+    assert!(
+        attributes.contains(
+            "class Embedding(_tb.Vector):\n    def __init__(self, value: tuple[float, ...] | list[float], /) -> None: ..."
+        ),
+        "{attributes}"
     );
     for refusal in refusals {
         let error = refusal.unwrap_err();

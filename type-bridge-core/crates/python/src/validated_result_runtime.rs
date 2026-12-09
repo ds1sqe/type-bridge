@@ -924,7 +924,9 @@ fn attribute_value_to_py(py: Python<'_>, value: &AttributeValue) -> PyResult<Py<
         AttributeValue::Long(value) => pythonize(py, value),
         AttributeValue::Double(value) => pythonize(py, value),
         AttributeValue::Boolean(value) => pythonize(py, value),
-        AttributeValue::Vector(_) => return Err(crate::plan_runtime::vector_unsupported()),
+        AttributeValue::Vector(value) => {
+            return crate::runtime_projection::python_vector(py, value.iter().copied());
+        }
     }
     .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     Ok(value.unbind())

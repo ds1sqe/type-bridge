@@ -1,0 +1,4 @@
+define
+attribute name, value string;
+attribute embedding, value vector(4, "float32") @index(hnsw:cosine);
+entity item, owns name @key, owns embedding @card(0..1);

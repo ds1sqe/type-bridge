@@ -39,7 +39,7 @@ use type_bridge_contract::temporal::{
     MAX_TIME_ZONE_NAME_BYTES, TimeZoneDesignator,
 };
 use type_bridge_contract::value::{
-    CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue, ValueTypeTag,
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, DecimalValue, ValueTypeTag,
 };
 use type_bridge_orm::_attribute::ValueType;
 use type_bridge_orm::_descriptor::{OwnedAttributeDescriptor, RoleDescriptor, TypeDescriptor};
@@ -5660,7 +5660,7 @@ impl ProjectedScalarHydration {
                     .map(Bound::unbind)
             }
             CanonicalValue::Duration(value) => self.duration_from_canonical(py, *value),
-            CanonicalValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
+            CanonicalValue::Vector(value) => python_vector(py, value.elements()),
         }
     }
 
@@ -8475,7 +8475,9 @@ fn attribute_value_from_py(
             python_decimal_fixed_text(value).map(AttributeValue::Decimal)
         }
         ValueType::Duration => canonical_duration_from_py(py, value).map(AttributeValue::Duration),
-        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
+        ValueType::Vector { .. } => crate::plan_runtime::python_vector_elements(value)
+            .map(AttributeValue::Vector)
+            .ok_or_else(|| py_type_error("attribute value requires a list or tuple of float")),
     }
 }
 
@@ -8556,7 +8558,12 @@ fn canonical_projected_value_from_py_at(
         ValueType::Duration => canonical_projected_duration(py, value, hydration)
             .map(CanonicalValue::Duration)
             .map_err(|_| wrong()),
-        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
+        ValueType::Vector { .. } => {
+            let elements = crate::plan_runtime::python_vector_elements(value).ok_or_else(wrong)?;
+            CanonicalVector::new(elements)
+                .map(CanonicalValue::Vector)
+                .map_err(py_diagnostic)
+        }
     }
 }
 
@@ -9145,8 +9152,16 @@ fn attribute_value_to_py(
                 .map(Bound::unbind)
         }
         AttributeValue::Duration(value) => duration_to_py(py, value),
-        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
+        AttributeValue::Vector(value) => python_vector(py, value.iter().copied()),
     }
+}
+
+/// A vector reads as a tuple of floats, each the double its float32 widens to.
+pub(crate) fn python_vector(
+    py: Python<'_>,
+    elements: impl ExactSizeIterator<Item = f32>,
+) -> PyResult<Py<PyAny>> {
+    PyTuple::new(py, elements.map(f64::from)).map(|tuple| tuple.into_any().unbind())
 }
 
 fn canonical_struct_value_to_py(
@@ -9201,7 +9216,9 @@ fn canonical_struct_scalar(value: AttributeValue) -> PyResult<CanonicalValue> {
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
             .map_err(py_diagnostic),
-        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
+        AttributeValue::Vector(value) => CanonicalVector::new(value)
+            .map(CanonicalValue::Vector)
+            .map_err(py_diagnostic),
     }
 }
 

@@ -179,7 +179,7 @@ fn attr_base(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTime => "DateTime",
         ValueTypeTag::DateTimeTz => "DateTimeTZ",
         ValueTypeTag::Duration => "Duration",
-        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
+        ValueTypeTag::Vector { .. } => "Vector",
     }
 }
 

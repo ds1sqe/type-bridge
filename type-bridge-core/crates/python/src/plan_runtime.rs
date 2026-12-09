@@ -1,8 +1,8 @@
 //! Shared Python plan authority, diagnostics and bounded host values.
 
-use pyo3::types::{PyBool, PyFloat};
+use pyo3::types::{PyBool, PyFloat, PyList, PyTuple};
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
+use type_bridge_contract::value::{CanonicalValue, CanonicalVector, ValueTypeTag};
 use type_bridge_orm::plan_scalar::{
     PlanScalarInput, plan_scalar, plan_scalar_host_type_error, plan_scalar_integer_range_error,
     plan_scalar_unicode_error,
@@ -294,12 +294,41 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// The Python SDK has no vector value yet.
-pub(crate) fn vector_unsupported() -> PyErr {
-    crate::errors::contract_error(&type_bridge_contract::diagnostic::Diagnostic::new(
-        ErrorCode::VECTOR_VALUE_UNSUPPORTED,
-        "the Python SDK has no vector value yet",
-    ))
+/// Read a list or tuple of `float` (or `int`) elements as float32 values,
+/// each rounded to its nearest float32 as TypeDB rounds it. `None` when the
+/// value is not such a sequence; finiteness and length are the core's
+/// checks, made by `CanonicalVector`.
+pub(crate) fn python_vector_elements(value: &Bound<'_, PyAny>) -> Option<Vec<f32>> {
+    let elements = if let Ok(list) = value.cast_exact::<PyList>() {
+        list.iter().collect::<Vec<_>>()
+    } else {
+        value.cast_exact::<PyTuple>().ok()?.iter().collect()
+    };
+    elements
+        .iter()
+        .map(|element| {
+            if let Ok(number) = element.cast_exact::<PyFloat>() {
+                Some(number.value() as f32)
+            } else {
+                element
+                    .cast_exact::<PyInt>()
+                    .ok()?
+                    .extract::<i64>()
+                    .ok()
+                    .map(|number| number as f32)
+            }
+        })
+        .collect()
+}
+
+/// A vector value of the elements' own length: the plan compares that
+/// length with the attribute's, the one length check.
+pub(crate) fn python_vector(value: &Bound<'_, PyAny>) -> PyResult<CanonicalValue> {
+    let elements = python_vector_elements(value)
+        .ok_or_else(|| crate::errors::contract_error(&plan_scalar_host_type_error()))?;
+    CanonicalVector::new(elements)
+        .map(CanonicalValue::Vector)
+        .map_err(|error| crate::errors::contract_error(&error))
 }
 
 pub(crate) fn python_scalar(
@@ -307,7 +336,7 @@ pub(crate) fn python_scalar(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<CanonicalValue> {
     let input = match value_type {
-        ValueTypeTag::Vector { .. } => return Err(vector_unsupported()),
+        ValueTypeTag::Vector { .. } => return python_vector(value),
         ValueTypeTag::String
         | ValueTypeTag::Date
         | ValueTypeTag::DateTime

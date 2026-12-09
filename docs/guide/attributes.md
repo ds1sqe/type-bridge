@@ -124,6 +124,7 @@ review a migration, and regenerate.
 | `date` | `date`, years 1–9999 in the native view; canonical text supports years −262143 through 262142 |
 | `datetime`, `datetime-tz` | `datetime`, years 1–9999 and microsecond precision in the native view; canonical text retains nanoseconds, fixed offsets, and IANA zones |
 | `duration` | `timedelta` with no months and microsecond precision in the native view; canonical text retains months, days, and nanoseconds |
+| `vector(N, "float32")` | `tuple[float, ...]` of exactly N finite elements, each the float32 the input rounds to (`0.9` reads back as `0.8999999761581421`); compares by equality only |
 
 Temporal attribute constructors accept native values or canonical strings.
 Every temporal wrapper exposes read-only `.canonical`. Hydration retains that
