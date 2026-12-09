@@ -172,6 +172,24 @@ def test_scalar_round_trips(generated: ModuleType, zoned: str) -> None:
         assert type(wrapped).decode_attribute(wrapped.encode_attribute()) == wrapped
 
 
+@pytest.mark.parametrize(
+    "feed",
+    [
+        '{"sku":"I1","sku":"I2","stock":1}',
+        '{"sku":"I1","stock":1,"model-dump":"a","model-dump":"b"}',
+        '{"sku":"I1","stock":1,"field_model_dump":"a","model-dump":"b"}',
+    ],
+    ids=["a key twice", "a label twice", "a field name beside its label"],
+)
+def test_a_feed_that_names_a_field_twice_is_refused(generated: ModuleType, feed: str) -> None:
+    """Keeping either value of a field named twice would drop the other, so
+    the feed is refused with the core's code, as in every SDK; pydantic
+    alone keeps the last value."""
+    with pytest.raises(TypeBridgeError) as refused:
+        generated.Item.model_validate_json(feed)
+    assert refused.value.code == "record_json_malformed"
+
+
 def test_native_temporal_inputs(generated: ModuleType) -> None:
     naive = datetime(2024, 2, 29, 13, 45, 10, 123456)
     zoned = naive.replace(tzinfo=timezone(timedelta(hours=-3, minutes=-30)))

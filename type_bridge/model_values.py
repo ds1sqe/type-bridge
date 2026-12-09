@@ -17,6 +17,7 @@ from pydantic import (
     PrivateAttr,
     model_validator,
 )
+from pydantic.config import ExtraValues
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, core_schema
 from type_bridge_core import (
@@ -388,6 +389,29 @@ class Model(BaseModel):
             object.__setattr__(self, "__pydantic_fields_set__", supplied)
             raise
 
+    @classmethod
+    def model_validate_json(
+        cls,
+        json_data: str | bytes | bytearray,
+        *,
+        strict: bool | None = None,
+        extra: ExtraValues | None = None,
+        context: object | None = None,
+        by_alias: bool | None = None,
+        by_name: bool | None = None,
+    ) -> Self:
+        """Validate JSON text; a document that names a field twice, by its name
+        or its label, is refused with `record_json_malformed`."""
+        _refuse_a_field_named_twice(cls, json_data)
+        return super().model_validate_json(
+            json_data,
+            strict=strict,
+            extra=extra,
+            context=context,
+            by_alias=by_alias,
+            by_name=by_name,
+        )
+
     @model_validator(mode="before")
     @classmethod
     def _requires_loaded_model(cls, value: object) -> object:
@@ -441,6 +465,29 @@ class Model(BaseModel):
             field.metadata.extend(current.metadata)
             setattr(cls, name, field)
         super().__init_subclass__(**kwargs)
+
+
+class _Members(tuple[tuple[str, object], ...]):
+    """One JSON object's members in document order, repeated keys kept."""
+
+
+def _refuse_a_field_named_twice(model: type[Model], text: str | bytes | bytearray) -> None:
+    # Pydantic keeps the last value of a repeated key. `fetch` never prints a
+    # key twice, and keeping either value would drop the other.
+    try:
+        document: object = json.loads(text, object_pairs_hook=_Members)
+    except ValueError:
+        return  # pydantic reports text that is not JSON
+    if not isinstance(document, _Members):
+        return
+    fields = {name: name for name in model.model_fields} | {
+        info.alias: name for name, info in model.model_fields.items() if info.alias
+    }
+    named = [fields.get(key, key) for key, _ in document]
+    if len(set(named)) != len(named):
+        raise _error(
+            "record_json_malformed", "The record JSON is not one JSON object with distinct keys"
+        )
 
 
 class _Thing(Model):
