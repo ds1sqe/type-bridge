@@ -2584,7 +2584,9 @@ async fn each_write_runs_once_per_dearer_row() {
             r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
             r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
             let write = TransactionKind::Write;
-            let ran = rows_reference::example("set-price").exists();
+            let (cheap, dearer, _) = rows_reference::cheap_and_dearer();
+            let price = OwnsFactId::new(ty("item"), attr("price")).unwrap();
+            let ran = dearer.set(vec![(price, cheap.field(attr("price")))]).exists();
             assert_eq!(r.run(ran, write).await.unwrap()["value"], true);
             let item = Thing::exact(ty("item"));
             let long = |n| Value::literal(CanonicalValue::Long(n));
