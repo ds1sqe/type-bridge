@@ -190,6 +190,14 @@ def test_a_feed_that_names_a_field_twice_is_refused(generated: ModuleType, feed:
     assert refused.value.code == "record_json_malformed"
 
 
+def test_text_nested_too_deeply_is_refused_by_pydantic(generated: ModuleType) -> None:
+    """The key check reads the text before pydantic does; text nested past
+    Python's recursion limit still gets pydantic's own refusal."""
+    with pytest.raises(ValidationError) as refused:
+        generated.Item.model_validate_json("[" * 200_000 + "]" * 200_000)
+    assert refused.value.errors()[0]["type"] == "json_invalid"
+
+
 def test_native_temporal_inputs(generated: ModuleType) -> None:
     naive = datetime(2024, 2, 29, 13, 45, 10, 123456)
     zoned = naive.replace(tzinfo=timezone(timedelta(hours=-3, minutes=-30)))

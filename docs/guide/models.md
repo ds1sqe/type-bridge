@@ -73,9 +73,15 @@ declares. What it raises for a broken document:
 | is not JSON text, or not one object | pydantic `ValidationError` (`json_invalid`, `model_type`) |
 | has a key no field answers to | pydantic `ValidationError` (`extra_forbidden`) |
 | leaves out a required field | pydantic `ValidationError` (`missing`) |
-| names a field twice, by name or by label | `TypeBridgeError` `record_json_malformed` |
+| names a key twice: a field by name or by label, or an unknown key | `TypeBridgeError` `record_json_malformed` |
 | spells a value in another JSON type or text than `fetch` does | `TypeBridgeError` `json_value_invalid` |
 | breaks a schema rule | `TypeBridgeError` with the rule's code, such as `regex_constraint_violation` |
+
+Only `Item.model_validate_json(text)` sees the text's keys, so only it
+refuses a key named twice. `TypeAdapter(Item).validate_json(text)` and a
+model read inside another model's JSON are parsed by pydantic, and a dict
+(FastAPI decodes a request body to one first) by `json`; both keep the
+last value.
 
 `insert` and `put` take one entity model, loaded or read, and write every
 field it holds:

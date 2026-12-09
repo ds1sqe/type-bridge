@@ -400,8 +400,12 @@ class Model(BaseModel):
         by_alias: bool | None = None,
         by_name: bool | None = None,
     ) -> Self:
-        """Validate JSON text; a document that names a field twice, by its name
-        or its label, is refused with `record_json_malformed`."""
+        """Validate JSON text; a document that names a key twice, a field by
+        its name or its label, is refused with `record_json_malformed`.
+
+        Only this call sees the text's keys: through a `TypeAdapter`, inside
+        another model's JSON, or from a dict, pydantic parses the text itself
+        and keeps the last value."""
         _refuse_a_field_named_twice(cls, json_data)
         return super().model_validate_json(
             json_data,
@@ -476,8 +480,8 @@ def _refuse_a_field_named_twice(model: type[Model], text: str | bytes | bytearra
     # key twice, and keeping either value would drop the other.
     try:
         document: object = json.loads(text, object_pairs_hook=_Members)
-    except ValueError:
-        return  # pydantic reports text that is not JSON
+    except (ValueError, RecursionError):
+        return  # pydantic reports text that is not JSON or nests too deeply
     if not isinstance(document, _Members):
         return
     fields = {name: name for name in model.model_fields} | {
@@ -485,9 +489,7 @@ def _refuse_a_field_named_twice(model: type[Model], text: str | bytes | bytearra
     }
     named = [fields.get(key, key) for key, _ in document]
     if len(set(named)) != len(named):
-        raise _error(
-            "record_json_malformed", "The record JSON is not one JSON object with distinct keys"
-        )
+        raise _error("record_json_malformed")
 
 
 class _Thing(Model):

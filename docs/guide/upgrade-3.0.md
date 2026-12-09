@@ -175,9 +175,12 @@ label. For an existing caller:
   TypeDB refuses as a decimal literal) and a bracketed zone without an
   offset (`"2026-12-09T10:15:30[Asia/Seoul]"`). Every other text the
   previous version printed loads as the same value.
-- A document that names a field twice now raises `TypeBridgeError`
-  `record_json_malformed`; pydantic kept the last value. An unknown key
-  and a missing field still raise pydantic's `ValidationError`.
+- `Item.model_validate_json` now raises `TypeBridgeError`
+  `record_json_malformed` for a document that names a key twice; pydantic
+  kept the last value. Through `TypeAdapter`, inside another model's JSON,
+  or from a dict (as FastAPI passes a request body), pydantic still parses
+  the text and keeps the last value. An unknown key and a missing field
+  still raise pydantic's `ValidationError`.
 - Python mode reads and prints values as before (`model_validate`,
   constructors, `model_dump()`).
 
