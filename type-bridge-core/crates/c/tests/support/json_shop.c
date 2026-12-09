@@ -100,6 +100,8 @@ int main(int argc, char **argv) {
                                   &diagnostics));
   CHECK(shop_item_at(reread, 0, 0, &coke_read, &diagnostics));
   CHECK(shop_item_view_to_json(reread, coke_read, &restored, &diagnostics));
+  /* The printed bytes are the caller's: they outlive the rows they came from. */
+  type_bridge_rows_result_free(&reread);
   CHECK(type_bridge_canonical_bytes_view(restored, &restored_text));
   EXPECT(restored_text.length == strlen(FEED) &&
          memcmp(restored_text.data, FEED, restored_text.length) == 0);

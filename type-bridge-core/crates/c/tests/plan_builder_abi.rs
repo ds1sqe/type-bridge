@@ -353,6 +353,13 @@ unsafe extern "C" {
         out_value: *mut *const std::ffi::c_char,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_integer_64(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_present: *mut bool,
+        out_value: *mut i64,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
     fn type_bridge_record_json_close(record: *mut *mut Record) -> TypeBridgeStatus;
 }
 
@@ -3008,48 +3015,34 @@ fn compile_step_program(
     executable
 }
 
-/// The shop's item without its many-valued tag: C's values struct holds
-/// single values only, so `<m>_values_from_json` exists for this item.
-const JSON_SHOP_SOURCE: &str = "format: typebridge.schema/v2
-attributes:
-  name:
-    value: { type: string, regex: '^[A-Z][a-z]+$' }
-  stock:
-    value: { type: integer, range: { min: 0 } }
-  size:
-    value: { type: string, values: [small, large] }
-  in-stock: { value: boolean }
-  weight: { value: double }
-  price: { value: decimal }
-  made-on: { value: date }
-  stocked-at: { value: datetime }
-  sold-at: { value: datetime-tz }
-  shelf-life: { value: duration }
-entities:
-  item:
-    owns:
-      name: { key: true }
-      stock: { card: 1 }
-      size: {}
-      in-stock: {}
-      weight: {}
-      price: {}
-      made-on: {}
-      stocked-at: {}
-      sold-at: {}
-      shelf-life: {}
-";
-const JSON_SHOP_DEFINE: &str = r#"define
-attribute name, value string @regex("^[A-Z][a-z]+$");
-attribute stock, value integer @range(0..);
-attribute size, value string @values("small", "large");
-attribute in-stock, value boolean; attribute weight, value double;
-attribute price, value decimal; attribute made-on, value date;
-attribute stocked-at, value datetime; attribute sold-at, value datetime-tz;
-attribute shelf-life, value duration;
-entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
-  owns weight, owns price, owns made-on, owns stocked-at, owns sold-at,
-  owns shelf-life;"#;
+/// The shop of the other SDKs' JSON stories (`node/tests/fixtures/json-shop`)
+/// less its many-valued tag: C's values struct holds single values only, so
+/// `<m>_values_from_json` exists for this item. Returns the schema source
+/// and the TypeQL define.
+fn json_shop_without_tag() -> (String, String) {
+    let without = |text: &str, cuts: &[&str]| {
+        cuts.iter().fold(text.to_owned(), |text, cut| {
+            assert!(
+                text.contains(cut),
+                "the shared shop fixture still has {cut:?}"
+            );
+            text.replace(cut, "")
+        })
+    };
+    (
+        without(
+            include_str!("../../node/tests/fixtures/json-shop/schema.yaml"),
+            &[
+                "  tag: { value: string }\n",
+                "      tag: { card: { min: 0, max: 2 } }\n",
+            ],
+        ),
+        without(
+            include_str!("../../node/tests/fixtures/json-shop/provider.tql"),
+            &[" attribute tag, value string;", ", owns tag @card(0..2)"],
+        ),
+    )
+}
 
 /// The two instants of London's fall-back hour, 01:30 at +01:00 and again
 /// at UTC, load from a feed's JSON as two different texts, each keeping its
@@ -3057,7 +3050,7 @@ entity item, owns name @key, owns stock @card(1..1), owns size, owns in-stock,
 /// A time that names one instant keeps the plain `<local>[<zone>]` text.
 #[test]
 fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
-    let fixture = purchase_package::package_from_source(JSON_SHOP_SOURCE, "shop");
+    let fixture = purchase_package::package_from_source(&json_shop_without_tag().0, "shop");
     let package = OpenPackage::new(&fixture);
     let item = item_model_token(&fixture);
     let sold_at = item_field_token(&fixture, "sold-at");
@@ -3115,6 +3108,88 @@ fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
     }
 }
 
+/// A loaded Coke answers only the reader of each field's own kind and only
+/// tokens of its own package. Reading its name as an integer is refused with
+/// `plan_cell_kind_mismatch` and leaves nothing behind; a name token of
+/// another package is refused with `generated_token_package_mismatch`; a
+/// missing record or output slot is an invalid argument.
+#[test]
+fn a_loaded_record_answers_only_its_own_readers_and_tokens() {
+    let fixture = purchase_package::package_from_source(&json_shop_without_tag().0, "shop");
+    let package = OpenPackage::new(&fixture);
+    let item = item_model_token(&fixture);
+    let name = item_field_token(&fixture, "name");
+    let feed = br#"{"name":"Coke","stock":19}"#;
+    let (mut record, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+    let (mut present, mut number, mut text) = (true, 77_i64, ptr::null());
+    // SAFETY (every call below): live package, record and tokens, or the
+    // null argument under test; every output slot is writable and distinct.
+    unsafe {
+        assert_eq!(
+            type_bridge_record_json_load_v1(
+                package.handle,
+                &item,
+                view(feed),
+                &mut record,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+
+        let status = type_bridge_record_json_integer_64(
+            record,
+            &name,
+            &mut present,
+            &mut number,
+            &mut diagnostics,
+        );
+        assert_ne!(status, TypeBridgeStatus::Ok);
+        assert_eq!(take_code(diagnostics), "plan_cell_kind_mismatch");
+        assert_eq!(
+            (present, number),
+            (false, 0),
+            "a refused read leaves nothing behind"
+        );
+
+        let mut stranger = name;
+        stranger.projection_digest[0] ^= 1;
+        diagnostics = ptr::null_mut();
+        let status = type_bridge_record_json_text(
+            record,
+            &stranger,
+            &mut present,
+            &mut text,
+            &mut diagnostics,
+        );
+        assert_ne!(status, TypeBridgeStatus::Ok);
+        assert_eq!(take_code(diagnostics), "generated_token_package_mismatch");
+
+        diagnostics = ptr::null_mut();
+        assert_eq!(
+            type_bridge_record_json_text(
+                ptr::null(),
+                &name,
+                &mut present,
+                &mut text,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::InvalidArgument
+        );
+        assert_eq!(
+            type_bridge_record_json_text(
+                record,
+                &name,
+                ptr::null_mut(),
+                &mut text,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::InvalidArgument
+        );
+        assert!(diagnostics.is_null());
+        type_bridge_record_json_close(&mut record);
+    }
+}
+
 /// A supplier feed's JSON for the shop's Coke becomes a C values struct,
 /// is put, read back and printed from its read view as exactly the feed.
 /// When Coke is removed, that text loads and is put back without naming a
@@ -3134,8 +3209,9 @@ fn the_cokes_feed_json_is_stored_and_printed_back() {
         .unwrap();
     let prefix =
         std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
-    let sanitize = std::env::var("TYPE_BRIDGE_C_SANITIZE").as_deref() == Ok("1");
-    let fixture = purchase_package::package_from_source(JSON_SHOP_SOURCE, "shop");
+    let sanitize = sanitize_requested();
+    let (source, define) = json_shop_without_tag();
+    let fixture = purchase_package::package_from_source(&source, "shop");
     let stage = TempDirectory::new("json_shop");
     let executable = compile_step_program(&library, stage.path(), &fixture, "json_shop", sanitize);
     let name = format!("{prefix}c_json_shop_{}", std::process::id());
@@ -3144,7 +3220,7 @@ fn the_cokes_feed_json_is_stored_and_printed_back() {
         &address,
         http_port,
         &name,
-        JSON_SHOP_DEFINE,
+        &define,
         "match $x isa item; limit 0;",
     ));
     let run = Command::new(&executable)
@@ -3162,6 +3238,17 @@ fn the_cokes_feed_json_is_stored_and_printed_back() {
     );
 }
 
+/// Whether `TYPE_BRIDGE_C_SANITIZE=1` asks for ASan and UBSan; any other
+/// value is a mistake, not a quiet run without them.
+#[cfg(unix)]
+fn sanitize_requested() -> bool {
+    match std::env::var("TYPE_BRIDGE_C_SANITIZE").as_deref() {
+        Ok("1") => true,
+        Ok(other) => panic!("TYPE_BRIDGE_C_SANITIZE must be unset or exactly `1`, got {other:?}"),
+        Err(_) => false,
+    }
+}
+
 #[cfg(unix)]
 fn compiled_c_steps_live(case: Option<&str>) {
     let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
@@ -3172,11 +3259,7 @@ fn compiled_c_steps_live(case: Option<&str>) {
         .unwrap();
     let prefix =
         std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
-    let sanitize = match std::env::var("TYPE_BRIDGE_C_SANITIZE").as_deref() {
-        Ok("1") => true,
-        Ok(other) => panic!("TYPE_BRIDGE_C_SANITIZE must be unset or exactly `1`, got {other:?}"),
-        Err(_) => false,
-    };
+    let sanitize = sanitize_requested();
     // Exercise a required, non-key ownership as well as the shop's optional fields.
     let shop = SHOP_SOURCE.replace("quantity: { card: { min: 0", "quantity: { card: { min: 1");
     let (source, package, program) = match case {
