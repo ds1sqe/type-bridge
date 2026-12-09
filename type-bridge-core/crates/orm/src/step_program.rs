@@ -16,6 +16,7 @@ use std::sync::Arc;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{QueryOutput, QueryPlan};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
@@ -132,16 +133,16 @@ impl StepProgram {
                     | StepResult::One(shapes) => shapes.as_slice(),
                     _ => &[],
                 };
-                let slots: Vec<_> = columns
-                    .iter()
-                    .zip(shapes)
-                    .filter_map(|(binding, shape)| match shape {
-                        ResultColumn::Model { type_id, .. } | ResultColumn::Collect { type_id } => {
-                            Some((*binding, descriptor(type_id)))
-                        }
-                        ResultColumn::Value { .. } => None,
-                    })
-                    .collect();
+                // Two columns of one binding are one model slot.
+                let mut slots: Vec<(BindingId, DescriptorId)> = Vec::new();
+                for (binding, shape) in columns.iter().zip(shapes) {
+                    if let ResultColumn::Model { type_id, .. } | ResultColumn::Collect { type_id } =
+                        shape
+                        && !slots.iter().any(|(slot, _)| slot == binding)
+                    {
+                        slots.push((*binding, descriptor(type_id)));
+                    }
+                }
                 // Collected columns are named, not inferred from the plan.
                 let collected: Vec<_> = columns
                     .iter()

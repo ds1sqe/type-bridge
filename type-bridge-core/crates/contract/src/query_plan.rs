@@ -252,18 +252,12 @@ fn validate_output(
                     "output column count is empty or exceeds the structural ceiling",
                 ));
             }
-            let mut seen = BTreeSet::new();
+            // One binding may be two columns, as TypeQL's `select $x, $x;`.
             for column in columns {
                 if !visible.contains(column) {
                     return Err(Diagnostic::new(
                         crate::error_code::ErrorCode::QUERY_PLAN_OUTPUT_NOT_VISIBLE,
                         "output projects a binding outside the visible row environment",
-                    ));
-                }
-                if !seen.insert(*column) {
-                    return Err(Diagnostic::new(
-                        crate::error_code::ErrorCode::QUERY_PLAN_DUPLICATE_OUTPUT_COLUMN,
-                        "output projects one binding twice",
                     ));
                 }
             }

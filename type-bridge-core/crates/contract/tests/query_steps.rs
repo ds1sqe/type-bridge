@@ -879,6 +879,23 @@ fn one_handle_is_one_variable() {
         ["match", "sort", "limit", "delete", "match", "reduce"]
     );
     assert_eq!(price_reads(&regrouped), 1);
+    // An optional column of the matched item is that variable, its
+    // condition joining the match: two columns of one binding, ordered by
+    // one IID tie-break.
+    let twice = build(&select(vec![
+        Column::Model(item.clone()),
+        Column::Optional(dear.clone()),
+    ]));
+    let QueryOutput::Rows { columns } = twice.output() else {
+        panic!("rows")
+    };
+    assert_eq!(columns[0], columns[1]);
+    assert_eq!(price_reads(&twice), 1);
+    let tie_breaks = twice.pipeline().iter().find_map(|stage| match stage {
+        Stage::Sort { terms } => Some(terms.len()),
+        _ => None,
+    });
+    assert_eq!(tie_breaks, Some(1));
     // An optional field is bound in its own `try`, read there by a sort
     // key and a reducer.
     let maybe = item.optional_field(attribute("tag"));

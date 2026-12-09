@@ -974,6 +974,7 @@ place:
 | a value column after a `delete` of its thing | `plan([dear.delete(), select([Value(price)])])` | `$item has price $p; $p > 3; delete $item; select $p;` | 5 and 19, the deleted prices |
 | a group key after a `delete`, its thing named again | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; reduce $n = count groupby $p;` | 2: 2 (Pen deleted; Mug and Coke in its group) |
 | a sum after a sort and a `delete` | `plan([item.step().sort(price), item.delete()]).reduce([], sum(price))` | `... sort $p; delete $item; reduce $s = sum($p);` | 26 |
+| an optional column of the matched thing | `select([Model(item), Optional(dear)])` | `$item has price $p; $p > 3; select $item, $item;` | Mug and Coke, each twice in its row |
 | an optional field, sorted | `select([Model(item), Value(maybe)]).sort(maybe)` | `try { $item has tag $m; }; sort $m;` | Coke (none), Pen blue, then the two reds |
 | an optional field, counted | `item.step().reduce([], count(maybe))` | `match try { $item has tag $m; }; reduce $c = count($m);` | 3 |
 | an optional field, compared | `item.and(maybe == "red").step().count()` | `$m == "red"; try { $item has tag $m; };` | refused by TypeDB (`REP44`), `provider_operation_failed` |

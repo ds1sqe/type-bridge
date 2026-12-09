@@ -1118,6 +1118,12 @@ impl ReadPlan {
                 .collect(),
             _ => things,
         };
+        // Two output columns may be one binding: one tie-break orders it.
+        let mut seen = BTreeSet::new();
+        let selected: Vec<BindingId> = selected
+            .into_iter()
+            .filter(|thing| seen.insert(*thing))
+            .collect();
         let mut declare_iid = |thing| {
             let iid = id(self.bindings.len());
             self.bindings.push(AssertionBinding::new(

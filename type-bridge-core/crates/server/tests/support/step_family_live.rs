@@ -3171,6 +3171,22 @@ async fn one_handle_is_one_variable() {
             .reduce(vec![], vec![(Reducer::Sum, Some(price.clone()))]);
             assert_eq!(r.run(summed, write).await.unwrap()["rows"], json!([["26"]]));
             reset().await;
+            // An optional column of the matched item is that variable: its
+            // condition joins the match, `select $item, $item;`.
+            let twice = select(vec![
+                Column::Model(item.clone()),
+                Column::Optional(dear.clone()),
+            ]);
+            let rows = r.run(twice, read).await.unwrap();
+            assert_eq!(item_names(&rows), ["Coke", "Mug"]);
+            assert!(
+                rows["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row[0] == row[1]),
+                "{rows}"
+            );
             // An optional field is the caller's `try`: a sort key keeps
             // Coke, absent, first; a count counts the tags present; a
             // comparison over it TypeDB refuses (REP44).
