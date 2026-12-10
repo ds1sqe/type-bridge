@@ -104,7 +104,6 @@ async fn generated_c_emits_complete_administration_report() {
     fs::write(&consumer, CONSUMER).unwrap();
     run(
         Command::new("cc")
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-I"])
             .arg(generated.join("include"))
             .arg("-I")

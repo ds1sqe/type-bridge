@@ -1,9 +1,9 @@
 import json
 import os
 
-from sdk_administration_generated import open_migration_catalog
+from sdk_administration_generated import DirectConnectionPolicy, open_migration_catalog
+from sdk_administration_generated import connect as connect_package
 from sdk_administration_generated._authority import SCHEMA_AUTHORITY_BYTES
-from sdk_administration_generated._legacy import Person
 from type_bridge_core import (
     MigrationCancellation,
     MigrationExecutionResources,
@@ -12,6 +12,8 @@ from type_bridge_core import (
     TypeBridgeError,
 )
 from type_bridge_core import open_migration_catalog as open_bundle
+
+from type_bridge._native import core_database_for
 
 
 def error_code(error: TypeBridgeError) -> str:
@@ -27,13 +29,16 @@ def execute(database: PyDatabase, transaction_type: str, query: str):
 
 
 def connect(database_name: str) -> PyDatabase:
-    return Person.__runtime_projection__.connect_direct(
-        os.environ.get("TYPEDB_ADDRESS", "127.0.0.1:1729"),
-        database_name,
-        os.environ.get("TYPEDB_USERNAME", "admin"),
-        os.environ.get("TYPEDB_PASSWORD", "password"),
-        int(os.environ.get("TYPEDB_HTTP_PORT", "8000")),
+    connection = connect_package(
+        DirectConnectionPolicy(
+            endpoint=os.environ.get("TYPEDB_ADDRESS", "127.0.0.1:1729"),
+            database=database_name,
+            username=os.environ.get("TYPEDB_USERNAME", "admin"),
+            password=os.environ.get("TYPEDB_PASSWORD", "password"),
+            http_port=int(os.environ.get("TYPEDB_HTTP_PORT", "8000")),
+        )
     )
+    return core_database_for(connection)
 
 
 def apply(catalog, database: PyDatabase, applied, targets, holder: str):
