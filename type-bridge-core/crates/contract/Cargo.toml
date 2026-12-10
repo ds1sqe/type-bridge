@@ -23,7 +23,9 @@ serde-backend-conformance = ["serde_json/arbitrary_precision", "serde_json/prese
 [dependencies]
 chrono-tz = { version = "=0.9.0", features = ["case-insensitive"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value"] }
+# `float_roundtrip`: a vector element is canonical JSON as the double it
+# widens to, which the default parser can read one ulp off.
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
 sha2 = "0.10"
 # Stage spans only; without the default proc-macro feature.
 tracing = { version = "0.1", default-features = false, features = ["std"] }

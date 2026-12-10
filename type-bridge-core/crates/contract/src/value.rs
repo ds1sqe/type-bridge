@@ -447,9 +447,11 @@ enum ValueWire {
     Duration {
         value: CanonicalDuration,
     },
-    // Each element as the double it widens to, the text TypeDB prints.
+    // Each element as the double it widens to, the text TypeDB prints. A
+    // `Number`, not an `f64`, so that a tagged decode also works where
+    // `serde_json` keeps numbers as text (`arbitrary_precision`).
     Vector {
-        value: Vec<f64>,
+        value: Vec<serde_json::Number>,
     },
 }
 
@@ -479,7 +481,13 @@ impl Serialize for CanonicalValue {
             },
             Self::Duration(value) => ValueWire::Duration { value: *value },
             Self::Vector(value) => ValueWire::Vector {
-                value: value.elements().map(f64::from).collect(),
+                value: value
+                    .elements()
+                    .map(|element| {
+                        serde_json::Number::from_f64(f64::from(element))
+                            .expect("a canonical vector's elements are finite")
+                    })
+                    .collect(),
             },
         };
         wire.serialize(serializer)
@@ -500,11 +508,13 @@ impl<'de> Deserialize<'de> for CanonicalValue {
             ValueWire::Decimal { value } => Ok(Self::Decimal(value)),
             ValueWire::Duration { value } => Ok(Self::Duration(value)),
             // A double rounds to the nearest float32, as TypeDB rounds it.
-            ValueWire::Vector { value } => {
-                CanonicalVector::new(value.into_iter().map(|element| element as f32))
-                    .map(Self::Vector)
-                    .map_err(D::Error::custom)
-            }
+            ValueWire::Vector { value } => value
+                .iter()
+                .map(|element| element.as_f64().map(|element| element as f32))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| D::Error::custom("a vector element is not a number"))
+                .and_then(|elements| CanonicalVector::new(elements).map_err(D::Error::custom))
+                .map(Self::Vector),
             ValueWire::Long { value } => {
                 let parsed = value.parse::<i64>().map_err(D::Error::custom)?;
                 if parsed.to_string() != value {
@@ -684,6 +694,20 @@ mod tests {
         assert_eq!(
             crate::codec::from_canonical_json::<CanonicalValue>(&bytes).unwrap(),
             coke
+        );
+        // Negative zero, the smallest subnormal and the largest float32
+        // keep their bits through the canonical bytes.
+        let awkward = CanonicalValue::Vector(
+            CanonicalVector::new([-0.0, f32::from_bits(1), f32::MAX]).unwrap(),
+        );
+        let bytes = crate::codec::to_canonical_json(&awkward).unwrap();
+        assert_eq!(
+            String::from_utf8(bytes.clone()).unwrap(),
+            r#"{"kind":"vector","value":[-0.0,1.401298464324817e-45,3.4028234663852886e+38]}"#
+        );
+        assert_eq!(
+            crate::codec::from_canonical_json::<CanonicalValue>(&bytes).unwrap(),
+            awkward
         );
         // A double rounds to the nearest float32, as TypeDB rounds it; one
         // past float32's range or no element at all is refused.
