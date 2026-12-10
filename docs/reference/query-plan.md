@@ -1499,7 +1499,7 @@ The last step decides what the statement answers (`StepResult`):
 
 | Last step | Recorded terminal | Result |
 |---|---|---|
-| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001`, except after a `reduce` stage with no sort written since it, where the bound would need a sort the caller did not write and TypeDB answers every row | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001`, ordered by the IIDs of the rows' things; after a `reduce` stage, by those of the things a later match declares (`plan([item.step().count(), item.step()])`). With neither such a match nor a sort written since the reduce, no bound is placed: it would need a sort the caller did not write, and TypeDB answers every row | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |

@@ -3360,6 +3360,18 @@ async fn one_handle_is_one_variable() {
                     .len(),
                 3
             );
+            // The rows after a count come from the item matched again, so
+            // a window is ordered by its IIDs as without the count (`reduce
+            // $n = count; match $item_2 isa! item; let $i = iid($item_2);
+            // sort $i; limit 2;`): the first two items inserted.
+            assert_eq!(
+                item_names(
+                    &r.run(plan(&[items.clone(), item.step()]).limit(2), read)
+                        .await
+                        .unwrap()
+                ),
+                ["Mug", "Pen"]
+            );
             // A later step that names a group thing again keeps its
             // conditions whatever ends the statement; only the thing is the
             // kept variable. Per item then the dear item: `...groupby

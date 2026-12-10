@@ -1859,10 +1859,13 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
             vec!["match", "reduce"],
         ),
         (per_item.distinct(), vec!["match", "reduce", "distinct"]),
-        // The item named again after the count is matched afresh.
+        // The item named again after the count is matched afresh; its
+        // rows are that match's, capped with its IIDs breaking ties
+        // (`match $item_2 isa! item; let $i = iid($item_2); sort $i;
+        // limit 100001;`).
         (
             plan(&[items, select(vec![Column::Model(item.clone())])]),
-            vec!["match", "reduce", "match"],
+            vec!["match", "reduce", "match", "sort", "limit"],
         ),
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
@@ -1953,6 +1956,7 @@ fn a_later_step_keeps_the_conditions_on_a_group_thing() {
                 type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Value { .. }) => {
                     "compare"
                 }
+                type_bridge_contract::query_plan::Pattern::Let { .. } => "let",
                 other => panic!("unexpected pattern {other:?}"),
             })
             .collect::<Vec<_>>()
@@ -1970,12 +1974,13 @@ fn a_later_step_keeps_the_conditions_on_a_group_thing() {
         (optional(3).count(), vec!["isa", "has", "compare"]),
         (optional(100).exists(), vec!["isa", "has", "compare"]),
         (sum(optional(3), &alikes), vec!["isa", "has", "compare"]),
-        (optional(3), vec!["isa", "has", "compare"]),
+        // As rows, the alike item matched again breaks the cap's ties.
+        (optional(3), vec!["isa", "has", "compare", "let"]),
         (
             plan(&[per_alike.clone(), alike.step()]).count(),
             vec!["isa"],
         ),
-        (plan(&[per_alike.clone(), alike.step()]), vec!["isa"]),
+        (plan(&[per_alike.clone(), alike.step()]), vec!["isa", "let"]),
     ] {
         assert_eq!(later(&step), patterns, "{step:?}");
     }

@@ -844,14 +844,22 @@ impl PlanBuilder {
     }
 
     /// Whether a window added now is ordered without a sort the caller did
-    /// not write: no reduce before it, so the canonical form breaks ties by
-    /// the rows' IIDs, or a sort since the last match or reduce.
+    /// not write: the canonical form breaks ties by the rows' IIDs when no
+    /// reduce is before it or a match after the last reduce declares a
+    /// thing; otherwise a sort since the last match or reduce orders it.
     pub(crate) fn window_is_ordered(&self) -> bool {
-        !self
+        let reduce = self
             .stages
             .iter()
-            .any(|stage| matches!(stage, Stage::Reduce { .. }))
-            || Stage::stream_is_sorted(&self.stages)
+            .rposition(|stage| matches!(stage, Stage::Reduce { .. }));
+        reduce.is_none_or(|reduce| {
+            self.stages[reduce..].iter().any(|stage| {
+                matches!(stage, Stage::Match { patterns }
+                if patterns.iter().any(|pattern| {
+                    matches!(pattern, Pattern::Read(QueryPattern::Isa { .. }))
+                }))
+            })
+        }) || Stage::stream_is_sorted(&self.stages)
     }
 
     pub(crate) fn step_field(&mut self, field: OwnsFactId) {
