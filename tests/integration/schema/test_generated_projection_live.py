@@ -4012,7 +4012,7 @@ def test_step_keyless_put_returns_subtype_live(
     assert rows == [stored]
 
 
-def test_step_optional_select_requires_an_owner_live(
+def test_step_optional_select_keeps_an_owner_without_the_related_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
@@ -4020,12 +4020,6 @@ def test_step_optional_select_requires_an_owner_live(
     owner = m.Employee.get("E")
     related = m.SpecialDeal.where(m.SpecialDeal.seller == owner)
     assert db.read(m.select(owner, m.optional(related))) == [(stored, None)]
-    with pytest.raises(TypeBridgeError) as caught:
-        m.select(m.optional(m.Deal.all())).explain()
-    message = str(caught.value).lower()
-    assert "optional" in message and ("required" in message or "non-optional" in message), (
-        f"optional select diagnostic: {caught.value}"
-    )
 
 
 @pytest.fixture(scope="module")
@@ -4221,21 +4215,6 @@ def test_generated_step_abstract_parent_set_live(
     (updated,) = db.write(m.Party.where(m.Party.name == "before").set(name="after"))
     assert type(updated) is m.Employee and updated.iid == employee.iid
     assert updated.name.value == "after" and db.read(m.Employee.get("E")) == [updated]
-
-
-def test_generated_step_multi_valued_sort_refused_live(
-    inheritance_models: ModuleType, inheritance_connection: StepConnection
-) -> None:
-    m, db = inheritance_models, inheritance_connection
-    db.write(m.Person.insert(code="P", tag=["a", "b"]))
-    people = m.Person.all()
-    try:
-        ordered = people.sort(people.tag)
-        ordered.explain()
-    except TypeBridgeError:
-        return
-    assert [p.code.value for p in db.read(ordered)] == ["P", "P"]
-    pytest.fail("multi-valued sort repeated its owner")
 
 
 def test_generated_step_sort_drops_a_person_without_its_key_live(

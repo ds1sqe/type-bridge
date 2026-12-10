@@ -2802,10 +2802,12 @@ test("generated step models hydrate concrete subtypes and role players directly 
       // Each tag is a row, as TypeDB's `has tag $t` binds them: the set runs
       // once per tag, answers the chief twice and leaves one tag as the title.
       assert.equal((await target.write(binding.set({ title: binding.tag }))).length, 2);
-      assert.ok(["x", "y"].includes((await target.read(binding.one())).title.value));
+      const retitled = await target.read(binding.one());
+      assert.ok(["x", "y"].includes(retitled.title.value));
+      // A set of no fields answers the chief as it now is.
       for (const values of [{}, { nick: undefined }]) {
         const emptySet = binding.set(values);
-        assert.deepEqual(await target.write(emptySet), [chief]);
+        assert.deepEqual(await target.write(emptySet), [retitled]);
         // A clear then another write run in that order, as TypeDB runs them.
         assert.doesNotThrow(() => plan(binding.set({ nick: null }), emptySet).explain());
       }
