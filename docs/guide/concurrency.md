@@ -442,7 +442,7 @@ many transactions run at once, is the application's policy.
 | Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |
 | Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |
 | Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.commit_failure() == Some(CommitFailure::OutcomeUnknown)` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
-| Discard, keep the transaction | `tx.rollback()` | none: a block commits whole or fails | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
-| Release | `tx.close()` | automatic | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
+| Discard, keep the transaction | none: a block commits whole, and an exception in it discards it | none: a block commits whole or fails | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
+| Release | automatic when the block ends | automatic | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
 
 [writes]: https://github.com/ds1sqe/type-bridge/tree/master/tests/contracts/sdk_conformance/writes
