@@ -10958,7 +10958,7 @@
     {
       "category": "unsupported_capability",
       "code": "vector_value_unsupported",
-      "message": "this SDK has no vector value yet"
+      "message": "a vector in a schema function or struct signature"
     },
     {
       "category": "invalid_plan",
