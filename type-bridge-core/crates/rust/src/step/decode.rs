@@ -310,6 +310,10 @@ scalar_cells!(
         CanonicalValue::String(value) => Some(Ok(value.as_str().to_owned())),
         _ => None,
     },
+    Vec<f32> => |value| match value {
+        CanonicalValue::Vector(value) => Some(Ok(value.elements().collect())),
+        _ => None,
+    },
 );
 
 macro_rules! text_cells {

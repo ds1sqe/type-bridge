@@ -659,7 +659,8 @@ native date type.
 
 A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
 `Vec<f32>` field written, replaced and cleared like any other. The value reads
-back with the same float32 bits. TypeDB orders no vectors, so a vector field
+back with the same float32 bits, as a model field, a value column or a group
+key. TypeDB orders no vectors, so a vector field
 has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector of another length
 is another value type: the plan is refused with `query_plan_write_value_type`
 before anything is sent. The shop's story, run live on TypeDB 3.16:
@@ -668,6 +669,9 @@ before anything is sent. The shop's story, run live on TypeDB 3.16:
 db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;
 db.write(Item::get("Coke").set(Item::EMBEDDING, vec![0.0_f32, 1.0, 0.0, 0.0])).await?;
 let found = db.read(Item::where_(Item::EMBEDDING.eq(vec![0.0_f32, 1.0, 0.0, 0.0]))).await?;
+let column: Vec<(Option<Vec<f32>>,)> = db.read(select((Item::get("Coke").embedding(),))).await?;
+let groups: Vec<(Vec<f32>, (u64,))> =
+    db.read(Item::all().group_by(Item::EMBEDDING).reduce((count(),))).await?;
 db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?; // cleared
 let refused = db.write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0])).await;
 assert_eq!(refused.unwrap_err().code().as_str(), "query_plan_write_value_type");

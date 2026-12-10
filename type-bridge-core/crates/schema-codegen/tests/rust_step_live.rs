@@ -523,16 +523,29 @@ const SHOP_DEFINE: &str = "define attribute name, value string; \
     entity item, owns name @key, owns embedding @card(0..1);";
 
 const SHOP_CONSUMER: &str = r##"
+fn bits_of(vector: &[f32]) -> Vec<u32> {
+    vector.iter().map(|x| x.to_bits()).collect()
+}
+
 fn bits(item: &Item) -> Option<Vec<u32>> {
-    item.embedding().map(|embedding| embedding.value().iter().map(|x| x.to_bits()).collect())
+    item.embedding().map(|embedding| bits_of(embedding.value()))
 }
 
 async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
-    let coke = vec![0.9_f32, 0.1, 0.0, 0.0];
+    // Negative zero, the smallest subnormal and the largest float32 keep
+    // their bits through the write and every read.
+    let coke = vec![-0.0_f32, f32::from_bits(1), f32::MAX, 0.9];
     db.write(Item::insert("Coke").embedding(coke.clone())).await?;
+    db.write(Item::insert("Pepsi").embedding(coke.clone())).await?;
     db.write(Item::insert("Pen")).await?;
     let read = db.read(Item::get("Coke").one()).await?;
-    assert_eq!(bits(&read), Some(coke.iter().map(|x| x.to_bits()).collect()));
+    assert_eq!(bits(&read), Some(bits_of(&coke)));
+    // The embedding read as a value column, and as a group key: Coke and
+    // Pepsi share one; Pen has none and is in no group.
+    let column = db.read(select((Item::get("Coke").embedding(),))).await?;
+    assert_eq!(column.iter().map(|(e,)| e.as_deref().map(bits_of)).collect::<Vec<_>>(), [Some(bits_of(&coke))]);
+    let groups = db.read(Item::all().group_by(Item::EMBEDDING).reduce((count(),))).await?;
+    assert_eq!(groups.iter().map(|(e, (n,))| (bits_of(e), *n)).collect::<Vec<_>>(), [(bits_of(&coke), 2)]);
 
     // TypeDB takes no vector in a `let`: the value is written as it is.
     let drink = vec![0.0_f32, 1.0, 0.0, 0.0];
@@ -706,9 +719,10 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
 }
 
 /// The shop's Coke carries an embedding (TypeDB 3.16): written by an
-/// insert, read back with the same float32 bits, found by equality,
-/// replaced by `set` and cleared by `set(None)`, on both routes. A length-3
-/// embedding is refused before anything is sent.
+/// insert, read back with the same float32 bits as a model field, a value
+/// column and a group key, found by equality, replaced by `set` and
+/// cleared by `set(None)`, on both routes. A length-3 embedding is refused
+/// before anything is sent.
 #[test]
 #[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {
