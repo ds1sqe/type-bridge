@@ -416,12 +416,13 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         prepared: &PreparedProjectedBatchInvocation<'_>,
         plan: &BatchPlan<'_>,
         things: &crate::BatchWriteResult<ProjectedThing>,
+        unmatched: &std::collections::BTreeSet<usize>,
         ledger: &mut ExecutionLedger,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         if prepared.batch().operation() != ProjectedBatchOperation::Update {
             return Ok(());
         }
-        if things.input_indexes().len() == plan.rows.len() {
+        if things.input_indexes().len() == plan.rows.len() && unmatched.is_empty() {
             return Ok(());
         }
         let returned = things
@@ -432,7 +433,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         let missed = plan
             .rows
             .iter()
-            .filter(|(ordinal, _)| !returned.contains(ordinal))
+            .filter(|(ordinal, _)| !returned.contains(ordinal) || unmatched.contains(ordinal))
             .copied()
             .collect::<Vec<_>>();
         let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {

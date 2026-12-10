@@ -1127,6 +1127,9 @@ impl ProjectedBatchExecutor<'_> {
                     .push(row_iid(row).unwrap_or_default().to_owned());
             }
             let mut reference_order = None;
+            // Rows whose first piece matched nothing: a missing IID, or an
+            // update whose key guard failed while later pieces still ran.
+            let mut unmatched = std::collections::BTreeSet::new();
             while let Some(step) = program.next().map_err(diagnostic)? {
                 let records_answers = program.records_answers();
                 let mut recorded = Vec::new();
@@ -1337,6 +1340,9 @@ impl ProjectedBatchExecutor<'_> {
                         },
                     )
                     .await?;
+                    if step.missing_iid_noop && !matches!(returned, Some(Some(_))) {
+                        unmatched.insert(step.ordinal);
+                    }
                     if records_answers {
                         record_static_answer(&mut program, &step, recorded, true)?;
                         continue;
@@ -1388,8 +1394,15 @@ impl ProjectedBatchExecutor<'_> {
             }
 
             prepared.check_control()?;
-            self.refuse_changed_update_keys(lease, prepared, plan, &things, &mut ledger)
-                .await?;
+            self.refuse_changed_update_keys(
+                lease,
+                prepared,
+                plan,
+                &things,
+                &unmatched,
+                &mut ledger,
+            )
+            .await?;
             return Ok(ProjectedBatchResult::Things(things));
         }
         let authority = Arc::clone(&plan.authority);

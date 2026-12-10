@@ -558,7 +558,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
                     ProjectedBatchOperation::Update,
                     vec![ProjectedBatchRow::Update {
                         iid: second_person.clone(),
-                        replacement: person_create(&installed, &ids, "p-1-updated", true),
+                        replacement: person_create(&installed, &ids, "p-1", true),
                     }],
                 )
                 .unwrap(),
@@ -570,7 +570,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     assert_eq!(updated[0].iid(), second_person);
     assert_eq!(
         field_value(&updated[0], &ids.person, &ids.key),
-        &CanonicalValue::String(CanonicalString::new("p-1-updated").unwrap())
+        &CanonicalValue::String(CanonicalString::new("p-1").unwrap())
     );
     assert_eq!(
         field_value(&updated[0], &ids.person, &ids.datetime_tz),
@@ -685,7 +685,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
                             &ids.membership,
                             member_role.clone(),
                             &ids.key,
-                            "m-0-updated",
+                            "m-0",
                             vec![reference(&installed, &ids.person, &first_person)],
                         ),
                     }],
@@ -699,7 +699,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     assert_eq!(updated_membership[0].iid(), membership_iid);
     assert_eq!(
         field_value(&updated_membership[0], &ids.membership, &ids.key),
-        &CanonicalValue::String(CanonicalString::new("m-0-updated").unwrap())
+        &CanonicalValue::String(CanonicalString::new("m-0").unwrap())
     );
     assert_role_players(
         &updated_membership[0],
@@ -2217,10 +2217,13 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
             registry.clone(),
             registry.relation(&relation_name).unwrap(),
         );
+        // Every player is proven to exist before the relation is allocated
+        // (five probes), then the relation is inserted with its first player
+        // and the rest attach in five pieces: eleven statements.
         for fail in [false, true] {
             let value = format!("dynamic-role-{literal}-{fail}");
             *log.lock().unwrap() = DispatchLog {
-                fail_at: fail.then_some(3),
+                fail_at: fail.then_some(11),
                 ..Default::default()
             };
             let result = dynamic_relation
@@ -2231,7 +2234,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                 .await;
             {
                 let observed = log.lock().unwrap();
-                assert_eq!(observed.statements.len(), 3);
+                assert_eq!(observed.statements.len(), 11);
                 assert_eq!(observed.opened, [TxType::Write]);
                 assert_eq!(
                     (observed.commits, observed.rollbacks),
@@ -2266,7 +2269,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                 let value = format!("projected-{literal}-{relation}-{fail}");
                 let input = wide_input(relation, &value);
                 *log.lock().unwrap() = DispatchLog {
-                    fail_at: fail.then_some(if relation { 3 } else { 2 }),
+                    fail_at: fail.then_some(if relation { 11 } else { 2 }),
                     ..Default::default()
                 };
                 let batch = ProjectedBatch::try_new(
@@ -2285,7 +2288,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                     .await;
                 assert_eq!(
                     log.lock().unwrap().statements.len(),
-                    if relation { 3 } else { 2 }
+                    if relation { 11 } else { 2 }
                 );
                 assert_eq!(log.lock().unwrap().opened, [TxType::Write]);
                 if fail {
@@ -2335,7 +2338,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                     let value = format!("controlled-put-{literal}-{relation}-{borrowed}-{fail}");
                     let input = wide_input(relation, &value);
                     *log.lock().unwrap() = DispatchLog {
-                        fail_at: fail.then_some(if relation { 3 } else { 2 }),
+                        fail_at: fail.then_some(if relation { 11 } else { 2 }),
                         ..Default::default()
                     };
                     let result = if borrowed {
@@ -2385,7 +2388,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                         let observed = log.lock().unwrap();
                         assert_eq!(
                             observed.statements.len(),
-                            if relation { 3 } else { 2 },
+                            if relation { 11 } else { 2 },
                             "controlled Put relation={relation} borrowed={borrowed} fail={fail}"
                         );
                         assert_eq!(observed.opened, [TxType::Write]);
@@ -2464,7 +2467,7 @@ async fn wide_manager_rows_match_prior_answers_and_last_piece_is_atomic_live() {
                                 thing.iid()
                             );
                             let observed = log.lock().unwrap();
-                            assert_eq!(observed.statements.len(), if relation { 3 } else { 2 });
+                            assert_eq!(observed.statements.len(), if relation { 11 } else { 2 });
                             assert_eq!(observed.opened, [TxType::Write]);
                             assert_eq!((observed.commits, observed.rollbacks), (1, 0));
                         }
@@ -2974,10 +2977,12 @@ select $root; distinct;
         );
         assert!(manager.get_by_iid_exact("0xffff").await.unwrap().is_none());
         let observed = wide_log.lock().unwrap();
+        // Write pieces are fixed statements: the absent row's attach piece
+        // is still sent and matches nothing, then the later row runs.
         assert_eq!(
             observed.statements.len(),
-            2,
-            "the absent seed skips its attach piece and the later row still runs"
+            3,
+            "the absent seed's attach piece matches nothing and the later row still runs"
         );
         assert_eq!(observed.opened, [TxType::Write]);
         assert_eq!((observed.commits, observed.rollbacks), (1, 0));
@@ -4374,7 +4379,7 @@ async fn wide_relation_missing_player_refuses_before_allocation_live() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB server"]
-async fn explicit_wide_updates_keep_invocation_start_key_references_live() {
+async fn wide_updates_refuse_changed_keys_and_writes_keep_start_key_references_live() {
     use type_bridge_orm::_manager::{DynamicEntityManager, DynamicRelationManager};
     let _guard = crate::common::integration_test_guard().await;
     let database = setup_db().await;
@@ -4466,7 +4471,6 @@ async fn explicit_wide_updates_keep_invocation_start_key_references_live() {
         installed.manager_registry().unwrap(),
         registry.relation("snapshot-edge").unwrap(),
     );
-    let mut failures = Vec::new();
     let defaults = type_bridge_contract::limits::QueryLimits::PLAN.structural;
     for (literal, (selected_slots, input_rows)) in [false, true].into_iter().flat_map(|literal| {
         [
@@ -4518,76 +4522,28 @@ async fn explicit_wide_updates_keep_invocation_start_key_references_live() {
                         rows,
                     )
                     .unwrap();
+                    // Keys are immutable on update: the change is refused
+                    // at every width, and the stored key stays.
                     let tx = counted.transaction_context(TxType::Write).await.unwrap();
-                    let result = ProjectedBatchExecutor::new(&installed)
+                    let refusal = ProjectedBatchExecutor::new(&installed)
                         .execute_in_transaction(&tx, &batch, control())
-                        .await;
-                    eprintln!(
-                        "snapshot reference literal={literal} self={self_playing} width={width} by_iid={by_iid}: success={}, diagnostic={:?}",
-                        result.is_ok(),
-                        result.as_ref().err().map(|error| error.code())
-                    );
-                    if let Err(error) = &result {
-                        failures.push(format!(
-                            "literal={literal} self={self_playing} width={width}: {}",
-                            error.code().as_str()
-                        ));
-                        tx.rollback().await.unwrap();
-                        continue;
-                    }
-                    let statements = if width == 0 {
-                        1
-                    } else {
-                        let ordinary = if self_playing || by_iid { 3 } else { 4 };
-                        ordinary
-                            + usize::from(selected_slots == 4 && !self_playing && !by_iid)
-                            + usize::from(input_rows == 2)
-                    };
-                    assert_eq!(log.lock().unwrap().statements.len(), statements);
-                    let output = things(result.unwrap());
+                        .await
+                        .expect_err("a changed key is refused");
                     assert_eq!(
-                        output[0].fields()[&field(&edge, &key)][0].value(),
-                        &CanonicalValue::String(CanonicalString::new("a2").unwrap())
-                    );
-                    let referenced = if self_playing { &output[0] } else { &output[1] };
-                    assert_eq!(referenced.roles()[&prior][0].iid(), first.iid());
-                    assert_eq!(
-                        output[0]
-                            .fields()
-                            .get(&field(&edge, &tag))
-                            .map_or(0, Vec::len),
-                        width
+                        refusal.code().as_str(),
+                        "query_plan_key_update",
+                        "literal={literal} self={self_playing} width={width} by_iid={by_iid}"
                     );
                     tx.rollback().await.unwrap();
                     assert_eq!(log.lock().unwrap().commits, 0);
-                    assert_eq!(log.lock().unwrap().rollbacks, 1);
-                    assert_eq!(
-                        raw.get_by_iid(first.iid()).await.unwrap()[0].iid.as_deref(),
-                        Some(first.iid())
-                    );
-                    if width > 0 {
-                        *log.lock().unwrap() = DispatchLog {
-                            fail_at: Some(statements),
-                            ..Default::default()
-                        };
-                        let failure = ProjectedBatchExecutor::new(&installed)
-                            .execute(&counted, &batch, control())
-                            .await
-                            .unwrap_err();
-                        assert_eq!(failure.code().as_str(), "transaction_state_invalid");
-                        {
-                            let observed = log.lock().unwrap();
-                            assert_eq!(observed.statements.len(), statements);
-                            assert_eq!(observed.opened, [TxType::Write]);
-                            assert_eq!((observed.commits, observed.rollbacks), (0, 1));
-                        }
-                        let original = raw.get_by_iid(first.iid()).await.unwrap();
-                        assert!(
-                            original[0].attributes.iter().any(|(name, value)| name
-                                == "snapshot-key"
+                    let stored = raw.get_by_iid(first.iid()).await.unwrap();
+                    assert!(
+                        stored[0]
+                            .attributes
+                            .iter()
+                            .any(|(name, value)| name == "snapshot-key"
                                 && value == &type_bridge_orm::AttributeValue::String("a".into()))
-                        );
-                    }
+                    );
                 }
             }
         }
@@ -4680,7 +4636,6 @@ async fn explicit_wide_updates_keep_invocation_start_key_references_live() {
             );
         }
     }
-    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[tokio::test]
@@ -4810,11 +4765,18 @@ async fn generic_relation_updates_keep_prior_row_visibility_and_snapshots_live()
                 descriptor.clone(),
             );
             let mut expected = Vec::new();
+            // As in TypeDB, an update whose player lookup matches nothing
+            // answers no rows; the old value is gone after the first update.
             let mut old_failed = false;
             for (iid, fields, players) in &items {
-                match looped.update_and_get_exact(iid, fields, players).await {
-                    Ok(rows) => expected.push(rows.item().expect("one updated root").clone()),
-                    Err(_) => {
+                match looped
+                    .update_and_get_exact(iid, fields, players)
+                    .await
+                    .unwrap()
+                    .item()
+                {
+                    Some(root) => expected.push(root.clone()),
+                    None => {
                         old_failed = true;
                         break;
                     }
@@ -5113,7 +5075,15 @@ async fn generic_manager_query_limits_choose_full_plans_or_existing_pieces_live(
                 .await
                 .unwrap();
             assert_eq!(actual.as_slice(), std::slice::from_ref(&hit));
-            let expected = if bindings > 256 && terms > 256 { 1 } else { 4 };
+            // One full plan when both limits fit the 300 tags. Otherwise the
+            // write pieces are fixed, so a hit and a near miss send the same
+            // statements: a probe, the insert, a re-probe, and with fewer than
+            // 300 bindings an attach piece that takes the tags as 300 rows.
+            let expected = match (bindings > 256, terms > 256) {
+                (true, true) => 1,
+                (true, false) => 3,
+                (false, _) => 4,
+            };
             assert_eq!(log.lock().unwrap().statements.len(), expected);
             assert_eq!(log.lock().unwrap().commits, 1);
             let mut near = fields.clone();
@@ -5128,11 +5098,6 @@ async fn generic_manager_query_limits_choose_full_plans_or_existing_pieces_live(
                 .unwrap()
                 .remove(0);
             assert_ne!(created, hit);
-            let expected = if bindings > 256 {
-                if terms > 256 { 1 } else { 4 }
-            } else {
-                5
-            };
             assert_eq!(log.lock().unwrap().statements.len(), expected);
             assert_eq!(log.lock().unwrap().opened, [TxType::Write]);
             assert_eq!(log.lock().unwrap().commits, 1);
@@ -5931,10 +5896,10 @@ async fn mixed_wide_full_match_puts_use_static_probes_and_rollback_last_piece_li
     let default_rows = type_bridge_contract::limits::QueryLimits::PLAN
         .structural
         .input_rows;
-    for (literal, input_rows) in [false, true]
-        .into_iter()
-        .flat_map(|literal| [default_rows, 8].map(move |rows| (literal, rows)))
-    {
+    // Chunking at eight input rows does not depend on the transport, and the
+    // literal spelling of those 20 wide statements takes about the whole
+    // 60 s transaction deadline on TypeDB 3.16, so it runs with Given rows.
+    for (literal, input_rows) in [(false, default_rows), (false, 8), (true, default_rows)] {
         let raw = DynamicEntityManager::from_registry(
             &database,
             installed.manager_registry().unwrap(),
