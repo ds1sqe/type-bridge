@@ -865,8 +865,21 @@ export function defineModel<
       }
       for (const member of members) {
         let value = input[member.name];
-        if (createInput && Object.hasOwn(definition.fields, member.name) && value != null) {
-          const create = attributeConstructors.get(fieldAttributeTypeKey(definition.fields, member.name));
+        const attribute =
+          createInput && Object.hasOwn(definition.fields, member.name) && value != null
+            ? fieldAttributeTypeKey(definition.fields, member.name)
+            : undefined;
+        // A vector is itself an array. Count it only after wrapping it as an attribute.
+        const vector = attribute !== undefined && runtimeModels.get(attribute)?.definition.valueType?.startsWith("vector(");
+        const checkMultiplicity = (): void => {
+          validateMultiplicity(member.name, value, member.multiplicity);
+          if (createInput) {
+            validateCreateMemberCount(definition.typeKey, member.name, value);
+          }
+        };
+        if (!vector) checkMultiplicity();
+        if (attribute !== undefined) {
+          const create = attributeConstructors.get(attribute);
           const field = fieldTokenStates.get((definition.fields as Readonly<Record<string, object>>)[member.name]!);
           if (create !== undefined && field !== undefined) {
             // A host value is constructed as its field's attribute; a model value is taken as given.
@@ -874,14 +887,10 @@ export function defineModel<
               typeof item === "object" && item !== null && Object.hasOwn(item, "__typebridgeModel")
                 ? item
                 : create(item, fieldIdentity(field));
-            // Wrap a scalar vector as one attribute before checking multiplicity.
             value = member.multiplicity.container === "sequence" && Array.isArray(value) ? value.map(wrap) : wrap(value);
           }
         }
-        validateMultiplicity(member.name, value, member.multiplicity);
-        if (createInput) {
-          validateCreateMemberCount(definition.typeKey, member.name, value);
-        }
+        if (vector) checkMultiplicity();
         if (member.accepted !== undefined) {
           validateAccepted(member.name, value, member.accepted);
         }

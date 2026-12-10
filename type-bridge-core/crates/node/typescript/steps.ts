@@ -913,8 +913,10 @@ class StepModel {
     for (const [name, field] of Object.entries(this.spec.fields)) {
       if (!named.has(name)) continue;
       const value = named.get(name);
-      // A vector is one value unless the input is an array of vectors.
-      const many = Array.isArray(value) && (!field.kind.startsWith("vector(") || value.every(Array.isArray));
+      // Only a non-empty array of arrays holds several vectors. The core
+      // must see `[]` as one empty vector so it can reject it.
+      const vector = field.kind.startsWith("vector(");
+      const many = Array.isArray(value) && (!vector || (value.length > 0 && value.every(Array.isArray)));
       for (const item of many ? value : [value]) {
         if (item instanceof StepExpr) matched = true;
         owns.push(field.owns);

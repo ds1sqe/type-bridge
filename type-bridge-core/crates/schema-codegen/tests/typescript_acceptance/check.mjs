@@ -56,6 +56,7 @@ function checkGuideExamples() {
     ["doc-purchase", `${writes}/purchase/schema/fragments/purchase.yaml`],
     ["node_modules/app-models", "examples/schema/application.yaml"],
     ["doc-migration", "type-bridge-core/crates/cli/tests/migration_user_steps_live/person.yaml"],
+    ["generated/embedding", "type-bridge-core/crates/schema-codegen/tests/acceptance/schema-shop-embedding.yaml"],
   ];
   for (const [page, output] of [["SKILL", "generated/app-models"], ["guide/attributes", "generated/models"], ["guide/entities", "doc-entities"]]) {
     const schema = resolve(STAGE, `schema-${output.split("/").pop()}.yaml`);

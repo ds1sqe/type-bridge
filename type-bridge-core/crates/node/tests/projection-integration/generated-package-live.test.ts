@@ -2545,7 +2545,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
 
 test("the shop's Coke embedding is written, replaced and cleared directly and over the proxy", { timeout: 360_000 }, async () => {
   // TypeDB 3.16: an embedding is a `readonly number[]` field, written and read
-  // as any value, compared by equality; a length-3 one is refused before sending.
+  // as any value, compared by equality; a length-3 or an empty one is refused
+  // before sending.
   const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-embedding-"));
   let database: ReturnType<typeof connectIntegration> | undefined;
   let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
@@ -2583,6 +2584,8 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
       await assert.rejects(target.write(Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] })),
         { code: "query_plan_write_value_type" });
       assert.deepEqual(await target.read(Item.get("Coke")), [read]);
+      // `[]` is one empty vector, not zero vectors: refused before sending.
+      assert.throws(() => Item.insert({ name_: "Pepsi", embedding: [] }), { code: "invalid_canonical_scalar" });
 
       await target.write(Item.get("Coke").set({ embedding: null }));
       assert.equal((await target.read(Item.get("Coke").one())).embedding, null);

@@ -461,12 +461,16 @@ value type: the write is refused with `query_plan_write_value_type` before
 anything is sent. The shop's story, run live on TypeDB 3.16:
 
 ```ts
-await db.write(Item.insert({ name_: "Coke", embedding: [0.9, 0.1, 0.0, 0.0] }));
-await db.write(Item.get("Coke").set({ embedding: [0.0, 1.0, 0.0, 0.0] }));
-const found = await db.read(Item.where(Item.embedding.eq([0.0, 1.0, 0.0, 0.0])));
-await db.write(Item.get("Coke").set({ embedding: null })); // cleared
-await assert.rejects(db.write(Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] })),
-  { code: "query_plan_write_value_type" });
+import { Item as Product } from "./generated/embedding/dist/index.js";
+
+await db.write(Product.insert({ name_: "Coke", embedding: [0.9, 0.1, 0.0, 0.0] }));
+await db.write(Product.get("Coke").set({ embedding: [0.0, 1.0, 0.0, 0.0] }));
+const drinks = await db.read(Product.where(Product.embedding.eq([0.0, 1.0, 0.0, 0.0])));
+await db.write(Product.get("Coke").set({ embedding: null })); // cleared
+// Refused before sending: query_plan_write_value_type.
+await db.write(Product.get("Coke").set({ embedding: [1.0, 0.0, 0.0] }));
+// Throws invalid_canonical_scalar: `[]` is one empty vector, not zero vectors.
+Product.insert({ name_: "Pepsi", embedding: [] });
 ```
 
 ## Identifiers
