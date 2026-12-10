@@ -264,12 +264,11 @@ impl<'de> Deserialize<'de> for ValueTypeTag {
     {
         let value = std::borrow::Cow::<str>::deserialize(deserializer)?;
         // Serde's derive accepted only canonical spellings; keep that.
-        match value.parse() {
-            Ok(Self::DateTimeTz) if value != "datetime_tz" => None,
-            Ok(tag) => Some(tag),
-            Err(_) => None,
-        }
-        .ok_or_else(|| D::Error::custom(format!("unknown value type `{value}`")))
+        value
+            .parse::<Self>()
+            .ok()
+            .filter(|tag| tag.as_str() == value)
+            .ok_or_else(|| D::Error::custom(format!("unknown value type `{value}`")))
     }
 }
 
@@ -682,7 +681,13 @@ mod tests {
             serde_json::to_string(&ValueTypeTag::DateTimeTz).unwrap(),
             r#""datetime_tz""#
         );
-        assert!(serde_json::from_str::<ValueTypeTag>(r#""datetime-tz""#).is_err());
+        // The wire takes only the canonical spellings.
+        for alias in [r#""datetime-tz""#, r#""vector( 04 ,\"float32\")""#] {
+            assert!(
+                serde_json::from_str::<ValueTypeTag>(alias).is_err(),
+                "{alias}"
+            );
+        }
 
         let coke = CanonicalValue::Vector(CanonicalVector::new([0.9, -0.0, 0.0, 1.0]).unwrap());
         assert_eq!(coke.value_type(), tag);
