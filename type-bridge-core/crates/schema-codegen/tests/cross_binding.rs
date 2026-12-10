@@ -393,6 +393,73 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     assert!(c_package.get("src/models.c").is_some());
 }
 
+/// TypeDB takes a vector as a struct field, but no generator has a form
+/// for a vector in a struct or function signature yet: each refuses the
+/// shop's `scan` with `vector_value_unsupported`, naming it.
+#[test]
+fn every_generator_refuses_a_vector_in_a_struct() {
+    const SHOP: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+entities:
+  item:
+    owns: { name: { key: true } }
+structs:
+  scan:
+    fields:
+      - { name: embedding, type: 'vector(4, "float32")' }
+"#;
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), SHOP)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+    let resolved = resolve(&declared, &profile).unwrap();
+    let authority = support::authority(SHOP);
+    macro_rules! refusal {
+        ($emitter:expr, $target:expr, $config:expr) => {{
+            let emitter = $emitter;
+            let projection = project(
+                &resolved,
+                $target,
+                &$config,
+                &emitter.generator_handlers_for(&resolved),
+                &emitter.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap();
+            emitter.emit(&projection, &authority).unwrap_err()
+        }};
+    }
+    for error in [
+        refusal!(
+            RustEmitter::new(),
+            BindingTarget::Rust,
+            ProjectionConfig::rust()
+        ),
+        refusal!(
+            PythonEmitter::new(),
+            BindingTarget::Python,
+            ProjectionConfig::python()
+        ),
+        refusal!(
+            TypeScriptEmitter::new(),
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript()
+        ),
+        refusal!(
+            CEmitter::new(),
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap())
+        ),
+    ] {
+        assert_eq!(error.code().as_str(), "vector_value_unsupported", "{error}");
+        assert_eq!(
+            error.details().get("label"),
+            Some(&"scan".into()),
+            "{error}"
+        );
+    }
+}
+
 /// The shop's items carry an embedding, and every generator spells it as
 /// its language's sequence of 32-bit floats: Rust as `Vec<f32>`, Python as
 /// a `Vector` attribute holding `tuple[float, ...]`, TypeScript as

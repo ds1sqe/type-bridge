@@ -512,15 +512,18 @@ const SHOP_SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
   name: { value: string }
   embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
+  colour: { value: { type: 'vector(3, "float32")', index: hnsw:cosine } }
 entities:
   item:
     owns:
       name: { key: true }
       embedding: { card: { min: 0, max: 1 } }
+      colour: { card: { min: 0, max: 3 } }
 "#;
 const SHOP_DEFINE: &str = "define attribute name, value string; \
     attribute embedding, value vector(4, \"float32\") @index(hnsw:cosine); \
-    entity item, owns name @key, owns embedding @card(0..1);";
+    attribute colour, value vector(3, \"float32\") @index(hnsw:cosine); \
+    entity item, owns name @key, owns embedding @card(0..1), owns colour @card(0..3);";
 
 const SHOP_CONSUMER: &str = r##"
 fn bits_of(vector: &[f32]) -> Vec<u32> {
@@ -535,11 +538,18 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     // Negative zero, the smallest subnormal and the largest float32 keep
     // their bits through the write and every read.
     let coke = vec![-0.0_f32, f32::from_bits(1), f32::MAX, 0.9];
-    db.write(Item::insert("Coke").embedding(coke.clone())).await?;
+    // Coke's label colours, red and white, are two values of one vector
+    // attribute.
+    let (red, white) = (vec![1.0_f32, 0.0, 0.0], vec![1.0_f32, 1.0, 1.0]);
+    db.write(Item::insert("Coke").embedding(coke.clone()).colour([red.clone(), white.clone()])).await?;
     db.write(Item::insert("Pepsi").embedding(coke.clone())).await?;
     db.write(Item::insert("Pen")).await?;
     let read = db.read(Item::get("Coke").one()).await?;
     assert_eq!(bits(&read), Some(bits_of(&coke)));
+    let mut colours: Vec<_> = read.colour().iter().map(|colour| bits_of(colour.value())).collect();
+    colours.sort();
+    assert_eq!(colours, [bits_of(&red), bits_of(&white)]);
+    assert_eq!(db.read(Item::where_(Item::COLOUR.eq(white.clone())).count()).await?, 1);
     // The embedding read as a value column, and as a group key: Coke and
     // Pepsi share one; Pen has none and is in no group.
     let column = db.read(select((Item::get("Coke").embedding(),))).await?;
@@ -721,11 +731,12 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
     run_consumer(&["multiple-sort"]);
 }
 
-/// The shop's Coke carries an embedding (TypeDB 3.16): written by an
-/// insert, read back with the same float32 bits as a model field, a value
-/// column and a group key, found by equality, replaced by `set` and
-/// cleared by `set(None)`, on both routes. A length-3 embedding and a sort
-/// by the embedding are refused before anything is sent.
+/// The shop's Coke carries an embedding (TypeDB 3.16) beside two label
+/// colours (a multi-valued vector): written by an insert, read back with
+/// the same float32 bits as a model field, a value column and a group key,
+/// found by equality, replaced by `set` and cleared by `set(None)`, on both
+/// routes. A length-3 embedding and a sort by the embedding are refused
+/// before anything is sent.
 #[test]
 #[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {
