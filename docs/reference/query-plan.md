@@ -940,8 +940,14 @@ every read of the handle while it is live:
   required, as a later `match $other isa! item;` does;
 - two handles of one field (`thing.field(attribute)` called twice) are two
   variables wherever they are read: conditions, columns, sort keys, group
-  keys and write values. An SDK that hands one handle twice gets one
-  variable.
+  keys and write values. The Python and TypeScript SDKs resolve each
+  field reference (`Item.tag`) to a new handle where it is used, so a
+  field read twice there is two variables: on the shop (Pen red and blue,
+  Mug red), `len(Item.tag) + len(Item.tag)` as a write value runs on 5
+  rows (Pen's four pairs, Mug's one) where one variable runs on 3,
+  `Item.tag, Item.tag` as group keys gives the four pairs, and as sort
+  keys gives 5 rows. The Rust builder's handle is a value: one handle
+  used twice is one variable.
 
 The order the conditions are written in never changes the TypeQL. Where the
 one-variable TypeQL is one TypeDB refuses, the statement is refused by
