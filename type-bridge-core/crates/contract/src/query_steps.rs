@@ -2872,6 +2872,14 @@ impl Flatten {
             Shape::Reduce { reduce, .. } => {
                 self.read_answer(&node.shape)?;
                 let (groups, outputs) = self.reduce(reduce)?;
+                // One row per group: `first` and `one` narrow them as a
+                // `limit` after the reduce, which the window rules then
+                // read as any other. Without groups there is one row.
+                if !groups.is_empty()
+                    && let Some(rows) = narrow_rows(node.narrow)
+                {
+                    self.builder.step_limit(rows);
+                }
                 let mut columns = groups.clone();
                 columns.extend(outputs);
                 self.builder.returning(columns);

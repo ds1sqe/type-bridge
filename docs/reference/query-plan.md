@@ -1528,6 +1528,13 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`).
 
+On a grouped `.reduce(..)` they are a `limit` after the reduce
+(`reduce $c = count($t) groupby $item; limit 1;`), which TypeDB runs on
+the groups in no order; like a `limit` written there, it needs a sort
+written after the reduce (`query_plan_unordered_truncation`), and with
+one, `reduce(..).sort(..).first()` keeps the first group. Without
+groups a reduce answers one row, which they leave as it is.
+
 A deleting statement answers its count or, when it ends on the delete, its
 deleted models: `p.delete()` answers a snapshot of each, including its IID,
 fields and players. Only the root is marked deleted. The snapshot requires a

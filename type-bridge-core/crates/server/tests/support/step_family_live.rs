@@ -3360,6 +3360,12 @@ async fn one_handle_is_one_variable() {
                     .len(),
                 3
             );
+            // `first` on the groups is a `limit 1` TypeDB runs in no
+            // order, so it needs a sort, as a `limit` written there does.
+            assert_eq!(
+                r.run(per_item.first(), read).await.unwrap_err(),
+                "query_plan_unordered_truncation"
+            );
             // The rows after a count come from the item matched again, so
             // a window is ordered by its IIDs as without the count (`reduce
             // $n = count; match $item_2 isa! item; let $i = iid($item_2);

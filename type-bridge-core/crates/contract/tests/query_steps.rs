@@ -1854,7 +1854,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         (
             plan(&[
                 per_item.clone(),
-                select(vec![Column::Model(item.clone()), Column::Value(c)]),
+                select(vec![Column::Model(item.clone()), Column::Value(c.clone())]),
             ]),
             vec!["match", "reduce"],
         ),
@@ -1869,7 +1869,24 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         ),
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
-    } // A group thing of an optional column stays optional: its `try` is
+    }
+    // `first` and `one` narrow a grouped reduce with a `limit` after it,
+    // which TypeDB runs on its groups in no order: like a `limit` written
+    // there, it needs a sort, and with one it is that window.
+    assert_eq!(
+        refusal(&per_item.first()),
+        "query_plan_unordered_truncation"
+    );
+    assert_eq!(refusal(&per_item.one()), "query_plan_unordered_truncation");
+    assert_eq!(
+        stage_kinds(&build(
+            &per_item
+                .sort(vec![(c.clone(), OrderDirection::Descending)])
+                .first()
+        )),
+        ["match", "reduce", "sort", "limit"]
+    );
+    // A group thing of an optional column stays optional: its `try` is
     // kept in the terminal reduce and before a reduce stage, and TypeDB's
     // absent group answers (`try { $item_2 isa! item; ... }; reduce $n =
     // count groupby $item_2;`). Each `isa` of an item, by depth.
