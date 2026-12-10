@@ -934,6 +934,10 @@ every read of the handle while it is live:
   variable;
 - reading a live handle names no thing: a `select` that keeps a value but
   drops its thing leaves the thing out of later matches;
+- a later step that names a reduce's group thing again keeps its match and
+  conditions, whatever ends the statement: only the thing's binding is the
+  kept variable, and a bare later step on an optional group makes it
+  required, as a later `match $other isa! item;` does;
 - two handles of one field (`thing.field(attribute)` called twice) are two
   variables wherever they are read: conditions, columns, sort keys, group
   keys and write values. An SDK that hands one handle twice gets one
@@ -977,6 +981,8 @@ place:
 | `not`, a write, a later match | `plan([item.and(not(t == "blue")).set(stock = 0), item.and(t == "red").step()]).count()` | `$item has tag $t; not { $t == "blue"; }; update $item has stock == 0; match $t == "red"; reduce $n = count;` | 2; Pen and Mug have stock 0 |
 | an optional column's `try`, then a sort key | `select([Model(item), Optional(other.and(other.tag == t))]).sort(t)` | `$item has tag $t; try { $other isa! item; $other has tag $o; $o == $t; }; sort $t;` | 5 rows: Pen with Pen (blue); Pen and Mug each with Pen and Mug (red); no Coke |
 | a group thing of an optional column | `select([Model(item), Optional(other)]).reduce([Value::thing(other)], count)`; before another step, `plan([that, item.step()]).count()` | `$item isa! item; try { $other isa! item; $item has tag $t; $other has tag $o; $o == $t; }; reduce $n = count groupby $other;` | Pen 3, Mug 2 and the absent group 1 (Coke); 9 before `item.step()` |
+| a group thing named again with a condition | `plan([per_item, item.and(price > 3).step()])` with `per_item = item.step().reduce([Value::thing(item)], count(t))`, ending in `.count()`, `.exists()` (over 100), `.reduce([], sum(c))` or rows | `try { $item has tag $t; }; reduce $c = count($t) groupby $item; match $item has price $p; $p > 3; reduce $n = count;` | 2; no row over 100; sum 1; Mug and Coke. Grouped by the optional `other` above, then `other.and(price > 3)`: 1; no row; sum 2; Mug |
+| an optional group thing named again, bare | `plan([select([Model(item), Optional(other)]).reduce([Value::thing(other)], count), other.step()])` | `... reduce $n = count groupby $other; match $other isa! item; select $other;` | Pen and Mug: the absent group is no row |
 | a dropped thing named again | `plan([dear.delete(), dear.step()]).count()` | `$item has price $p; $p > 3; delete $item; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; reduce $n = count;` | 0 |
 | a kept value; its thing named again | `plan([select([Value(price)]), dear.set(stock = 0)]).count()` | `$item has price $p; select $p; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; update $item_2 has stock == 0; reduce $n = count;` | 6; Pen keeps 3 |
 | a kept value of a kept thing; another thing named again | `plan([select([item, t, alike]), select([item, t]), select([t, alike])]).count()` | `$item has tag $t; $alike has tag $a; $a == $t; select $item, $alike, $t; select $item, $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 5 |

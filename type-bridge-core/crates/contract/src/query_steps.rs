@@ -37,7 +37,10 @@
 //! again after that, it is read afresh. A
 //! `delete` does not end it: a value read before the delete keeps what it
 //! read. A dropped thing matched afresh reads the handles of its own
-//! conditions afresh, on the new thing. A live handle names no thing.
+//! conditions afresh, on the new thing. A live handle names no thing. A
+//! later step that names a reduce's group thing keeps its conditions; the
+//! group is the thing's variable, required there as a later `match` makes
+//! it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -1003,6 +1006,11 @@ pub fn plan(steps: &[Step]) -> Step {
             stages.extend(mention(result_things(&step.0.stages, &step.0.shape)));
             narrowed_early |= step.0.narrow != Narrow::All;
             result_early |= step.0.is_result;
+        } else if index > 0 && step.0.stages.is_empty() {
+            // A last step with no stage of its own names its things here,
+            // as a later TypeQL `match` does: with their conditions, and a
+            // reduce's group thing, kept as its variable, required.
+            stages.extend(mention(shape_things(&step.0.shape)));
         }
     }
     let (shape, narrow) = steps
@@ -1911,8 +1919,12 @@ impl Flatten {
             {
                 self.mention_value(value, pending);
             }
+            // A condition already emitted is not emitted again, so what
+            // it reads is not matched again either.
             for condition in thing.conditions.iter() {
-                self.mention_condition(condition, pending);
+                if !self.emitted(condition) {
+                    self.mention_condition(condition, pending);
+                }
             }
         }
     }
@@ -2274,16 +2286,20 @@ impl Flatten {
         Ok(())
     }
 
-    /// Emit a condition unless this scope or an enclosing one already has.
-    fn once(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
+    /// Whether this scope or an enclosing one has emitted `condition`.
+    fn emitted(&self, condition: &Condition) -> bool {
         let key = condition_identity(condition);
-        if self
-            .scopes
+        self.scopes
             .iter()
             .any(|scope| scope.conditions.contains_key(&key))
-        {
+    }
+
+    /// Emit a condition unless this scope or an enclosing one already has.
+    fn once(&mut self, condition: &Condition) -> Result<(), Diagnostic> {
+        if self.emitted(condition) {
             return Ok(());
         }
+        let key = condition_identity(condition);
         self.scopes
             .last_mut()
             .expect("the leading scope")

@@ -3185,7 +3185,10 @@ async fn one_handle_is_one_variable() {
                 json!(groups),
                 json!([["Mug", "2"], ["Pen", "3"], [null, "1"]])
             );
-            assert_eq!(count(plan(&[per_other, item.step()]), read).await, 9);
+            assert_eq!(
+                count(plan(&[per_other.clone(), item.step()]), read).await,
+                9
+            );
             // A dropped thing named again is matched afresh with its
             // conditions; a live handle names no thing again.
             assert_eq!(count(plan(&[dear.delete(), dear.step()]), write).await, 0);
@@ -3357,6 +3360,64 @@ async fn one_handle_is_one_variable() {
                     .len(),
                 3
             );
+            // A later step that names a group thing again keeps its
+            // conditions whatever ends the statement; only the thing is the
+            // kept variable. Per item then the dear item: `...groupby
+            // $item; match $item has price $p; $p > 3;` counts 2 (Mug,
+            // Coke), has no row over 100, sums their tag counts to 1. Per
+            // alike item (Pen 3, Mug 2, absent 1) then the dear one: counts
+            // 1 (Mug), no row over 100, sums 2. A bare later step makes the
+            // optional group required, as `match $other isa! item;` after
+            // the reduce does: Pen and Mug.
+            let over = |thing: &Thing, floor: i64| {
+                thing.and(
+                    thing
+                        .field(attr("price"))
+                        .compare(Greater, &Value::literal(CanonicalValue::Long(floor))),
+                )
+            };
+            let required = |floor| plan(&[per_item.clone(), over(&item, floor).step()]);
+            let optional = |floor| plan(&[per_other.clone(), over(&other, floor).step()]);
+            let per_other_n = per_other.outputs()[0].clone();
+            let tags = per_item.outputs()[0].clone();
+            let sum = async |step: Step, output: &Value| {
+                r.run(
+                    step.reduce(vec![], vec![(Reducer::Sum, Some(output.clone()))]),
+                    read,
+                )
+                .await
+                .unwrap()["rows"]
+                    .clone()
+            };
+            let exists =
+                async |step: Step| r.run(step.exists(), read).await.unwrap()["value"].clone();
+            assert_eq!(count(required(3), read).await, 2);
+            assert_eq!(exists(required(100)).await, false);
+            assert_eq!(sum(required(3), &tags).await, json!([["1"]]));
+            assert_eq!(
+                item_names(&r.run(required(3), read).await.unwrap()),
+                ["Coke", "Mug"]
+            );
+            assert_eq!(count(optional(3), read).await, 1);
+            assert_eq!(exists(optional(100)).await, false);
+            assert_eq!(sum(optional(3), &per_other_n).await, json!([["2"]]));
+            assert_eq!(
+                item_names(&r.run(optional(3), read).await.unwrap()),
+                ["Mug"]
+            );
+            let bare = plan(&[per_other.clone(), other.step()]);
+            assert_eq!(count(bare.clone(), read).await, 2);
+            assert_eq!(
+                item_names(&r.run(bare, read).await.unwrap()),
+                ["Mug", "Pen"]
+            );
+            // The alike item's own tag condition was met before the reduce
+            // and is not matched again: zeroing the dear one's stock runs
+            // once (Mug), not once per item.
+            let zeroed = plan(&[per_other.clone(), over(&other, 3).set(zero())]);
+            assert_eq!(count(zeroed, write).await, 1);
+            assert_eq!(stocks().await, [0, 1, 0]);
+            reset().await;
             // A handle ends at a reduce: the tag read again after it is
             // read afresh, on the item matched afresh, as `$t2 == "blue"`
             // (TypeDB answers the same with `$t` bound again there): Pen.

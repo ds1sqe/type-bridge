@@ -1895,6 +1895,92 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     );
 }
 
+/// A later step that names a reduce's group thing again keeps its match
+/// and conditions whatever ends the statement; only the thing's binding is
+/// the kept variable. The shop cast: Pen 2 (red, blue), Mug 5 (red), Coke
+/// 19. Grouped by the item (its tag count), then `item.and(price > 3)`:
+/// TypeDB's `...groupby $item; match $item has price $p; $p > 3;` counts
+/// 2, exists with `$p > 100` answers no row, sums the tag counts to 1, and
+/// answers Mug and Coke as rows. Grouped by the optional alike item (Pen,
+/// Mug and the absent group), then `alike.and(price > 3)`: counts 1, no row
+/// above 100, sums 2, answers Mug. A bare `alike.step()` makes the alike
+/// item required, as `match $item_2 isa! item;` after the reduce does:
+/// counts 2. Each row lists the patterns of the match after the reduce.
+#[test]
+fn a_later_step_keeps_the_conditions_on_a_group_thing() {
+    let item = Thing::exact(entity("item"));
+    let price = |thing: &Thing, floor: i64| {
+        thing.and(
+            thing
+                .field(attribute("price"))
+                .compare(ValueComparator::Greater, &long(floor)),
+        )
+    };
+    let per_item = item.step().reduce(
+        vec![Value::thing(&item)],
+        vec![(Reducer::Count, Some(item.field(attribute("tag"))))],
+    );
+    let tags = per_item.outputs()[0].clone();
+    let alike = Thing::exact(entity("item"));
+    let alike = alike.and(
+        alike
+            .field(attribute("tag"))
+            .compare(ValueComparator::Equal, &item.field(attribute("tag"))),
+    );
+    let per_alike = select(vec![
+        Column::Model(item.clone()),
+        Column::Optional(alike.clone()),
+    ])
+    .reduce(vec![Value::thing(&alike)], vec![(Reducer::Count, None)]);
+    let alikes = per_alike.outputs()[0].clone();
+    let later = |step: &Step| {
+        let plan = build(step);
+        let reduce = plan
+            .pipeline()
+            .iter()
+            .position(|stage| matches!(stage, Stage::Reduce { .. }))
+            .expect("a reduce stage");
+        plan.pipeline()[reduce..]
+            .iter()
+            .filter_map(|stage| match stage {
+                Stage::Match { patterns } => Some(patterns),
+                _ => None,
+            })
+            .flatten()
+            .map(|pattern| match pattern {
+                type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Isa { .. }) => "isa",
+                type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Has { .. }) => "has",
+                type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Value { .. }) => {
+                    "compare"
+                }
+                other => panic!("unexpected pattern {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let required = |floor| plan(&[per_item.clone(), price(&item, floor).step()]);
+    let optional = |floor| plan(&[per_alike.clone(), price(&alike, floor).step()]);
+    let sum = |step: Step, output: &Value| {
+        step.reduce(vec![], vec![(Reducer::Sum, Some(output.clone()))])
+    };
+    for (step, patterns) in [
+        (required(3).count(), vec!["has", "compare"]),
+        (required(100).exists(), vec!["has", "compare"]),
+        (sum(required(3), &tags), vec!["has", "compare"]),
+        (required(3), vec!["has", "compare"]),
+        (optional(3).count(), vec!["isa", "has", "compare"]),
+        (optional(100).exists(), vec!["isa", "has", "compare"]),
+        (sum(optional(3), &alikes), vec!["isa", "has", "compare"]),
+        (optional(3), vec!["isa", "has", "compare"]),
+        (
+            plan(&[per_alike.clone(), alike.step()]).count(),
+            vec!["isa"],
+        ),
+        (plan(&[per_alike.clone(), alike.step()]), vec!["isa"]),
+    ] {
+        assert_eq!(later(&step), patterns, "{step:?}");
+    }
+}
+
 /// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
 /// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug).
 fn dearer_than_cheap() -> (Thing, Thing) {
