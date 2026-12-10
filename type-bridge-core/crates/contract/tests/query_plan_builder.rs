@@ -1059,11 +1059,12 @@ fn builder_refuses_typedb_3_14_query_rules_on_every_profile() {
 }
 
 /// The shop's embedding is a vector, which TypeDB neither orders (QUA20),
-/// nor reduces except by count (QUA15), nor evaluates in a `let` (CEX21),
-/// and which it answers no row in a range comparison. Each is refused
-/// before anything is sent; equality and a group by the vector stay.
+/// nor reduces except by count (QUA15), nor evaluates in a `let` (CEX21):
+/// each is refused before anything is sent. TypeDB answers a range
+/// comparison on a vector with no rows and no error, so that plan builds
+/// and is sent, as do equality and a group by the vector.
 #[test]
-fn a_vector_is_refused_a_sort_qua20_a_reducer_qua15_a_let_cex21_and_a_range() {
+fn a_vector_is_refused_a_sort_qua20_a_reducer_qua15_and_a_let_cex21() {
     use type_bridge_contract::migration_assertion::BindingId;
     use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer};
     use type_bridge_contract::value::CanonicalVector;
@@ -1113,12 +1114,15 @@ fn a_vector_is_refused_a_sort_qua20_a_reducer_qua15_a_let_cex21_and_a_range() {
             vec![embedding]
         })
     };
-    assert_eq!(
-        compared(ValueComparator::Greater),
-        refused("query_plan_vector_range")
-    );
-
-    assert_eq!(compared(ValueComparator::Equal), Ok(()));
+    for comparator in [
+        ValueComparator::Less,
+        ValueComparator::LessOrEqual,
+        ValueComparator::Greater,
+        ValueComparator::GreaterOrEqual,
+        ValueComparator::Equal,
+    ] {
+        assert_eq!(compared(comparator), Ok(()), "{comparator:?}");
+    }
     assert_eq!(
         built(&|plan, embedding| {
             let mut columns = vec![embedding];

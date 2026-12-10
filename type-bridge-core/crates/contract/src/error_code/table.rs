@@ -1907,7 +1907,6 @@ codes! {
     QUERY_PLAN_UNKNOWN_TYPE = "query_plan_unknown_type", InvalidPlan, "plan references an undeclared schema type";
     QUERY_PLAN_UPDATE_CARDINALITY = "query_plan_update_cardinality", InvalidPlan, "update requires a single-valued ownership; clear and attach collection values instead";
     QUERY_PLAN_VALUE_TYPE_MISMATCH = "query_plan_value_type_mismatch", InvalidPlan, "comparison operands belong to incompatible scalar domains";
-    QUERY_PLAN_VECTOR_RANGE = "query_plan_vector_range", InvalidPlan, "vectors have no order; compare a vector by equality";
     QUERY_PLAN_WIRE_MISMATCH = "query_plan_wire_mismatch", InvalidPlan, "staged reconstruction changes canonical bytes";
     QUERY_PLAN_WRITE_BINDING_NOT_FRESH = "query_plan_write_binding_not_fresh", InvalidPlan, "insert and put assign fresh declared bindings";
     QUERY_PLAN_WRITE_EMPTY = "query_plan_write_empty", InvalidPlan, "a write stage requires at least one term";

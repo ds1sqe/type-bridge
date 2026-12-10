@@ -534,6 +534,26 @@ fn bits(item: &Item) -> Option<Vec<u32>> {
     item.embedding().map(|embedding| bits_of(embedding.value()))
 }
 
+/// The models a native step reads, staged on either route.
+async fn matched(
+    db: &type_bridge::Connection<AppSchema>,
+    step: &type_bridge::__steps::Step,
+) -> type_bridge::Result<usize> {
+    use type_bridge::__legacy::staged::TransactionOptions;
+    use type_bridge::__steps::{self, StepOutcome};
+    let program = __steps::program::<AppSchema>(step)?;
+    let mut tx = match db {
+        type_bridge::Connection::Direct(db) => db.transaction(TransactionOptions::default()),
+        type_bridge::Connection::Proxy(remote) => remote.transaction(TransactionOptions::default()).await?,
+    };
+    let staged = __steps::stage(&program, &mut tx)?;
+    tx.commit().await?;
+    match staged.outcome().expect("the step answers") {
+        StepOutcome::Models(models) => Ok(models.row_count()),
+        other => panic!("a model read answers models, not {other:?}"),
+    }
+}
+
 async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
     // Negative zero, the smallest subnormal and the largest float32 keep
     // their bits through the write and every read.
@@ -559,6 +579,22 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     // TypeDB orders no vector (QUA20): the sort is refused before sending.
     let unordered = db.read(Item::all().sort(Item::EMBEDDING)).await.expect_err("no vector order");
     assert_eq!(unordered.code().as_str(), "query_plan_sort_unordered_value", "{unordered}");
+    // A range comparison on a vector is sent, and TypeDB answers it with no
+    // rows: not even Coke is `>=` its own embedding, which equality finds.
+    // The typed field has no `ge`, so the step is written natively.
+    let compared = |comparator| {
+        use type_bridge::__steps::{Thing, Value};
+        use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+        use type_bridge_contract::value::{CanonicalValue, CanonicalVector};
+        let item = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        let embedding = item.field(AttributeId::new("embedding").unwrap());
+        let literal = Value::literal(CanonicalValue::Vector(CanonicalVector::new(coke.clone()).unwrap()));
+        item.and(embedding.compare(comparator, &literal)).step()
+    };
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    assert_eq!(matched(&db, &compared(ValueComparator::GreaterOrEqual)).await?, 0);
+    assert_eq!(matched(&db, &compared(ValueComparator::Less)).await?, 0);
+    assert_eq!(matched(&db, &compared(ValueComparator::Equal)).await?, 2);
 
     // TypeDB takes no vector in a `let`: the value is written as it is.
     let drink = vec![0.0_f32, 1.0, 0.0, 0.0];
@@ -736,7 +772,8 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
 /// the same float32 bits as a model field, a value column and a group key,
 /// found by equality, replaced by `set` and cleared by `set(None)`, on both
 /// routes. A length-3 embedding and a sort by the embedding are refused
-/// before anything is sent.
+/// before anything is sent; a range comparison on the embedding is sent
+/// and answers no rows, as TypeDB answers it.
 #[test]
 #[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {

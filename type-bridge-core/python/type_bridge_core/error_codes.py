@@ -1696,7 +1696,6 @@ type ErrorCode = Literal[
     "query_plan_unknown_type",
     "query_plan_update_cardinality",
     "query_plan_value_type_mismatch",
-    "query_plan_vector_range",
     "query_plan_wire_mismatch",
     "query_plan_write_binding_not_fresh",
     "query_plan_write_empty",

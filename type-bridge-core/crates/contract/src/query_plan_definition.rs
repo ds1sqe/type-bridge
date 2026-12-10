@@ -2249,7 +2249,6 @@ fn validate_comparisons(
             .map(InputColumn::value_type),
     };
     let duration = |operand| domain(operand) == Some(ValueTypeTag::Duration);
-    let vector = |operand| matches!(domain(operand), Some(ValueTypeTag::Vector { .. }));
     for pattern in patterns {
         if let QueryPattern::Value {
             left: QueryOperand::Binding { binding: left },
@@ -2325,24 +2324,6 @@ fn validate_comparisons(
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_DURATION_RANGE,
                     "durations are not totally ordered; compare a derived numeric value or use equality",
-                ));
-            }
-            // TypeDB answers no row to a vector range comparison.
-            QueryPattern::Value {
-                comparator,
-                left,
-                right,
-            } if matches!(
-                comparator,
-                ValueComparator::Less
-                    | ValueComparator::LessOrEqual
-                    | ValueComparator::Greater
-                    | ValueComparator::GreaterOrEqual
-            ) && (vector(left) || vector(right)) =>
-            {
-                return Err(invalid(
-                    ErrorCode::QUERY_PLAN_VECTOR_RANGE,
-                    ErrorCode::QUERY_PLAN_VECTOR_RANGE.message(),
                 ));
             }
             QueryPattern::Or { branches } => {

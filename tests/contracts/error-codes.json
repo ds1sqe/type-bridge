@@ -8382,11 +8382,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_vector_range",
-      "message": "vectors have no order; compare a vector by equality"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_wire_mismatch",
       "message": "staged reconstruction changes canonical bytes"
     },

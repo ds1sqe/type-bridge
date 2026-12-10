@@ -508,11 +508,12 @@ TypeDB 3.14.0 accepted a raw duration range but returned no match for
 `P2D > P1D`. Compare a derived numeric value or use duration equality.
 
 A vector (TypeDB 3.16) has no order. A sort term on one fails with
-`query_plan_sort_unordered_value` (TypeDB `QUA20`). A range comparison with
-a vector operand fails with `query_plan_vector_range` (TypeDB answers no row).
-A `let` rejects vector constants and vector bindings with
-`query_plan_expression_type` (TypeDB `CEX21` and `INF6`). You can still
-compare vectors for equality and group by a vector.
+`query_plan_sort_unordered_value` (TypeDB `QUA20`). A `let` rejects vector
+constants and vector bindings with `query_plan_expression_type` (TypeDB
+`CEX21` and `INF6`). The core sends range comparisons (`less`, `less_or_equal`,
+`greater`, `greater_or_equal`) with a vector operand as written. TypeDB 3.16
+returns no rows and no error. You can still compare vectors for equality
+and group by a vector.
 
 Rows output is `{"kind":"rows","columns":[B,...]}`. Documents output is
 `{"kind":"documents","fields":[{"key":"item","source":{"kind":"binding","binding":0}}]}`.
