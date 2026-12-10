@@ -843,6 +843,7 @@ fn sdk_queries_scalar_domain(value: &impl IntoEncodedScalar) -> &'static str {
         EncodedScalar::DateTime(_) => "datetime",
         EncodedScalar::DateTimeTz(_) => "datetime_tz",
         EncodedScalar::Duration(_) => "duration",
+        EncodedScalar::Vector(_) => "vector",
     }
 }
 
