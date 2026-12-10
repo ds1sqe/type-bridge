@@ -8,9 +8,7 @@ use type_bridge_contract::projection::{
 };
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
-use crate::{
-    GeneratedPackage, embedded_authority, refuse_vector_attributes, refuse_vector_signatures,
-};
+use crate::{GeneratedPackage, embedded_authority, refuse_vector_signatures};
 
 const PACKAGE_JSON: &[u8] = include_bytes!("package.json");
 const RUNTIME_SOURCE: &[u8] = include_bytes!("runtime.ts");
@@ -85,7 +83,6 @@ impl TypeScriptEmitter {
                 "projection target, handler, or resource evidence does not match this emitter",
             ));
         }
-        refuse_vector_attributes(projection)?;
         refuse_vector_signatures(projection)?;
         let authority = embedded_authority(projection, authority)?;
         render::render(
@@ -162,14 +159,14 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 203_108);
+        assert_eq!(RUNTIME_SOURCE.len(), 203_722);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "4c69ae42ee9848d651ea1bdf09933c385e0033707f7e68c9999dda04aa5aee91"
+            "cce7d67065cef4dca950e5b3e019e00136d8a4f87a5c0b6e79a5750acd9a0e34"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "c4b610c7b2f236859a921b22eb3152f1514ccdfe2459c727d70e3bf3690fff70"
+            "3ab76b7f694d7a71f6adc82a209142365998242aa3e2e1979814ed0c76688689"
         );
     }
 
@@ -366,6 +363,16 @@ mod tests {
             ),
             exact_source_slice(
                 &source,
+                "function isVectorElements(",
+                "\n\nfunction isScalarWireValue(",
+            ),
+            exact_source_slice(
+                &source,
+                "function isScalarWireValue(",
+                "\n\ninterface ProjectedWire",
+            ),
+            exact_source_slice(
+                &source,
                 "function parseProjectedWire(",
                 "\n\nfunction hydrateProjectedValue(",
             ),
@@ -457,6 +464,9 @@ mod tests {
                 "isArray".to_owned(),
                 "isFinite".to_owned(),
                 "isScalarValueType".to_owned(),
+                "isScalarWireValue".to_owned(),
+                "isVectorElements".to_owned(),
+                "every".to_owned(),
                 "keys".to_owned(),
                 "map".to_owned(),
                 "matchesScalar".to_owned(),

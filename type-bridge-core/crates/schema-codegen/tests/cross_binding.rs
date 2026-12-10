@@ -396,7 +396,8 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
 /// The shop's items carry an embedding. A generator that does not spell a
 /// vector field yet refuses the schema with one code instead of emitting a
 /// package that cannot carry the value; Rust spells it as `Vec<f32>`, Python
-/// as a `Vector` attribute holding `tuple[float, ...]`.
+/// as a `Vector` attribute holding `tuple[float, ...]`, TypeScript as
+/// `readonly number[]`.
 #[test]
 fn every_generator_refuses_an_embedding_until_it_spells_vectors() {
     const SHOP: &str = r#"format: typebridge.schema/v2
@@ -413,34 +414,21 @@ entities:
     let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = support::authority(SHOP);
-    let projection = |target, config: &ProjectionConfig, handlers, resources: &[_]| {
-        project(&resolved, target, config, handlers, resources).unwrap()
-    };
-
     let python = PythonEmitter::new();
     let typescript = TypeScriptEmitter::new();
     let rust = RustEmitter::new();
     let c = CEmitter::new();
-    let refusals = [
-        typescript.emit(
-            &projection(
-                BindingTarget::TypeScript,
-                &ProjectionConfig::typescript(),
-                &typescript.generator_handlers_for(&resolved),
-                &typescript.code_resources_for(&resolved).unwrap(),
-            ),
-            &authority,
-        ),
-        c.emit(
-            &projection(
-                BindingTarget::C,
-                &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
-                &c.generator_handlers_for(&resolved),
-                &c.code_resources_for(&resolved).unwrap(),
-            ),
-            &authority,
-        ),
-    ];
+    let refusal = c.emit(
+        &project(
+            &resolved,
+            BindingTarget::C,
+            &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
+            &c.generator_handlers_for(&resolved),
+            &c.code_resources_for(&resolved).unwrap(),
+        )
+        .unwrap(),
+        &authority,
+    );
     let rust = rust
         .emit(
             &project(
@@ -479,13 +467,29 @@ entities:
         ),
         "{attributes}"
     );
-    for refusal in refusals {
-        let error = refusal.unwrap_err();
-        assert_eq!(
-            error.code().as_str(),
-            "vector_value_unsupported",
-            "{error:?}"
-        );
-        assert_eq!(error.details().get("label"), Some(&"embedding".into()));
-    }
+    let typescript = typescript
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::TypeScript,
+                &ProjectionConfig::typescript(),
+                &typescript.generator_handlers_for(&resolved),
+                &typescript.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let models = std::str::from_utf8(typescript.get("src/models.ts").unwrap()).unwrap();
+    assert!(
+        models.contains("QueryAttribute<\"Vector\"> {\n  readonly value: readonly number[];\n}"),
+        "{models}"
+    );
+    let error = refusal.unwrap_err();
+    assert_eq!(
+        error.code().as_str(),
+        "vector_value_unsupported",
+        "{error:?}"
+    );
+    assert_eq!(error.details().get("label"), Some(&"embedding".into()));
 }

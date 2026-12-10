@@ -79,7 +79,8 @@ export type PlanValueType =
   | "datetime"
   | "datetime_tz"
   | "decimal"
-  | "duration";
+  | "duration"
+  | `vector(${number}, "float32")`;
 
 /**
  * A literal: a `string`, a `bigint` (integer) or a `boolean`, or a typed
@@ -95,6 +96,7 @@ type PlanHostTypes = {
   iid: Iid;
   string: string; integer: bigint; double: number; boolean: boolean;
   date: Date; datetime: Date; datetime_tz: Date; decimal: string; duration: string;
+  [vector: `vector(${number}, "float32")`]: readonly number[];
 };
 type LegacyInputValue = Iid | string | bigint | number | boolean | AttributeValue;
 

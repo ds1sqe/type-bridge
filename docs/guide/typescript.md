@@ -417,6 +417,7 @@ query resource limits retain their `bigint` type.
 | `date` | UTC-midnight `Date` in the native view; canonical years −262143 through 262142 |
 | `datetime`, `datetime-tz` | `Date` at millisecond precision in the native view; canonical text retains nanoseconds, fixed offsets, and IANA zones |
 | `duration` | Canonical string with month/day components and nanosecond precision; provider bounds are `u32` months/days and `u64` total time nanoseconds, nonnegative |
+| `vector(N, "float32")` | `readonly number[]` of exactly N finite elements, each the float32 the input rounds to (`0.9` reads back as `0.8999999761581421`); compares by equality only |
 | Temporal fields inside a struct | Native `Date` views only; struct values retain no canonical text. Decoding a nanosecond or out-of-range field raises `RangeError` for that struct field. |
 
 Integer fields, `count()`, integer aggregates and integer value columns are
@@ -448,6 +449,25 @@ range loss; select the model to access `.canonical`. A `min` or `max` aggregate
 that returns a datetime with sub-millisecond precision raises
 `temporal_native_view_unrepresentable`. Canonical duration
 strings follow the same grammar as [Python](attributes.md#python-value-ranges).
+
+### Vectors
+
+A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
+`readonly number[]` field written, replaced and cleared like any other. Each
+element reads back as the double its float32 widens to, so the float32 bits
+are the ones written. TypeDB orders no vectors, so a vector field has `eq` and
+`ne` but no `lt`, `gt`, `le` or `ge`. A vector of another length is another
+value type: the write is refused with `query_plan_write_value_type` before
+anything is sent. The shop's story, run live on TypeDB 3.16:
+
+```ts
+await db.write(Item.insert({ name_: "Coke", embedding: [0.9, 0.1, 0.0, 0.0] }));
+await db.write(Item.get("Coke").set({ embedding: [0.0, 1.0, 0.0, 0.0] }));
+const found = await db.read(Item.where(Item.embedding.eq([0.0, 1.0, 0.0, 0.0])));
+await db.write(Item.get("Coke").set({ embedding: null })); // cleared
+await assert.rejects(db.write(Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] })),
+  { code: "query_plan_write_value_type" });
+```
 
 ## Identifiers
 

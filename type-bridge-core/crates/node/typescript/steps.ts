@@ -208,7 +208,7 @@ type AttrOf<D> = D extends Key<infer A, unknown> | One<infer A, unknown> | Opt<i
 type ReadValue<A> = A extends { readonly value: infer V } ? V : never;
 type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P>
   : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>>)
-    & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown)
+    & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration" | "Vector"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown)
     & (AttrOf<D> extends StepAttributeDomain<"Decimal" | "Duration"> ? Record<"contains" | "startsWith" | "endsWith" | "like", never> : unknown)
     & (AttrOf<D> extends StepAttributeDomain<"Integer" | "Double" | "Decimal"> ? unknown : Record<"add" | "sub" | "mul" | "div" | "mod", never>);
 type Settable<F> = { [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never }[keyof F];
@@ -428,6 +428,11 @@ function operand(
   if (value instanceof StepExpr) {
     const expr = inPackage(value, pkg);
     return (self) => expr.lower(self);
+  }
+  // Vectors have no value constraints. Check the host domain here and let
+  // the plan compare the literal's length with the field's value type.
+  if (field?.check === "field" && kind.startsWith("vector(")) {
+    field = { spec: field.spec, check: "domain" };
   }
   const literal = pkg.literal(kind, value, field);
   const lowered = call(() => native().NodeStepValue.literal(kind, literal));
@@ -908,7 +913,9 @@ class StepModel {
     for (const [name, field] of Object.entries(this.spec.fields)) {
       if (!named.has(name)) continue;
       const value = named.get(name);
-      for (const item of Array.isArray(value) ? value : [value]) {
+      // A vector is one value unless the input is an array of vectors.
+      const many = Array.isArray(value) && (!field.kind.startsWith("vector(") || value.every(Array.isArray));
+      for (const item of many ? value : [value]) {
         if (item instanceof StepExpr) matched = true;
         owns.push(field.owns);
         fieldValues.push(operand(this.pkg, field.kind, item, { spec: field, check: "field" })(null));

@@ -15,6 +15,7 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId};
 use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticPathSegment, SdkExecutionDiagnostic};
+use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
     AnswerCancellation, BindingHandle, ComparisonOp, DescriptorId, FieldHandle,
@@ -2717,31 +2718,12 @@ impl NodeValidatedMatchResultHandle {
                     "reduction row carries no field group evidence",
                 )
             })?;
-        let (value_type, value) = match value {
-            type_bridge_orm::AttributeValue::String(value) => ("string", json!(value)),
-            type_bridge_orm::AttributeValue::Long(value) => ("long", json!(value.to_string())),
-            type_bridge_orm::AttributeValue::Double(value) => ("double", json!(value)),
-            type_bridge_orm::AttributeValue::Boolean(value) => ("boolean", json!(value)),
-            type_bridge_orm::AttributeValue::Date(value) => ("date", json!(value)),
-            type_bridge_orm::AttributeValue::DateTime(value) => ("datetime", json!(value)),
-            type_bridge_orm::AttributeValue::DateTimeTZ(value) => ("datetime_tz", json!(value)),
-            type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
-            type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
-            type_bridge_orm::AttributeValue::Vector(_) => {
-                return Err(result_decode_error(
-                    ErrorCode::VECTOR_VALUE_UNSUPPORTED,
-                    "the TypeScript SDK has no vector value yet",
-                ));
-            }
-        };
-        serde_json::to_string(&json!({ "valueType": value_type, "value": value })).map_err(
-            |error| {
-                result_decode_error(
-                    ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
-                    format!("field group value could not be encoded: {error}"),
-                )
-            },
-        )
+        serde_json::to_string(&group_value_json(value)).map_err(|error| {
+            result_decode_error(
+                ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
+                format!("field group value could not be encoded: {error}"),
+            )
+        })
     }
 
     #[napi(js_name = "reductionGroupValuesJson")]
@@ -2759,30 +2741,7 @@ impl NodeValidatedMatchResultHandle {
                     "reduction row carries no tuple field group evidence",
                 )
             })?;
-        let encoded = values
-            .iter()
-            .map(|value| {
-                let (value_type, value) = match value {
-                    type_bridge_orm::AttributeValue::String(value) => ("string", json!(value)),
-                    type_bridge_orm::AttributeValue::Long(value) => {
-                        ("long", json!(value.to_string()))
-                    }
-                    type_bridge_orm::AttributeValue::Double(value) => ("double", json!(value)),
-                    type_bridge_orm::AttributeValue::Boolean(value) => ("boolean", json!(value)),
-                    type_bridge_orm::AttributeValue::Date(value) => ("date", json!(value)),
-                    type_bridge_orm::AttributeValue::DateTime(value) => ("datetime", json!(value)),
-                    type_bridge_orm::AttributeValue::DateTimeTZ(value) => {
-                        ("datetime_tz", json!(value))
-                    }
-                    type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
-                    type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
-                    type_bridge_orm::AttributeValue::Vector(_) => {
-                        unreachable!("generated packages refuse vector values")
-                    }
-                };
-                json!({ "valueType": value_type, "value": value })
-            })
-            .collect::<Vec<_>>();
+        let encoded = values.iter().map(group_value_json).collect::<Vec<_>>();
         serde_json::to_string(&encoded).map_err(|error| {
             result_decode_error(
                 ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
@@ -2790,6 +2749,32 @@ impl NodeValidatedMatchResultHandle {
             )
         })
     }
+}
+
+/// A field group's value as the generated runtime's scalar wire, its value
+/// type spelled as the generated attribute model spells it.
+fn group_value_json(value: &type_bridge_orm::AttributeValue) -> Value {
+    use type_bridge_orm::AttributeValue;
+    let (value_type, value) = match value {
+        AttributeValue::String(value) => ("string".into(), json!(value)),
+        AttributeValue::Long(value) => ("long".into(), json!(value.to_string())),
+        AttributeValue::Double(value) => ("double".into(), json!(value)),
+        AttributeValue::Boolean(value) => ("boolean".into(), json!(value)),
+        AttributeValue::Date(value) => ("date".into(), json!(value)),
+        AttributeValue::DateTime(value) => ("datetime".into(), json!(value)),
+        AttributeValue::DateTimeTZ(value) => ("datetime_tz".into(), json!(value)),
+        AttributeValue::Decimal(value) => ("decimal".into(), json!(value)),
+        AttributeValue::Duration(value) => ("duration".into(), json!(value)),
+        AttributeValue::Vector(value) => (
+            // A stored vector has 1 to 65535 elements, so its length fits.
+            ValueTypeTag::Vector {
+                length: u16::try_from(value.len()).unwrap_or(u16::MAX),
+            }
+            .as_str(),
+            crate::vector_json(value),
+        ),
+    };
+    json!({ "valueType": value_type, "value": value })
 }
 
 #[derive(Debug)]

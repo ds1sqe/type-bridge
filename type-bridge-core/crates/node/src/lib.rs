@@ -848,8 +848,30 @@ pub(crate) fn attribute_value_from_js(
         ValueType::Duration => Ok(AttributeValue::Duration(required_value_string(
             raw, "duration",
         )?)),
-        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
+        ValueType::Vector { .. } => vector_from_json(raw)
+            .map(AttributeValue::Vector)
+            .ok_or_else(|| Error::from_reason("vector value must be an array of numbers")),
     }
+}
+
+/// A JSON array of numbers as float32 elements, each rounded to its nearest
+/// float32 as TypeDB rounds it.
+pub(crate) fn vector_from_json(raw: &Value) -> Option<Vec<f32>> {
+    raw.as_array()?
+        .iter()
+        .map(|element| element.as_f64().map(|element| element as f32))
+        .collect()
+}
+
+/// A vector as a JSON array, each element the double its float32 widens
+/// to, as TypeDB prints it.
+pub(crate) fn vector_json(elements: &[f32]) -> Value {
+    Value::Array(
+        elements
+            .iter()
+            .map(|element| serde_json::json!(f64::from(*element)))
+            .collect(),
+    )
 }
 
 pub(crate) fn attribute_value_to_json(value: &AttributeValue) -> Value {
@@ -863,7 +885,7 @@ pub(crate) fn attribute_value_to_json(value: &AttributeValue) -> Value {
         AttributeValue::DateTimeTZ(value) => serde_json::json!({ "DateTimeTZ": value }),
         AttributeValue::Decimal(value) => serde_json::json!({ "Decimal": value }),
         AttributeValue::Duration(value) => serde_json::json!({ "Duration": value }),
-        AttributeValue::Vector(value) => serde_json::json!({ "Vector": value }),
+        AttributeValue::Vector(value) => serde_json::json!({ "Vector": vector_json(value) }),
     }
 }
 

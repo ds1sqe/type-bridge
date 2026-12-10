@@ -549,7 +549,8 @@ type ScalarValueType =
   | "datetime"
   | "datetime_tz"
   | "decimal"
-  | "duration";
+  | "duration"
+  | `vector(${number}, "float32")`;
 
 interface ModelDefinition<
   Id extends string,
@@ -601,7 +602,16 @@ interface RuntimeModelEntry {
 
 interface ScalarWire {
   readonly valueType: ScalarValueType;
-  readonly value: string | number | boolean;
+  readonly value: string | number | boolean | readonly number[];
+}
+
+/** A vector's elements: finite numbers. Its length is the plan's one check. */
+function isVectorElements(value: unknown): value is readonly number[] {
+  return Array.isArray(value) && value.every((element) => typeof element === "number" && Number.isFinite(element));
+}
+
+function isScalarWireValue(value: unknown): value is ScalarWire["value"] {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" || isVectorElements(value);
 }
 
 interface ProjectedWire {
@@ -709,6 +719,8 @@ function matchesScalar(
     case "datetime":
     case "datetime_tz":
       return typeof value === "string" || (value instanceof Date && Number.isFinite(value.getTime()));
+    default:
+      return isVectorElements(value);
   }
 }
 
@@ -853,10 +865,6 @@ export function defineModel<
       }
       for (const member of members) {
         let value = input[member.name];
-        validateMultiplicity(member.name, value, member.multiplicity);
-        if (createInput) {
-          validateCreateMemberCount(definition.typeKey, member.name, value);
-        }
         if (createInput && Object.hasOwn(definition.fields, member.name) && value != null) {
           const create = attributeConstructors.get(fieldAttributeTypeKey(definition.fields, member.name));
           const field = fieldTokenStates.get((definition.fields as Readonly<Record<string, object>>)[member.name]!);
@@ -866,8 +874,13 @@ export function defineModel<
               typeof item === "object" && item !== null && Object.hasOwn(item, "__typebridgeModel")
                 ? item
                 : create(item, fieldIdentity(field));
-            value = Array.isArray(value) ? value.map(wrap) : wrap(value);
+            // Wrap a scalar vector as one attribute before checking multiplicity.
+            value = member.multiplicity.container === "sequence" && Array.isArray(value) ? value.map(wrap) : wrap(value);
           }
+        }
+        validateMultiplicity(member.name, value, member.multiplicity);
+        if (createInput) {
+          validateCreateMemberCount(definition.typeKey, member.name, value);
         }
         if (member.accepted !== undefined) {
           validateAccepted(member.name, value, member.accepted);
@@ -1602,6 +1615,7 @@ function lowerMemberValue(value: unknown): unknown {
 function scalarToWire(valueType: ScalarValueType, value: unknown): ScalarWire {
   validateScalar("projected attribute value", value, valueType);
   if (isTemporal(valueType) && typeof value === "string") return { valueType, value };
+  if (Array.isArray(value)) return { valueType, value: Object.freeze([...value]) };
   switch (valueType) {
     case "long":
       return { valueType, value: (value as bigint).toString() };
@@ -1664,11 +1678,7 @@ function parseProjectedWire(value: unknown): ProjectedWire {
       throw new TypeError("native scalar wire has an invalid value type");
     }
     const scalarValue = scalar["value"];
-    if (
-      typeof scalarValue !== "string" &&
-      typeof scalarValue !== "number" &&
-      typeof scalarValue !== "boolean"
-    ) {
+    if (!isScalarWireValue(scalarValue)) {
       throw new TypeError("native scalar wire has an invalid value");
     }
     scalarWire = { valueType, value: scalarValue };
@@ -1780,14 +1790,14 @@ function scalarFromWire(wire: ScalarWire, column?: number | string | { readonly 
         throw tableError("internal_failure", "double wire requires a finite number or signed zero");
       return wire.value;
     default:
-      return wire.value;
+      return Array.isArray(wire.value) ? Object.freeze([...wire.value]) : wire.value;
   }
 }
 
 function isScalarValueType(value: unknown): value is ScalarValueType {
   return (
     typeof value === "string" &&
-    [
+    ([
       "string",
       "long",
       "double",
@@ -1797,7 +1807,7 @@ function isScalarValueType(value: unknown): value is ScalarValueType {
       "datetime_tz",
       "decimal",
       "duration",
-    ].includes(value)
+    ].includes(value) || /^vector\([1-9][0-9]*, "float32"\)$/.test(value))
   );
 }
 
@@ -2365,7 +2375,7 @@ function stepKind(typeKey: string): string {
 }
 
 function stepScalar(valueType: ScalarValueType, raw: unknown): unknown {
-  return scalarFromWire({ valueType, value: raw as string | number | boolean });
+  return scalarFromWire({ valueType, value: raw as ScalarWire["value"] });
 }
 
 const stepAttributeClasses = new Map<string, new (raw: unknown) => object>();
@@ -4597,12 +4607,7 @@ function materializeFieldGroup(
   assertRecord(parsed, "native field group value");
   const valueType = parsed["valueType"];
   const value = parsed["value"];
-  if (
-    !isScalarValueType(valueType) ||
-    (typeof value !== "string" &&
-      typeof value !== "number" &&
-      typeof value !== "boolean")
-  ) {
+  if (!isScalarValueType(valueType) || !isScalarWireValue(value)) {
     throw new TypeError("native field group value has an invalid scalar wire");
   }
   const entry = runtimeModels.get(attributeTypeKey);
@@ -4634,12 +4639,7 @@ function materializeFieldGroups(
       assertRecord(value, "native tuple field group value");
       const valueType = value["valueType"];
       const scalar = value["value"];
-      if (
-        !isScalarValueType(valueType) ||
-        (typeof scalar !== "string" &&
-          typeof scalar !== "number" &&
-          typeof scalar !== "boolean")
-      ) {
+      if (!isScalarValueType(valueType) || !isScalarWireValue(scalar)) {
         throw new TypeError(
           "native tuple field group value has an invalid scalar wire",
         );

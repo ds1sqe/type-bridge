@@ -50,6 +50,9 @@ pub(super) fn shell(
         let value = scalar(projection, field.token())?;
         let value = if field.multiplicity().container() == ProjectedContainer::Scalar {
             value.to_owned()
+        } else if matches!(tag(projection, field.token())?, ValueTypeTag::Vector { .. }) {
+            // A vector is itself an array: one element per vector.
+            format!("readonly ({value})[]")
         } else {
             format!("readonly {value}[]")
         };

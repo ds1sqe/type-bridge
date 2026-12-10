@@ -2,7 +2,7 @@
 
 use napi::ValueType;
 use napi::bindgen_prelude::BigInt;
-use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
+use type_bridge_contract::value::{CanonicalValue, CanonicalVector, ValueTypeTag};
 use type_bridge_orm::plan_scalar::{
     PlanScalarInput, plan_scalar, plan_scalar_host_type_error, plan_scalar_integer_range_error,
     plan_scalar_unicode_error,
@@ -30,12 +30,23 @@ pub(crate) fn napi_error(diagnostic: &Diagnostic) -> napi::Error {
     napi::Error::from_reason(diagnostic.error_json().to_string())
 }
 
-/// The TypeScript SDK has no vector value yet.
-pub(crate) fn vector_unsupported() -> napi::Error {
-    napi_error(&Diagnostic::new(
-        ErrorCode::VECTOR_VALUE_UNSUPPORTED,
-        "the TypeScript SDK has no vector value yet",
-    ))
+/// Read an array of numbers as float32 elements, each rounded to its
+/// nearest float32 as TypeDB rounds it. `None` when the value is not such an
+/// array; finiteness and length are the core's checks, made by
+/// `CanonicalVector`.
+pub(crate) fn node_vector_elements(value: Unknown) -> Option<Vec<f32>> {
+    let elements = Vec::<f64>::from_unknown(value).ok()?;
+    Some(elements.into_iter().map(|element| element as f32).collect())
+}
+
+/// A vector value of the elements' own length: the plan compares that
+/// length with the attribute's, the one length check.
+fn node_vector(value: Unknown) -> napi::Result<CanonicalValue> {
+    let elements =
+        node_vector_elements(value).ok_or_else(|| napi_error(&plan_scalar_host_type_error()))?;
+    CanonicalVector::new(elements)
+        .map(CanonicalValue::Vector)
+        .map_err(|error| napi_error(&error))
 }
 
 /// The error form of a table code, for TypeScript host code to throw;
@@ -492,7 +503,7 @@ pub(crate) fn node_scalar(
     value: Unknown,
 ) -> napi::Result<CanonicalValue> {
     let input = match value_type {
-        ValueTypeTag::Vector { .. } => return Err(vector_unsupported()),
+        ValueTypeTag::Vector { .. } => return node_vector(value),
         ValueTypeTag::String
         | ValueTypeTag::Date
         | ValueTypeTag::DateTime

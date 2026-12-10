@@ -2543,6 +2543,62 @@ test("generated step models hydrate concrete subtypes and role players directly 
   }
 });
 
+test("the shop's Coke embedding is written, replaced and cleared directly and over the proxy", { timeout: 360_000 }, async () => {
+  // TypeDB 3.16: an embedding is a `readonly number[]` field, written and read
+  // as any value, compared by equality; a length-3 one is refused before sending.
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-embedding-"));
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
+  const float32Bits = (values: readonly number[]) => [...new Uint32Array(Float32Array.from(values).buffer)];
+  try {
+    run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example",
+      "emit_typescript_acceptance", "--", resolve(ACCEPTANCE, "schema-shop-embedding.yaml"), stage], CORE);
+    const scope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(scope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
+    const { Item, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(resolve(ACCEPTANCE, "schema-shop-embedding.tql"), "utf8"));
+    server = await smokeServer(await readFile(resolve(stage, "typebridge/authority.json"), "utf8"));
+    const proxy = await connectProxy(`http://127.0.0.1:${server.port}`);
+    for (const target of [database, proxy]) {
+      const coke = [0.9, 0.1, 0.0, 0.0];
+      await target.write(Item.insert({ name_: "Coke", embedding: coke }));
+      await target.write(Item.insert({ name_: "Pen" }));
+      assert.deepEqual(float32Bits((await target.read(Item.get("Coke").one())).embedding.value), float32Bits(coke));
+
+      // TypeDB takes no vector in a `let`: the value is written as it is.
+      const drink = [0.0, 1.0, 0.0, 0.0];
+      const replace = Item.get("Coke").set({ embedding: drink });
+      assert.ok(String(replace.explain()).includes("update $item has embedding == $embedding;"));
+      await target.write(replace);
+      const read = await target.read(Item.get("Coke").one());
+      assert.deepEqual(read.embedding.value, drink);
+      // A vector compares by equality: only Coke has this one.
+      assert.deepEqual(await target.read(Item.where(Item.embedding.eq(drink))), [read]);
+
+      // A length-3 embedding is a different value type: refused before sending.
+      await assert.rejects(target.write(Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] })),
+        { code: "query_plan_write_value_type" });
+      assert.deepEqual(await target.read(Item.get("Coke")), [read]);
+
+      await target.write(Item.get("Coke").set({ embedding: null }));
+      assert.equal((await target.read(Item.get("Coke").one())).embedding, null);
+      await target.write(Item.all().delete());
+    }
+  } finally {
+    await server?.stop();
+    try {
+      database?.deleteDatabase();
+    } finally {
+      database?.close();
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
+});
+
 /**
  * A supplier feed's JSON for the shop's Coke loads as a model, is put,
  * read back, printed as the same JSON, and loads again. When Coke is

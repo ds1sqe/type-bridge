@@ -6334,7 +6334,7 @@ fn attribute_json_value(value: &AttributeValue) -> Value {
         AttributeValue::Long(value) => serde_json::json!(value),
         AttributeValue::Double(value) => serde_json::json!(value),
         AttributeValue::Boolean(value) => serde_json::json!(value),
-        AttributeValue::Vector(elements) => serde_json::json!(elements),
+        AttributeValue::Vector(elements) => crate::vector_json(elements),
     }
 }
 
@@ -6908,7 +6908,11 @@ fn canonical_struct_scalar(value: &AttributeValue) -> napi::Result<CanonicalValu
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
             .map_err(diagnostic_error),
-        AttributeValue::Vector(_) => Err(crate::plan_runtime::vector_unsupported()),
+        AttributeValue::Vector(value) => {
+            type_bridge_contract::value::CanonicalVector::new(value.iter().copied())
+                .map(CanonicalValue::Vector)
+                .map_err(diagnostic_error)
+        }
     }
 }
 
@@ -7453,7 +7457,9 @@ fn scalar_to_attribute(wire: &ScalarWire, expected: ValueType) -> napi::Result<A
         ValueType::Duration => {
             canonical_temporal::<CanonicalDuration>(text()?, AttributeValue::Duration)
         }
-        ValueType::Vector { .. } => Err(crate::plan_runtime::vector_unsupported()),
+        ValueType::Vector { .. } => crate::vector_from_json(&wire.value)
+            .map(AttributeValue::Vector)
+            .ok_or_else(|| invalid_error("vector envelope requires an array of numbers")),
     }
 }
 
