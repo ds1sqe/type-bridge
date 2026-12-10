@@ -3106,12 +3106,55 @@ async fn one_handle_is_one_variable() {
             // without a tag, is no row.
             let other = Thing::exact(ty("item"));
             let other = other.and(other.field(attr("tag")).compare(Equal, &t));
-            let optional = select(vec![Column::Model(item.clone()), Column::Optional(other)])
-                .sort(vec![(t.clone(), OrderDirection::Ascending)]);
+            let optional = select(vec![
+                Column::Model(item.clone()),
+                Column::Optional(other.clone()),
+            ])
+            .sort(vec![(t.clone(), OrderDirection::Ascending)]);
             assert_eq!(
                 item_names(&r.run(optional, read).await.unwrap()),
                 ["Mug", "Mug", "Pen", "Pen", "Pen"]
             );
+            // A group thing of an optional column stays optional: Coke,
+            // with no tag, is TypeDB's absent group (`try { $other isa!
+            // item; ... }; reduce $n = count groupby $other; select $other,
+            // $n;`): Pen 3, Mug 2, absent 1. Before another step the three
+            // groups each meet the three items: 9.
+            let per_other = select(vec![
+                Column::Model(item.clone()),
+                Column::Optional(other.clone()),
+            ])
+            .reduce(vec![Value::thing(&other)], vec![(Reducer::Count, None)]);
+            let met = per_other.outputs()[0].clone();
+            let rows = r
+                .run(
+                    plan(&[
+                        per_other.clone(),
+                        select(vec![Column::Optional(other.clone()), Column::Value(met)]),
+                    ]),
+                    read,
+                )
+                .await
+                .unwrap();
+            let mut groups: Vec<(Json, Json)> = rows["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let name = if row[0].is_null() {
+                        Json::Null
+                    } else {
+                        json!(item_names(&json!({"rows": [row]}))[0])
+                    };
+                    (name, row[1].clone())
+                })
+                .collect();
+            groups.sort_by_key(|group| group.0.to_string());
+            assert_eq!(
+                json!(groups),
+                json!([["Mug", "2"], ["Pen", "3"], [null, "1"]])
+            );
+            assert_eq!(count(plan(&[per_other, item.step()]), read).await, 9);
             // A dropped thing named again is matched afresh with its
             // conditions; a live handle names no thing again.
             assert_eq!(count(plan(&[dear.delete(), dear.step()]), write).await, 0);

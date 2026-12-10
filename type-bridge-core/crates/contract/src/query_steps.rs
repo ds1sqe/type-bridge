@@ -586,6 +586,33 @@ fn shape_things(shape: &Shape) -> Vec<Thing> {
         .collect()
 }
 
+/// The things a step's result names for the step after it. A reduce
+/// stage's group things, with only `distinct` and windows after it, are
+/// kept by the reduce and not named again, so an optional column's thing
+/// stays optional, as TypeQL keeps an absent group.
+fn result_things(stages: &[Stage], shape: &Shape) -> Vec<Thing> {
+    let groups: Vec<&Thing> = match stages.iter().rev().find(|stage| {
+        !matches!(
+            stage,
+            Stage::Distinct | Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_)
+        )
+    }) {
+        Some(Stage::Reduce(reduce)) => reduce
+            .groups
+            .iter()
+            .filter_map(|group| match group.0.as_ref() {
+                ValueNode::Thing(thing) => Some(thing),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    };
+    shape_things(shape)
+        .into_iter()
+        .filter(|thing| !groups.iter().any(|group| group.same(thing)))
+        .collect()
+}
+
 /// The stage that mentions `things`, if any.
 fn mention(things: Vec<Thing>) -> Option<Stage> {
     (!things.is_empty()).then_some(Stage::Match(things))
@@ -636,7 +663,7 @@ impl Step {
             _ => return self.clone(),
         };
         let mut stages = self.0.stages.clone();
-        stages.extend(mention(shape_things(&self.0.shape)));
+        stages.extend(mention(result_things(&self.0.stages, &self.0.shape)));
         let shape = Shape::Rows(reduce.columns());
         stages.push(Stage::Reduce(reduce));
         Self(Arc::new(StepNode {
@@ -659,7 +686,7 @@ impl Step {
         });
         let mut stages = self.0.stages.clone();
         if stage.is_some() {
-            stages.extend(mention(shape_things(&self.0.shape)));
+            stages.extend(mention(result_things(&self.0.stages, &self.0.shape)));
         }
         stages.extend(stage);
         Self(Arc::new(StepNode {
@@ -973,7 +1000,7 @@ pub fn plan(steps: &[Step]) -> Step {
         narrowed_early |= step.0.narrowed_early;
         result_early |= step.0.result_early;
         if index + 1 < steps.len() {
-            stages.extend(mention(shape_things(&step.0.shape)));
+            stages.extend(mention(result_things(&step.0.stages, &step.0.shape)));
             narrowed_early |= step.0.narrow != Narrow::All;
             result_early |= step.0.is_result;
         }
@@ -2545,13 +2572,17 @@ impl StepNode {
                     }
                 }
                 // Its group things and the things its values read are
-                // matched, required, before it.
+                // matched, required, before it. An optional column's thing
+                // stays in its `try`: TypeQL groups by an absent variable.
                 Stage::Reduce(reduce) => {
                     let mut reads = Reads::default();
                     reduce.reads(&mut reads);
                     for value in reads.values() {
                         flatten.unread_owners(value, &mut things);
                     }
+                    reads
+                        .things
+                        .retain(|thing| !flatten.in_try.contains(&identity(thing)));
                     things.splice(0..0, reads.things);
                 }
                 Stage::Sort(terms) => {
@@ -3096,12 +3127,18 @@ impl Flatten {
     /// blocks with the sort `keys` that read them, and its crosses.
     fn join_answer(&mut self, node: &StepNode, keys: &[Value]) -> Result<(), Diagnostic> {
         let mut optional: Vec<Thing> = node.shape.optional_models().cloned().collect();
-        let mut things: Vec<Thing> = shape_things(&node.shape);
+        let mut things: Vec<Thing> = result_things(&node.stages, &node.shape);
         let reads = Reads::result(&node.shape);
+        // A group thing of an optional column stays in its `try`, as an
+        // optional value read only by the answer does.
         if let Shape::Reduce { reduce, .. } = &node.shape {
             let mut own = Reads::default();
             reduce.reads(&mut own);
-            things.extend(own.things);
+            things.extend(
+                own.things
+                    .into_iter()
+                    .filter(|owner| !optional.iter().any(|thing| thing.same(owner))),
+            );
         }
         for value in reads.values() {
             let mut read = Vec::new();

@@ -1849,7 +1849,33 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         ),
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
-    }
+    } // A group thing of an optional column stays optional: its `try` is
+    // kept in the terminal reduce and before a reduce stage, and TypeDB's
+    // absent group answers (`try { $item_2 isa! item; ... }; reduce $n =
+    // count groupby $item_2;`). Each `isa` of an item, by depth.
+    let alike = Thing::exact(entity("item"));
+    let alike = alike.and(
+        alike
+            .field(attribute("tag"))
+            .compare(ValueComparator::Equal, &item.field(attribute("tag"))),
+    );
+    let per_alike = select(vec![
+        Column::Model(item.clone()),
+        Column::Optional(alike.clone()),
+    ])
+    .reduce(vec![Value::thing(&alike)], vec![(Reducer::Count, None)]);
+    let isa_depths = |step: &Step| {
+        patterns(&build(step))
+            .into_iter()
+            .filter(|(_, pattern)| matches!(pattern, QueryPattern::Isa { .. }))
+            .map(|(depth, _)| depth)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(isa_depths(&per_alike), [0, 1]);
+    assert_eq!(
+        isa_depths(&plan(&[per_alike, item.step()]).count()),
+        [0, 1, 0]
+    );
 }
 
 /// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
