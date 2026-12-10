@@ -525,12 +525,12 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "6ad78800e880954c4914759484ecae3b23bfbd8b84476c88fa17022be4b24d7e",
+          "digest": "c942587855e6d7d537559044a5fed92513cbb6ad19cce1a4a9481679e7711fe9",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
         "read_statements": {
-          "max": 1,
+          "max": 0,
           "min": 0
         },
         "steps": [
@@ -551,39 +551,24 @@
                 },
                 {
                   "id": 1,
-                  "possible_types": [],
-                  "variable": "key_guard1"
-                },
-                {
-                  "id": 2,
-                  "possible_types": [],
-                  "variable": "field2"
-                },
-                {
-                  "id": 3,
-                  "possible_types": [],
-                  "variable": "key_value3"
-                },
-                {
-                  "id": 4,
                   "possible_types": [
                     {
                       "kind": "attribute",
                       "label": "identifier"
                     }
                   ],
-                  "variable": "field4"
+                  "variable": "field1"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "1e556440167bdb522e40624c7d014cf67828e48875e75bb46b08a790b7997970",
+                "digest": "48e8031eb80f9bcf35b424424f189c1d35cf49566ef97c15f722611c36cc7249",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
               "given": {
-                "canonical_bytes": 409,
+                "canonical_bytes": 387,
                 "row_count": 1
               },
               "inputs": [
@@ -595,7 +580,7 @@
                 {
                   "optional": false,
                   "public_name": "in1",
-                  "value_type": "string"
+                  "value_type": "integer"
                 },
                 {
                   "optional": false,
@@ -605,12 +590,12 @@
                 {
                   "optional": false,
                   "public_name": "in3",
-                  "value_type": "integer"
+                  "value_type": "string"
                 },
                 {
                   "optional": false,
                   "public_name": "in4",
-                  "value_type": "string"
+                  "value_type": "integer"
                 },
                 {
                   "optional": false,
@@ -620,46 +605,41 @@
                 {
                   "optional": false,
                   "public_name": "in6",
-                  "value_type": "integer"
-                },
-                {
-                  "optional": false,
-                  "public_name": "in7",
                   "value_type": "boolean"
                 },
                 {
                   "optional": false,
-                  "public_name": "in8",
+                  "public_name": "in7",
                   "value_type": "integer"
                 },
                 {
                   "optional": false,
-                  "public_name": "in9",
+                  "public_name": "in8",
                   "value_type": "date"
                 },
                 {
                   "optional": false,
-                  "public_name": "in10",
+                  "public_name": "in9",
                   "value_type": "datetime"
                 },
                 {
                   "optional": false,
-                  "public_name": "in11",
+                  "public_name": "in10",
                   "value_type": "datetime_tz"
                 },
                 {
                   "optional": false,
-                  "public_name": "in12",
+                  "public_name": "in11",
                   "value_type": "decimal"
                 },
                 {
                   "optional": false,
-                  "public_name": "in13",
+                  "public_name": "in12",
                   "value_type": "double"
                 },
                 {
                   "optional": false,
-                  "public_name": "in14",
+                  "public_name": "in13",
                   "value_type": "duration"
                 }
               ],
@@ -673,127 +653,24 @@
                 "query.input.columns",
                 "query.input.given-rows",
                 "query.output.rows",
-                "query.pattern.disjunction",
                 "query.pattern.has",
                 "query.pattern.isa",
-                "query.pattern.negation",
                 "query.pattern.value",
                 "query.plan",
                 "query.plan.v3",
                 "query.stage.distinct",
                 "query.stage.select",
                 "query.write.attach",
+                "query.write.attach-key",
                 "query.write.delete"
               ],
               "statements": [
-                "given $in0: string, $in1: string, $in2: string, $in3: integer, $in4: string, $in5: integer, $in6: integer, $in7: boolean, $in8: integer, $in9: date, $in10: datetime, $in11: datetime-tz, $in12: decimal, $in13: double, $in14: duration; match $thing0 isa! person; not { $key_guard1 isa! person; \n $key_guard1 has identifier $field2; \n $field2 == $in0; \n { $key_guard1 has identifier $key_value3; $key_value3 != $in1; }; \n}; $thing0 has identifier $field4; $field4 == $in2; match try { $thing0 has nickname $PlanHas1x0; \n $PlanHas1x0 isa! nickname; \n}; try { $thing0 has foo__bar $PlanHas1x1; \n $PlanHas1x1 isa! foo__bar; \n}; try { $thing0 has score $PlanHas1x2; \n $PlanHas1x2 isa! score; \n}; try { $thing0 has score__gte $PlanHas1x3; \n $PlanHas1x3 isa! score__gte; \n}; try { $thing0 has val_bool $PlanHas1x4; \n $PlanHas1x4 isa! val_bool; \n}; try { $thing0 has val_constrained $PlanHas1x5; \n $PlanHas1x5 isa! val_constrained; \n}; try { $thing0 has val_date $PlanHas1x6; \n $PlanHas1x6 isa! val_date; \n}; try { $thing0 has val_datetime $PlanHas1x7; \n $PlanHas1x7 isa! val_datetime; \n}; try { $thing0 has val_datetime_tz $PlanHas1x8; \n $PlanHas1x8 isa! val_datetime_tz; \n}; try { $thing0 has val_decimal $PlanHas1x9; \n $PlanHas1x9 isa! val_decimal; \n}; try { $thing0 has val_double $PlanHas1x10; \n $PlanHas1x10 isa! val_double; \n}; try { $thing0 has val_duration $PlanHas1x11; \n $PlanHas1x11 isa! val_duration; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; if { isset $PlanHas1x2; } then { has $PlanHas1x2 of $thing0; }; if { isset $PlanHas1x3; } then { has $PlanHas1x3 of $thing0; }; if { isset $PlanHas1x4; } then { has $PlanHas1x4 of $thing0; }; if { isset $PlanHas1x5; } then { has $PlanHas1x5 of $thing0; }; if { isset $PlanHas1x6; } then { has $PlanHas1x6 of $thing0; }; if { isset $PlanHas1x7; } then { has $PlanHas1x7 of $thing0; }; if { isset $PlanHas1x8; } then { has $PlanHas1x8 of $thing0; }; if { isset $PlanHas1x9; } then { has $PlanHas1x9 of $thing0; }; if { isset $PlanHas1x10; } then { has $PlanHas1x10 of $thing0; }; if { isset $PlanHas1x11; } then { has $PlanHas1x11 of $thing0; }; insert $thing0 has foo__bar == $in3; $thing0 has nickname == $in4; $thing0 has score == $in5; $thing0 has score__gte == $in6; $thing0 has val_bool == $in7; $thing0 has val_constrained == $in8; $thing0 has val_date == $in9; $thing0 has val_datetime == $in10; $thing0 has val_datetime_tz == $in11; $thing0 has val_decimal == $in12; $thing0 has val_double == $in13; $thing0 has val_duration == $in14; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": {  $thing0.*}};"
+                "given $in0: string, $in1: integer, $in2: string, $in3: string, $in4: integer, $in5: integer, $in6: boolean, $in7: integer, $in8: date, $in9: datetime, $in10: datetime-tz, $in11: decimal, $in12: double, $in13: duration; match $thing0 isa! person; $thing0 has identifier $field1; $field1 == $in0; match try { $thing0 has nickname $PlanHas1x0; \n $PlanHas1x0 isa! nickname; \n}; try { $thing0 has foo__bar $PlanHas1x1; \n $PlanHas1x1 isa! foo__bar; \n}; try { $thing0 has identifier $PlanHas1x2; \n $PlanHas1x2 isa! identifier; \n}; try { $thing0 has score $PlanHas1x3; \n $PlanHas1x3 isa! score; \n}; try { $thing0 has score__gte $PlanHas1x4; \n $PlanHas1x4 isa! score__gte; \n}; try { $thing0 has val_bool $PlanHas1x5; \n $PlanHas1x5 isa! val_bool; \n}; try { $thing0 has val_constrained $PlanHas1x6; \n $PlanHas1x6 isa! val_constrained; \n}; try { $thing0 has val_date $PlanHas1x7; \n $PlanHas1x7 isa! val_date; \n}; try { $thing0 has val_datetime $PlanHas1x8; \n $PlanHas1x8 isa! val_datetime; \n}; try { $thing0 has val_datetime_tz $PlanHas1x9; \n $PlanHas1x9 isa! val_datetime_tz; \n}; try { $thing0 has val_decimal $PlanHas1x10; \n $PlanHas1x10 isa! val_decimal; \n}; try { $thing0 has val_double $PlanHas1x11; \n $PlanHas1x11 isa! val_double; \n}; try { $thing0 has val_duration $PlanHas1x12; \n $PlanHas1x12 isa! val_duration; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; if { isset $PlanHas1x2; } then { has $PlanHas1x2 of $thing0; }; if { isset $PlanHas1x3; } then { has $PlanHas1x3 of $thing0; }; if { isset $PlanHas1x4; } then { has $PlanHas1x4 of $thing0; }; if { isset $PlanHas1x5; } then { has $PlanHas1x5 of $thing0; }; if { isset $PlanHas1x6; } then { has $PlanHas1x6 of $thing0; }; if { isset $PlanHas1x7; } then { has $PlanHas1x7 of $thing0; }; if { isset $PlanHas1x8; } then { has $PlanHas1x8 of $thing0; }; if { isset $PlanHas1x9; } then { has $PlanHas1x9 of $thing0; }; if { isset $PlanHas1x10; } then { has $PlanHas1x10 of $thing0; }; if { isset $PlanHas1x11; } then { has $PlanHas1x11 of $thing0; }; if { isset $PlanHas1x12; } then { has $PlanHas1x12 of $thing0; }; insert $thing0 has foo__bar == $in1; $thing0 has identifier == $in2; $thing0 has nickname == $in3; $thing0 has score == $in4; $thing0 has score__gte == $in5; $thing0 has val_bool == $in6; $thing0 has val_constrained == $in7; $thing0 has val_date == $in8; $thing0 has val_datetime == $in9; $thing0 has val_datetime_tz == $in10; $thing0 has val_decimal == $in11; $thing0 has val_double == $in12; $thing0 has val_duration == $in13; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": {  $thing0.*}};"
               ],
               "write_statements": 1
             },
             "statement_kinds": [
               "write"
-            ]
-          },
-          {
-            "condition": {
-              "kind": "empty_mutation_documents",
-              "source_step": 0
-            },
-            "kind": "conditional",
-            "known": null,
-            "when_false": [],
-            "when_true": [
-              {
-                "condition": {
-                  "kind": "unchanged_update_keys",
-                  "on_failure": "refuse_changed_update_keys"
-                },
-                "kind": "guard",
-                "known": null,
-                "step": {
-                  "inlined_inputs": [],
-                  "kind": "bound",
-                  "plan": {
-                    "bindings": [
-                      {
-                        "id": 0,
-                        "possible_types": [
-                          {
-                            "kind": "entity",
-                            "label": "person"
-                          }
-                        ],
-                        "variable": "thing0"
-                      },
-                      {
-                        "id": 1,
-                        "possible_types": [
-                          {
-                            "kind": "attribute",
-                            "label": "identifier"
-                          }
-                        ],
-                        "variable": "field1"
-                      },
-                      {
-                        "id": 2,
-                        "possible_types": [
-                          {
-                            "kind": "attribute",
-                            "label": "identifier"
-                          }
-                        ],
-                        "variable": "key_value2"
-                      }
-                    ],
-                    "fingerprint": {
-                      "algorithm": "sha256",
-                      "canonicalization": "typebridge.query-plan-c14n/v3",
-                      "digest": "2ffe25ab69ec9b31a674d80509da2de2311c625b0f1e358660321d5ccd5f7c6c",
-                      "domain": "typebridge.query.plan-shape"
-                    },
-                    "format": "typebridge.query-plan/v3",
-                    "given": {
-                      "canonical_bytes": 47,
-                      "row_count": 1
-                    },
-                    "inputs": [
-                      {
-                        "optional": false,
-                        "public_name": "in0",
-                        "value_type": "string"
-                      },
-                      {
-                        "optional": false,
-                        "public_name": "in1",
-                        "value_type": "string"
-                      }
-                    ],
-                    "operation": {
-                      "kind": "exists"
-                    },
-                    "read_statements": 1,
-                    "required_capabilities": [
-                      "query.input.columns",
-                      "query.input.given-rows",
-                      "query.output.rows",
-                      "query.pattern.disjunction",
-                      "query.pattern.has",
-                      "query.pattern.isa",
-                      "query.pattern.value",
-                      "query.plan",
-                      "query.plan.v3"
-                    ],
-                    "statements": [
-                      "given $in0: string, $in1: string; match $thing0 isa! person; $thing0 has identifier $field1; $field1 == $in0; { $thing0 has identifier $key_value2; $key_value2 != $in1; }; limit 1;"
-                    ],
-                    "write_statements": 0
-                  },
-                  "statement_kinds": [
-                    "read"
-                  ]
-                }
-              }
             ]
           }
         ],
