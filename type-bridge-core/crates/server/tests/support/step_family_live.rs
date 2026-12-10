@@ -3237,6 +3237,27 @@ async fn one_handle_is_one_variable() {
                 json!([["2", "2"]])
             );
             reset().await;
+            // A thing named again reads its own conditions' handles
+            // afresh, a kept sort key too: after Pen (2) is deleted, the
+            // items dearer than their own price are none; the same
+            // comparison on another item keeps Pen's price: Mug and Coke.
+            let cheapest = item
+                .step()
+                .sort(vec![(price.clone(), OrderDirection::Ascending)])
+                .limit(1);
+            let own = item.and(item.field(attr("price")).compare(Greater, &price));
+            assert_eq!(
+                count(plan(&[cheapest.clone(), item.delete(), own.step()]), write).await,
+                0
+            );
+            reset().await;
+            let another = Thing::exact(ty("item"));
+            let another = another.and(another.field(attr("price")).compare(Greater, &price));
+            assert_eq!(
+                count(plan(&[cheapest, item.delete(), another.step()]), write).await,
+                2
+            );
+            reset().await;
             let summed = plan(&[
                 item.step()
                     .sort(vec![(price.clone(), OrderDirection::Ascending)]),
@@ -3338,7 +3359,7 @@ async fn one_handle_is_one_variable() {
             );
             // A handle ends at a reduce: the tag read again after it is
             // read afresh, on the item matched afresh, as `$t2 == "blue"`
-            // (TypeDB refuses the one variable `$t` there, REP44): Pen.
+            // (TypeDB answers the same with `$t` bound again there): Pen.
             let afresh = plan(&[
                 item.and(is(&t, "red")).step().count(),
                 item.and(is(&t, "blue")).step(),

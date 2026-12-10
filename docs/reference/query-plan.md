@@ -929,7 +929,9 @@ every read of the handle while it is live:
   a variable bound before `delete $item;`;
 - a thing a `select` or `delete` dropped and a later match names again is
   matched afresh with its conditions: the handles its own conditions read
-  are read afresh, on the new thing; every other handle keeps its variable;
+  are read afresh, on the new thing, a handle kept on purpose too, since
+  those conditions are about the new thing; every other handle keeps its
+  variable;
 - reading a live handle names no thing: a `select` that keeps a value but
   drops its thing leaves the thing out of later matches;
 - two handles of one field (`thing.field(attribute)` called twice) are two
@@ -979,12 +981,13 @@ place:
 | a kept value; its thing named again | `plan([select([Value(price)]), dear.set(stock = 0)]).count()` | `$item has price $p; select $p; match $item_2 isa! item; $item_2 has price $p2; $p2 > 3; update $item_2 has stock == 0; reduce $n = count;` | 6; Pen keeps 3 |
 | a kept value of a kept thing; another thing named again | `plan([select([item, t, alike]), select([item, t]), select([t, alike])]).count()` | `$item has tag $t; $alike has tag $a; $a == $t; select $item, $alike, $t; select $item, $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 5 |
 | a kept value of a dropped thing | `plan([item.and(t == "red").step(), alike.step(), select([Value(t)]), alike.step()]).count()` | `... $t == "red"; $a == $t; select $t; match $alike_2 isa! item; $alike_2 has tag $a2; $a2 == $t; reduce $n = count;` | 2 |
+| a kept sort key, its deleted thing named again and compared with it | `plan([item.step().sort(price).limit(1), item.delete(), item.and(item.price > price).step()]).count()` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; $item_2 has price $p2; $item_2 has price $p3; $p2 > $p3; reduce $n = count;` | 0: the item's own condition reads both prices afresh; on another root, `other.and(other.price > price)` keeps `$p` and answers 2 (Mug and Coke) |
 | a value column after a `delete` of its thing | `plan([dear.delete(), select([Value(price)])])` | `$item has price $p; $p > 3; delete $item; select $p;` | 5 and 19, the deleted prices |
 | a group key after a `delete`, its thing named again | `plan([item.step().sort(price).limit(1), item.delete(), item.step()]).reduce([price], count)` | `... sort $p; limit 1; delete $item; match $item_2 isa! item; reduce $n = count groupby $p;` | 2: 2 (Pen deleted; Mug and Coke in its group) |
 | a sum after a sort and a `delete` | `plan([item.step().sort(price), item.delete()]).reduce([], sum(price))` | `... sort $p; delete $item; reduce $s = sum($p);` | 26 |
 | an optional column of the matched thing | `select([Model(item), Optional(dear)])` | `$item has price $p; $p > 3; select $item, $item;` | Mug and Coke, each twice in its row |
 | a count's output, after its reduce | `let n = item.step().count(); n.set(item, stock = n.outputs()[0])` | `match $item isa! item; reduce $n = count; match $item_2 isa! item; update $item_2 has stock == $n;` | 3 writes; every item has stock 3 |
-| a handle read after a reduce | `plan([item.and(t == "red").step().count(), item.and(t == "blue").step()]).count()` | `... $t == "red"; reduce $n = count; match $item_2 isa! item; $item_2 has tag $t2; $t2 == "blue"; reduce $c = count;` | 1 (Pen); TypeDB refuses `$t` there (`REP44`) |
+| a handle read after a reduce | `plan([item.and(t == "red").step().count(), item.and(t == "blue").step()]).count()` | `... $t == "red"; reduce $n = count; match $item_2 isa! item; $item_2 has tag $t2; $t2 == "blue"; reduce $c = count;` | 1 (Pen); TypeDB answers the same with `$t` bound again there; reading `$t` without binding it again is `REP44` |
 | an optional field, sorted | `select([Model(item), Value(maybe)]).sort(maybe)` | `try { $item has tag $m; }; sort $m;` | Coke (none), Pen blue, then the two reds |
 | an optional field, counted | `item.step().reduce([], count(maybe))` | `match try { $item has tag $m; }; reduce $c = count($m);` | 3 |
 | an optional field, compared | `item.and(maybe == "red").step().count()` | `$m == "red"; try { $item has tag $m; };` | refused by TypeDB (`REP44`), `provider_operation_failed` |
