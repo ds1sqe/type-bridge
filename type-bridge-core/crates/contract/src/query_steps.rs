@@ -2410,6 +2410,10 @@ impl Flatten {
     }
 }
 
+/// How many times a statement is recorded again to move handle bindings
+/// out of their first read's block.
+const HOIST_RUNS: usize = 4;
+
 impl Step {
     /// Record the statement into one builder.
     ///
@@ -2471,8 +2475,11 @@ impl Step {
         // recorded again with that handle bound where every read sees it.
         // A binding moved out can move its thing out, and with it the
         // reads of that thing's conditions, so the log is checked again.
+        // A binding moved out reads its thing first at the outer level, so
+        // two runs settle every shape measured; a log still moving after
+        // the bound would leave a handle two variables, so it is refused.
         let mut hoisted = BTreeMap::new();
-        for _ in 0..4 {
+        for _ in 0..=HOIST_RUNS {
             let (recorded, reads) = node.lower(writes, hoisted.clone())?;
             let mut moved = false;
             for (key, hoist) in hoists(&reads) {
@@ -2488,7 +2495,10 @@ impl Step {
                 return Ok(recorded);
             }
         }
-        Ok(node.lower(writes, hoisted)?.0)
+        Err(Diagnostic::new(
+            ErrorCode::QUERY_PLAN_STEP_HANDLES_UNSETTLED,
+            "the handles' bindings did not settle within the recording bound",
+        ))
     }
 }
 

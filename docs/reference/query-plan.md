@@ -939,7 +939,11 @@ every read of the handle while it is live:
 
 The order the conditions are written in never changes the TypeQL. Where the
 one-variable TypeQL is one TypeDB refuses, the statement is refused by
-TypeDB, with its error mapped as other server errors are. An optional field
+TypeDB, with its error mapped as other server errors are. The library
+finds these places by recording the statement again, at most four more
+times; a statement whose bindings still move after that is refused with
+`query_plan_step_handles_unsettled`, an internal error, rather than sent
+with a handle split in two. Every shape measured settles in two. An optional field
 (`Thing::optional_field`) is the caller's own `try`: it is bound in a `try`
 of its own where the rules above place it, and a sort key, an answer cell
 or a reducer reads that optional variable; a comparison over it is one

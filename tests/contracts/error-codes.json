@@ -8251,6 +8251,11 @@
       "message": "get requires a key attribute of the matched type"
     },
     {
+      "category": "internal",
+      "code": "query_plan_step_handles_unsettled",
+      "message": "the handles' bindings did not settle within the recording bound"
+    },
+    {
       "category": "invalid_plan",
       "code": "query_plan_step_narrowed_early",
       "message": "first and one narrow only the last step of a plan; use limit to narrow before another step"
