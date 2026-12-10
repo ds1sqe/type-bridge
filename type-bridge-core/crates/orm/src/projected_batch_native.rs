@@ -119,13 +119,18 @@ impl BatchPlan<'_> {
                 players,
             })
             .collect::<Vec<_>>();
-        let keys = self
-            .model
-            .reference_read()
-            .key_fields()
-            .iter()
-            .map(|key| self.declaring_field(key).cloned())
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        // An update names its rows by IID, so a key is a field like any
+        // other there: a changed key is written, as TypeDB does.
+        let keys = if self.operation == ProjectedBatchOperation::Update {
+            Vec::new()
+        } else {
+            self.model
+                .reference_read()
+                .key_fields()
+                .iter()
+                .map(|key| self.declaring_field(key).cloned())
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
         let cleared_fields = self
             .field_routes
             .iter()
@@ -283,9 +288,6 @@ struct PreparedProxyWrite {
     ledger: ExecutionLedger,
     program: crate::plan_builders::bulk_write::WriteProgram,
     entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
-    key_guard: Option<super::key_guard::KeyGuard>,
-    prefix: usize,
-    postflight: bool,
 }
 
 struct PreparedProxyDelete {
@@ -386,13 +388,12 @@ impl ProjectedBatchExecutor<'_> {
 
     fn prepare_proxy_write(
         plan: &mut BatchPlan<'_>,
-        prepared: &PreparedProjectedBatchInvocation<'_>,
     ) -> std::result::Result<PreparedProxyWrite, SdkExecutionDiagnostic> {
-        let (program, mut ledger) = plan
+        let (program, ledger) = plan
             .write_program
             .take()
             .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        let mut entries = program
+        let entries = program
             .staged_entries(&plan.authority)
             .map_err(diagnostic)?
             .ok_or_else(|| {
@@ -404,52 +405,10 @@ impl ProjectedBatchExecutor<'_> {
                     .expect("static message"),
                 )
             })?;
-        let key_guard = if prepared.batch().operation() == ProjectedBatchOperation::Update {
-            super::key_guard::build(&plan.authority, plan.model, &plan.rows)?
-        } else {
-            None
-        };
-        let prefix = key_guard
-            .as_ref()
-            .filter(|_| !prepared.batch().is_single_write())
-            .map_or(0, |guard| guard.entries.len());
-        let postflight = key_guard.is_some() && prepared.batch().is_single_write();
-        if let Some(key_guard) = &key_guard {
-            if postflight {
-                let (proof, _) = key_guard
-                    .proofs()
-                    .next()
-                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                entries.push(proof.clone());
-            } else {
-                let mut guarded = key_guard.entries.clone();
-                for entry in entries {
-                    let mut refs = entry.result_refs().to_vec();
-                    for reference in &mut refs {
-                        reference.source_plan += prefix as u32;
-                    }
-                    guarded.push(
-                        type_bridge_contract::query_remote::StagedPlan::new_with_result_refs(
-                            entry.plan(),
-                            entry.rows().to_vec(),
-                            refs,
-                            plan.authority.declared(),
-                        )
-                        .map_err(diagnostic)?,
-                    );
-                }
-                entries = guarded;
-            }
-            ledger.limits = prepared.limits().for_adapter_statements(entries.len());
-            ledger.charge_preflight(0, entries.len() as u32)?;
-        }
         Ok(PreparedProxyWrite {
             ledger,
             program,
             entries,
-            key_guard,
-            prefix,
-            postflight,
         })
     }
 
@@ -520,7 +479,7 @@ impl ProjectedBatchExecutor<'_> {
             .explain()
             .map_err(diagnostic);
         }
-        let staged = Self::prepare_proxy_write(&mut plan, prepared)?;
+        let staged = Self::prepare_proxy_write(&mut plan)?;
         Self::explain_proxy_write(&staged, &plan.authority).map_err(diagnostic)
     }
 
@@ -528,24 +487,11 @@ impl ProjectedBatchExecutor<'_> {
         staged: &PreparedProxyWrite,
         authority: &crate::plan_builders::authority::PlanAuthority,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, Diagnostic> {
-        use crate::execution_program::{
-            ExecutionProgram, ExecutionProgramExplanation, ExplainedStep,
-        };
-        let mut explanation = ExecutionProgram::Staged {
+        crate::execution_program::ExecutionProgram::Staged {
             entries: &staged.entries,
             schema: authority.declared(),
         }
-        .explain()?;
-        for (index, step) in explanation.steps.iter_mut().enumerate() {
-            if index < staged.prefix || staged.postflight && index + 1 == staged.entries.len() {
-                *step = ExplainedStep::Guard {
-                    condition: serde_json::json!({"kind":"unchanged_update_keys","on_failure":"refuse_changed_update_keys"}),
-                    known: None,
-                    step: Box::new(step.clone()),
-                };
-            }
-        }
-        ExecutionProgramExplanation::from_steps(explanation.steps)
+        .explain()
     }
 
     fn explain_native_plan(
@@ -559,19 +505,7 @@ impl ProjectedBatchExecutor<'_> {
     > {
         use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
         if let Some((program, _)) = &plan.write_program {
-            let mut explanation = program.explain_for(inspector).map_err(diagnostic)?;
-            if plan.operation == ProjectedBatchOperation::Update
-                && let Some(guard) =
-                    super::key_guard::explain_postflight(&plan.authority, plan.model, &plan.rows)
-            {
-                explanation = ExecutionProgramExplanation::from_steps(vec![
-                    ExplainedStep::Scope {
-                        steps: explanation.steps,
-                    },
-                    guard,
-                ])
-                .map_err(diagnostic)?;
-            }
+            let explanation = program.explain_for(inspector).map_err(diagnostic)?;
             return Ok(explanation.with_statement_limit(prepared.limits().statements));
         }
         if self.return_deleted {
@@ -681,7 +615,7 @@ impl ProjectedBatchExecutor<'_> {
                 .await;
         }
         // Keep one preparation aggregate instead of duplicating fields across await.
-        let mut staged = Self::prepare_proxy_write(&mut plan, &prepared)?;
+        let mut staged = Self::prepare_proxy_write(&mut plan)?;
         crate::execution_program::trace_program(|| {
             Self::explain_proxy_write(&staged, &plan.authority)
                 .map_err(|error| error.code().as_str().to_owned())
@@ -694,19 +628,14 @@ impl ProjectedBatchExecutor<'_> {
                 prepared.limits(),
                 prepared.cancellation(),
                 prepared.deadline(),
-                |mut answers| {
-                    let proof = if staged.postflight {
-                        answers.pop()
-                    } else {
-                        None
-                    };
+                |answers| {
                     let mut consumer = HydrationConsumer::new(self, &plan, identity)?;
                     for (_, row) in &plan.rows {
                         consumer
                             .targets
                             .push(row_iid(row).unwrap_or_default().to_owned());
                     }
-                    for answer in answers.into_iter().skip(staged.prefix) {
+                    for answer in answers {
                         let step = staged
                             .program
                             .next()
@@ -770,21 +699,6 @@ impl ProjectedBatchExecutor<'_> {
                     }
                     let snapshots = consumer.resolved_references.take();
                     let things = consumer.finish()?;
-                    if things.items().is_empty()
-                        && let Some(proof) = proof
-                    {
-                        let (entry, expected) = staged
-                            .key_guard
-                            .as_ref()
-                            .and_then(|guard| guard.proofs().next())
-                            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                        let answer = proof.to_staged(entry.plan()).map_err(diagnostic)?;
-                        if let Some(error) =
-                            super::key_guard::postflight_refusal(answer, expected, batch.model())?
-                        {
-                            return Ok(Err(error));
-                        }
-                    }
                     staged.ledger.charge_projected(things.items())?;
                     for (thing, &index) in things.items().iter().zip(things.input_indexes()) {
                         validate_written_role_identities(
@@ -798,7 +712,7 @@ impl ProjectedBatchExecutor<'_> {
                         )?;
                     }
                     prepared.check_control()?;
-                    mapper(ProjectedBatchResult::Things(things)).map(Ok)
+                    mapper(ProjectedBatchResult::Things(things))
                 },
             )
             .await
@@ -818,22 +732,8 @@ impl ProjectedBatchExecutor<'_> {
                         SdkDiagnosticDetailValue::Count(value) => usize::try_from(*value).ok(),
                         _ => None,
                     };
-                    if staged.prefix > 0
-                        && coordinate("source_plan")? < staged.prefix
-                        && coordinate("source_column")? == 2
-                    {
-                        let guard = staged.key_guard.as_ref()?;
-                        let (_, expected) = guard.proof(coordinate("source_plan")?)?;
-                        let (row, iid) = expected.get(coordinate("source_row").unwrap_or(0))?;
-                        return Some(crate::projected_crud::key_update_refused_at_row(
-                            batch.model(),
-                            *row,
-                            iid,
-                            true,
-                        ));
-                    }
                     let context = guard_contexts.get(&(
-                        coordinate("source_plan")?.checked_sub(staged.prefix)?,
+                        coordinate("source_plan")?,
                         u16::try_from(coordinate("source_column")?).ok()?,
                     ))?;
                     match context {
@@ -872,14 +772,8 @@ impl ProjectedBatchExecutor<'_> {
                         }
                     }
                 });
-                let diagnostic = error.diagnostic();
-                if diagnostic.code().as_str() == "query_plan_key_update" {
-                    crate::QueryTargetError::from(diagnostic)
-                } else {
-                    crate::QueryTargetError::Commit(Box::new(error))
-                }
-            })?
-            .map_err(Into::into)
+                crate::QueryTargetError::Commit(Box::new(error))
+            })
     }
 
     fn prepare_proxy_delete(
@@ -1127,9 +1021,6 @@ impl ProjectedBatchExecutor<'_> {
                     .push(row_iid(row).unwrap_or_default().to_owned());
             }
             let mut reference_order = None;
-            // Rows whose first piece matched nothing: a missing IID, or an
-            // update whose key guard failed while later pieces still ran.
-            let mut unmatched = std::collections::BTreeSet::new();
             while let Some(step) = program.next().map_err(diagnostic)? {
                 let records_answers = program.records_answers();
                 let mut recorded = Vec::new();
@@ -1340,9 +1231,6 @@ impl ProjectedBatchExecutor<'_> {
                         },
                     )
                     .await?;
-                    if step.missing_iid_noop && !matches!(returned, Some(Some(_))) {
-                        unmatched.insert(step.ordinal);
-                    }
                     if records_answers {
                         record_static_answer(&mut program, &step, recorded, true)?;
                         continue;
@@ -1394,15 +1282,6 @@ impl ProjectedBatchExecutor<'_> {
             }
 
             prepared.check_control()?;
-            self.refuse_changed_update_keys(
-                lease,
-                prepared,
-                plan,
-                &things,
-                &unmatched,
-                &mut ledger,
-            )
-            .await?;
             return Ok(ProjectedBatchResult::Things(things));
         }
         let authority = Arc::clone(&plan.authority);
@@ -2220,7 +2099,7 @@ mod native_input_tests {
     }
 
     #[test]
-    fn prepared_native_explanation_covers_crud_and_unknown_key_postflight_without_io() {
+    fn prepared_native_explanation_covers_crud_without_io() {
         use crate::execution_program::{ExplainedStep, ProviderStatementKind};
         let installed = super::super::tests::allocation_installed();
         let database = super::super::tests::allocation_database("explain-native-manager");
@@ -2286,12 +2165,10 @@ mod native_input_tests {
                         ),
                     )
                     .unwrap();
-                if operation != ProjectedBatchOperation::Update {
-                    assert!(
-                        explanation.write_statements.max.unwrap_or(0) >= 1,
-                        "{kind:?} {operation:?}"
-                    );
-                }
+                assert!(
+                    explanation.write_statements.max.unwrap_or(0) >= 1,
+                    "{kind:?} {operation:?}"
+                );
                 let proxy = executor
                     .explain_on_target(
                         crate::QueryTarget::Proxy(&proxy),
@@ -2309,13 +2186,6 @@ mod native_input_tests {
                 );
                 let encoded = String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap();
                 assert!(!encoded.contains("PRIVATE_EXPLAIN_INPUT"));
-                if operation == ProjectedBatchOperation::Update {
-                    assert!(encoded.contains("missing_update_output_ordinals"));
-                    assert!(encoded.contains("\"known\":null"));
-                    assert!(
-                        explanation.read_statements.max.unwrap() > explanation.read_statements.min
-                    );
-                }
                 if operation == ProjectedBatchOperation::Delete {
                     let returning = executor
                         .returning_deleted()

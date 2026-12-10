@@ -3015,16 +3015,10 @@ plays:
                             }));
                         }
                         ProjectedBatchOperation::Update => {
-                            assert!(mutation.0.contains("key_guard"));
-                            if kind == TypeKind::Entity {
-                                // This model has only its immutable key: update is a guarded
-                                // no-op, with no delete stage in either spelling.
-                                assert!(!mutation.0.contains("delete"), "{}", mutation.0);
-                            } else {
-                                // The mock reports TypeDB 3.13.6, below 3.15: `try`, never `if`.
-                                assert!(mutation.0.contains("delete try"), "{}", mutation.0);
-                                assert!(!mutation.0.contains("isset"), "{}", mutation.0);
-                            }
+                            // The key is cleared and written like any field. The mock
+                            // reports TypeDB 3.13.6, below 3.15: `try`, never `if`.
+                            assert!(mutation.0.contains("delete try"), "{}", mutation.0);
+                            assert!(!mutation.0.contains("isset"), "{}", mutation.0);
                         }
                         ProjectedBatchOperation::Delete => {
                             assert!(mutation.0.contains("delete $thing1;"));

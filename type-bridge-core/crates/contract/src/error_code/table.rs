@@ -1804,7 +1804,6 @@ codes! {
     // Several sites use this code with different texts.
     QUERY_PLAN_INVALID_IID = "query_plan_invalid_iid", InvalidPlan, "Query plan invalid iid";
     QUERY_PLAN_INVALID_LIMITS = "query_plan_invalid_limits", ResourceLimit, "plan limits are outside the supported protocol range";
-    QUERY_PLAN_KEY_DELETE = "query_plan_key_delete", InvalidPlan, "key ownerships cannot be deleted";
     // Several sites use this code with different texts.
     QUERY_PLAN_KEY_UPDATE = "query_plan_key_update", InvalidPlan, "Query plan key update";
     QUERY_PLAN_LET_BINDING_NOT_FRESH = "query_plan_let_binding_not_fresh", InvalidPlan, "let requires a fresh value binding";

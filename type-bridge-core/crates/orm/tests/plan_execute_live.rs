@@ -1796,8 +1796,8 @@ async fn expired_staged_write_does_not_wait_for_busy_provider_rollback() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn projected_update_refuses_changed_keys_and_keeps_absent_iids_distinct() {
-    let Some(db) = live_database("immutable_keys").await else {
+async fn projected_updates_write_changed_keys_and_typedb_refuses_a_shared_key() {
+    let Some(db) = live_database("changed_keys").await else {
         return;
     };
     db.execute_raw(
@@ -1837,202 +1837,135 @@ async fn projected_update_refuses_changed_keys_and_keeps_absent_iids_distinct() 
         )
         .unwrap()
     };
+    // TypeDB refuses the write itself: `[CNT9] Constraint '@unique' has
+    // been violated`, passed on as the provider's refusal.
+    let assert_unique_refusal =
+        |error: &type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic| {
+            assert_eq!(error.code().as_str(), "provider_operation_failed");
+            let detail = |name| {
+                format!(
+                    "{:?}",
+                    error.details().get(
+                        &type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new(name)
+                            .unwrap()
+                    )
+                )
+            };
+            assert!(detail("code").contains("\"CNT9\""), "{error:?}");
+            assert!(detail("rejection").contains("\"unique\""), "{error:?}");
+        };
+    let key_of =
+        |thing: &type_bridge_orm::ProjectedThing| thing.fields()[&field("identifier")][0].clone();
     let inserted = crud
-        .insert_entity(&db, &input("original", "before"))
+        .insert_entity(&db, &input("first", "before"))
         .await
         .unwrap();
-    let iid = inserted.item().unwrap().iid();
-    for controlled in [false, true] {
-        let replacement = input("original", "unchanged-key");
+    let iid = inserted.item().unwrap().iid().to_owned();
+    // An update may change the key, as in TypeDB: the new key is written.
+    for (controlled, key) in [(false, "first-renamed"), (true, "first-renamed-again")] {
+        let replacement = input(key, "renamed");
         let updated = if controlled {
             crud.update_entity_controlled(
                 &db,
-                iid,
+                &iid,
                 &replacement,
                 Default::default(),
                 Default::default(),
             )
             .await
         } else {
-            crud.update_entity(&db, iid, &replacement).await
+            crud.update_entity(&db, &iid, &replacement).await
         }
         .unwrap();
-        assert_eq!(updated.count(), 1);
-        let replacement = input("changed", "must-not-write");
-        let error = if controlled {
-            crud.update_entity_controlled(
-                &db,
-                iid,
-                &replacement,
-                Default::default(),
-                Default::default(),
-            )
-            .await
-        } else {
-            crud.update_entity(&db, iid, &replacement).await
-        }
-        .unwrap_err();
-        assert_eq!(error.code().as_str(), "query_plan_key_update");
+        assert_eq!(
+            key_of(updated.item().unwrap()),
+            party_text(&installed, "identifier", key)
+        );
         let stored = crud
-            .get_entity_by_iid(&db, &kind, iid)
+            .get_entity_by_iid(&db, &kind, &iid)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            stored.fields()[&field("identifier")][0],
-            party_text(&installed, "identifier", "original")
-        );
-        assert_eq!(
-            stored.fields()[&field("note")][0],
-            party_text(&installed, "note", "unchanged-key")
-        );
-        let absent = if controlled {
-            crud.update_entity_controlled(
-                &db,
-                "0x00",
-                &replacement,
-                Default::default(),
-                Default::default(),
-            )
-            .await
-        } else {
-            crud.update_entity(&db, "0x00", &replacement).await
-        }
-        .unwrap();
+        assert_eq!(key_of(&stored), party_text(&installed, "identifier", key));
+        // An IID that matches nothing writes nothing and answers no thing.
+        let absent = crud.update_entity(&db, "0x00", &replacement).await.unwrap();
         assert_eq!(absent.count(), 0);
     }
     let second = crud
         .insert_entity(&db, &input("second", "before"))
         .await
         .unwrap();
-    let second_iid = second.item().unwrap().iid();
-    let batch = type_bridge_orm::ProjectedBatch::try_new(
-        &installed,
-        kind.clone(),
-        type_bridge_orm::ProjectedBatchOperation::Update,
-        vec![
-            type_bridge_orm::ProjectedBatchRow::Update {
-                iid: iid.into(),
-                replacement: input("original", "must-roll-back"),
-            },
-            type_bridge_orm::ProjectedBatchRow::Update {
-                iid: second_iid.into(),
-                replacement: input("wrong-second", "must-not-write"),
-            },
-        ],
-    )
-    .unwrap();
-    let error = type_bridge_orm::ProjectedBatchExecutor::new(&installed)
+    let second_iid = second.item().unwrap().iid().to_owned();
+    let control = || {
+        type_bridge_orm::ProjectedBatchInvocationControl::capture(
+            Default::default(),
+            Default::default(),
+        )
+    };
+    let batch = |rows: Vec<(&str, &'static str)>| {
+        type_bridge_orm::ProjectedBatch::try_new(
+            &installed,
+            kind.clone(),
+            type_bridge_orm::ProjectedBatchOperation::Update,
+            rows.into_iter()
+                .map(|(iid, key)| type_bridge_orm::ProjectedBatchRow::Update {
+                    iid: iid.into(),
+                    replacement: input(key, "batch"),
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    // Two keys change in one batch.
+    let written = type_bridge_orm::ProjectedBatchExecutor::new(&installed)
         .execute(
             &db,
-            &batch,
-            type_bridge_orm::ProjectedBatchInvocationControl::capture(
-                Default::default(),
-                Default::default(),
-            ),
+            &batch(vec![(&iid, "a"), (&second_iid, "b")]),
+            control(),
         )
         .await
+        .unwrap();
+    let type_bridge_orm::ProjectedBatchResult::Things(written) = written else {
+        panic!("written things");
+    };
+    assert_eq!(written.count(), 2);
+    // A write that leaves two things with one key is TypeDB's to refuse;
+    // the caller gets that refusal and nothing is written.
+    let clash = crud
+        .update_entity(&db, &second_iid, &input("a", "clash"))
+        .await
         .unwrap_err();
-    assert_eq!(error.code().as_str(), "query_plan_key_update");
-    assert!(
-        error
-            .path()
-            .contains(&type_bridge_contract::sdk_diagnostic::SdkDiagnosticPathSegment::Index(1))
-    );
-    assert_eq!(
-        crud.get_entity_by_iid(&db, &kind, iid)
-            .await
-            .unwrap()
-            .unwrap()
-            .fields()[&field("note")][0],
-        party_text(&installed, "note", "unchanged-key")
-    );
+    assert_unique_refusal(&clash);
+    let stored = crud
+        .get_entity_by_iid(&db, &kind, &second_iid)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(key_of(&stored), party_text(&installed, "identifier", "b"));
     let filter =
         type_bridge_orm::ProjectedManagerFilter::try_new(&installed, kind.clone()).unwrap();
-    let error = type_bridge_orm::ProjectedManagerFilterExecutor::new(&installed)
+    let clash = type_bridge_orm::ProjectedManagerFilterExecutor::new(&installed)
         .update_on_target(
             type_bridge_orm::QueryTarget::Database(&db),
             &filter,
-            input("changed", "must-not-write"),
+            input("everyone", "clash"),
             type_bridge_orm::ProjectedManagerFilterInvocationControl::capture(
                 Default::default(),
                 Default::default(),
             ),
         )
         .await
-        .unwrap_err();
-    assert_eq!(
-        error
-            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
-            .code()
-            .as_str(),
-        "query_plan_key_update"
-    );
-    db.delete_database().await.unwrap();
-    db.close().unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn missing_keyed_updates_span_multiple_proof_chunks_live() {
-    let Some(db) = live_database("missing_key_chunks").await else {
-        return;
-    };
-    db.execute_raw(PARTY_SCHEMA_TYPEQL, TxType::Schema)
+        .unwrap_err()
+        .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
+    assert_unique_refusal(&clash);
+    let stored = crud
+        .get_entity_by_iid(&db, &kind, &iid)
         .await
+        .unwrap()
         .unwrap();
-    let installed = party_projection();
-    let kind = party_type(TypeKind::Entity, "person");
-    let field = OwnsFactId::new(
-        kind.clone(),
-        type_bridge_contract::id::AttributeId::new("identifier").unwrap(),
-    )
-    .unwrap();
-    let batch = type_bridge_orm::ProjectedBatch::try_new(
-        &installed,
-        kind.clone(),
-        type_bridge_orm::ProjectedBatchOperation::Update,
-        (0..65)
-            .map(|ordinal| type_bridge_orm::ProjectedBatchRow::Update {
-                iid: format!("0x{ordinal:04x}"),
-                replacement: ProjectedCreate::try_new(
-                    &installed,
-                    kind.clone(),
-                    vec![(
-                        field.clone(),
-                        vec![party_text(
-                            &installed,
-                            "identifier",
-                            &format!("key-{ordinal}"),
-                        )],
-                    )],
-                    vec![],
-                )
-                .unwrap(),
-            })
-            .collect(),
-    )
-    .unwrap();
-    let result = type_bridge_orm::ProjectedBatchExecutor::new(&installed)
-        .execute(
-            &db,
-            &batch,
-            type_bridge_orm::ProjectedBatchInvocationControl::capture(
-                Default::default(),
-                Default::default(),
-            ),
-        )
-        .await;
-    // Probe and remove the owned database even when the regression returns an error.
-    db.execute_raw("match $x isa person; select $x;", TxType::Read)
-        .await
-        .expect("fresh cleanup probe; retain database on failure");
+    assert_eq!(key_of(&stored), party_text(&installed, "identifier", "a"));
     db.delete_database().await.unwrap();
     db.close().unwrap();
-    let type_bridge_orm::ProjectedBatchResult::Things(things) = result.unwrap() else {
-        panic!("things");
-    };
-    assert!(things.items().is_empty());
-    assert!(things.input_indexes().is_empty());
 }
 
 /// Relation updates with several players stay one document set; an update

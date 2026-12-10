@@ -660,33 +660,6 @@ fn build_many_shape(
             });
         }
     }
-    if kind == WriteKind::Update {
-        for (field, input) in &identity_keys {
-            let value = draft.bind("key_guard")?;
-            patterns.push(
-                QueryPattern::Or {
-                    branches: vec![
-                        vec![QueryPattern::Not {
-                            patterns: vec![present(input)],
-                        }],
-                        vec![
-                            QueryPattern::Has {
-                                owner: root,
-                                attribute: value,
-                                attribute_id: field.attribute().clone(),
-                            },
-                            QueryPattern::Value {
-                                comparator: ValueComparator::Equal,
-                                left: QueryOperand::Binding { binding: value },
-                                right: input.clone(),
-                            },
-                        ],
-                    ],
-                }
-                .into(),
-            );
-        }
-    }
     // Key-changing updates can alter a referenced player's hydrated key.
     // Retain the source thing itself so its stable IID remains verifiable.
     let snapshot_roles = if kind == WriteKind::Update && !shape.references_see_prior_writes {

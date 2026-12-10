@@ -1549,7 +1549,7 @@ async fn native_inclusive_write_hydrates_concrete_subtype_fields_and_exact_write
 }
 
 #[tokio::test]
-async fn native_key_only_exact_updates_hydrate_with_one_read_plan() {
+async fn native_key_only_exact_updates_replace_the_key_in_one_statement() {
     let registry = manager_registry_for_schema(
         "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\nentities:\n  person:\n    owns:\n      name: { key: true }\n",
     );
@@ -1586,8 +1586,11 @@ async fn native_key_only_exact_updates_hydrate_with_one_read_plan() {
         let state = state.lock().unwrap();
         assert_eq!(state.opens, [TxType::Write]);
         assert_eq!(state.queries.len(), 1);
-        assert!(state.queries[0].contains("fetch"));
-        for forbidden in ["insert", "delete", "put", "count("] {
+        // A key is a field like any other here: it is cleared and written.
+        for present in ["delete", "insert", "fetch"] {
+            assert!(state.queries[0].contains(present));
+        }
+        for forbidden in ["put", "count("] {
             assert!(!state.queries[0].contains(forbidden));
         }
         assert_eq!((state.commits, state.rollbacks), (1, 0));

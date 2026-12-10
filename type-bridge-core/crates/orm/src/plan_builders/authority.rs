@@ -239,6 +239,17 @@ impl PlanAuthority {
                 field.attribute().clone(),
             )
             .expect("thing ownership");
+            // A key is owned exactly once, as TypeDB's `@key` implies `@card(1..1)`.
+            if self
+                .declared
+                .fact(&SchemaFactId::Annotation(AnnotationFactId::new(
+                    AnnotationSubjectId::Owns(id.clone()),
+                    AnnotationKindId::Key,
+                )))
+                .is_some()
+            {
+                minimum = minimum.max(1);
+            }
             if let Some(SchemaFact::Annotation(annotation)) =
                 self.declared
                     .fact(&SchemaFactId::Annotation(AnnotationFactId::new(

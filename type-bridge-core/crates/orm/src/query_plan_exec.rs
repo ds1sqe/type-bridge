@@ -3711,7 +3711,6 @@ mod tests {
             write::ThingUpdate {
                 type_id: &owner,
                 selection: write::UpdateSelection::Iid("0x01"),
-                keys: &[],
                 cleared_fields: &fields,
                 fields: &values,
                 cleared_roles: &[],

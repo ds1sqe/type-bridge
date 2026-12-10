@@ -690,7 +690,7 @@ fn filter_expressions_keep_the_requested_comparator() {
 }
 
 #[tokio::test]
-async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
+async fn refused_update_admission_sends_no_statement_and_emits_no_program() {
     use crate::session::backend::{BoxFuture, DriverBackend, TransactionOps};
     struct Backend;
     struct Tx;
@@ -707,22 +707,11 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
         }
     }
     impl TransactionOps for Tx {
-        fn query(&mut self, query: &str) -> BoxFuture<'_, Result<QueryResult>> {
-            let answer = if query.contains("unchanged") && query.contains("fetch") {
-                QueryResult::Documents(vec![
-                    serde_json::json!({"_iid":"0x11", "_type":"person", "attributes":{"name":"unchanged", "tag":["unchanged"]}}),
-                ])
-            } else if query.contains("limit 1;") {
-                QueryResult::Rows(vec![serde_json::json!({})])
-            } else if query.contains("fetch") {
-                QueryResult::Documents(vec![])
-            } else {
-                QueryResult::Rows(vec![])
-            };
-            Box::pin(async move { Ok(answer) })
+        fn query(&mut self, _: &str) -> BoxFuture<'_, Result<QueryResult>> {
+            Box::pin(async { panic!("a refused admission sent a statement") })
         }
         fn commit(&mut self) -> BoxFuture<'_, Result<()>> {
-            Box::pin(async { panic!("changed key committed") })
+            Box::pin(async { panic!("a refused admission committed") })
         }
         fn rollback(&mut self) -> BoxFuture<'_, Result<()>> {
             Box::pin(async { Ok(()) })
@@ -735,7 +724,7 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
     use type_bridge_contract::schema::DocumentId;
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
-    let documents = SchemaDocumentSet::parse([(DocumentId::new("key-diagnostic.yaml").unwrap(), "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\n  tag: { value: string }\nentities:\n  person:\n    owns:\n      name: { key: true }\n      tag: { card: { min: 0 } }\n")]).unwrap();
+    let documents = SchemaDocumentSet::parse([(DocumentId::new("admission.yaml").unwrap(), "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\n  tag: { value: string }\nentities:\n  person:\n    owns:\n      name: { key: true }\n      tag: { card: { min: 0 } }\n")]).unwrap();
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
@@ -754,13 +743,7 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
     )
     .unwrap();
     let registry = installed.manager_registry().unwrap();
-    let db = Database::with_backend(Box::new(Backend), "key-diagnostic");
-    let manager = DynamicEntityManager::from_registry(
-        &db,
-        Arc::clone(&registry),
-        registry.entity("person").unwrap(),
-    )
-    .literal_values();
+    let db = Database::with_backend(Box::new(Backend), "admission");
     // Initial refusal is not an admitted program, for either legacy owner.
     for (grouped, statements) in [(false, None), (true, None), (true, Some(1))] {
         use tracing::instrument::WithSubscriber;
@@ -799,11 +782,10 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
                     .unwrap();
                 manager
                     .target
-                    .write_plan_group_mapped_checked(
+                    .write_plan_group_mapped(
                         crate::plan_builders::bulk_write::WriteProgram::compact(vec![
                             first, second,
                         ]),
-                        vec![],
                         |_, answer| Ok(answer),
                         Ok,
                     )
@@ -832,79 +814,6 @@ async fn changed_keys_are_diagnosed_for_empty_single_split_and_batch_updates() {
                 .all(|event| event.name != "type_bridge.plan.program"
                     && event.name != "type_bridge.io.provider.statement")
         );
-        tx.rollback().await.unwrap();
-    }
-    for count in [300] {
-        let mut attributes = vec![("name".into(), AttributeValue::String("changed".into()))];
-        attributes.extend(
-            (0..count).map(|index| ("tag".into(), AttributeValue::String(format!("tag-{index}")))),
-        );
-        let error = manager.update_exact("0x11", &attributes).await.unwrap_err();
-        assert!(
-            matches!(error, OrmError::Match(ref error) if error.code().as_str() == "query_plan_key_update"),
-            "count={count}: {error:?}"
-        );
-        let error = manager
-            .update_many_and_get_exact(&[("0x11".into(), attributes)])
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, OrmError::Match(ref error) if error.code().as_str() == "query_plan_key_update"),
-            "batch count={count}: {error:?}"
-        );
-    }
-    for changed in [false, true] {
-        let tx = db
-            .transaction_context_with_answer_limits(
-                TxType::Write,
-                QueryExecutionResourceLimits {
-                    statements: Some(1),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        let manager = DynamicEntityManager::with_registry_transaction(
-            tx.clone(),
-            Arc::clone(&registry),
-            registry.entity("person").unwrap(),
-        )
-        .literal_values();
-        let attributes = vec![
-            (
-                "name".into(),
-                AttributeValue::String(if changed { "changed" } else { "unchanged" }.into()),
-            ),
-            (
-                "tag".into(),
-                AttributeValue::String(if changed { "changed" } else { "unchanged" }.into()),
-            ),
-        ];
-        let plan = manager
-            .plans
-            .single_write("person", WriteKind::Update, Some("0x11"), &attributes, &[])
-            .unwrap();
-        let checks = manager
-            .plans
-            .update_key_checks("person", &[("0x11".into(), attributes)])
-            .unwrap();
-        let result = manager
-            .target
-            .write_plan_group_mapped_checked(
-                crate::plan_builders::bulk_write::WriteProgram::compact(vec![plan]),
-                checks,
-                |_, answer| Ok(answer),
-                Ok,
-            )
-            .await;
-        if changed {
-            assert!(
-                matches!(result, Err(OrmError::Match(ref error)) if error.code().as_str() == type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()),
-                "{result:?}"
-            );
-        } else {
-            assert_eq!(result.unwrap().len(), 1);
-        }
         tx.rollback().await.unwrap();
     }
 }

@@ -1605,7 +1605,6 @@ export type ErrorCode =
   | "query_plan_insert_relation_players"
   | "query_plan_invalid_iid"
   | "query_plan_invalid_limits"
-  | "query_plan_key_delete"
   | "query_plan_key_update"
   | "query_plan_let_binding_not_fresh"
   | "query_plan_literal_control_character"

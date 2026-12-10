@@ -28,18 +28,8 @@ pub(crate) struct SingleWrite {
 
 struct PreparedProxySingle {
     single: SingleWrite,
-    diagnostic: Option<BuiltPlan>,
     entries: Vec<type_bridge_contract::query_remote::StagedPlan>,
     ledger: ExecutionLedger,
-}
-
-impl SingleWrite {
-    pub(crate) fn keys(&self) -> &[(OwnsFactId, CanonicalValue)] {
-        match &self.model {
-            WriteModel::Entity(model) => &model.plan_write.keys,
-            WriteModel::Relation(model) => &model.plan_write.keys,
-        }
-    }
 }
 
 fn native_single_query_ledger(
@@ -104,19 +94,13 @@ impl ProjectedCrudExecutor<'_> {
             )
             .map_err(|error| plan_build_failure(&error, batch.model()))
         };
-        let mut entries = vec![entry(&single.plan)?];
-        let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
-        if let Some(diagnostic) = &diagnostic {
-            entries.push(entry(diagnostic)?);
-        }
+        let entries = vec![entry(&single.plan)?];
         let ledger = ExecutionLedger::for_inline_proxy_mutation(
             invocation.limits(),
             batch.resource_measure().bytes(),
-            diagnostic.is_some(),
         )?;
         Ok(Some(PreparedProxySingle {
             single,
-            diagnostic,
             entries,
             ledger,
         }))
@@ -308,7 +292,6 @@ impl ProjectedCrudExecutor<'_> {
             .await?;
         let Some(PreparedProxySingle {
             single,
-            diagnostic,
             entries,
             mut ledger,
         }) = self.prepare_proxy_single_program(&prepared, model, query_limits.as_ref())?
@@ -328,7 +311,6 @@ impl ProjectedCrudExecutor<'_> {
             crate::execution_program::explain_mutation_program(
                 crate::QueryTarget::Proxy(proxy),
                 &single.plan,
-                diagnostic.as_ref(),
             )
             .map_err(|error| error.code().as_str().to_owned())
         });
@@ -342,13 +324,9 @@ impl ProjectedCrudExecutor<'_> {
                     if answers.len() != statement_count {
                         return Err(write_plan_invalid(batch.model()));
                     }
-                    let mismatch = diagnostic.as_ref().map(|_| answers.pop().unwrap());
                     let Some(PlanAnswer::Documents(documents)) = answers.pop() else {
                         return Err(write_plan_invalid(batch.model()));
                     };
-                    if documents.is_empty() && matches!(mismatch, Some(PlanAnswer::Exists(true))) {
-                        return Ok(Err(key_update_refused(batch.model())));
-                    }
                     let things = self.hydrate_controlled_documents(
                         identity,
                         batch,
@@ -358,12 +336,11 @@ impl ProjectedCrudExecutor<'_> {
                     )?;
                     ledger.charge_projected(things.items())?;
                     prepared.check_control()?;
-                    mapper(things).map(Ok)
+                    mapper(things)
                 },
             )
             .await
-            .map_err(|error| crate::QueryTargetError::Commit(Box::new(error)))?
-            .map_err(Into::into)
+            .map_err(|error| crate::QueryTargetError::Commit(Box::new(error)))
     }
 
     /// Execute one direct write and map its complete answer before committing.
@@ -572,7 +549,6 @@ impl ProjectedCrudExecutor<'_> {
             return crate::execution_program::explain_mutation_program(
                 target,
                 &prepared.single.plan,
-                prepared.diagnostic.as_ref(),
             )
             .map(|program| limits.annotate(program))
             .map_err(|error| {
@@ -607,45 +583,13 @@ impl ProjectedCrudExecutor<'_> {
             &invocation,
             &ledger,
         )?;
-        let authority = self
-            .installed
-            .plan_authority_with_query_limits(limits.as_ref())
-            .map_err(|error| plan_build_failure(&error, batch.model()))?;
-        let diagnostic = self.single_update_diagnostic(&authority, batch, &single)?;
-        crate::execution_program::describe_mutation_program(
-            target,
-            &single.plan,
-            &query,
-            diagnostic.as_ref(),
-        )
-        .map(|program| {
-            limits.annotate(program.with_statement_limit(invocation.limits().statements))
-        })
-        .map_err(|error| {
-            crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
-        })
-    }
-
-    fn single_update_diagnostic(
-        &self,
-        authority: &PlanAuthority,
-        batch: &ProjectedBatch,
-        single: &SingleWrite,
-    ) -> Result<Option<BuiltPlan>, SdkExecutionDiagnostic> {
-        if let Some((_, ProjectedBatchRow::Update { iid, .. })) = batch.row_at(0)
-            && !single.keys().is_empty()
-        {
-            return crate::plan_builders::write::mismatched_keys(
-                authority,
-                ValueTransport::Given,
-                batch.model(),
-                UpdateSelection::Iid(iid),
-                single.keys(),
-            )
-            .map(Some)
-            .map_err(|error| plan_build_failure(&error, batch.model()));
-        }
-        Ok(None)
+        crate::execution_program::describe_mutation_program(&single.plan, &query)
+            .map(|program| {
+                limits.annotate(program.with_statement_limit(invocation.limits().statements))
+            })
+            .map_err(|error| {
+                crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+            })
     }
 
     pub(crate) fn prepare_controlled_write(
@@ -683,30 +627,6 @@ impl ProjectedCrudExecutor<'_> {
         }
     }
 
-    pub(crate) fn prepare_filtered_update_with_diagnostic(
-        &self,
-        filter: &crate::ProjectedManagerFilter,
-        model: WriteModel,
-        authority: &PlanAuthority,
-    ) -> Result<(SingleWrite, Option<BuiltPlan>), crate::QueryTargetError> {
-        let prepared = self.prepare_filtered_update(filter, model, authority)?;
-        let diagnostic = if prepared.keys().is_empty() {
-            None
-        } else {
-            Some(
-                crate::plan_builders::write::mismatched_keys(
-                    authority,
-                    ValueTransport::Given,
-                    filter.model(),
-                    UpdateSelection::Filter(filter),
-                    prepared.keys(),
-                )
-                .map_err(crate::plan_builders::manager::diagnostic)?,
-            )
-        };
-        Ok((prepared, diagnostic))
-    }
-
     pub(crate) fn prepare_filtered_update(
         &self,
         filter: &crate::ProjectedManagerFilter,
@@ -727,7 +647,6 @@ impl ProjectedCrudExecutor<'_> {
             ThingUpdate {
                 type_id: filter.model(),
                 selection: UpdateSelection::Filter(filter),
-                keys: &write.keys,
                 cleared_fields: &write.cleared_fields,
                 fields: &write.fields,
                 cleared_roles: &write.cleared_roles,
@@ -779,7 +698,6 @@ impl ProjectedCrudExecutor<'_> {
                 ThingUpdate {
                     type_id: batch.model(),
                     selection: UpdateSelection::Iid(iid),
-                    keys: &write.keys,
                     cleared_fields: &write.cleared_fields,
                     fields: &write.fields,
                     cleared_roles: &write.cleared_roles,
@@ -822,7 +740,7 @@ impl ProjectedCrudExecutor<'_> {
                     authority,
                     ValueTransport::Given,
                     batch.model(),
-                    &write.created,
+                    &write.fields,
                     &players,
                     roles,
                     None,
@@ -835,13 +753,13 @@ impl ProjectedCrudExecutor<'_> {
                     authority,
                     ValueTransport::Given,
                     batch.model(),
-                    &write.created,
+                    &write.fields,
                 ),
                 WriteModel::Relation(prepared) => relation_insert(
                     authority,
                     ValueTransport::Given,
                     batch.model(),
-                    &prepared.plan_write.created,
+                    &prepared.plan_write.fields,
                     &players,
                     roles,
                 ),
@@ -935,23 +853,9 @@ impl ProjectedCrudExecutor<'_> {
             ledger,
         )?;
         crate::execution_program::trace_program(|| {
-            (|| {
-                let authority = self
-                    .installed
-                    .plan_authority_with_query_limits(transaction.shared_query_limits())
-                    .map_err(|error| plan_build_failure(&error, type_id))?;
-                let diagnostic =
-                    self.single_update_diagnostic(&authority, prepared.batch(), single)?;
-                crate::execution_program::describe_mutation_program(
-                    crate::QueryTarget::Transaction(transaction),
-                    &single.plan,
-                    &query,
-                    diagnostic.as_ref(),
-                )
+            crate::execution_program::describe_mutation_program(&single.plan, &query)
                 .map(|program| program.with_statement_limit(prepared.limits().statements))
-                .map_err(|error| plan_build_failure(&error, type_id))
-            })()
-            .map_err(|error| error.code().as_str().to_owned())
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let result = async {
             let (answer, stats) = await_crud_controlled(
@@ -971,38 +875,6 @@ impl ProjectedCrudExecutor<'_> {
                 return Err(write_plan_invalid(type_id));
             };
 
-            if documents.is_empty()
-                && !single.keys().is_empty()
-                && let Some((_, ProjectedBatchRow::Update { .. })) = prepared.batch().row_at(0)
-            {
-                let authority = self
-                    .installed
-                    .plan_authority_with_query_limits(transaction.shared_query_limits())
-                    .map_err(|error| plan_build_failure(&error, type_id))?;
-                let diagnostic = self
-                    .single_update_diagnostic(&authority, prepared.batch(), single)?
-                    .expect("checked update keys");
-                let query = lease.prepare_plan(diagnostic.local()).map_err(|error| {
-                    mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
-                })?;
-                ledger.admit_additional_statements(1, prepared.limits())?;
-                let limits = ledger.proof_answer_limits(&query, limits)?;
-                let (answer, stats) = lease
-                    .dispatch_plan_counted(query, limits, Some(diagnostic.local()))
-                    .await
-                    .map_err(|error| {
-                        mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
-                    })?;
-                ledger.record_reply(stats)?;
-                if matches!(
-                    TransactionContext::resolve_plan(diagnostic.local(), answer).map_err(
-                        |error| mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
-                    )?,
-                    PlanAnswer::Exists(true)
-                ) {
-                    return Err(key_update_refused(type_id));
-                }
-            }
             let thing = self.hydrate_controlled_documents(
                 transaction.execution_identity(),
                 prepared.batch(),
@@ -1173,13 +1045,8 @@ impl ProjectedCrudExecutor<'_> {
             ledger,
         )?;
         crate::execution_program::trace_program(|| {
-            crate::execution_program::describe_mutation_program(
-                crate::QueryTarget::Transaction(transaction),
-                plan,
-                &query,
-                None,
-            )
-            .map_err(|error| error.code().as_str().to_owned())
+            crate::execution_program::describe_mutation_program(plan, &query)
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let result = async {
             let (answer, stats) = await_crud_controlled(
@@ -1316,8 +1183,6 @@ mod tests {
         allow_either_mutation_width: std::sync::atomic::AtomicBool,
         mutation_columns: std::sync::atomic::AtomicUsize,
         missing_guard_ordinal: std::sync::atomic::AtomicUsize,
-        mismatched_key: std::sync::atomic::AtomicBool,
-        mismatched_key_row: std::sync::atomic::AtomicUsize,
         dispatched_writes: std::sync::atomic::AtomicUsize,
         seen: std::sync::Mutex<Vec<type_bridge_contract::query_remote::StagedRequest>>,
     }
@@ -1463,50 +1328,23 @@ mod tests {
                     }
                     if let type_bridge_contract::query_plan::QueryOutput::Rows { columns } =
                         plan.output()
+                        && columns.len() == 1
+                        && plan.bindings()[usize::from(columns[0].get())]
+                            .variable()
+                            .as_str()
+                            .starts_with("guard")
                     {
-                        if columns.len() == 3
-                            && plan.bindings()[usize::from(columns[1].get())]
-                                .variable()
-                                .as_str()
-                                .starts_with("actual")
-                        {
-                            let rows = plan.given_rows().unwrap().iter().enumerate().map(|(position, row)| {
-                                let ordinal = row.values()[0].as_ref().unwrap().clone();
-                                let CanonicalValue::String(iid) = row.values()[1].as_ref().unwrap() else { panic!("IID"); };
-                                let actual = if input_indexes.as_ref().map_or(position < self.roots, |indexes| matches!(&ordinal, CanonicalValue::Long(ordinal) if indexes.contains(&(*ordinal as usize)))) { RemoteValue::Thing { iid: iid.as_str().to_owned(), type_id: self.model.clone() } } else { RemoteValue::Absent };
-                                let matched = if self.mismatched_key.load(std::sync::atomic::Ordering::Relaxed)
-                                    || position == self.mismatched_key_row.load(std::sync::atomic::Ordering::Relaxed) { RemoteValue::Absent } else { actual.clone() };
-                                vec![RemoteValue::Value { value: ordinal }, actual, matched]
-                            }).collect();
-                            answers.push(StagedAnswer::Rows { rows });
-                            continue;
-                        }
-                        if columns.len() == 1
-                            && plan.bindings()[usize::from(columns[0].get())]
-                                .variable()
-                                .as_str()
-                                .starts_with("guard")
-                        {
-                            answers.push(StagedAnswer::Rows {
-                                rows: plan
-                                    .given_rows()
-                                    .unwrap()
-                                    .iter()
-                                    .map(|row| {
-                                        vec![RemoteValue::Value {
-                                            value: row.values()[0].as_ref().unwrap().clone(),
-                                        }]
-                                    })
-                                    .collect(),
-                            });
-                            continue;
-                        }
-                    }
-                    if plan.operation() == type_bridge_contract::query_plan::Operation::Exists {
-                        answers.push(StagedAnswer::Exists {
-                            value: self
-                                .mismatched_key
-                                .load(std::sync::atomic::Ordering::Relaxed),
+                        answers.push(StagedAnswer::Rows {
+                            rows: plan
+                                .given_rows()
+                                .unwrap()
+                                .iter()
+                                .map(|row| {
+                                    vec![RemoteValue::Value {
+                                        value: row.values()[0].as_ref().unwrap().clone(),
+                                    }]
+                                })
+                                .collect(),
                         });
                         continue;
                     }
@@ -1908,8 +1746,6 @@ mod tests {
             allow_either_mutation_width: std::sync::atomic::AtomicBool::new(false),
             mutation_columns: std::sync::atomic::AtomicUsize::new(2),
             missing_guard_ordinal: std::sync::atomic::AtomicUsize::new(usize::MAX),
-            mismatched_key: std::sync::atomic::AtomicBool::new(false),
-            mismatched_key_row: std::sync::atomic::AtomicUsize::new(usize::MAX),
             dispatched_writes: std::sync::atomic::AtomicUsize::new(0),
             seen: std::sync::Mutex::new(vec![]),
         });
@@ -2172,13 +2008,14 @@ mod tests {
             }
             let seen = transport.seen.lock().unwrap();
             assert_eq!(seen.len(), 1);
-            assert_eq!(seen[0].plans().len(), 5);
+            // The self reference is read once, before the seed and attach pieces.
+            assert_eq!(seen[0].plans().len(), 3);
             assert!(!seen[0].plans()[0].plan().writes());
             assert!(
-                seen[0].plans()[2..]
+                seen[0].plans()[1..]
                     .iter()
                     .flat_map(|entry| entry.result_refs())
-                    .all(|reference| reference.source_plan == 0 || reference.source_plan == 2)
+                    .all(|reference| reference.source_plan == 0)
             );
         }
     }
@@ -2681,20 +2518,6 @@ mod tests {
                         },
                     )
                     .await;
-                if update {
-                    let error = result
-                        .unwrap_err()
-                        .into_diagnostic(SdkProviderOperation::Write);
-                    assert_eq!(error.code().as_str(), "query_plan_key_update");
-                    assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(1)));
-                    assert_eq!(
-                        transport
-                            .dispatched_writes
-                            .load(std::sync::atomic::Ordering::Relaxed),
-                        0
-                    );
-                    continue;
-                }
                 let result = result.unwrap();
                 let Some(ProjectedBatchResult::Things(things)) = result else {
                     panic!("expected mapped batch");
@@ -2845,7 +2668,7 @@ mod tests {
                 assert_eq!(result.count(), roots);
                 let seen = transport.seen.lock().unwrap();
                 assert_eq!(seen.len(), 1);
-                assert_eq!(seen[0].plans().len(), 2);
+                assert_eq!(seen[0].plans().len(), 1);
                 assert_eq!(
                     explained_bound_text(&explanation.steps)
                         .iter()
@@ -3127,7 +2950,7 @@ mod tests {
                         type_bridge_contract::codec::to_canonical_json(&filtered_wire["plans"])
                             .unwrap()
                     );
-                    assert_eq!(seen[0].plans().len() == 2, tags == 1);
+                    assert_eq!(seen[0].plans().len() == 1, tags == 1);
                 }
             }
         }
@@ -3509,10 +3332,7 @@ mod tests {
                                     .collect::<Vec<_>>(),
                                 staged_bound_text(&seen[0], &transport.schema)
                             );
-                            assert_eq!(
-                                seen[0].plans().len(),
-                                1 + usize::from(operation == ProjectedBatchOperation::Update)
-                            );
+                            assert_eq!(seen[0].plans().len(), 1);
                             assert_eq!(
                                 seen[0].plans()[0]
                                     .bound_plan(&transport.schema)
@@ -3533,332 +3353,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[tokio::test]
-    async fn proxy_single_write_accepts_a_well_formed_missing_key_postflight() {
-        let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
-        let (installed, proxy, transport) = single_proxy_fixture(model.clone(), 0, 300);
-        let control =
-            ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
-        let executor = ProjectedCrudExecutor::new(&installed);
-        let batch = executor
-            .single_controlled_write_batch(
-                &model,
-                ProjectedBatchOperation::Update,
-                ProjectedBatchRow::Update {
-                    iid: "0x20".into(),
-                    replacement: proxy_single_input(&installed, &model, 300),
-                },
-                &control,
-            )
-            .unwrap();
-        let result = executor
-            .execute_single_write_on_target(crate::QueryTarget::Proxy(&proxy), &batch, control, Ok)
-            .await
-            .unwrap();
-        assert_eq!(result.count(), 0);
-        let seen = transport.seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        let proof = seen[0]
-            .plans()
-            .last()
-            .unwrap()
-            .bound_plan(&transport.schema)
-            .unwrap();
-        assert!(
-            matches!(proof.output(), type_bridge_contract::query_plan::QueryOutput::Rows { columns } if columns.len() == 3)
-        );
-        assert_eq!(
-            proof.given_rows().unwrap()[0].values()[0],
-            Some(CanonicalValue::Long(0))
-        );
-    }
-
-    #[tokio::test]
-    async fn proxy_batch_key_gate_aborts_before_writes_and_names_the_input_row() {
-        for missing in [false, true] {
-            let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
-            let (installed, proxy, transport) =
-                single_proxy_fixture(model.clone(), if missing { 1 } else { 2 }, 1);
-            if !missing {
-                transport
-                    .mismatched_key_row
-                    .store(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            let batch = ProjectedBatch::try_new(
-                &installed,
-                model.clone(),
-                ProjectedBatchOperation::Update,
-                vec![
-                    ProjectedBatchRow::Update {
-                        iid: "0x20".into(),
-                        replacement: proxy_batch_input(&installed, &model, 1, "first"),
-                    },
-                    ProjectedBatchRow::Update {
-                        iid: "0x22".into(),
-                        replacement: proxy_batch_input(&installed, &model, 1, "second"),
-                    },
-                ],
-            )
-            .unwrap();
-            let (events, dispatch) = crate::debug::capture_events();
-            use tracing::instrument::WithSubscriber;
-            let executor = ProjectedBatchExecutor::new(&installed);
-            let error = executor
-                .execute_on_target_mapped(
-                    crate::QueryTarget::Proxy(&proxy),
-                    &batch,
-                    ProjectedBatchInvocationControl::capture(
-                        Default::default(),
-                        Default::default(),
-                    ),
-                    (),
-                    |_| Ok(()),
-                )
-                .with_subscriber(dispatch.clone())
-                .await
-                .unwrap_err()
-                .into_diagnostic(SdkProviderOperation::Write);
-            let explanation = tracing::dispatcher::with_default(&dispatch, || {
-                executor
-                    .explain_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &batch,
-                        ProjectedBatchInvocationControl::capture(
-                            Default::default(),
-                            Default::default(),
-                        ),
-                    )
-                    .unwrap()
-            });
-            let events = events.lock().unwrap();
-            let programs = events
-                .iter()
-                .filter(|event| event.name == "type_bridge.plan.program")
-                .collect::<Vec<_>>();
-            assert_eq!(programs.len(), 1);
-            assert_eq!(
-                programs[0].fields["program"],
-                String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
-            );
-            assert_eq!(error.code().as_str(), "query_plan_key_update");
-            assert_eq!(error.message().as_str(), "IID not found or key differs");
-            assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(1)));
-            assert_eq!(
-                transport
-                    .dispatched_writes
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                0
-            );
-            let seen = transport.seen.lock().unwrap();
-            assert_eq!(seen.len(), 1);
-            assert!(!seen[0].plans()[0].plan().writes());
-            assert!(!seen[0].plans()[1].plan().writes());
-            assert_eq!(seen[0].plans()[1].result_refs()[0].source_column, 2);
-        }
-    }
-
-    #[tokio::test]
-    async fn proxy_mutation_inspection_matches_guard_statement_admission() {
-        use crate::{ProjectedManagerFilterExecutor, ProjectedManagerFilterInvocationControl};
-        for filtered in [false, true] {
-            let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
-            let (installed, proxy, transport) = single_proxy_fixture(model.clone(), 0, 1);
-            let replacement = proxy_single_input(&installed, &model, 1);
-            let limits = crate::QueryExecutionResourceLimits {
-                statements: Some(1),
-                ..Default::default()
-            };
-            let (inspected, executed) = if filtered {
-                let filter = crate::ProjectedManagerFilter::try_new(&installed, model.clone())
-                    .unwrap()
-                    .try_and(
-                        &installed,
-                        &type_bridge_contract::projection::ProjectedTokenIdentity::Field {
-                            owner: model.clone(),
-                            field: OwnsFactId::new(
-                                model.clone(),
-                                AttributeId::new("item-tag").unwrap(),
-                            )
-                            .unwrap(),
-                        },
-                        crate::ProjectedManagerComparison::Eq,
-                        &ProjectedAttributeValue::try_new(
-                            &installed,
-                            TypeId::new(TypeKind::Attribute, "item-tag").unwrap(),
-                            CanonicalValue::String(CanonicalString::new("before").unwrap()),
-                        )
-                        .unwrap(),
-                    )
-                    .unwrap();
-                let executor = ProjectedManagerFilterExecutor::new(&installed);
-                let control =
-                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
-                (
-                    executor.explain_update_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &filter,
-                        replacement.clone(),
-                        control(),
-                    ),
-                    executor
-                        .update_on_target(
-                            crate::QueryTarget::Proxy(&proxy),
-                            &filter,
-                            replacement,
-                            control(),
-                        )
-                        .await
-                        .map(|_| ()),
-                )
-            } else {
-                let executor = ProjectedCrudExecutor::new(&installed);
-                let control =
-                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
-                let batch = executor
-                    .single_controlled_write_batch(
-                        &model,
-                        ProjectedBatchOperation::Update,
-                        ProjectedBatchRow::Update {
-                            iid: "0x20".into(),
-                            replacement,
-                        },
-                        &control(),
-                    )
-                    .unwrap();
-                (
-                    executor.explain_single_write_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &batch,
-                        control(),
-                    ),
-                    executor
-                        .execute_single_write_on_target(
-                            crate::QueryTarget::Proxy(&proxy),
-                            &batch,
-                            control(),
-                            |_| Ok(()),
-                        )
-                        .await,
-                )
-            };
-            let executed = executed
-                .unwrap_err()
-                .into_diagnostic(SdkProviderOperation::Write);
-            // Native learns that the same second statement is needed after the write.
-            let mut native = ExecutionLedger::new(limits, 0);
-            native.charge_preflight(0, 1).unwrap();
-            assert_eq!(
-                native.admit_additional_statements(1, limits).unwrap_err(),
-                executed
-            );
-            assert_eq!(
-                executed.code().as_str(),
-                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
-            );
-            assert_eq!(
-                inspected
-                    .unwrap_err()
-                    .into_diagnostic(SdkProviderOperation::Write),
-                executed,
-                "filtered={filtered}"
-            );
-            assert!(transport.seen.lock().unwrap().is_empty());
-        }
-    }
-
-    #[tokio::test]
-    async fn proxy_key_update_classifies_only_zero_row_writes_in_the_same_stack() {
-        for (roots, mismatch) in [(0, false), (0, true), (1, true)] {
-            let model = TypeId::new(TypeKind::Entity, "wide-item").unwrap();
-            let (installed, proxy, transport) = single_proxy_fixture(model.clone(), roots, 1);
-            transport
-                .mismatched_key
-                .store(mismatch, std::sync::atomic::Ordering::Relaxed);
-            let control =
-                ProjectedBatchInvocationControl::capture(Default::default(), Default::default());
-            let executor = ProjectedCrudExecutor::new(&installed);
-            let batch = executor
-                .single_controlled_write_batch(
-                    &model,
-                    ProjectedBatchOperation::Update,
-                    ProjectedBatchRow::Update {
-                        iid: "0x20".into(),
-                        replacement: proxy_single_input(&installed, &model, 1),
-                    },
-                    &control,
-                )
-                .unwrap();
-            let (events, dispatch) = crate::debug::capture_events();
-            let _provisional = tracing::dispatcher::with_default(&dispatch, || {
-                executor
-                    .explain_single_write_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &batch,
-                        ProjectedBatchInvocationControl::capture(
-                            Default::default(),
-                            Default::default(),
-                        ),
-                    )
-                    .unwrap()
-            });
-            assert!(
-                events.lock().unwrap().is_empty(),
-                "inspection must be silent"
-            );
-            use tracing::instrument::WithSubscriber;
-            let result = executor
-                .execute_single_write_on_target(
-                    crate::QueryTarget::Proxy(&proxy),
-                    &batch,
-                    control,
-                    Ok,
-                )
-                .with_subscriber(dispatch.clone())
-                .await;
-            let explanation = tracing::dispatcher::with_default(&dispatch, || {
-                executor
-                    .explain_single_write_on_target(
-                        crate::QueryTarget::Proxy(&proxy),
-                        &batch,
-                        ProjectedBatchInvocationControl::capture(
-                            Default::default(),
-                            Default::default(),
-                        ),
-                    )
-                    .unwrap()
-            });
-            let events = events.lock().unwrap();
-            let programs = events
-                .iter()
-                .filter(|event| event.name == "type_bridge.plan.program")
-                .collect::<Vec<_>>();
-            assert_eq!(programs.len(), 1);
-            assert_eq!(
-                programs[0].fields["program"],
-                String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
-            );
-            if roots == 0 && mismatch {
-                assert_eq!(
-                    result
-                        .unwrap_err()
-                        .into_diagnostic(SdkProviderOperation::Write)
-                        .code()
-                        .as_str(),
-                    "query_plan_key_update"
-                );
-            } else {
-                assert_eq!(result.unwrap().count(), roots);
-            }
-            let seen = transport.seen.lock().unwrap();
-            assert_eq!(seen.len(), 1);
-            assert_eq!(seen[0].plans().len(), 2);
-            assert_eq!(
-                seen[0].plans()[1].plan().operation(),
-                type_bridge_contract::query_plan::Operation::Exists
-            );
         }
     }
 
@@ -4281,7 +3775,6 @@ mod tests {
                 ThingUpdate {
                     type_id: &model,
                     selection: UpdateSelection::Iid("0x10"),
-                    keys: &write.keys,
                     cleared_fields: &write.cleared_fields,
                     fields: &write.fields,
                     cleared_roles: &write.cleared_roles,
@@ -4354,13 +3847,13 @@ mod tests {
                     &authority,
                     ValueTransport::Given,
                     &model,
-                    &prepared.plan_write.created,
+                    &prepared.plan_write.fields,
                 ),
                 WriteModel::Relation(prepared) => relation_insert(
                     &authority,
                     ValueTransport::Given,
                     &model,
-                    &prepared.plan_write.created,
+                    &prepared.plan_write.fields,
                     &plan_references(prepared).unwrap(),
                     executor.document_roles(prepared).unwrap(),
                 ),
@@ -4372,8 +3865,6 @@ mod tests {
             );
         }
     }
-    #[cfg(feature = "typedb")]
-    include!("projected_crud_key_proxy_live.rs");
     #[tokio::test]
     async fn required_wide_updates_and_puts_keep_proof_when_proxy_rows_are_unbound() {
         for kind in [TypeKind::Entity, TypeKind::Relation] {

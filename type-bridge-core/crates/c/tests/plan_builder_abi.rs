@@ -2572,7 +2572,7 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
             TypeBridgeStatus::Ok
         );
         assert!(bytes.is_null());
-        assert_eq!(take_code(diagnostics), "query_plan_key_delete");
+        assert_eq!(take_code(diagnostics), "query_plan_required_field_delete");
     }
 }
 

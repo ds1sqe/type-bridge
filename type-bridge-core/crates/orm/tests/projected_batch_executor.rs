@@ -17,7 +17,7 @@ use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, Projecti
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
     SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
-    SdkExecutionDiagnostic, SdkQueryDiagnosticPathKind,
+    SdkExecutionDiagnostic,
 };
 use type_bridge_contract::temporal::CanonicalDuration;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -1624,7 +1624,7 @@ async fn mixed_relation_put_is_one_call_and_keeps_key_hit_identity() {
 }
 
 #[tokio::test]
-async fn relation_update_is_one_call_preserves_keys_and_replaces_roles() {
+async fn relation_update_is_one_call_replaces_keys_and_roles() {
     let installed = installed();
     let membership = type_id(TypeKind::Relation, "membership");
     let batch = ProjectedBatch::try_new(
@@ -1652,12 +1652,13 @@ async fn relation_update_is_one_call_preserves_keys_and_replaces_roles() {
     let state = state.lock().unwrap();
     assert_native_fixture(
         &state.calls[0].0,
-        "fixtures/native_batch/relation_update_is_one_call_preserves_keys_and_replaces_roles.tql",
+        "fixtures/native_batch/relation_update_is_one_call_replaces_keys_and_roles.tql",
     );
     assert_eq!(state.calls.len(), 1);
     let source = &state.calls[0].0;
-    assert!(!source.contains("has $PlanHas"));
-    assert!(source.contains("key_guard"));
+    // The key is cleared and written like the role.
+    assert!(source.contains("delete try { has $PlanHas1x0 of $root0; }"));
+    assert!(source.contains("$root0 has identifier == $field_0_0"));
     assert_eq!(source.matches("links (member: $PlanPlayers").count(), 2);
     assert!(source.contains("$root0 links (member:"));
     assert!(state.responses.is_empty());
@@ -1848,7 +1849,7 @@ async fn owned_commit_failure_is_not_followed_by_rollback() {
 }
 
 #[tokio::test]
-async fn update_is_one_call_preserves_keys_and_rejects_a_changed_target_iid() {
+async fn update_is_one_call_writes_the_key_and_rejects_a_changed_target_iid() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
     let batch = ProjectedBatch::try_new(
@@ -1877,7 +1878,7 @@ async fn update_is_one_call_preserves_keys_and_rejects_a_changed_target_iid() {
         let state = state.lock().unwrap();
         assert_native_fixture(
             &state.calls[0].0,
-            "fixtures/native_batch/update_is_one_call_preserves_keys_and_rejects_a_changed_target_iid.tql",
+            "fixtures/native_batch/update_is_one_call_writes_the_key_and_rejects_a_changed_target_iid.tql",
         );
         assert_eq!(state.calls.len(), 1);
         assert!(matches!(
@@ -3155,7 +3156,7 @@ async fn returning_capture_keeps_the_first_malformed_item_over_a_later_provider_
 }
 
 #[tokio::test]
-async fn self_updates_verify_source_iids_with_immutable_keys_in_one_statement() {
+async fn self_updates_verify_source_iids_in_one_statement() {
     let installed = installed_with_schema(
         "format: typebridge.schema/v2\nattributes:\n  identifier: { value: string }\nrelations:\n  membership:\n    owns:\n      identifier: { key: true }\n    relates:\n      member: { card: { min: 0, max: 1 } }\nplays:\n  membership:\n    membership: [member]\n",
         ProjectionHandler::python_v1(),
@@ -3199,9 +3200,9 @@ async fn self_updates_verify_source_iids_with_immutable_keys_in_one_statement() 
                 }],
             )
             .unwrap();
-            let mut document = json!({"ordinal":0,"_iid":"0x20","_type":"membership","attributes":{"identifier":[{"value":"old"}]},"role_players":[{"role":"member","iid":returned_iid,"type_name":"membership","attributes":{"identifier":[{"value":"old"}]}}],"reference_0_3":source_iid});
+            let mut document = json!({"ordinal":0,"_iid":"0x20","_type":"membership","attributes":{"identifier":[{"value":"old"}]},"role_players":[{"role":"member","iid":returned_iid,"type_name":"membership","attributes":{"identifier":[{"value":"old"}]}}],"reference_0_2":source_iid});
             if by_iid {
-                document.as_object_mut().unwrap().remove("reference_0_3");
+                document.as_object_mut().unwrap().remove("reference_0_2");
             }
             let (database, state) = fixture(
                 vec![Response::Documents(vec![document])],
@@ -3225,7 +3226,7 @@ async fn self_updates_verify_source_iids_with_immutable_keys_in_one_statement() 
             assert_eq!(
                 state.calls[0]
                     .0
-                    .contains("\"reference_0_3\": iid($player3)"),
+                    .contains("\"reference_0_2\": iid($player2)"),
                 !by_iid
             );
             assert_eq!(
@@ -3672,87 +3673,6 @@ async fn single_write_explanation_uses_the_recorded_native_transport() {
     }
 }
 
-#[tokio::test]
-async fn missing_keyed_updates_check_every_proof_chunk() {
-    let installed = installed();
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        type_id(TypeKind::Entity, "person"),
-        ProjectedBatchOperation::Update,
-        (0..65)
-            .map(|ordinal| ProjectedBatchRow::Update {
-                iid: format!("0x{:04x}", ordinal + 16),
-                replacement: person_create(&installed, &format!("key-{ordinal}")),
-            })
-            .collect(),
-    )
-    .unwrap();
-    for (changed_last, fail_last) in [(false, false), (true, false), (false, true)] {
-        let mut last = json!({"ordinal":64});
-        if changed_last {
-            last["actual"] =
-                json!({"kind":"thing","iid":"0x0050","type_id":{"kind":"entity","label":"person"}});
-        }
-        let responses = vec![
-            Response::Documents(vec![]),
-            Response::Documents(vec![]),
-            Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
-            if fail_last {
-                Response::Error("last key proof")
-            } else {
-                Response::Documents(vec![last])
-            },
-        ];
-        let (database, state) = fixture(
-            responses,
-            Version::new(3, 14, 0),
-            true,
-            CommitBehavior::Success,
-        );
-        let result = ProjectedBatchExecutor::new(&installed)
-            .execute(&database, &batch, control())
-            .await;
-        let explanation = ProjectedBatchExecutor::new(&installed)
-            .explain_on_target(
-                type_bridge_orm::QueryTarget::Database(&database),
-                &batch,
-                control(),
-            )
-            .unwrap();
-        assert_eq!(explanation.read_statements.min, 0);
-        assert_eq!(explanation.read_statements.max, Some(2));
-        if changed_last {
-            let error = result.unwrap_err();
-            assert_eq!(error.code().as_str(), "query_plan_key_update");
-            assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(64)));
-        } else if fail_last {
-            assert_eq!(
-                result.unwrap_err().code().as_str(),
-                "provider_operation_failed"
-            );
-        } else {
-            let ProjectedBatchResult::Things(things) = result.unwrap() else {
-                panic!("things");
-            };
-            assert!(things.items().is_empty());
-            assert!(things.input_indexes().is_empty());
-        }
-        let state = state.lock().unwrap();
-        assert_eq!(state.calls.len(), 4);
-        assert_eq!(state.calls[2].1.rows.len(), 64);
-        assert_eq!(state.calls[3].1.rows.len(), 1);
-        assert!(state.responses.is_empty());
-        assert_eq!(
-            (state.commits, state.rollbacks),
-            if changed_last || fail_last {
-                (0, 1)
-            } else {
-                (1, 0)
-            }
-        );
-    }
-}
-
 fn installed_with_composite_key() -> InstalledRuntimeProjection {
     let schema = SCHEMA
         .replacen(
@@ -3784,140 +3704,6 @@ fn composite_key_replacements_require_every_key() {
         )
         .unwrap_err();
         assert_eq!(error.code().as_str(), "missing_required_field");
-    }
-}
-
-#[tokio::test]
-async fn composite_missing_updates_validate_three_proof_chunks_and_stop_early() {
-    use type_bridge_orm::execution_program::ExplainedStep;
-    let installed = installed_with_composite_key();
-    let person = type_id(TypeKind::Entity, "person");
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        person.clone(),
-        ProjectedBatchOperation::Update,
-        (0..129)
-            .map(|ordinal| ProjectedBatchRow::Update {
-                iid: format!("0x{:04x}", ordinal + 16),
-                replacement: ProjectedCreate::try_new(
-                    &installed,
-                    person.clone(),
-                    ["identifier", "other", "tag"]
-                        .into_iter()
-                        .map(|name| {
-                            (
-                                field(&person, name),
-                                vec![string_value(&installed, name, &format!("{name}-{ordinal}"))],
-                            )
-                        })
-                        .collect(),
-                    vec![],
-                )
-                .unwrap(),
-            })
-            .collect(),
-    )
-    .unwrap();
-    for case in [
-        "missing",
-        "changed_last",
-        "provider_last",
-        "changed_middle",
-        "wrong_ordinal",
-    ] {
-        let mut responses = (0..3)
-            .map(|_| Response::Documents(vec![]))
-            .collect::<Vec<_>>();
-        for start in [0, 64, 128] {
-            let mut rows = (start..(start + 64).min(129))
-                .map(|ordinal| json!({"ordinal":ordinal}))
-                .collect::<Vec<_>>();
-            if (case == "changed_last" && start == 128) || (case == "changed_middle" && start == 64)
-            {
-                rows[0]["actual"] = json!({"kind":"thing","iid":format!("0x{:04x}",start+16),"type_id":{"kind":"entity","label":"person"}});
-            }
-            if case == "wrong_ordinal" && start == 64 {
-                rows.swap(0, 1);
-            }
-            responses.push(if case == "provider_last" && start == 128 {
-                Response::Error("last composite key proof")
-            } else {
-                Response::Documents(rows)
-            });
-        }
-        let (database, state) = fixture(
-            responses,
-            Version::new(3, 14, 0),
-            true,
-            CommitBehavior::Success,
-        );
-        let executor = ProjectedBatchExecutor::new(&installed);
-        let explanation = executor
-            .explain_on_target(
-                type_bridge_orm::QueryTarget::Database(&database),
-                &batch,
-                control(),
-            )
-            .unwrap();
-        assert_eq!(explanation.read_statements.min, 0);
-        assert_eq!(explanation.read_statements.max, Some(3));
-        let proof_range = explanation
-            .steps
-            .iter()
-            .find_map(|step| {
-                let ExplainedStep::Conditional { when_true, .. } = step else {
-                    return None;
-                };
-                when_true.iter().find_map(|step| {
-                    let ExplainedStep::DeferredProgram {
-                        template,
-                        read_statements,
-                        ..
-                    } = step
-                    else {
-                        return None;
-                    };
-                    (template["kind"] == "update_key_guard").then_some(read_statements)
-                })
-            })
-            .expect("native conditional key proof");
-        assert_eq!(proof_range.min, 1);
-        assert_eq!(proof_range.max, Some(3));
-        let result = executor.execute(&database, &batch, control()).await;
-        match case {
-            "missing" => {
-                let ProjectedBatchResult::Things(things) = result.unwrap() else {
-                    panic!("things");
-                };
-                assert!(things.items().is_empty());
-            }
-            "provider_last" => assert_eq!(
-                result.unwrap_err().code().as_str(),
-                "provider_operation_failed"
-            ),
-            "wrong_ordinal" => assert_eq!(result.unwrap_err().code().as_str(), "internal_failure"),
-            _ => {
-                let error = result.unwrap_err();
-                assert_eq!(error.code().as_str(), "query_plan_key_update");
-                assert!(error.path().contains(&SdkDiagnosticPathSegment::Index(
-                    if case == "changed_last" { 128 } else { 64 }
-                )));
-            }
-        }
-        let state = state.lock().unwrap();
-        let early = matches!(case, "changed_middle" | "wrong_ordinal");
-        assert_eq!(state.calls.len(), if early { 5 } else { 6 });
-        assert_eq!(state.responses.len(), usize::from(early));
-        assert_eq!(state.calls[3].1.rows.len(), 64);
-        assert_eq!(state.calls[4].1.rows.len(), 64);
-        assert_eq!(state.calls[3].1.variables.len(), 4); // ordinal, IID and both keys
-        if !early {
-            assert_eq!(state.calls[5].1.rows.len(), 1);
-        }
-        assert_eq!(
-            (state.commits, state.rollbacks),
-            if case == "missing" { (1, 0) } else { (0, 1) }
-        );
     }
 }
 
@@ -5172,41 +4958,6 @@ fn expected_call_limit(code: ErrorCode, actual: u64, maximum: u64) -> SdkExecuti
         .unwrap()
 }
 
-fn expected_meter_limit(code: ErrorCode, actual: u64, maximum: u64) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::from_code(code)
-        .try_at(SdkDiagnosticPathSegment::Query(
-            SdkQueryDiagnosticPathKind::ProviderEvidence,
-        ))
-        .unwrap()
-        .try_at(SdkDiagnosticPathSegment::Type(type_id(
-            TypeKind::Entity,
-            "person",
-        )))
-        .unwrap()
-        .try_with_detail(
-            SdkDiagnosticName::new("scope").unwrap(),
-            SdkDiagnosticDetailValue::QueryIdentity(
-                type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
-                    "answer_stream",
-                )
-                .unwrap(),
-            ),
-        )
-        .unwrap()
-        .try_with_detail(
-            SdkDiagnosticName::new("actual").unwrap(),
-            type_bridge_contract::execution_limits::measurement_value(code.as_str(), actual)
-                .unwrap(),
-        )
-        .unwrap()
-        .try_with_detail(
-            SdkDiagnosticName::new("maximum").unwrap(),
-            type_bridge_contract::execution_limits::measurement_value(code.as_str(), maximum)
-                .unwrap(),
-        )
-        .unwrap()
-}
-
 #[tokio::test]
 async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
     let installed = installed();
@@ -5248,392 +4999,5 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
             .unwrap_err();
         assert_eq!(err, expected_call_limit(code, u64::MAX, maximum));
         assert_owned_atomic_failure(&state, 1);
-    }
-}
-
-#[tokio::test]
-async fn conditional_batch_proof_request_and_reply_exact_byte_boundaries() {
-    let installed = installed();
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        type_id(TypeKind::Entity, "person"),
-        ProjectedBatchOperation::Update,
-        (0..2)
-            .map(|i| ProjectedBatchRow::Update {
-                iid: format!("0x1{i}"),
-                replacement: person_create(&installed, &format!("key-{i}")),
-            })
-            .collect(),
-    )
-    .unwrap();
-    let executor = ProjectedBatchExecutor::new(&installed);
-    // A large returned attribute places the proof boundary beyond the independent
-    // allocation floor. Only the second update misses and requires a proof.
-    let provider = || {
-        let mut returned = person_document(0, "0x10", "key-0");
-        returned["attributes"]["tag"] = json!([{"value":"x".repeat(32768)}]);
-        fixture(
-            vec![
-                Response::Documents(vec![returned]),
-                Response::Documents(vec![json!({"ordinal":1})]),
-            ],
-            Version::new(3, 14, 0),
-            true,
-            CommitBehavior::Success,
-        )
-    };
-    let invocation = |bytes| {
-        ProjectedBatchInvocationControl::capture(
-            QueryExecutionResourceLimits {
-                bytes,
-                ..Default::default()
-            },
-            Default::default(),
-        )
-    };
-    let (db, state) = provider();
-    let ceiling = QueryExecutionResourceLimits::default().bytes;
-    executor
-        .execute(&db, &batch, invocation(ceiling))
-        .await
-        .unwrap();
-    let (request_end, reply_bytes) = {
-        let state = state.lock().unwrap();
-        assert_eq!(state.calls.len(), 2);
-        let proof = native_batch::FixtureSource::new(&state.calls[1].0).item(json!({"ordinal":1}));
-        let type_bridge_orm::session::backend::AnswerItem::Row(row) = proof else {
-            panic!("proof row")
-        };
-        (
-            ceiling - state.dispatched_limits[1].1,
-            serde_json::to_vec(&row).unwrap().len() as u64,
-        )
-    };
-    for bytes in [
-        request_end - 1,
-        request_end,
-        request_end + 1,
-        request_end + reply_bytes - 1,
-        request_end + reply_bytes,
-        request_end + reply_bytes + 1,
-    ] {
-        let (db, state) = provider();
-        let result = executor.execute(&db, &batch, invocation(bytes)).await;
-        let state = state.lock().unwrap();
-        if bytes < request_end {
-            assert_eq!(
-                result.unwrap_err(),
-                expected_call_limit(
-                    type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
-                    request_end,
-                    bytes
-                )
-            );
-            assert_eq!(state.calls.len(), 1);
-        } else if bytes < request_end + reply_bytes {
-            assert_eq!(
-                result.unwrap_err(),
-                expected_meter_limit(
-                    type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
-                    reply_bytes,
-                    bytes - request_end
-                )
-            );
-            assert_eq!(state.calls.len(), 2);
-        } else {
-            result.unwrap();
-            assert_eq!(state.calls.len(), 2);
-        }
-        assert_eq!(
-            state.rollbacks,
-            usize::from(bytes < request_end + reply_bytes)
-        );
-    }
-}
-
-#[tokio::test]
-async fn conditional_key_proofs_charge_the_actual_chunk_count() {
-    let installed = installed();
-    let model = type_id(TypeKind::Entity, "person");
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        model,
-        ProjectedBatchOperation::Update,
-        (0..65)
-            .map(|ordinal| ProjectedBatchRow::Update {
-                iid: format!("0x{:04x}", ordinal + 16),
-                replacement: person_create(&installed, &format!("key-{ordinal}")),
-            })
-            .collect(),
-    )
-    .unwrap();
-    let documents = |start, end| {
-        (start..end)
-            .map(|ordinal| {
-                person_document(
-                    ordinal,
-                    &format!("0x{:04x}", ordinal + 16),
-                    &format!("key-{ordinal}"),
-                )
-            })
-            .collect()
-    };
-    let (db, state) = fixture(
-        vec![
-            Response::Documents(documents(0, 64)),
-            Response::Documents(documents(64, 65)),
-        ],
-        Version::new(3, 14, 0),
-        true,
-        CommitBehavior::Success,
-    );
-    let body_only = QueryExecutionResourceLimits {
-        statements: Some(2),
-        ..Default::default()
-    };
-    ProjectedBatchExecutor::new(&installed)
-        .execute(
-            &db,
-            &batch,
-            ProjectedBatchInvocationControl::capture(body_only, Default::default()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(state.lock().unwrap().calls.len(), 2);
-
-    for (statements, borrowed) in [(3, false), (3, true), (4, false), (5, false)] {
-        let invocation = || {
-            ProjectedBatchInvocationControl::capture(
-                QueryExecutionResourceLimits {
-                    statements: Some(statements),
-                    ..Default::default()
-                },
-                Default::default(),
-            )
-        };
-        let (db, state) = fixture(
-            vec![
-                Response::Documents(vec![]),
-                Response::Documents(vec![]),
-                Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
-                Response::Documents(vec![json!({"ordinal":64})]),
-            ],
-            Version::new(3, 14, 0),
-            true,
-            CommitBehavior::Success,
-        );
-        let executor = ProjectedBatchExecutor::new(&installed);
-        let explanation = executor
-            .explain_on_target(
-                type_bridge_orm::QueryTarget::Database(&db),
-                &batch,
-                invocation(),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(explanation)
-                .unwrap()
-                .get("possible_statement_limit_refusal")
-                .is_some(),
-            statements < 4
-        );
-        let tx = if borrowed {
-            Some(db.transaction_context(TxType::Write).await.unwrap())
-        } else {
-            None
-        };
-        let result = if let Some(tx) = &tx {
-            executor
-                .execute_in_transaction(tx, &batch, invocation())
-                .await
-        } else {
-            executor.execute(&db, &batch, invocation()).await
-        };
-        if statements < 4 {
-            let err = result.unwrap_err();
-            assert_eq!(
-                err,
-                expected_call_limit(
-                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                    4,
-                    statements as u64
-                )
-            );
-            assert_eq!(state.lock().unwrap().calls.len(), 2);
-            if let Some(tx) = tx {
-                assert_eq!(tx.rollback_only_cause().await, Some(err));
-                tx.rollback().await.unwrap();
-            } else {
-                assert_eq!(state.lock().unwrap().rollbacks, 1);
-            }
-        } else {
-            result.unwrap();
-            let state = state.lock().unwrap();
-            assert_eq!(state.calls.len(), 4);
-            let [(first_items, first_bytes), (last_items, last_bytes)] =
-                state.dispatched_limits[2..]
-            else {
-                panic!("two proof reads")
-            };
-            assert_eq!(last_items, first_items - 64);
-            assert!(last_bytes < first_bytes - state.calls[3].0.len() as u64);
-        }
-    }
-    // The final proof has only one item left. A second provider row must
-    // hit the cumulative limit before ordinal validation.
-    let (db, state) = fixture(
-        vec![
-            Response::Documents(vec![]),
-            Response::Documents(vec![]),
-            Response::Documents((0..64).map(|ordinal| json!({"ordinal":ordinal})).collect()),
-            Response::Documents(vec![json!({"ordinal":64}), json!({"ordinal":64})]),
-        ],
-        Version::new(3, 14, 0),
-        true,
-        CommitBehavior::Success,
-    );
-    let limits = QueryExecutionResourceLimits {
-        items: 65,
-        ..Default::default()
-    };
-    let result = ProjectedBatchExecutor::new(&installed)
-        .execute(
-            &db,
-            &batch,
-            ProjectedBatchInvocationControl::capture(limits, Default::default()),
-        )
-        .await;
-    assert_eq!(
-        result.unwrap_err(),
-        expected_meter_limit(
-            type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
-            2,
-            1
-        )
-    );
-    let state = state.lock().unwrap();
-    assert_eq!(state.calls.len(), 4);
-    assert_eq!(state.rollbacks, 1);
-}
-
-#[tokio::test]
-async fn conditional_inline_and_filtered_key_reads_add_to_the_write() {
-    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
-    use type_bridge_orm::{
-        ProjectedCrudExecutor, ProjectedManagerFilter, ProjectedManagerFilterExecutor,
-        ProjectedManagerFilterInvocationControl, QueryTarget,
-    };
-    let installed = installed_for_manager_reads();
-    let model = type_id(TypeKind::Entity, "person");
-    let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
-    let crud = ProjectedCrudExecutor::new(&installed);
-    let manager = ProjectedManagerFilterExecutor::new(&installed);
-    for filtered in [false, true] {
-        for (statements, matched, borrowed) in [
-            (1, false, false),
-            (1, false, true),
-            (2, false, false),
-            (1, true, false),
-        ] {
-            let doc = json!({"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}});
-            let (db, state) = fixture(
-                vec![
-                    Response::Documents(if matched { vec![doc] } else { vec![] }),
-                    Response::Rows(vec![]),
-                ],
-                Version::new(3, 14, 0),
-                true,
-                CommitBehavior::Success,
-            );
-            state.lock().unwrap().allow_materializing = true;
-            let limits = QueryExecutionResourceLimits {
-                statements: Some(statements),
-                ..Default::default()
-            };
-            let tx = if borrowed {
-                Some(db.transaction_context(TxType::Write).await.unwrap())
-            } else {
-                None
-            };
-            let target = tx
-                .as_ref()
-                .map_or(QueryTarget::Database(&db), QueryTarget::Transaction);
-            let (inspected, result) = if filtered {
-                let control =
-                    || ProjectedManagerFilterInvocationControl::capture(limits, Default::default());
-                (
-                    manager.explain_update_on_target(
-                        target,
-                        &filter,
-                        person_create(&installed, "key"),
-                        control(),
-                    ),
-                    manager
-                        .update_on_target(
-                            target,
-                            &filter,
-                            person_create(&installed, "key"),
-                            control(),
-                        )
-                        .await
-                        .map(|_| ()),
-                )
-            } else {
-                let control =
-                    || ProjectedBatchInvocationControl::capture(limits, Default::default());
-                let batch = crud
-                    .single_controlled_write_batch(
-                        &model,
-                        ProjectedBatchOperation::Update,
-                        ProjectedBatchRow::Update {
-                            iid: "0x10".into(),
-                            replacement: person_create(&installed, "key"),
-                        },
-                        &control(),
-                    )
-                    .unwrap();
-                (
-                    crud.explain_single_write_on_target(target, &batch, control()),
-                    crud.execute_single_write_on_target(target, &batch, control(), Ok)
-                        .await
-                        .map(|_| ()),
-                )
-            };
-            assert_eq!(
-                serde_json::to_value(inspected.unwrap())
-                    .unwrap()
-                    .get("possible_statement_limit_refusal")
-                    .is_some(),
-                statements == 1
-            );
-            if !matched && statements == 1 {
-                let error = result
-                    .unwrap_err()
-                    .into_diagnostic(SdkProviderOperation::Write);
-                assert_eq!(
-                    error,
-                    expected_call_limit(
-                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                        2,
-                        1
-                    )
-                );
-                if let Some(tx) = tx {
-                    assert_eq!(tx.rollback_only_cause().await, Some(error));
-                    assert_eq!(
-                        tx.commit_sdk().await.unwrap_err().code().as_str(),
-                        "transaction_rollback_only"
-                    );
-                } else {
-                    assert_eq!(state.lock().unwrap().rollbacks, 1);
-                }
-            } else {
-                result.unwrap();
-            }
-            assert_eq!(
-                state.lock().unwrap().calls.len(),
-                if matched || statements == 1 { 1 } else { 2 }
-            );
-        }
     }
 }

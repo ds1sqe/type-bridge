@@ -950,11 +950,8 @@ async fn stale_entity_update_returns_an_empty_write_result() {
     let installed = installed();
     let create = person_create(&installed);
     let (backend, state) = RecordingBackend::new(
-        vec![
-            // The update plan matched no IID; the key diagnostic also finds nothing.
-            documents(vec![]),
-            RecordingResponse::Result(QueryResult::Rows(vec![])),
-        ],
+        // The update plan matched no IID.
+        vec![documents(vec![])],
         CommitBehavior::Success,
     );
     let database = Database::with_backend(Box::new(backend), "test");
@@ -969,7 +966,7 @@ async fn stale_entity_update_returns_an_empty_write_result() {
     assert!(result.item().is_none());
     let state = state.lock().unwrap();
     assert_eq!(state.opens, [TxType::Write]);
-    assert_eq!(state.queries.len(), 2);
+    assert_eq!(state.queries.len(), 1);
     assert_eq!(state.commits, 1);
     assert_eq!(state.rollbacks, 0);
     assert_eq!(state.closes, 0);
@@ -3399,7 +3396,7 @@ async fn registry_manager_single_and_bulk_commits_keep_certainty_and_redact_prov
 }
 
 #[tokio::test]
-async fn controlled_single_updates_share_queries_and_diagnose_only_empty_keyed_answers() {
+async fn controlled_single_updates_share_one_query_with_uncontrolled_ones() {
     use type_bridge_orm::QueryExecutionResourceLimits;
     use type_bridge_orm::session::backend::AnswerCancellation;
     let installed = installed();
@@ -3421,18 +3418,13 @@ async fn controlled_single_updates_share_queries_and_diagnose_only_empty_keyed_a
                     } else {
                         person_document(iid)
                     };
-                    let diagnostic_read = empty && !relation;
-                    let mut responses =
-                        vec![documents(if empty { vec![] } else { vec![document] })];
-                    if diagnostic_read {
-                        responses.push(RecordingResponse::Result(QueryResult::Rows(vec![])));
-                    }
+                    let responses = vec![documents(if empty { vec![] } else { vec![document] })];
                     let (mut backend, state) =
                         RecordingBackend::new(responses, CommitBehavior::Success);
                     backend.given_enabled = true;
                     let database = Database::with_backend(Box::new(backend), "single-update");
                     let limits = QueryExecutionResourceLimits {
-                        statements: Some(1 + u32::from(diagnostic_read)),
+                        statements: Some(1),
                         ..Default::default()
                     };
                     let cancellation = AnswerCancellation::default();
@@ -3511,7 +3503,7 @@ async fn controlled_single_updates_share_queries_and_diagnose_only_empty_keyed_a
                     let state = state.lock().unwrap();
                     assert_eq!(
                         state.queries.len(),
-                        1 + usize::from(diagnostic_read),
+                        1,
                         "relation={relation} controlled={controlled} borrowed={borrowed}"
                     );
                     assert_eq!(state.commits, 1);

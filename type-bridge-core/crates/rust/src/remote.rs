@@ -2174,10 +2174,11 @@ mod tests {
                         .items()
                         .is_empty()
                 );
-                let missing = manager.update_many(typed_update_inputs(vec![("0x10".into(), $create)])).await.unwrap_err();
-                expected += 1;
-                assert_eq!(exchanges.lock().unwrap().len(), expected);
-                assert_eq!(missing.code(), "query_plan_key_update");
+                assert!(
+                    one_exchange!(manager.update_many(typed_update_inputs(vec![("0x10".into(), $create)])))
+                        .items()
+                        .is_empty()
+                );
                 one_exchange!(manager.delete(&crate::Iid::new("0x10").unwrap()));
                 one_exchange!(manager.delete_many(&typed_iids(&["0x10".into()])));
                 assert_eq!(one_exchange!(manager.delete_returning(&crate::Iid::new("0x10").unwrap())).count(), 0);
@@ -2199,14 +2200,7 @@ mod tests {
             let request =
                 StagedRequest::decode(bytes, authority.declared(), &decoder.advertisement_contract)
                     .unwrap();
-            assert_eq!(
-                request.plans().len(),
-                match index % 20 {
-                    12 => 2,
-                    15 => 3,
-                    _ => 1,
-                }
-            );
+            assert_eq!(request.plans().len(), 1, "exchange {index}");
             if index % 20 >= 18 {
                 // One plan owns the snapshot and deletion provider statements.
                 assert_eq!(request.plans()[0].plan().statement_counts(), (1, 1));

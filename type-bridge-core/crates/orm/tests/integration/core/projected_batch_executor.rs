@@ -558,7 +558,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
                     ProjectedBatchOperation::Update,
                     vec![ProjectedBatchRow::Update {
                         iid: second_person.clone(),
-                        replacement: person_create(&installed, &ids, "p-1", true),
+                        replacement: person_create(&installed, &ids, "p-1-updated", true),
                     }],
                 )
                 .unwrap(),
@@ -570,7 +570,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     assert_eq!(updated[0].iid(), second_person);
     assert_eq!(
         field_value(&updated[0], &ids.person, &ids.key),
-        &CanonicalValue::String(CanonicalString::new("p-1").unwrap())
+        &CanonicalValue::String(CanonicalString::new("p-1-updated").unwrap())
     );
     assert_eq!(
         field_value(&updated[0], &ids.person, &ids.datetime_tz),
@@ -685,7 +685,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
                             &ids.membership,
                             member_role.clone(),
                             &ids.key,
-                            "m-0",
+                            "m-0-updated",
                             vec![reference(&installed, &ids.person, &first_person)],
                         ),
                     }],
@@ -699,7 +699,7 @@ async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     assert_eq!(updated_membership[0].iid(), membership_iid);
     assert_eq!(
         field_value(&updated_membership[0], &ids.membership, &ids.key),
-        &CanonicalValue::String(CanonicalString::new("m-0").unwrap())
+        &CanonicalValue::String(CanonicalString::new("m-0-updated").unwrap())
     );
     assert_role_players(
         &updated_membership[0],
@@ -4379,7 +4379,7 @@ async fn wide_relation_missing_player_refuses_before_allocation_live() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB server"]
-async fn wide_updates_refuse_changed_keys_and_writes_keep_start_key_references_live() {
+async fn wide_updates_write_changed_keys_and_keep_start_key_references_live() {
     use type_bridge_orm::_manager::{DynamicEntityManager, DynamicRelationManager};
     let _guard = crate::common::integration_test_guard().await;
     let database = setup_db().await;
@@ -4522,28 +4522,35 @@ async fn wide_updates_refuse_changed_keys_and_writes_keep_start_key_references_l
                         rows,
                     )
                     .unwrap();
-                    // Keys are immutable on update: the change is refused
-                    // at every width, and the stored key stays.
+                    // The changed key is written at every width, as TypeDB
+                    // does, and a reference by the start key `a` still finds
+                    // the thing as it was when the call started.
                     let tx = counted.transaction_context(TxType::Write).await.unwrap();
-                    let refusal = ProjectedBatchExecutor::new(&installed)
-                        .execute_in_transaction(&tx, &batch, control())
-                        .await
-                        .expect_err("a changed key is refused");
-                    assert_eq!(
-                        refusal.code().as_str(),
-                        "query_plan_key_update",
-                        "literal={literal} self={self_playing} width={width} by_iid={by_iid}"
+                    let output = things(
+                        ProjectedBatchExecutor::new(&installed)
+                            .execute_in_transaction(&tx, &batch, control())
+                            .await
+                            .unwrap_or_else(|error| {
+                                panic!(
+                                    "literal={literal} self={self_playing} width={width} by_iid={by_iid}: {error:?}"
+                                )
+                            }),
                     );
+                    assert_eq!(
+                        output[0].fields()[&field(&edge, &key)],
+                        [string_scalar(&installed, &key, "a2")]
+                    );
+                    assert_eq!(
+                        output[0]
+                            .fields()
+                            .get(&field(&edge, &tag))
+                            .map_or(0, Vec::len),
+                        width
+                    );
+                    let linked = if self_playing { &output[0] } else { &output[1] };
+                    assert_eq!(linked.roles()[&prior][0].iid(), first.iid());
                     tx.rollback().await.unwrap();
                     assert_eq!(log.lock().unwrap().commits, 0);
-                    let stored = raw.get_by_iid(first.iid()).await.unwrap();
-                    assert!(
-                        stored[0]
-                            .attributes
-                            .iter()
-                            .any(|(name, value)| name == "snapshot-key"
-                                && value == &type_bridge_orm::AttributeValue::String("a".into()))
-                    );
                 }
             }
         }

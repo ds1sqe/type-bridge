@@ -816,42 +816,6 @@ impl ManagerPlans {
         }
     }
 
-    pub(crate) fn update_key_checks(
-        &self,
-        name: &str,
-        items: &[(String, DynamicAttributeMap)],
-    ) -> Result<Vec<(usize, BuiltPlan)>> {
-        let type_id = self.type_id(name)?;
-        let descriptors = self.attributes(&type_id)?;
-        let mut checks = Vec::new();
-        for (ordinal, (iid, attributes)) in items.iter().enumerate() {
-            let keys = self
-                .fields(&type_id, attributes)?
-                .into_iter()
-                .filter(|(field, _)| {
-                    descriptors.owned_attributes().iter().any(|descriptor| {
-                        descriptor.is_key()
-                            && descriptor.attr_name == field.attribute().label().as_str()
-                    })
-                })
-                .collect::<Vec<_>>();
-            if !keys.is_empty() {
-                checks.push((
-                    ordinal,
-                    super::write::mismatched_keys(
-                        self.authority()?,
-                        self.transport,
-                        &type_id,
-                        super::write::UpdateSelection::Iid(iid),
-                        &keys,
-                    )
-                    .map_err(diagnostic)?,
-                ));
-            }
-        }
-        Ok(checks)
-    }
-
     pub(crate) fn single_write_program(
         &self,
         name: &str,
@@ -1254,17 +1218,20 @@ impl ManagerPlans {
             }
         }
         let fields = self.fields(&type_id, attributes)?;
-        let keys: std::collections::BTreeSet<_> = self
+        // Without a selection the given keys are the identity matched above.
+        // With one, a given key is a field like any other: a changed key is
+        // written, as TypeDB does.
+        let identity_keys: std::collections::BTreeSet<_> = self
             .attributes(&type_id)?
             .owned_attributes()
             .iter()
-            .filter(|field| field.is_key())
+            .filter(|field| selection.is_none() && field.is_key())
             .map(|field| field.attr_name.clone())
             .collect();
         let mut attached = Vec::new();
         let mut cleared = std::collections::BTreeSet::new();
         for (field, value) in fields {
-            if !keys.contains(field.attribute().label().as_str()) {
+            if !identity_keys.contains(field.attribute().label().as_str()) {
                 cleared.insert(field.clone());
                 let binding = draft.bind("replacement").map_err(diagnostic)?;
                 if self.transport == ValueTransport::Literal {
@@ -1716,7 +1683,15 @@ impl ManagerPlans {
             .filter(|field| field.is_key())
             .map(|field| self.ownership(&type_id, &field.attr_name))
             .collect::<Result<Vec<_>>>()?;
-        let keys = if kind == super::bulk_write::WriteKind::PartialPut
+        // Updates of things named by IID treat a key like any other field: a
+        // changed key is written, as TypeDB does.
+        let by_iid = matches!(
+            kind,
+            super::bulk_write::WriteKind::Update | super::bulk_write::WriteKind::PartialUpdate
+        ) && rows.iter().all(|row| row.iid.is_some());
+        let keys = if by_iid {
+            Vec::new()
+        } else if kind == super::bulk_write::WriteKind::PartialPut
             && supplied_keys.windows(2).all(|pair| pair[0] == pair[1])
         {
             supplied_keys.first().cloned().unwrap_or(keys)
@@ -1726,7 +1701,7 @@ impl ManagerPlans {
         let cleared_fields = descriptor
             .owned_attributes()
             .iter()
-            .filter(|field| !field.is_key() && !field.is_ordered)
+            .filter(|field| (by_iid || !field.is_key()) && !field.is_ordered)
             .map(|field| self.ownership(&type_id, &field.attr_name))
             .collect::<Result<Vec<_>>>()?;
         let document_roles = if single || kind == super::bulk_write::WriteKind::DeleteReturning {

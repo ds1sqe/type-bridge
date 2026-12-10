@@ -1942,12 +1942,6 @@ fn validate_stages(
                         } => {
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, false)?;
-                            if index.ownership_is_key(*owner, field, &types) {
-                                return Err(invalid(
-                                    ErrorCode::QUERY_PLAN_KEY_DELETE,
-                                    "key ownerships cannot be deleted",
-                                ));
-                            }
                             let minimum = index.ownership_bounds(*owner, field, &types, &profile).0;
                             if minimum > 0 {
                                 let replacement_values = spec.pipeline[stage_index + 1..]
@@ -1988,12 +1982,6 @@ fn validate_stages(
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             bound_item(*value, *allow_absent, &mandatory, &optional)?;
                             index.ownership(*owner, field, &types, false)?;
-                            if index.ownership_is_key(*owner, field, &types) {
-                                return Err(invalid(
-                                    ErrorCode::QUERY_PLAN_KEY_DELETE,
-                                    "key ownerships cannot be deleted",
-                                ));
-                            }
 
                             let attribute = TypeId::new(
                                 TypeKind::Attribute,
@@ -3022,19 +3010,6 @@ impl<'a> SchemaIndex<'a> {
             OwnsFactId::new(owner, attribute.clone()).is_ok_and(|id| {
                 self.annotation(AnnotationSubjectId::Owns(id), AnnotationKindId::Key)
             })
-        })
-    }
-
-    fn ownership_is_key(
-        &self,
-        owner: BindingId,
-        field: &OwnsFactId,
-        types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
-    ) -> bool {
-        types.get(&owner).is_some_and(|types| {
-            types
-                .iter()
-                .any(|ty| self.type_owns_key(ty, field.attribute()))
         })
     }
 

@@ -3425,12 +3425,15 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         .map((field) => person[field]?.value),
       person.aliases.map((alias: any) => alias.value).sort(),
     ];
-    const beforeKeyChange = snapshotPerson(personManager.getByIid(insertedPerson.iid));
-    assert.throws(() => personManager.update(
-      insertedPerson.iid,
-      generatedPersonWithOwnerships("person-key-mutated", 99n, "refused", ["refused"]),
-    ), (error: any) => error.code === "query_plan_key_update");
-    assert.deepEqual(snapshotPerson(personManager.getByIid(insertedPerson.iid)), beforeKeyChange);
+    // As in TypeDB, an update may change the key: the new key is written
+    // with the rest of the replacement.
+    const keyPerson = oneWritten(personManager.insert(generatedPerson("person-key-before", 6n)));
+    const keyChanged = oneWritten(personManager.update(
+      keyPerson.iid,
+      generatedPersonWithOwnerships("person-key-mutated", 99n, "renamed", ["renamed"]),
+    ));
+    assert.deepEqual(snapshotPerson(personManager.getByIid(keyPerson.iid)), snapshotPerson(keyChanged));
+    assert.equal(keyChanged.identifier.value, "person-key-mutated");
 
     const stalePerson = oneWritten(personManager.insert(generatedPerson("person-stale-update", 4n)));
     assertIid(stalePerson.iid);

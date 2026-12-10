@@ -302,7 +302,6 @@ impl ProjectedManagerFilterExecutor<'_> {
             target,
             filter,
             &plan,
-            None,
             &control,
             filter.resource_measure().bytes() as u64,
         )
@@ -342,13 +341,11 @@ impl ProjectedManagerFilterExecutor<'_> {
             .installed
             .plan_authority_with_query_limits(limits.as_ref())
             .map_err(crate::plan_builders::manager::diagnostic)?;
-        let (prepared, diagnostic) =
-            executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
+        let prepared = executor.prepare_filtered_update(filter, model, &authority)?;
         self.prepare_filter_program_description(
             target,
             filter,
             &prepared.plan,
-            diagnostic.as_ref(),
             &control,
             input_bytes,
         )
@@ -401,7 +398,6 @@ impl ProjectedManagerFilterExecutor<'_> {
     fn prepare_proxy_filter_program(
         &self,
         plan: &crate::plan_builders::BuiltPlan,
-        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
         limits: QueryExecutionResourceLimits,
         input_bytes: u64,
     ) -> Result<
@@ -411,8 +407,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         ),
         QueryTargetError,
     > {
-        let ledger =
-            ExecutionLedger::for_inline_proxy_mutation(limits, input_bytes, diagnostic.is_some())?;
+        let ledger = ExecutionLedger::for_inline_proxy_mutation(limits, input_bytes)?;
         let authority = self
             .installed
             .plan_authority()
@@ -425,11 +420,7 @@ impl ProjectedManagerFilterExecutor<'_> {
             )
             .map_err(crate::plan_builders::manager::diagnostic)
         };
-        let mut entries = vec![entry(plan)?];
-        if let Some(diagnostic) = diagnostic {
-            entries.push(entry(diagnostic)?);
-        }
-        Ok((entries, ledger))
+        Ok((vec![entry(plan)?], ledger))
     }
 
     fn prepare_filter_program_description(
@@ -437,7 +428,6 @@ impl ProjectedManagerFilterExecutor<'_> {
         target: QueryTarget<'_>,
         filter: &ProjectedManagerFilter,
         plan: &crate::plan_builders::BuiltPlan,
-        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
         control: &ProjectedManagerFilterInvocationControl,
         input_bytes: u64,
     ) -> Result<crate::execution_program::ExecutionProgramExplanation, QueryTargetError> {
@@ -445,8 +435,8 @@ impl ProjectedManagerFilterExecutor<'_> {
         Self::require_mutation_target(target, filter)?;
         let program = if matches!(target, QueryTarget::Proxy(_)) {
             // Staged admission is shared with execution before describing any steps.
-            self.prepare_proxy_filter_program(plan, diagnostic, control.limits, input_bytes)?;
-            crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+            self.prepare_proxy_filter_program(plan, control.limits, input_bytes)?;
+            crate::execution_program::explain_mutation_program(target, plan)
         } else {
             // Execution obtains its mutation lease first; that requires I/O.
             // Captured inspection runs the exact same query/capability/byte admission.
@@ -457,7 +447,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 input_bytes,
                 false,
             )?;
-            crate::execution_program::describe_mutation_program(target, plan, &query, diagnostic)
+            crate::execution_program::describe_mutation_program(plan, &query)
                 .map(|program| program.with_statement_limit(control.limits.statements))
         };
         program.map_err(|error| {
@@ -534,7 +524,6 @@ impl ProjectedManagerFilterExecutor<'_> {
             target,
             filter,
             &plan,
-            None,
             &control,
             filter.resource_measure().bytes() as u64,
             |answer, _ledger| match answer {
@@ -636,14 +625,12 @@ impl ProjectedManagerFilterExecutor<'_> {
             .installed
             .plan_authority_with_query_limits(query_limits.as_ref())
             .map_err(crate::plan_builders::manager::diagnostic)?;
-        let (prepared, diagnostic) =
-            executor.prepare_filtered_update_with_diagnostic(filter, model, &authority)?;
+        let prepared = executor.prepare_filtered_update(filter, model, &authority)?;
         let state = before_execute().await?;
         self.execute_mutation(
             target,
             filter,
             &prepared.plan,
-            diagnostic.as_ref(),
             &control,
             input_bytes,
             |answer, ledger| {
@@ -681,16 +668,11 @@ impl ProjectedManagerFilterExecutor<'_> {
         .map(|output| (output, state))
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The optional diagnostic shares the mutation transaction and limits"
-    )]
     async fn execute_mutation<T, F>(
         &self,
         target: QueryTarget<'_>,
         filter: &ProjectedManagerFilter,
         plan: &crate::plan_builders::BuiltPlan,
-        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
         control: &ProjectedManagerFilterInvocationControl,
         input_bytes: u64,
         mapper: F,
@@ -701,15 +683,11 @@ impl ProjectedManagerFilterExecutor<'_> {
         control.checkpoint(filter.model())?;
         match target {
             QueryTarget::Proxy(proxy) => {
-                let (entries, mut ledger) = self.prepare_proxy_filter_program(
-                    plan,
-                    diagnostic,
-                    control.limits,
-                    input_bytes,
-                )?;
+                let (entries, mut ledger) =
+                    self.prepare_proxy_filter_program(plan, control.limits, input_bytes)?;
                 let statement_count = entries.len();
                 crate::execution_program::trace_program(|| {
-                    crate::execution_program::explain_mutation_program(target, plan, diagnostic)
+                    crate::execution_program::explain_mutation_program(target, plan)
                         .map_err(|error| error.code().as_str().to_owned())
                 });
                 proxy
@@ -723,18 +701,12 @@ impl ProjectedManagerFilterExecutor<'_> {
                             if answers.len() != statement_count {
                                 return Err(SdkExecutionDiagnostic::internal_failure());
                             }
-                            let mismatch = diagnostic.map(|_| answers.pop().unwrap());
                             let answer = answers.pop().expect("one checked mutation answer");
-                            if matches!(&answer, PlanAnswer::Documents(documents) if documents.is_empty())
-                                && matches!(mismatch, Some(PlanAnswer::Exists(true))) {
-                                return Ok(Err(crate::projected_crud::key_update_refused(filter.model())));
-                            }
-                            mapper(answer, &mut ledger).map(Ok)
+                            mapper(answer, &mut ledger)
                         },
                     )
                     .await
-                    .map_err(|error| QueryTargetError::Commit(Box::new(error)))?
-                    .map_err(Into::into)
+                    .map_err(|error| QueryTargetError::Commit(Box::new(error)))
             }
             QueryTarget::Database(database) => {
                 let limits = crate::query_plan_exec::plan_answer_limits(
@@ -744,16 +716,9 @@ impl ProjectedManagerFilterExecutor<'_> {
                 )?;
                 let transaction =
                     bounded(&limits.answer, database.transaction_context(TxType::Write)).await?;
-                let result = Self::run_mutation(
-                    &transaction,
-                    filter,
-                    plan,
-                    diagnostic,
-                    control,
-                    input_bytes,
-                    mapper,
-                )
-                .await;
+                let result =
+                    Self::run_mutation(&transaction, filter, plan, control, input_bytes, mapper)
+                        .await;
                 match result {
                     Ok(value) => {
                         transaction.commit_sdk().await?;
@@ -766,16 +731,7 @@ impl ProjectedManagerFilterExecutor<'_> {
                 }
             }
             QueryTarget::Transaction(transaction) => {
-                Self::run_mutation(
-                    transaction,
-                    filter,
-                    plan,
-                    diagnostic,
-                    control,
-                    input_bytes,
-                    mapper,
-                )
-                .await
+                Self::run_mutation(transaction, filter, plan, control, input_bytes, mapper).await
             }
         }
     }
@@ -784,7 +740,6 @@ impl ProjectedManagerFilterExecutor<'_> {
         transaction: &TransactionContext,
         filter: &ProjectedManagerFilter,
         plan: &crate::plan_builders::BuiltPlan,
-        diagnostic: Option<&crate::plan_builders::BuiltPlan>,
         control: &ProjectedManagerFilterInvocationControl,
         input_bytes: u64,
         mapper: F,
@@ -807,14 +762,9 @@ impl ProjectedManagerFilterExecutor<'_> {
             true,
         )?;
         crate::execution_program::trace_program(|| {
-            crate::execution_program::describe_mutation_program(
-                QueryTarget::Transaction(transaction),
-                plan,
-                &query,
-                diagnostic,
-            )
-            .map(|program| program.with_statement_limit(control.limits.statements))
-            .map_err(|error| error.code().as_str().to_owned())
+            crate::execution_program::describe_mutation_program(plan, &query)
+                .map(|program| program.with_statement_limit(control.limits.statements))
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let result = async {
             control.checkpoint(filter.model())?;
@@ -825,27 +775,6 @@ impl ProjectedManagerFilterExecutor<'_> {
             ledger.record_reply(stats)?;
             let answer = TransactionContext::resolve_plan(plan.local(), answer)
                 .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?;
-            if matches!(&answer, PlanAnswer::Documents(documents) if documents.is_empty())
-                && let Some(diagnostic) = diagnostic
-            {
-                let query = lease
-                    .prepare_plan(diagnostic.local())
-                    .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-                ledger.admit_additional_statements(1, control.limits)?;
-                let limits = ledger.proof_answer_limits(&query, limits)?;
-                let (checked, stats) = lease
-                    .dispatch_plan_counted(query, limits, Some(diagnostic.local()))
-                    .await
-                    .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-                ledger.record_reply(stats)?;
-                if matches!(
-                    TransactionContext::resolve_plan(diagnostic.local(), checked)
-                        .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?,
-                    PlanAnswer::Exists(true)
-                ) {
-                    return Err(crate::projected_crud::key_update_refused(filter.model()));
-                }
-            }
             let value = mapper(answer, &mut ledger)?;
             control.checkpoint(filter.model())?;
             Ok::<_, SdkExecutionDiagnostic>(value)

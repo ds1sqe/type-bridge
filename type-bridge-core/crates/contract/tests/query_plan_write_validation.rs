@@ -217,7 +217,7 @@ fn update_rejects_multi_valued_ownerships_before_dispatch() {
 }
 
 #[test]
-fn delete_field_rejects_keys_and_required_ownerships_but_allows_replacement() {
+fn delete_field_needs_a_replacement_for_keys_and_required_ownerships() {
     use type_bridge_contract::query_plan::{AttachItem, DeleteItem};
     let original = schema();
     let source = original
@@ -244,7 +244,7 @@ fn delete_field_rejects_keys_and_required_ownerships_but_allows_replacement() {
     )
     .unwrap();
     for (name, code) in [
-        ("id", "query_plan_key_delete"),
+        ("id", "query_plan_required_field_delete"),
         ("score", "query_plan_required_field_delete"),
     ] {
         let mut stages = vec![
@@ -378,38 +378,4 @@ fn update_uses_effective_cardinality_of_each_possible_owner_type() {
         );
         assert_eq!(result.is_ok(), accepted, "{result:?}");
     }
-}
-
-#[test]
-fn selective_key_ownership_deletion_is_also_refused_before_dispatch() {
-    use type_bridge_contract::query_plan::DeleteItem;
-    let error = QueryPlan::new(
-        spec(
-            vec![
-                Stage::Match {
-                    patterns: vec![
-                        isa(0, entity("account")).into(),
-                        QueryPattern::Has {
-                            owner: id(0),
-                            attribute: id(1),
-                            attribute_id: AttributeId::new("id").unwrap(),
-                        }
-                        .into(),
-                    ],
-                },
-                Stage::Delete {
-                    items: vec![DeleteItem::HasValue {
-                        optional: false,
-                        owner: id(0),
-                        field: field("id"),
-                        value: id(1),
-                    }],
-                },
-            ],
-            vec![0],
-        ),
-        &schema(),
-    )
-    .unwrap_err();
-    assert_eq!(error.code().as_str(), "query_plan_key_delete");
 }

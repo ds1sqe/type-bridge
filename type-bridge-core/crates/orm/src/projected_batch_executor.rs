@@ -43,8 +43,6 @@ use crate::session::database::DatabaseExecutionIdentity;
 use crate::session::{Database, TransactionContext, TxType};
 use crate::value::AttributeValue;
 
-#[path = "projected_batch_key_guard.rs"]
-mod key_guard;
 #[path = "projected_batch_native.rs"]
 mod native;
 
@@ -408,80 +406,6 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             Err(MappedExecutionFailure::Diagnostic(diagnostic)) => Err(diagnostic),
             Err(MappedExecutionFailure::Panic(payload)) => resume_unwind(payload),
         }
-    }
-
-    async fn refuse_changed_update_keys(
-        &self,
-        lease: &mut TransactionContextMutationLease,
-        prepared: &PreparedProjectedBatchInvocation<'_>,
-        plan: &BatchPlan<'_>,
-        things: &crate::BatchWriteResult<ProjectedThing>,
-        unmatched: &std::collections::BTreeSet<usize>,
-        ledger: &mut ExecutionLedger,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        if prepared.batch().operation() != ProjectedBatchOperation::Update {
-            return Ok(());
-        }
-        if things.input_indexes().len() == plan.rows.len() && unmatched.is_empty() {
-            return Ok(());
-        }
-        let returned = things
-            .input_indexes()
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
-        let missed = plan
-            .rows
-            .iter()
-            .filter(|(ordinal, _)| !returned.contains(ordinal) || unmatched.contains(ordinal))
-            .copied()
-            .collect::<Vec<_>>();
-        let Some(guard) = key_guard::build(&plan.authority, plan.model, &missed)? else {
-            return Ok(());
-        };
-        let proofs = guard.proofs();
-        ledger.admit_additional_statements(proofs.len(), prepared.limits())?;
-        let limits = crate::query_plan_exec::plan_answer_limits(
-            prepared.limits(),
-            prepared.cancellation(),
-            prepared.deadline(),
-        )
-        .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-        for (entry, expected) in proofs {
-            prepared.check_control()?;
-            let proof = entry
-                .bound_plan(plan.authority.declared())
-                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
-            let query = lease
-                .prepare_plan(&proof)
-                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            ledger.charge_bytes(
-                native_request_bytes(&query)?,
-                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
-            )?;
-            let limits = ledger.remaining_answer_limits(limits.clone());
-            let (answer, stats) = lease
-                .dispatch_plan_counted(query, limits, Some(&proof))
-                .await
-                .map_err(|error| {
-                    at_type(
-                        lower_orm_error(&error, SdkProviderOperation::Read),
-                        plan.model.id(),
-                    )
-                })?;
-            ledger.record_reply(stats)?;
-            let answer = TransactionContext::resolve_plan(&proof, answer)
-                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Read))?;
-            let proof_answer = answer
-                .to_staged(&proof)
-                .map_err(crate::execution_diagnostic::lower_remote_query_diagnostic)?;
-            if let Some(error) =
-                key_guard::postflight_refusal(proof_answer, expected, plan.model.id())?
-            {
-                return Err(error);
-            }
-        }
-        Ok(())
     }
 
     async fn execute_prepared_in_transaction<T, F>(
@@ -1400,40 +1324,10 @@ impl ExecutionLedger {
     pub(crate) fn for_inline_proxy_mutation(
         limits: QueryExecutionResourceLimits,
         input_bytes: u64,
-        has_diagnostic: bool,
     ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
         let mut ledger = Self::new(limits, input_bytes);
-        ledger.charge_preflight(0, 1 + u32::from(has_diagnostic))?;
+        ledger.charge_preflight(0, 1)?;
         Ok(ledger)
-    }
-
-    /// Admit conditional statements once the mutation has established the actual work.
-    pub(crate) fn admit_additional_statements(
-        &mut self,
-        count: usize,
-        policy: QueryExecutionResourceLimits,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        let total = self
-            .statements
-            .checked_add(u32::try_from(count).map_err(|_| complexity_overflow())?)
-            .ok_or_else(complexity_overflow)?;
-        self.limits = policy.for_adapter_statements(total as usize);
-        self.charge_preflight(0, total)
-    }
-
-    pub(crate) fn proof_answer_limits(
-        &mut self,
-        query: &crate::session::staged::StagedQuery,
-        limits: AnswerLimits,
-    ) -> std::result::Result<AnswerLimits, SdkExecutionDiagnostic> {
-        self.charge_preflight(native_request_bytes(query)?, self.statements)?;
-        Ok(self.remaining_answer_limits(limits))
-    }
-
-    fn remaining_answer_limits(&self, mut limits: AnswerLimits) -> AnswerLimits {
-        limits.answer.max_items = self.remaining_items();
-        limits.answer.max_bytes = self.remaining_bytes();
-        limits
     }
 
     pub(crate) fn charge_preflight(
@@ -3382,58 +3276,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn conditional_proof_requests_and_replies_share_one_byte_ceiling() {
-        let mut query = crate::session::staged::StagedQuery::new("proof", false);
-        let rows = vec![vec![GivenValue::Integer(7)]];
-        let row_bytes = serde_json::to_vec(&rows).unwrap().len() as u64;
-        query.rows = Some(GivenRowsSpec {
-            variables: vec!["key".into()],
-            rows,
-        });
-        let limits = QueryExecutionResourceLimits {
-            bytes: 21 + 2 * row_bytes,
-            ..Default::default()
-        };
-        let mut ledger = ExecutionLedger::new(limits, 4);
-        ledger.admit_additional_statements(2, limits).unwrap();
-        let first = ledger
-            .proof_answer_limits(&query, Default::default())
-            .unwrap();
-        assert_eq!(first.answer.max_bytes, 12 + row_bytes);
-        ledger
-            .record_reply(BoundedAnswerStats {
-                response_bytes: 7,
-                processed_items: 1,
-                ..Default::default()
-            })
-            .unwrap();
-        let second = ledger
-            .proof_answer_limits(&query, Default::default())
-            .unwrap();
-        assert_eq!(second.answer.max_bytes, 0);
-        assert_eq!(second.answer.max_items, limits.items - 1);
-        assert_eq!(
-            ledger
-                .record_reply(BoundedAnswerStats {
-                    response_bytes: 1,
-                    ..Default::default()
-                })
-                .unwrap_err()
-                .code()
-                .as_str(),
-            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT.as_str()
-        );
-        assert_eq!(
-            ledger
-                .proof_answer_limits(&query, Default::default())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
-        );
-    }
-
     pub(super) fn allocation_database(name: &str) -> Database {
         Database::with_backend(
             Box::new(AllocationBackend {
@@ -4138,7 +3980,7 @@ plays:
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn single_write_native_execution_classifies_guarded_empty_updates() {
+    async fn single_native_writes_that_match_nothing_answer_no_things() {
         let installed = allocation_installed();
         for kind in [TypeKind::Entity, TypeKind::Relation] {
             for operation in [
@@ -4163,11 +4005,7 @@ plays:
                     .single_controlled_write_batch(&model, operation, row, &control)
                     .unwrap();
                 let state = Arc::new(Mutex::new(AllocationState {
-                    answers: if operation == ProjectedBatchOperation::Update {
-                        VecDeque::from([vec![], vec![json!({"ordinal":0})]])
-                    } else {
-                        VecDeque::from([vec![]])
-                    },
+                    answers: VecDeque::from([vec![]]),
                     ..AllocationState::default()
                 }));
                 let database = Database::with_backend(
@@ -4186,14 +4024,7 @@ plays:
                 assert_eq!(things.count(), 0);
                 assert!(things.input_indexes().is_empty());
                 let state = state.lock().unwrap();
-                assert_eq!(
-                    state.calls,
-                    if operation == ProjectedBatchOperation::Update {
-                        2
-                    } else {
-                        1
-                    }
-                );
+                assert_eq!(state.calls, 1);
                 assert_eq!((state.commits, state.rollbacks), (1, 0));
                 assert!(state.answers.is_empty());
             }

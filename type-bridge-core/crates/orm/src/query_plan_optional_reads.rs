@@ -148,42 +148,19 @@ fn coke_repriced_pen_cleared() -> QueryPlan {
 }
 
 #[test]
-fn a_full_update_guards_its_key_check_and_clears_pens_price() {
-    // The key guard is `not { isset .. }` or `isset ..` plus the key
-    // comparison; the clear reads only mandatory `$root0`, so its `try`
-    // has no `isset`.
+fn a_full_update_replaces_the_key_and_clears_pens_price() {
+    // Every row names its item by IID, so the key `name` is cleared and
+    // written like the price; the clears read only mandatory `$root0`, so
+    // their `try` has no `isset`.
     spelled_exactly(
         &coke_repriced_pen_cleared(),
-        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string?, $field_1_0: integer?; \
-        match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; \
-        $root0 iid 0x1e00000000000000000001; \
-        } or { $target_iid == \"0x1e00000000000000000002\"; \
-        $root0 iid 0x1e00000000000000000002; }; { not { $field_0_0 == $field_0_0; \n}; \
-        } or { $root0 has name $key_guard2; $key_guard2 == $field_0_0; }; \
-        let $ordinal1 = $ordinal_input; \
-        match try { $root0 has price $PlanHas1x0; \n $PlanHas1x0 isa! price; \n}; \
-        delete try { has $PlanHas1x0 of $root0; }; \
-        insert try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; \
-        distinct; match $root0 isa! $PlanFetchType; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
-        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string?, $field_1_0: integer?; \
-        match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; \
-        $root0 iid 0x1e00000000000000000001; \
-        } or { $target_iid == \"0x1e00000000000000000002\"; \
-        $root0 iid 0x1e00000000000000000002; }; { not { isset $field_0_0; \n}; \
-        } or { isset $field_0_0; $root0 has name $key_guard2; $key_guard2 == $field_0_0; }; \
-        let $ordinal1 = $ordinal_input; \
-        match try { $root0 has price $PlanHas1x0; \n $PlanHas1x0 isa! price; \n}; \
-        delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; \
-        insert if { isset $field_1_0; } then { $root0 has price == $field_1_0; }; \
-        select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
+        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete try { has $PlanHas1x0 of $root0; }; try { has $PlanHas1x1 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
+        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $root0; }; insert $root0 has name == $field_0_0; if { isset $field_1_0; } then { $root0 has price == $field_1_0; }; select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
     );
 }
 
 fn coke_becomes_cola() -> QueryPlan {
-    // `update_many` that changes Coke's key; the first statement finds
-    // each row's item by IID or, without one, by its key.
+    // `update_many` that changes Coke's key.
     first_statement(
         "item",
         WriteKind::PartialUpdate,
@@ -195,25 +172,14 @@ fn coke_becomes_cola() -> QueryPlan {
 }
 
 #[test]
-fn a_key_changing_update_finds_each_item_with_presence_checks_spelled_isset() {
+fn a_key_changing_update_writes_cokes_new_name() {
+    // The key is a field like any other for a thing named by IID: Coke's
+    // `name` is cleared and written. Pen names no field, so it is not in
+    // the first statement.
     spelled_exactly(
         &coke_becomes_cola(),
-        "given $ordinal_input: integer, $target_iid: string?, $field_0_0: string?; \
-        match $root0 isa item; { { $target_iid == \"0x1e00000000000000000001\"; \
-        $root0 iid 0x1e00000000000000000001; \
-        } or { $target_iid == \"0x1e00000000000000000002\"; \
-        $root0 iid 0x1e00000000000000000002; }; \
-        } or { not { $target_iid == $target_iid; \n}; { not { $field_0_0 == $field_0_0; \n}; \
-        } or { $root0 has name $identity_key2; $identity_key2 == $field_0_0; }; }; \
-        let $ordinal1 = $ordinal_input; reduce $PlanCount = count;",
-        "given $ordinal_input: integer, $target_iid: string?, $field_0_0: string?; \
-        match $root0 isa item; { { isset $target_iid; \
-        $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; \
-        } or { isset $target_iid; $target_iid == \"0x1e00000000000000000002\"; \
-        $root0 iid 0x1e00000000000000000002; }; } or { not { isset $target_iid; \n}; \
-        { not { isset $field_0_0; \n}; } or { isset $field_0_0; \
-        $root0 has name $identity_key2; $identity_key2 == $field_0_0; }; }; \
-        let $ordinal1 = $ordinal_input; reduce $PlanCount = count;",
+        "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: string; match $root0 isa item; { $root0 iid 0x1e00000000000000000001; } or { not { $target_iid == $target_iid; \n}; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; delete try { has $PlanHas1x0 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; reduce $PlanCount = count;",
+        "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: string; match $root0 isa item; { $root0 iid 0x1e00000000000000000001; } or { not { isset $target_iid; \n}; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; insert $root0 has name == $field_0_0; reduce $PlanCount = count;",
     );
 }
 

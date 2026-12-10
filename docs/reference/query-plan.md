@@ -309,9 +309,9 @@ Thing deletion ends its binding lifetime after that stage (all thing
 deletions of a stage end together at its boundary, not in item order);
 scalar let/function results are not thing deletion targets; later
 stages/output cannot refer to it.
-Ownership/link/players deletion leaves the owner/relation alive. Key ownership
-clears are refused at build time (`query_plan_key_delete`). Required ownerships
-must be replaced in the same plan (`query_plan_required_field_delete`). All
+Ownership/link/players deletion leaves the owner/relation alive. Required
+ownerships, keys included (a key is owned exactly once), must be replaced in
+the same plan (`query_plan_required_field_delete`). All
 inferred possible owner/player types must satisfy the requested fact;
 inference is conservative.
 
@@ -321,8 +321,8 @@ player to a bound thing and keeps the existing ones, which `update` (a
 replacement, valid only up to one value) cannot do for multi-valued
 ownerships and roles. Key ownerships may be attached under
 `query.write.attach-key`; the provider enforces key uniqueness and cardinality.
-Key ownerships cannot be cleared or replaced. Attaching a key to an existing
-thing must preserve its stored key value. Targets, scalar domains and roles
+A delete of a key followed by an attach replaces it, as in TypeDB; a write
+that leaves two things with one key is refused by TypeDB. Targets, scalar domains and roles
 are checked against the declared ownership and plays facts. An attach adds
 `query.write.attach`.
 
@@ -2444,10 +2444,6 @@ The structured JSON values inside steps use these discriminators:
 
 | Member / `kind` | Fields and meaning |
 | --- | --- |
-| condition: `unchanged_update_keys` | `on_failure` names changed-key refusal. |
-| condition: `missing_update_output_ordinals` | `body_scope` identifies the preceding write scope whose missing ordinals need key proofs. |
-| condition: `missing_completed_ordinal` | `ordinal` identifies a missing output in the preceding `source_step` scope whose key diagnostic may run. |
-| condition: `empty_mutation_documents` | `source_step` identifies the mutation whose empty documents trigger a diagnostic read. |
 | condition: `reference_identity_evidence` | `on_failure` requires refusal before further dispatch. |
 | condition: `references_resolved_exactly_once` | `source_steps` identifies the required reference lookups. |
 | condition: `candidate_intersection_empty` | `source_steps` identifies full-match probes; true chooses allocation, false uses their common candidates. |

@@ -710,12 +710,10 @@ impl<'db> DynamicEntityManager<'db> {
             .map(|(iid, attributes)| (Some(iid.as_str()), attributes, &[][..]))
             .collect::<Vec<_>>();
         let plan = plans.write_many(&self.descriptor.type_name, WriteKind::Update, &inputs)?;
-        let checks = plans.update_key_checks(&self.descriptor.type_name, items)?;
         return self
             .target
-            .write_plan_group_mapped_checked(
+            .write_plan_group_mapped(
                 plan,
-                checks,
                 |_, answer| Ok(answer),
                 |answer| {
                     group_write_documents(answer, items.len(), &self.descriptor.type_name)?
@@ -814,19 +812,8 @@ impl<'db> DynamicEntityManager<'db> {
         let plans = &self.plans;
         let program =
             plans.single_write_program(&self.descriptor.type_name, kind, iid, attributes, &[])?;
-        let checks = if matches!(kind, WriteKind::Update | WriteKind::PartialUpdate)
-            && iid.is_some()
-            && matches!(&program, ManagerWrite::Pieces(_))
-        {
-            plans.update_key_checks(
-                &self.descriptor.type_name,
-                &[(iid.unwrap_or_default().to_owned(), attributes.clone())],
-            )?
-        } else {
-            Vec::new()
-        };
         let hydrate = |plan: &BuiltPlan, answer| {
-            let written = hydrate_write_rows(
+            hydrate_write_rows(
                 plans,
                 plan,
                 &self.descriptor.type_name,
@@ -834,17 +821,7 @@ impl<'db> DynamicEntityManager<'db> {
                 self.target.answer_limits(),
                 iid,
                 plan_entity_row,
-            )?;
-            if matches!(kind, WriteKind::Update | WriteKind::PartialUpdate) {
-                for row in written.items() {
-                    validate_returned_update_keys(
-                        &self.descriptor.owned_attributes,
-                        attributes,
-                        &row.attributes,
-                    )?;
-                }
-            }
-            Ok(written)
+            )
         };
         match program {
             ManagerWrite::One(plan) => {
@@ -854,9 +831,8 @@ impl<'db> DynamicEntityManager<'db> {
             }
             ManagerWrite::Pieces(program) => {
                 self.target
-                    .write_plan_group_mapped_checked(
+                    .write_plan_group_mapped(
                         program,
-                        checks,
                         |plan, answer| hydrate(plan, answer).map(WriteResult::into_items),
                         |groups| {
                             materialize(WriteResult::new(groups.into_iter().flatten().collect()))
@@ -1233,16 +1209,10 @@ impl<'db> DynamicRelationManager<'db> {
             .map(|(iid, attributes, players)| (Some(iid.as_str()), attributes, players.as_slice()))
             .collect::<Vec<_>>();
         let plan = plans.write_many(&self.descriptor.type_name, WriteKind::Update, &inputs)?;
-        let key_items = items
-            .iter()
-            .map(|(iid, attributes, _)| (iid.clone(), attributes.clone()))
-            .collect::<Vec<_>>();
-        let checks = plans.update_key_checks(&self.descriptor.type_name, &key_items)?;
         return self
             .target
-            .write_plan_group_mapped_checked(
+            .write_plan_group_mapped(
                 plan,
-                checks,
                 |_, answer| Ok(answer),
                 |answer| {
                     group_write_documents(answer, items.len(), &self.descriptor.type_name)?
@@ -1777,19 +1747,8 @@ impl<'db> DynamicRelationManager<'db> {
             attributes,
             role_players,
         )?;
-        let checks = if matches!(kind, WriteKind::Update | WriteKind::PartialUpdate)
-            && iid.is_some()
-            && matches!(&program, ManagerWrite::Pieces(_))
-        {
-            plans.update_key_checks(
-                &self.descriptor.type_name,
-                &[(iid.unwrap_or_default().to_owned(), attributes.clone())],
-            )?
-        } else {
-            Vec::new()
-        };
         let hydrate = |plan: &BuiltPlan, answer| {
-            let written = hydrate_write_rows(
+            hydrate_write_rows(
                 plans,
                 plan,
                 &self.descriptor.type_name,
@@ -1797,17 +1756,7 @@ impl<'db> DynamicRelationManager<'db> {
                 self.target.answer_limits(),
                 iid,
                 plan_relation_row,
-            )?;
-            if matches!(kind, WriteKind::Update | WriteKind::PartialUpdate) {
-                for row in written.items() {
-                    validate_returned_update_keys(
-                        &self.descriptor.owned_attributes,
-                        attributes,
-                        &row.attributes,
-                    )?;
-                }
-            }
-            Ok(written)
+            )
         };
         match program {
             ManagerWrite::One(plan) => {
@@ -1817,9 +1766,8 @@ impl<'db> DynamicRelationManager<'db> {
             }
             ManagerWrite::Pieces(program) => {
                 self.target
-                    .write_plan_group_mapped_checked(
+                    .write_plan_group_mapped(
                         program,
-                        checks,
                         |plan, answer| hydrate(plan, answer).map(WriteResult::into_items),
                         |groups| {
                             materialize(WriteResult::new(groups.into_iter().flatten().collect()))
@@ -2171,23 +2119,11 @@ impl DynamicExecutionTarget<'_> {
 
     async fn write_plan_group_mapped<T, U>(
         &self,
-        program: crate::plan_builders::bulk_write::WriteProgram,
-        map_step: impl FnMut(&BuiltPlan, PlanAnswer) -> Result<U>,
-        map: impl FnOnce(Vec<U>) -> Result<T>,
-    ) -> Result<T> {
-        self.write_plan_group_mapped_checked(program, Vec::new(), map_step, map)
-            .await
-    }
-
-    async fn write_plan_group_mapped_checked<T, U>(
-        &self,
         mut program: crate::plan_builders::bulk_write::WriteProgram,
-        checks: Vec<(usize, BuiltPlan)>,
         mut map_step: impl FnMut(&BuiltPlan, PlanAnswer) -> Result<U>,
         map: impl FnOnce(Vec<U>) -> Result<T>,
     ) -> Result<T> {
-        if checks.is_empty()
-            && let crate::plan_builders::bulk_write::WriteProgram::Compact(plans) = &program
+        if let crate::plan_builders::bulk_write::WriteProgram::Compact(plans) = &program
             && let [plan] = plans.as_slice()
         {
             return self
@@ -2207,7 +2143,7 @@ impl DynamicExecutionTarget<'_> {
         let policy = tx
             .answer_limits()
             .unwrap_or_default()
-            .for_adapter_statements(statement_count.saturating_add(checks.len()));
+            .for_adapter_statements(statement_count);
         let cancellation = AnswerCancellation::default();
         let deadline = QueryExecutionDeadline::for_limits(policy);
         let options = tx.lower_options().await?;
@@ -2229,31 +2165,7 @@ impl DynamicExecutionTarget<'_> {
             // Later requests depend on provider evidence and remaining reply budgets.
             // Describe the root now; emit only after the first dispatch is admitted.
             let describe = || {
-                use crate::execution_program::{ExecutionProgramExplanation, ExplainedStep};
-                let inspector = crate::QueryTarget::Transaction(&tx).captured_plan_inspector();
-                let mut explanation = program.explain_for(inspector.clone())?;
-                if !checks.is_empty() {
-                    let mut steps = vec![ExplainedStep::Scope {
-                        steps: explanation.steps,
-                    }];
-                    for (ordinal, check) in &checks {
-                        steps.push(ExplainedStep::Conditional {
-                            condition: serde_json::json!({
-                                "kind": "missing_completed_ordinal",
-                                "ordinal": ordinal,
-                                "source_step": 0,
-                            }),
-                            known: None,
-                            when_true: vec![ExplainedStep::bound_for(
-                                check.local(),
-                                inspector.clone(),
-                            )?],
-                            when_false: vec![],
-                        });
-                    }
-                    explanation = ExecutionProgramExplanation::from_steps(steps)?;
-                }
-                Ok::<_, type_bridge_contract::diagnostic::Diagnostic>(explanation)
+                program.explain_for(crate::QueryTarget::Transaction(&tx).captured_plan_inspector())
             };
             let mut prepared_trace = crate::execution_program::prepare_program_trace(|| {
                 describe().map_err(|error| error.code().as_str().to_owned())
@@ -2261,7 +2173,6 @@ impl DynamicExecutionTarget<'_> {
             let mut remaining = policy;
             let mut executed = 0_usize;
             let mut answers = Vec::with_capacity(statement_count);
-            let mut completed = std::collections::BTreeSet::new();
             while let Some(step) = program
                 .next()
                 .map_err(crate::plan_builders::manager::diagnostic)?
@@ -2338,14 +2249,6 @@ impl DynamicExecutionTarget<'_> {
                         .accept_candidates(&step, &answer)
                         .map_err(crate::plan_builders::manager::diagnostic)?;
                 } else if step.complete {
-                    if let PlanAnswer::Documents(documents) = &answer {
-                        completed.extend(documents.iter().map(|document| {
-                            document
-                                .get("ordinal")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0) as usize
-                        }));
-                    }
                     answers.push(map_step(plan, answer)?);
                 } else if !records_answers {
                     let iid = step
@@ -2357,66 +2260,6 @@ impl DynamicExecutionTarget<'_> {
                 }
                 remaining.bytes = remaining.bytes.saturating_sub(stats.response_bytes);
                 remaining.items = remaining.items.saturating_sub(stats.processed_items);
-            }
-            // Equality guards can omit an existing IID. Diagnose only missing
-            // answers, under the same lease and before materialization/commit.
-            for (ordinal, plan) in &checks {
-                if completed.contains(ordinal) {
-                    continue;
-                }
-                executed += 1;
-                if executed > policy.statement_limit() as usize {
-                    return Err(crate::match_request::MatchError::new(
-                        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                        "Manager key diagnostic exceeds the provider statement ceiling",
-                    )
-                    .measurement(
-                        type_bridge_contract::execution_limits::scope::PROVIDER_STATEMENT,
-                        executed as u64,
-                        u64::from(policy.statement_limit()),
-                    )
-                    .into());
-                }
-                lease.check_plan_provider(plan.local())?;
-                let query = crate::query_plan_exec::prepare_statement(plan.local(), options, true)
-                    .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
-                let bytes = (query.typeql.len() as u64).saturating_add(
-                    query
-                        .rows
-                        .as_ref()
-                        .map(crate::projected_batch_executor::given_rows_bytes)
-                        .transpose()
-                        .map_err(|error| OrmError::ExecutionDiagnostic(Box::new(error)))?
-                        .unwrap_or(0),
-                );
-                if bytes > remaining.bytes {
-                    return Err(crate::match_request::MatchError::new(
-                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
-                        "Request byte limit exceeded",
-                    )
-                    .measurement(
-                        type_bridge_contract::execution_limits::scope::PROVIDER_REQUEST,
-                        bytes,
-                        remaining.bytes,
-                    )
-                    .into());
-                }
-                remaining.bytes -= bytes;
-                let limits =
-                    crate::query_plan_exec::plan_answer_limits(remaining, &cancellation, deadline)?;
-                crate::execution_program::emit_program_trace(prepared_trace.take());
-                let (answer, stats) = lease
-                    .dispatch_plan_counted(query, limits, Some(plan.local()))
-                    .await?;
-                let answer = TransactionContext::resolve_plan(plan.local(), answer)?;
-                remaining.bytes = remaining.bytes.saturating_sub(stats.response_bytes);
-                remaining.items = remaining.items.saturating_sub(stats.processed_items);
-                if matches!(answer, PlanAnswer::Exists(true)) {
-                    return Err(crate::plan_builders::manager::orm_error(
-                        ErrorCode::QUERY_PLAN_KEY_UPDATE,
-                        "Key ownerships cannot be updated",
-                    ));
-                }
             }
             crate::execution_program::emit_program_trace(prepared_trace.take());
             let value = map(answers)?;
@@ -2526,39 +2369,6 @@ fn hydrate_write_rows<T>(
         .map(WriteResult::new)
 }
 
-fn validate_returned_update_keys(
-    fields: &[crate::_descriptor::OwnedAttributeDescriptor],
-    requested: &DynamicAttributeMap,
-    stored: &DynamicAttributeMap,
-) -> Result<()> {
-    for field in fields.iter().filter(|field| field.is_key()) {
-        if let Some((_, requested)) = requested
-            .iter()
-            .find(|(name, _)| name == &field.attr_name || name == &field.field_name)
-        {
-            let expected = crate::plan_builders::manager::canonical(requested)?;
-            let same = stored
-                .iter()
-                .find(|(name, _)| name == &field.attr_name || name == &field.field_name)
-                .map(|(_, value)| crate::plan_builders::manager::canonical(value))
-                .transpose()?
-                .is_some_and(|actual| {
-                    actual == expected
-                        || actual.semantic_cmp_same_domain(&expected)
-                            == Some(std::cmp::Ordering::Equal)
-                });
-            if !same {
-                return Err(crate::match_request::MatchError::new(
-                    ErrorCode::QUERY_PLAN_KEY_UPDATE,
-                    "Key ownerships cannot be updated",
-                )
-                .into());
-            }
-        }
-    }
-    Ok(())
-}
-
 async fn dispatch_manager_plan<T>(
     tx: &TransactionContext,
     plan: &BuiltPlan,
@@ -2617,13 +2427,8 @@ async fn dispatch_manager_plan<T>(
         let limits =
             crate::query_plan_exec::plan_answer_limits(remaining, &cancellation, deadline)?;
         crate::execution_program::trace_program(|| {
-            crate::execution_program::describe_mutation_program(
-                crate::QueryTarget::Transaction(tx),
-                plan,
-                &query,
-                None,
-            )
-            .map_err(|error| error.code().as_str().to_owned())
+            crate::execution_program::describe_mutation_program(plan, &query)
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let (answer, _) = lease
             .dispatch_plan_counted(query, limits, Some(plan.local()))
