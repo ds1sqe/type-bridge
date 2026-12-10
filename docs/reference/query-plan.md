@@ -933,9 +933,9 @@ every read of the handle while it is live:
 - reading a live handle names no thing: a `select` that keeps a value but
   drops its thing leaves the thing out of later matches;
 - two handles of one field (`thing.field(attribute)` called twice) are two
-  variables in conditions. Two handles of one thing's field that only
-  stages read in one match (columns, sort keys, group keys, write values)
-  still share one `has`, a limit of the current builder.
+  variables wherever they are read: conditions, columns, sort keys, group
+  keys and write values. An SDK that hands one handle twice gets one
+  variable.
 
 The order the conditions are written in never changes the TypeQL. Where the
 one-variable TypeQL is one TypeDB refuses, the statement is refused by
@@ -962,6 +962,8 @@ place:
 | two `any` | `item.and(any(t == "red", t == "x")).and(any(t == "blue", t == "y"))` | `$item has tag $t; { $t == "red"; } or { $t == "x"; }; { $t == "blue"; } or { $t == "y"; };` | no item |
 | two `not` | `item.and(not(t == "red")).and(not(t == "blue"))` | `$item has tag $t; not { $t == "red"; }; not { $t == "blue"; };` | no item: no tag is neither |
 | two handles | `item.and(t == "red").and(not(u == "blue"))` | `$item has tag $t; $t == "red"; not { $item has tag $u; $u == "blue"; };` | Mug |
+| two handles as group keys | `item.step().reduce([t, u], count)` | `$item has tag $t; $item has tag $u; reduce $n = count groupby $t, $u;` | red red: 2, red blue: 1, blue red: 1, blue blue: 1 |
+| two handles in a write value | `item.set(stock = len(t) + len(u)).count()` | `$item has tag $t; $item has tag $u; let $s = len($t) + len($u); update $item has stock == $s;` | 5 rows (Pen's four pairs, Mug's one) |
 | two handles in two `not` | `item.and(not(t == "red")).and(not(u == "blue"))` | `not { $item has tag $t; $t == "red"; }; not { $item has tag $u; $u == "blue"; };` | Coke |
 | `not`, then an answer column | `plan([item.and(not(t == "blue")).step(), select([Model(item), Value(t)])])` | `$item has tag $t; not { $t == "blue"; }; select $item, $t;` | Pen red, Mug red |
 | `not`, then a group key | `item.and(not(t == "blue")).step().reduce([t], count)` | `$item has tag $t; not { $t == "blue"; }; reduce $n = count groupby $t;` | red: 2 |

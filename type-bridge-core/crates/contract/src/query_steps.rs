@@ -1288,11 +1288,6 @@ struct Flatten {
     dropped: BTreeSet<usize>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,
-    /// Inside a condition a handle first read is bound with its own
-    /// `has`, not shared with another handle of the same field: two
-    /// handles of a multi-valued field are two of its values, and one
-    /// handle compared twice is one value.
-    fresh: bool,
     /// Optional columns' things matched inside their `try`.
     in_try: BTreeSet<usize>,
     /// Bindings that `let` a value reading no thing: they make no row.
@@ -1498,7 +1493,6 @@ impl Flatten {
             stage: 0,
             dropped: BTreeSet::new(),
             scopes: vec![Scope::default()],
-            fresh: false,
             in_try: BTreeSet::new(),
             constants: BTreeSet::new(),
             nested: Vec::new(),
@@ -1945,12 +1939,13 @@ impl Flatten {
             } => {
                 let owner = self.thing(thing)?;
                 QueryOperand::Binding {
+                    // A handle first read is bound with its own `has`: two
+                    // handles of a multi-valued field are two of its
+                    // values, wherever they are read.
                     binding: if *optional {
                         self.optional_field(owner, attribute)
-                    } else if self.fresh {
-                        self.builder.field(owner, attribute.clone())
                     } else {
-                        self.builder.field_value(owner, attribute.clone())
+                        self.builder.field(owner, attribute.clone())
                     },
                 }
             }
@@ -2295,10 +2290,7 @@ impl Flatten {
             .conditions
             .insert(key, self.owner);
         self.open();
-        let fresh = std::mem::replace(&mut self.fresh, true);
-        let emitted = self.condition(condition);
-        self.fresh = fresh;
-        emitted
+        self.condition(condition)
     }
 
     /// A thing's key and conditions, each once.
@@ -2316,11 +2308,9 @@ impl Flatten {
             && self.keyed.insert(identity(thing))
         {
             self.open();
-            let fresh = std::mem::replace(&mut self.fresh, true);
             self.builder.step_key(thing.type_id(), attribute);
             let field = self.builder.field(owner, attribute.clone());
             let value = self.operand(value);
-            self.fresh = fresh;
             self.builder.compare(
                 QueryOperand::Binding { binding: field },
                 ValueComparator::Equal,
@@ -3256,9 +3246,7 @@ impl Flatten {
             return self.operand(value);
         }
         self.nested(PlanBuilder::optional, true);
-        let previous = std::mem::replace(&mut self.fresh, true);
         let operand = self.operand(value)?;
-        self.fresh = previous;
         self.end();
         if self.depth() == 0 {
             self.builder.step_read();

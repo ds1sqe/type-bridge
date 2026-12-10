@@ -2960,7 +2960,7 @@ async fn a_write_answers_things_it_did_not_write() {
 async fn one_handle_is_one_variable() {
     use type_bridge_contract::{
         migration_assertion::ValueComparator::{Equal, Greater},
-        query_plan::Reducer,
+        query_plan::{ArithOp, Builtin, Reducer},
         query_steps::{Condition, Value, plan},
         schema::OwnsFactId,
         value::CanonicalValue,
@@ -3065,6 +3065,37 @@ async fn one_handle_is_one_variable() {
                 .await,
                 1
             );
+            // Two handles are two variables as group keys and in a write
+            // value too: `$item has tag $t; $item has tag $u; reduce $n =
+            // count groupby $t, $u;` answers four pairs, and `let $s =
+            // len($t) + len($u); update $item has stock == $s;` runs on 5
+            // rows (Pen's four pairs and Mug's one).
+            let pairs = r
+                .run(
+                    item.step()
+                        .reduce(vec![t.clone(), u.clone()], vec![(Reducer::Count, None)]),
+                    read,
+                )
+                .await
+                .unwrap();
+            let mut pairs = pairs["rows"].as_array().unwrap().clone();
+            pairs.sort_by_key(|row| row.to_string());
+            assert_eq!(
+                json!(pairs),
+                json!([
+                    ["blue", "blue", "1"],
+                    ["blue", "red", "1"],
+                    ["red", "blue", "1"],
+                    ["red", "red", "2"]
+                ])
+            );
+            let length = |v: &Value| Value::call(Builtin::Length, vec![v.clone()]);
+            let lengths = item.set(vec![(
+                stock.clone(),
+                Value::arith(ArithOp::Add, length(&t), length(&u)),
+            )]);
+            assert_eq!(count(lengths, write).await, 5);
+            reset().await;
             // Read in a `not` and by a later stage: the top-level variable.
             let column = r
                 .run(

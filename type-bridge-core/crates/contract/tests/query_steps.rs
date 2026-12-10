@@ -9,8 +9,8 @@ use support::*;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
-    ArithOp, Expr, Operation, OrderDirection, PlanBuilder, QueryOperand, QueryOutput, QueryPattern,
-    QueryPlan, Reducer, Site, Stage, WriteReturns,
+    ArithOp, Builtin, Expr, Operation, OrderDirection, PlanBuilder, QueryOperand, QueryOutput,
+    QueryPattern, QueryPlan, Reducer, Site, Stage, WriteReturns,
 };
 use type_bridge_contract::query_steps::{
     Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
@@ -724,10 +724,27 @@ fn one_handle_is_one_variable() {
                 .step(),
             vec![0],
         ),
-        // Two handles are two variables.
+        // Two handles are two variables, as conditions, group keys and
+        // write values alike.
         (
             item.and(is(&t, "red")).and(is(&u, "blue").not()).step(),
             vec![0, 1],
+        ),
+        (
+            item.step()
+                .reduce(vec![t.clone(), u.clone()], vec![(Reducer::Count, None)]),
+            vec![0, 0],
+        ),
+        (
+            item.set(vec![(
+                owns(entity("item"), "stock"),
+                Value::arith(
+                    ArithOp::Add,
+                    Value::call(Builtin::Length, vec![t.clone()]),
+                    Value::call(Builtin::Length, vec![u.clone()]),
+                ),
+            )]),
+            vec![0, 0],
         ),
         // Read in a block and by a later stage or match.
         (
