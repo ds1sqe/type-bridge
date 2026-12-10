@@ -389,15 +389,17 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
             let _ = writeln!(output, "out->has_{member} = present;");
         }
     }
-    let _ = writeln!(
-        output,
-        "(void)present;
-return TYPE_BRIDGE_STATUS_OK;
-failed:
+    let _ = writeln!(output, "(void)present;\nreturn TYPE_BRIDGE_STATUS_OK;");
+    // A model without fields has no reader that can fail.
+    if !model.create().fields().is_empty() {
+        let _ = writeln!(
+            output,
+            "failed:
 type_bridge_record_json_close(out_record); memset(out, 0, sizeof(*out));
-return status;
-}}"
-    );
+return status;"
+        );
+    }
+    let _ = writeln!(output, "}}");
     Ok(())
 }
 
