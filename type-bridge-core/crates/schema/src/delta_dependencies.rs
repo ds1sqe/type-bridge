@@ -181,6 +181,20 @@ pub(crate) fn plan_schema_operations_with_function_dependencies(
         }
     }
 
+    // An annotation on a redefined subject names that subject as it stands:
+    // a removed one is undefined while the old subject stands, an added one
+    // is defined once the new subject does.
+    let on_redefined = |id: &SchemaFactId, facts: &BTreeMap<SchemaFactId, SchemaFact>| {
+        matches!(facts.get(id), Some(SchemaFact::Annotation(annotation))
+            if redefined.contains(&annotation_subject_id(annotation.id().subject())))
+    };
+    let (added_after, added): (BTreeSet<_>, BTreeSet<_>) = added
+        .into_iter()
+        .partition(|id| on_redefined(id, &target_facts));
+    let (removed_before, removed): (BTreeSet<_>, BTreeSet<_>) = removed
+        .into_iter()
+        .partition(|id| on_redefined(id, &source_facts));
+
     let mut operations = Vec::new();
 
     // Initial function metadata belongs to the same TypeQL definition.
@@ -209,6 +223,10 @@ pub(crate) fn plan_schema_operations_with_function_dependencies(
         }
     }
 
+    for id in removed_before {
+        operations.push(SchemaOperation::undefine(source_facts[&id].clone()));
+    }
+
     // Replacements retain their identity, so SCC members can be emitted in stable ID order.
     for component in ordered_components(&target_graph, &redefined) {
         for id in component {
@@ -217,6 +235,10 @@ pub(crate) fn plan_schema_operations_with_function_dependencies(
                 target_facts[&id].clone(),
             )?);
         }
+    }
+
+    for id in added_after {
+        operations.push(SchemaOperation::define(vec![target_facts[&id].clone()])?);
     }
 
     // Dependents must disappear before their prerequisites.

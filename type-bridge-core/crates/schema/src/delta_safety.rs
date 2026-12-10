@@ -247,11 +247,10 @@ fn classify_annotation(
                 AnnotationTransition::Remove => SafetyClass::Additive,
             }
         }
-        // TypeDB has no statement that changes or removes a vector's index;
-        // it goes only with the attribute's value type.
+        // A vector without an index is TypeDB's to refuse at commit.
         AnnotationKindId::Index => match transition {
-            AnnotationTransition::Add => SafetyClass::Additive,
-            AnnotationTransition::Change | AnnotationTransition::Remove => SafetyClass::Unsupported,
+            AnnotationTransition::Add | AnnotationTransition::Remove => SafetyClass::Additive,
+            AnnotationTransition::Change => SafetyClass::Unsupported,
         },
         AnnotationKindId::Doc | AnnotationKindId::Meta(_) => {
             unreachable!("metadata annotations returned above")

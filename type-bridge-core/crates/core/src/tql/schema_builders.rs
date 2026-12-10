@@ -581,6 +581,7 @@ pub fn schema_undefine_annotation(
         "distinct" => u::AnnotationCategory::Distinct,
         "doc" => u::AnnotationCategory::Doc,
         "independent" => u::AnnotationCategory::Independent,
+        "index" => u::AnnotationCategory::Index,
         "key" => u::AnnotationCategory::Key,
         "meta" => {
             u::AnnotationCategory::Meta(quoted(key.ok_or(TqlError::InvalidSchemaShape)?)?, None)

@@ -64,9 +64,11 @@ attributes:
 The index belongs only to a vector value. TypeDB's own rules stay TypeDB's: a
 vector without an index fails at commit (`SVL63`), and `@key` or `@unique` on a
 vector ownership is refused (`SVL26`, `SVL27`). A migration defines the index
-with the value type, and removing the attribute removes its index. TypeDB has
-no statement that removes only the index, so `migration make` refuses that
-change. A new length is a value-type change, like any other.
+with the value type and removes it with `undefine @index from ... value
+vector(...)`. A value type that becomes a vector is redefined before its index
+is defined; one that stops being a vector loses its index first. A migration
+that leaves a vector without its index is sent as written, and TypeDB refuses
+it at commit (`SVL63`). A new length is a value-type change, like any other.
 
 Run `type-bridge schema check` before generation. Invalid combinations,
 unsupported annotations, and scalar constraint mismatches fail in the Rust

@@ -1,13 +1,13 @@
 //! The shop's items gain an embedding, a TypeDB 3.16 vector with its
 //! index, and lose it again. Each migration states the statements it sends,
-//! as TypeDB accepts them (measured on 3.16.0-rc0): the index is defined
-//! with the value type; the attribute's removal takes its index with it;
-//! TypeDB has no statement that removes only the index, so that change is
-//! refused before anything is sent; a new length redefines the value type.
+//! in the order TypeDB commits them (measured on 3.16.0-rc0): the index is
+//! defined with the vector value and undefined from it; a value type that
+//! becomes a vector is redefined before its index is defined, and one that
+//! stops being a vector loses its index first. A vector left without an
+//! index is sent as asked; TypeDB refuses it at commit (SVL63).
 
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
@@ -55,7 +55,7 @@ fn next(
     history: &[VerifiedSchemaMigrationManifest],
     name: &str,
     desired: &DeclaredSchema,
-) -> Result<VerifiedSchemaMigrationManifest, ErrorCode> {
+) -> VerifiedSchemaMigrationManifest {
     let graph = MigrationHistoryGraph::from_verified(history.to_vec()).unwrap();
     let genesis = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), []).unwrap();
     let request = MigrationGenerationRequest {
@@ -66,9 +66,9 @@ fn next(
         context: &context(),
     };
     match generate_next_migration(&graph, &request) {
-        Ok(MigrationGenerationOutcome::Generated(generated)) => Ok(generated.manifest().clone()),
+        Ok(MigrationGenerationOutcome::Generated(generated)) => generated.manifest().clone(),
         Ok(MigrationGenerationOutcome::UpToDate) => panic!("{name}: nothing to migrate"),
-        Err(diagnostic) => Err(diagnostic.code()),
+        Err(diagnostic) => panic!("{name}: {:?}", diagnostic.code()),
     }
 }
 
@@ -83,15 +83,14 @@ fn statements(manifest: &VerifiedSchemaMigrationManifest) -> Vec<String> {
 
 #[test]
 fn the_shop_embedding_migrates_as_typedb_accepts_it() {
-    let shop_items = next(&[], "items", &shop(None)).unwrap();
+    let shop_items = next(&[], "items", &shop(None));
 
     // Adding the embedding defines the index with the value type.
     let add = next(
         std::slice::from_ref(&shop_items),
         "embedding",
         &shop(Some(EMBEDDING_4)),
-    )
-    .unwrap();
+    );
     assert_eq!(add.safety(), SafetyClass::Additive);
     assert_eq!(
         statements(&add),
@@ -105,28 +104,28 @@ fn the_shop_embedding_migrates_as_typedb_accepts_it() {
     );
     let with_embedding = [shop_items.clone(), add];
 
-    // Removing it undefines the ownership and the type; the index goes with
-    // the type, so no statement names it.
-    let remove = next(&with_embedding, "no_embedding", &shop(None)).unwrap();
+    // Removing it undefines the index, the ownership and the type.
+    let remove = next(&with_embedding, "no_embedding", &shop(None));
     assert_eq!(remove.safety(), SafetyClass::Destructive);
     assert_eq!(
         statements(&remove),
         [
             "undefine @card from item owns embedding;",
+            r#"undefine @index from embedding value vector(4, "float32");"#,
             "undefine owns embedding from item;",
             "undefine embedding;",
         ]
     );
 
-    // A vector without its index: TypeDB has no statement for the removal.
+    // A vector without its index is sent; TypeDB refuses it at commit.
+    let no_index = next(
+        &with_embedding,
+        "no_index",
+        &shop(Some(r#"{ type: 'vector(4, "float32")' }"#)),
+    );
     assert_eq!(
-        next(
-            &with_embedding,
-            "no_index",
-            &shop(Some(r#"{ type: 'vector(4, "float32")' }"#)),
-        )
-        .unwrap_err(),
-        ErrorCode::MIGRATION_MANIFEST_UNRESOLVED_SAFETY
+        statements(&no_index),
+        [r#"undefine @index from embedding value vector(4, "float32");"#]
     );
 
     // A new length is a new value type; TypeDB keeps the index.
@@ -136,11 +135,37 @@ fn the_shop_embedding_migrates_as_typedb_accepts_it() {
         &shop(Some(
             r#"{ type: 'vector(8, "float32")', index: hnsw:cosine }"#,
         )),
-    )
-    .unwrap();
+    );
     assert_eq!(longer.safety(), SafetyClass::Destructive);
     assert_eq!(
         statements(&longer),
         [r#"redefine embedding, value vector(8, "float32");"#]
+    );
+
+    // A vector that becomes a double loses its index before the redefine.
+    let scalar = next(&with_embedding, "embedding_double", &shop(Some("double")));
+    assert_eq!(scalar.safety(), SafetyClass::Destructive);
+    assert_eq!(
+        statements(&scalar),
+        [
+            r#"undefine @index from embedding value vector(4, "float32");"#,
+            "redefine embedding, value double;",
+        ]
+    );
+
+    // A double that becomes a vector is redefined before its index.
+    let double = next(
+        std::slice::from_ref(&shop_items),
+        "embedding_double",
+        &shop(Some("double")),
+    );
+    let vector = next(&[shop_items, double], "embedding", &shop(Some(EMBEDDING_4)));
+    assert_eq!(vector.safety(), SafetyClass::Destructive);
+    assert_eq!(
+        statements(&vector),
+        [
+            r#"redefine embedding, value vector(4, "float32");"#,
+            r#"define embedding, value vector(4, "float32") @index(hnsw:cosine);"#,
+        ]
     );
 }

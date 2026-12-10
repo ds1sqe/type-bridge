@@ -691,12 +691,13 @@ fn classify_annotation(
         return unsupported(false);
     }
     // A vector's index arrived after the v1 registry; it is classified here
-    // so the recorded profile bytes stay the same. TypeDB defines it with
-    // the value type and has no statement that changes or removes it.
+    // so the recorded profile bytes stay the same. A vector without an index
+    // is TypeDB's to refuse at commit.
     if annotation.id().kind() == &AnnotationKindId::Index {
         return match transition {
             AnnotationTransition::Add => define(SafetyClass::Additive, false),
-            AnnotationTransition::Change | AnnotationTransition::Remove => unsupported(false),
+            AnnotationTransition::Remove => undefine(SafetyClass::Additive, false),
+            AnnotationTransition::Change => unsupported(false),
         };
     }
     let subject = annotation_subject_kind(annotation.id().subject());
