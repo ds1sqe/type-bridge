@@ -206,10 +206,8 @@ where
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if env::var_os("RUST_LOG").is_some() {
-        // The builder installs the trace subscriber used to capture plans and observe commits.
-        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
-    }
+    // With RUST_LOG set, traces show the plans and commits.
+    type_bridge::debug::init();
     let mut arguments = env::args().skip(1);
     let name = arguments.next().ok_or("Missing statement")?;
     let actor = arguments.next().ok_or("Missing actor")?;

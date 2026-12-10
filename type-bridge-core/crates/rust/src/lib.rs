@@ -19,6 +19,15 @@ mod aggregate;
 mod canonical_codec;
 mod connection;
 mod create;
+/// Plan and IO tracing for an application without a subscriber of its own.
+pub mod debug {
+    /// When `RUST_LOG` is set, install a stderr subscriber for the
+    /// `type_bridge` targets, filtered by `RUST_LOG`. An installed
+    /// subscriber keeps ownership; calling this again does nothing.
+    pub fn init() {
+        type_bridge_orm::debug::init();
+    }
+}
 #[allow(dead_code)]
 mod entity_codec;
 mod entity_manager;

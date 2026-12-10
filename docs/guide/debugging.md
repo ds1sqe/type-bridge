@@ -168,7 +168,9 @@ for them.
 
 Rust applications keep ownership of their `tracing` subscriber. Enable the
 `type_bridge` targets through the host's filter. An existing subscriber keeps
-ownership when a binding initializes.
+ownership when a binding initializes. A Rust application without a subscriber
+calls `type_bridge::debug::init()` once; with `RUST_LOG` set, it installs the
+stderr subscriber described below.
 
 C installs a listener on one database handle:
 
