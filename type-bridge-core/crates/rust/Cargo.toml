@@ -37,10 +37,6 @@ serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["sync", "time"] }
 
-[[test]]
-name = "plan_builder_live"
-required-features = ["typedb"]
-
 [dev-dependencies]
 type-bridge-contract = { path = "../contract", version = "3.0.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

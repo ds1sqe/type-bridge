@@ -952,22 +952,6 @@
                 ".distinct()",
                 "F4 local collection order"
               ]
-            },
-            {
-              "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
-              "anchors": [
-                "let sixteen = session.select((",
-                "let _ = sixteen.count_by(person)"
-              ]
-            },
-            {
-              "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/negative.rs",
-              "anchors": [
-                "struct TooManySelectedOutputs",
-                "q: Person"
-              ]
             }
           ]
         }
@@ -1493,7 +1477,7 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
               "anchors": [
-                "negative generated consumer unexpectedly compiled",
+                "wrong-value-type",
                 "query-cross-owner-field",
                 "query-role-rejects-non-player",
                 "query-equality-rejects-wrong-domain"

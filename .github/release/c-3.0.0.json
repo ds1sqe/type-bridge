@@ -1068,7 +1068,7 @@
       "Restore cargo build cache": "success",
       "Run C ABI 3.0 builder purchase race": "success",
       "Run C ABI 3.0 staged contract plans": "success",
-      "Run Rust SDK plan builder over the staged proxy": "success",
+      "Run Rust SDK step plans over the staged proxy": "success",
       "Run SDK administration in four languages": "success",
       "Run SDK serialization in four languages": "success",
       "Run SDK writes in four languages": "success",
@@ -1151,7 +1151,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "948e5e3df07c97323ab0aa90e47881ec751f9e70a541fb940fceb0fd3f85f4c2",
+  "ci_workflow_sha256": "fbedb5527363cd21e23434d2e3653e2601c6d6aeae372b5a687993d511b9e447",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

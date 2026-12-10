@@ -3,8 +3,8 @@
 //!
 //! The scenarios are the one-query race programs shared with the ORM's
 //! live plan execution test, executed through the proxy and directly. The
-//! Rust SDK's live plan-builder tests share the same proxy fixture from
-//! `crates/rust/tests/plan_builder_live.rs`.
+//! Rust SDK's live step tests share the same proxy fixture from
+//! `crates/rust/tests/step_live.rs`.
 
 #[path = "support/staged_live.rs"]
 mod staged_live;

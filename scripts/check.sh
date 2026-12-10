@@ -110,7 +110,6 @@ run_rust() {
         cargo +1.88.0 test --frozen \
         --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-schema-codegen --test rust_acceptance -- --exact \
-        generated_rust_crate_compiles_rejects_invalid_types_and_runs \
         generated_step_layer_types_plans_and_refuses_misuse
 
     run_step "cargo clippy --all-targets -- -D warnings" \

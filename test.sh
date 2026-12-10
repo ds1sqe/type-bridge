@@ -547,7 +547,7 @@ run_step "generated Rust projection acceptance on MSRV 1.88" \
     cargo +1.88.0 test --frozen \
     --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-schema-codegen --test rust_acceptance \
-    generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
+    generated_step_layer_types_plans_and_refuses_misuse -- --exact
 
 printf "${BOLD}━━━ C SDK and runtime (offline) ━━━${RESET}\n\n"
 run_step "generated C package and strict installed-compiler checks" \
@@ -990,12 +990,6 @@ run_live_lane() {
                 -p type-bridge-server \
                 --test staged_integration_tests -- --ignored
 
-        run_step "Rust SDK plan builder over the staged proxy (live)" \
-            run_with_timeout 10m \
-            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-            cargo test --manifest-path type-bridge-core/Cargo.toml \
-                -p type-bridge --test plan_builder_live -- --ignored
-
         run_step "Rust SDK step plans, direct and over the staged proxy (live)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -1065,7 +1059,7 @@ run_live_lane() {
                 TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
                 TB_STAGED_DATABASE_PREFIX="type_bridge_c_steps_${$}_" \
             cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test plan_builder_abi -- --ignored \
+                -p type-bridge-c --test step_abi -- --ignored \
                 --skip compiled_c_step_family_list_sort
 
         printf "${BOLD}━━━ Generated C entity and relation CRUD (integration) ━━━${RESET}\n\n"

@@ -346,8 +346,8 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
         "Run staged server live acceptance": (
             "-p type-bridge-server --test staged_integration_tests -- --ignored"
         ),
-        "Run Rust SDK plan builder over the staged proxy": (
-            "-p type-bridge --test plan_builder_live -- --ignored"
+        "Run Rust SDK step plans over the staged proxy": (
+            "-p type-bridge --test step_live -- --ignored"
         ),
     }.items():
         command = " ".join(steps[name]["run"].split())

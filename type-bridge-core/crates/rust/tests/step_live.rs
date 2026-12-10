@@ -539,3 +539,52 @@ async fn proxy_one_of_zero_reports_cardinality() {
     drop_database(raw).await;
     assert_eq!(result.unwrap_err().code(), "query_model_exactly_one");
 }
+
+/// A collected column under a window: the limit counts accounts, not
+/// purchases, and an account without a purchase collects none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn collected_purchases_window_their_accounts() {
+    if !staged_live::given_rows_supported("collected_purchases_window_their_accounts").await {
+        return;
+    }
+    let (name, raw) = seeded("sdk-steps-collect").await;
+    raw.execute_raw(
+        r#"insert $a2 isa account, has account-id "A2", has balance 10;
+           $a3 isa account, has account-id "A3", has balance 10;"#,
+        type_bridge_orm::TxType::Write,
+    )
+    .await
+    .expect("accounts");
+    raw.execute_raw(
+        r#"match $a1 isa account, has account-id "A1"; $a2 isa account, has account-id "A2";
+           $i isa item, has item-id "I1";
+           insert (buyer: $a1, item: $i) isa purchase, has order-id "O1";
+           (buyer: $a1, item: $i) isa purchase, has order-id "O2";
+           (buyer: $a1, item: $i) isa purchase, has order-id "O3";
+           (buyer: $a2, item: $i) isa purchase, has order-id "O4";
+           (buyer: $a2, item: $i) isa purchase, has order-id "O5";"#,
+        type_bridge_orm::TxType::Write,
+    )
+    .await
+    .expect("purchases");
+    let db = database(name).await;
+    let account = Account::all();
+    let purchases = Purchase::where_(Purchase::BUYER.eq(&account));
+    let bought = |id: Option<&str>| match id {
+        Some("A1") => 3,
+        Some("A2") => 2,
+        _ => 0,
+    };
+    for limit in [2, 3] {
+        let rows: Vec<(Account, Vec<Purchase>)> = db
+            .read(select((&account, collect(&purchases))).limit(limit))
+            .await
+            .expect("collected window");
+        assert_eq!(rows.len() as u64, limit, "the limit counts accounts");
+        for (account, purchases) in &rows {
+            assert_eq!(purchases.len(), bought(account.account_id.as_deref()));
+        }
+    }
+    drop_database(raw).await;
+}

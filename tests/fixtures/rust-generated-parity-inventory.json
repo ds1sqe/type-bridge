@@ -129,7 +129,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["negative generated consumer unexpectedly compiled", "query-cross-owner-field", "query-specialized-away-ancestor-role", "query-role-rejects-non-player", "query-equality-rejects-wrong-domain"]
+          "anchors": ["wrong-value-type", "query-cross-owner-field", "query-specialized-away-ancestor-role", "query-role-rejects-non-player", "query-equality-rejects-wrong-domain"]
         }
       ]
     },
@@ -369,10 +369,6 @@
       ],
       "rust": [
         {
-          "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
-          "anchors": ["bounded_reachability_compiles", "NetworkLink::ORIGIN", "NetworkLink::DESTINATION"]
-        },
-        {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
           "anchors": ["generated_relation_query_and_remote_lifecycle", "F5 bounded reachability predicate", "F5 cycle exclusion count", "F5 cycle inclusion exists", "vec![\"p-201\", \"p-202\", \"p-203\"]"]
         }
@@ -450,7 +446,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["generated_rust_crate_compiles_rejects_invalid_types_and_runs", "negative generated consumer unexpectedly compiled"]
+          "anchors": ["generated_step_layer_types_plans_and_refuses_misuse", "wrong-value-type"]
         }
       ],
       "release_exclusion": null
