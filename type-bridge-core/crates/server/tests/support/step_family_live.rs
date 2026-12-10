@@ -3202,6 +3202,66 @@ async fn one_handle_is_one_variable() {
                 3
             );
             reset().await;
+            // A select or distinct after a reduce runs as TypeDB runs it,
+            // with no row cap that would need a sort the caller did not
+            // write: `match $item isa! item; reduce $n = count; select $n;`
+            // answers 3, and `try { $item has tag $t; }; reduce $c =
+            // count($t) groupby $item; select $item, $c;` each item with
+            // its number of tags.
+            let n = items.outputs()[0].clone();
+            assert_eq!(
+                r.run(plan(&[items.clone(), select(vec![Column::Value(n)])]), read)
+                    .await
+                    .unwrap()["rows"],
+                json!([["3"]])
+            );
+            let per_item = item.step().reduce(
+                vec![Value::thing(&item)],
+                vec![(Reducer::Count, Some(t.clone()))],
+            );
+            let tags = per_item.outputs()[0].clone();
+            let counted = r
+                .run(
+                    plan(&[
+                        per_item.clone(),
+                        select(vec![Column::Model(item.clone()), Column::Value(tags)]),
+                    ]),
+                    read,
+                )
+                .await
+                .unwrap();
+            let mut pairs: Vec<(String, Json)> = counted["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        item_names(&json!({"rows": [row]}))[0].clone(),
+                        row[1].clone(),
+                    )
+                })
+                .collect();
+            pairs.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(
+                json!(pairs),
+                json!([["Coke", "0"], ["Mug", "1"], ["Pen", "2"]])
+            );
+            for step in [
+                plan(&[per_item.clone(), select(vec![Column::Model(item.clone())])]),
+                plan(&[items.clone(), select(vec![Column::Model(item.clone())])]),
+            ] {
+                assert_eq!(
+                    item_names(&r.run(step, read).await.unwrap()),
+                    ["Coke", "Mug", "Pen"]
+                );
+            }
+            assert_eq!(
+                r.run(per_item.distinct(), read).await.unwrap()["rows"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
             // A handle ends at a reduce: the tag read again after it is
             // read afresh, on the item matched afresh, as `$t2 == "blue"`
             // (TypeDB refuses the one variable `$t` there, REP44): Pen.

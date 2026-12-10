@@ -1477,7 +1477,7 @@ The last step decides what the statement answers (`StepResult`):
 
 | Last step | Recorded terminal | Result |
 |---|---|---|
-| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001`, except after a `reduce` stage with no sort written since it, where the bound would need a sort the caller did not write and TypeDB answers every row | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
@@ -1667,7 +1667,7 @@ collected column adds a `distinct`.
 | a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
 | `thing.optional_field(attribute)` | `try { $p has score $s; };` where the handle rule binds it |
-| a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded` |
+| a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded`; none after a `reduce` stage unless a sort follows it: `reduce $n = count; select $n;` |
 | `.first()` | `limit 1;`, answering at most one row |
 | `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |

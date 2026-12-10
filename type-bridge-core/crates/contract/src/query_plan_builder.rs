@@ -843,6 +843,17 @@ impl PlanBuilder {
         }
     }
 
+    /// Whether a window added now is ordered without a sort the caller did
+    /// not write: no reduce before it, so the canonical form breaks ties by
+    /// the rows' IIDs, or a sort since the last match or reduce.
+    pub(crate) fn window_is_ordered(&self) -> bool {
+        !self
+            .stages
+            .iter()
+            .any(|stage| matches!(stage, Stage::Reduce { .. }))
+            || Stage::stream_is_sorted(&self.stages)
+    }
+
     pub(crate) fn step_field(&mut self, field: OwnsFactId) {
         self.step_fields.insert(field);
     }

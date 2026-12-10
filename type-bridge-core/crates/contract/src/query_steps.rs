@@ -2719,8 +2719,14 @@ impl Flatten {
                         self.builder.step_limit(rows);
                     }
                     // A match that binds nothing yet, or constants
-                    // alone, makes one row.
-                    None if !windowed && !writes && self.binds_rows() => {
+                    // alone, makes one row. After a reduce, only a sort
+                    // the caller wrote orders the rows: TypeDB answers
+                    // every group without one, and so does the plan.
+                    None if !windowed
+                        && !writes
+                        && self.binds_rows()
+                        && self.builder.window_is_ordered() =>
+                    {
                         default_window = true;
                         self.builder.limit(DEFAULT_ROWS + 1);
                     }

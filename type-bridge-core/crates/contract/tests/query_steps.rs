@@ -1815,6 +1815,41 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         refusal(&account.set(vec![(balance, bought)])),
         "query_plan_reduce_dropped_binding"
     );
+    // A select or distinct after a reduce runs as TypeDB runs it: the row
+    // cap would need a sort the caller did not write, so no `limit` is
+    // placed (`match $item isa! item; reduce $n = count; select $n;`; the
+    // answer's `select` is its returned columns).
+    let items = item.step().count();
+    let n = items.outputs()[0].clone();
+    let per_item = purchase
+        .step()
+        .reduce(vec![Value::thing(&item)], vec![(Reducer::Count, None)]);
+    let c = per_item.outputs()[0].clone();
+    for (step, stages) in [
+        (
+            plan(&[items.clone(), select(vec![Column::Value(n)])]),
+            vec!["match", "reduce"],
+        ),
+        (
+            plan(&[per_item.clone(), select(vec![Column::Model(item.clone())])]),
+            vec!["match", "reduce"],
+        ),
+        (
+            plan(&[
+                per_item.clone(),
+                select(vec![Column::Model(item.clone()), Column::Value(c)]),
+            ]),
+            vec!["match", "reduce"],
+        ),
+        (per_item.distinct(), vec!["match", "reduce", "distinct"]),
+        // The item named again after the count is matched afresh.
+        (
+            plan(&[items, select(vec![Column::Model(item.clone())])]),
+            vec!["match", "reduce", "match"],
+        ),
+    ] {
+        assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
+    }
 }
 
 /// The shop cast: Pen 2, Mug 5, Coke 19. Items dearer than some cheap item
