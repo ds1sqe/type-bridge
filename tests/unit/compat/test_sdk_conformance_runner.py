@@ -714,7 +714,12 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
             or "develop" in command
         ):
             assert (flag in env.get("RUSTFLAGS", "")) == needs_capture
+            # Capture builds keep out of the ordinary Cargo target.
+            capture_target = env.get("CARGO_TARGET_DIR", "").endswith("plan-capture")
+            assert capture_target == needs_capture
     assert (flag in programs["rust"][2].get("RUSTFLAGS", "")) == needs_capture
+    rust_target = programs["rust"][2].get("CARGO_TARGET_DIR", "")
+    assert rust_target.endswith("plan-capture") == needs_capture
     assert (programs["python"][2].get("UV_NO_SYNC") == "1") == needs_capture
     assert any("develop" in command for command in commands) == needs_capture
     assert set(programs) == set(RUNNER.BINDINGS)

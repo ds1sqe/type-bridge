@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -1021,6 +1021,33 @@ def cargo_target(environment: Mapping[str, str]) -> Path:
     return Path(environment.get("CARGO_TARGET_DIR", CORE / "target"))
 
 
+def plan_capture_flags(environment: Mapping[str, str]) -> dict[str, str]:
+    """Build with the internal plan capture in a Cargo target of its own.
+
+    A syncing ``uv run`` would put the plain Python module back over the
+    capture one, so it does not sync.
+    """
+    return {
+        "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture",
+        "CARGO_TARGET_DIR": str(cargo_target(environment) / "plan-capture"),
+        "UV_NO_SYNC": "1",
+    }
+
+
+@contextmanager
+def plain_builds_after(environment: dict[str, str]) -> Iterator[None]:
+    """Reinstall the plain Python module and Node addon when the block ends.
+
+    A capture suite installs both into the checkout, where later steps would
+    load them; the plain builds are still cached in the ordinary target.
+    """
+    try:
+        yield
+    finally:
+        run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
+        run(["npm", "run", "build:native"], cwd=NODE, env=environment)
+
+
 def writes_packages(directory: Path, suite: str, environment: dict[str, str]) -> Path:
     """Generate the four packages from a private copy of the suite workspace."""
 
@@ -1066,11 +1093,7 @@ def writes_programs(
 
     capture_flags = {}
     if live and suite == "scenarios":
-        capture_flags["RUSTFLAGS"] = (
-            environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture"
-        )
-        # A syncing `uv run` would put the plain build back over the capture one.
-        capture_flags["UV_NO_SYNC"] = "1"
+        capture_flags = plan_capture_flags(environment)
         environment = environment | capture_flags
         run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
     programs, package = WRITES_PROGRAMS[suite]
@@ -1640,18 +1663,22 @@ def writes_suite(
     if profile != expected_profile:
         raise RunnerError(f"the writes suite runs on {expected_profile}, not {profile}")
     generated = writes_packages(directory, suite, environment)
-    programs = writes_programs(directory, suite, generated, environment, live=live)
     observed = None
     server_version = None
-    if suite == "scenarios":
-        outputs, server_version = run_shop_scenarios(directory, programs, environment, live=live)
-    elif live:
-        with writes_fixture(directory, suite, environment) as fixture:
-            server_version = fixture["server_version"]
-            outputs = writes_run(programs, suite, environment, fixture["bindings"])
-        observed = fixture["observed"]
-    else:
-        outputs = writes_run(programs, suite, environment, {})
+    # Live scenarios run on capture builds (see writes_programs).
+    with plain_builds_after(environment) if live and suite == "scenarios" else nullcontext():
+        programs = writes_programs(directory, suite, generated, environment, live=live)
+        if suite == "scenarios":
+            outputs, server_version = run_shop_scenarios(
+                directory, programs, environment, live=live
+            )
+        elif live:
+            with writes_fixture(directory, suite, environment) as fixture:
+                server_version = fixture["server_version"]
+                outputs = writes_run(programs, suite, environment, fixture["bindings"])
+            observed = fixture["observed"]
+        else:
+            outputs = writes_run(programs, suite, environment, {})
     paths = writes_reports(directory, suite, outputs, profile, server_version, observed)
     summary = directory / "comparison.json"
     summary.write_text(
@@ -1697,15 +1724,14 @@ def execute(
         compare_queries(directory, environment)
         reports = tuple(directory / f"reports/{binding}.json" for binding in BINDINGS)
     elif suite == "models":
-        environment = environment | {
-            "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture",
-        }
-        nonce = secrets.token_hex(32)
-        model_projections(directory, environment)
-        model_artifacts(directory, environment)
-        model_proofs(directory, environment, nonce)
-        model_live(directory, environment)
-        reports = assemble_models(directory, environment, nonce)
+        with plain_builds_after(environment):
+            environment = environment | plan_capture_flags(environment)
+            nonce = secrets.token_hex(32)
+            model_projections(directory, environment)
+            model_artifacts(directory, environment)
+            model_proofs(directory, environment, nonce)
+            model_live(directory, environment)
+            reports = assemble_models(directory, environment, nonce)
     elif suite == "administration":
         reports = administration(directory, environment)
     elif suite == "serialization":

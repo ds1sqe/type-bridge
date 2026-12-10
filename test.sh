@@ -956,6 +956,12 @@ run_live_lane() {
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-orm --features integration-tests --test integration -- \
             --nocapture --test-threads=1
+    run_step "cargo test -p type-bridge-orm --features integration-tests --test integration (ignored)" \
+        run_with_timeout 40m \
+        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+        cargo test --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-orm --features integration-tests --test integration -- \
+            --ignored --test-threads=1
 
     printf "${BOLD}━━━ Production staged server (integration) ━━━${RESET}\n\n"
     run_step "type-bridge-server staged binary live smoke" \
@@ -989,6 +995,21 @@ run_live_lane() {
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
             cargo test --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge --test plan_builder_live -- --ignored
+
+        run_step "Rust SDK step plans, direct and over the staged proxy (live)" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge --test step_live -- --ignored
+
+        # The skipped test waits on the typed pipeline (its ignore reason).
+        run_step "generated Rust step package (live)" \
+            run_with_timeout 30m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TB_STEP_LIVE_DATABASE="type_bridge_step_live_${$}" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-schema-codegen --test rust_step_live -- --ignored \
+                --skip put_reuses_stored_subtype_waiting_on_12_2d
     fi
 
     # An exact version declaration permits a gRPC-only connection.
@@ -1031,6 +1052,21 @@ run_live_lane() {
                 live_c17_consumer_exercises_profile_server_transaction_lifecycle \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-c --test schema_package_abi
+
+        # The proxy half of the C step stories runs through the smoke server.
+        run_step "build the staged smoke server" \
+            cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-server --example staged_smoke_server
+        # The skipped test waits on the typed pipeline (its ignore reason).
+        run_step "compiled C17 step plans, direct and over a proxy" \
+            run_with_timeout 30m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
+                TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
+                TB_STAGED_DATABASE_PREFIX="type_bridge_c_steps_${$}_" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-c --test plan_builder_abi -- --ignored \
+                --skip compiled_c_step_family_list_sort
 
         printf "${BOLD}━━━ Generated C entity and relation CRUD (integration) ━━━${RESET}\n\n"
         if [[ -n "$sdk_report_dir" ]]; then
