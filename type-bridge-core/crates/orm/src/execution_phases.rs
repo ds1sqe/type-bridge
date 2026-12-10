@@ -415,6 +415,7 @@ pub fn finish(success: bool) {
     });
 }
 
+#[cfg(feature = "typedb")]
 pub(crate) fn collecting() -> bool {
     PHASES
         .try_with(|cell| {
@@ -425,6 +426,7 @@ pub(crate) fn collecting() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(feature = "typedb")]
 pub(crate) fn dispatching() {
     let _ = PHASES.try_with(|cell| {
         if let Some(phases) = cell.borrow_mut().as_mut()

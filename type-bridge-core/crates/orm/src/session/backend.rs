@@ -22,8 +22,10 @@ use crate::match_request::CapabilitySet;
 use crate::match_request::{MatchError, MatchErrorPathSegment};
 
 /// Maximum provider items consumed after the first sticky decode failure.
+#[cfg(feature = "typedb")]
 pub(crate) const MAX_ERROR_DRAIN_ITEMS: u64 = 16;
 /// Maximum encoded provider bytes consumed after the first sticky decode failure.
+#[cfg(feature = "typedb")]
 pub(crate) const MAX_ERROR_DRAIN_BYTES: u64 = 64 * 1024;
 /// Maximum server-side lifetime of a schema-excluding plan transaction.
 pub const MAX_SCHEMA_FENCE_DURATION: Duration = Duration::from_secs(5 * 60);
@@ -499,6 +501,7 @@ pub(crate) fn typed_fetch_provider_statement(
         .map_err(|error| OrmError::Compilation(error.to_string()))
 }
 
+#[cfg(feature = "typedb")]
 pub(crate) fn typed_tuple_provider_statement(
     query: &TypedFetchRows,
     supports_given_rows: bool,

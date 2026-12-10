@@ -148,6 +148,7 @@ impl DatabaseConnectionAuthority {
         Self(DatabaseConnectionAuthorityKind::Custom(Arc::new(())))
     }
 
+    #[cfg(feature = "typedb")]
     fn for_typedb_address(address: &str) -> Self {
         if !is_identity_safe_provider_address(address) {
             // Released connection constructors continue to pass unusual
@@ -1241,6 +1242,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "typedb")]
     #[test]
     fn connection_authority_is_opaque_redacted_and_exact() {
         const SENTINEL: &str = "TB_AUTHORITY_SECRET_31d7";
