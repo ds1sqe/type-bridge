@@ -1419,7 +1419,7 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 ```json
 {
   "fingerprints": [
-    "e705c2c779e4340c0748c29f9552c5fd35d54c2d4868549ed568daadba4098f7"
+    "c739b01acc6b33662a3d011f78a9d326a31731dd74094a71e7cd32fdab4e7635"
   ],
   "source": "TRACE"
 }
@@ -1429,11 +1429,13 @@ type_bridge_database_manager_update(database, selected, (const type_bridge_proje
 
 <!-- walkthrough:update:typeql -->
 ```typeql
-given $in0: string, $in1: integer, $in2: integer; match $thing0 isa! item; $thing0 has sku $key_guard1; $key_guard1 == $in0; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
+given $in0: integer, $in1: string, $in2: integer; match $thing0 isa! item; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
  $PlanHas1x0 isa! price; 
-}; try { $thing0 has stock $PlanHas1x1; 
- $PlanHas1x1 isa! stock; 
-}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; insert $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
+}; try { $thing0 has sku $PlanHas1x1; 
+ $PlanHas1x1 isa! sku; 
+}; try { $thing0 has stock $PlanHas1x2; 
+ $PlanHas1x2 isa! stock; 
+}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; if { isset $PlanHas1x2; } then { has $PlanHas1x2 of $thing0; }; insert $thing0 has price == $in0; $thing0 has sku == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
 ```
 
 ### Raw answer
