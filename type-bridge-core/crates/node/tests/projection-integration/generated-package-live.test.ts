@@ -1901,21 +1901,13 @@ function managerPersonInput(g: any, identifier: string, nickname: string): any {
   });
 }
 
-function assertManagerTrace(events: any[], writes: boolean, keyGuard?: "single" | "batch"): void {
-  const expectedWrites = keyGuard === "batch" ? [false, false, true]
-    : keyGuard === "single" ? [true, false] : [writes];
-  assert.deepEqual(events.map((event) => event.event),
-    ["request", ...expectedWrites.map(() => "plan"), "commit"]);
+function assertManagerTrace(events: any[], writes: boolean): void {
+  assert.deepEqual(events.map((event) => event.event), ["request", "plan", "commit"]);
   assert.equal(new Set(events.map((event) => event.id)).size, 1);
   const plans = events.filter((event) => event.event === "plan");
   plans.forEach((plan, index) => assert.equal(plan.index, index));
-  assert.deepEqual(plans.map((plan) => plan.writes), expectedWrites);
-  assert.deepEqual(plans.map((plan) => plan.result_refs),
-    keyGuard === "batch" ? [0, 1, 0] : expectedWrites.map(() => 0));
-  if (keyGuard !== undefined) {
-    assert.deepEqual(plans.map((plan) => plan.operation.kind),
-      keyGuard === "batch" ? ["rows", "rows", "write"] : ["write", "exists"]);
-  }
+  assert.deepEqual(plans.map((plan) => plan.writes), [writes]);
+  assert.deepEqual(plans.map((plan) => plan.result_refs), [0]);
   const commit = events.at(-1);
   assert.equal(commit.committed, true);
   assert.equal(commit.kind, writes ? "write" : "read");
@@ -1934,14 +1926,14 @@ function managerHttpProgram(
   function exercise(model: any, make: (key: string, version: string) => any): unknown {
     const manager = model.manager(connection);
     let calls = 0;
-    function terminal<T>(call: () => T, writes = false, keyGuard?: "single" | "batch"): T {
+    function terminal<T>(call: () => T, writes = false): T {
       const before = trace === undefined ? [] : readFileSync(trace, "utf8").trim().split("\n").filter(Boolean);
       const result = call();
       calls += 1;
       if (trace !== undefined) {
         const events = readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).slice(before.length)
           .map((line) => JSON.parse(line));
-        assertManagerTrace(events, writes, keyGuard);
+        assertManagerTrace(events, writes);
       }
       return result;
     }
@@ -1968,8 +1960,8 @@ function managerHttpProgram(
     const inserted = single(terminal(() => manager.insert(make("a", "insert")), true), "insert");
     const iid = inserted.iid;
     assertIidsEqual(single(terminal(() => manager.put(make("a", "put")), true), "put").iid, iid);
-    assertIidsEqual(single(terminal(() => manager.update(iid, make("a", "update")), true, "single"), "update").iid, iid);
-    assertIidsEqual(single(terminal(() => manager.filter({ identifier: inserted.identifier }).update(make("a", "filter-update")), true, "single"), "filter-update").iid, iid);
+    assertIidsEqual(single(terminal(() => manager.update(iid, make("a", "update")), true), "update").iid, iid);
+    assertIidsEqual(single(terminal(() => manager.filter({ identifier: inserted.identifier }).update(make("a", "filter-update")), true), "filter-update").iid, iid);
 
     terminal(() => manager.delete(iid), true);
     const fieldDelete = single(terminal(() => manager.insert(make("filter-delete", "filter-delete")), true), "filter-delete");
@@ -1991,7 +1983,7 @@ function managerHttpProgram(
       assertIidsEqual(item.iid, iids.get(putMany.inputIndexes[index]));
       assert.equal(item.nickname.value, "many-put");
     });
-    const updated = terminal(() => manager.updateMany(keys.map((key, index) => [iids.get(index), make(key, "many-update")])), true, "batch");
+    const updated = terminal(() => manager.updateMany(keys.map((key, index) => [iids.get(index), make(key, "many-update")])), true);
     assert.equal(updated.count, 3);
     assert.deepEqual([...updated.inputIndexes].sort(), [0, 1, 2]);
     updated.items.forEach((item: any, index: number) => {
@@ -3434,6 +3426,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     ));
     assert.deepEqual(snapshotPerson(personManager.getByIid(keyPerson.iid)), snapshotPerson(keyChanged));
     assert.equal(keyChanged.identifier.value, "person-key-mutated");
+    personManager.delete(keyPerson.iid);
 
     const stalePerson = oneWritten(personManager.insert(generatedPerson("person-stale-update", 4n)));
     assertIid(stalePerson.iid);
