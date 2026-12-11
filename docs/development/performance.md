@@ -84,23 +84,21 @@ runners sit above the comparison noise threshold.
 | `fetch_filtered` | read the 100 of 1,000 items with stock of at least 900 |
 | `update` | add one to one item's stock |
 | `delete` | delete one item by key |
-| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, answering the items (Node: a count) |
+| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, answering the items |
 | `staged_mixed` | the purchase, a touch of 10 doctors and 50 orders in one transaction |
 | `migration_apply` | apply the one-migration chain to a fresh database (in-process CLI) |
 
 Each iteration builds its statements, sends them and checks the answers.
-The Rust, Python and C drivers send step statements (the Rust purchase
-package's step layer, and the Python and C packages the perf workspace
+Every driver sends the same step statements (the Rust purchase package's
+step layer, and the Python, TypeScript and C packages the perf workspace
 generates), each fired on its own with the database's `read` or `write`.
-Their `staged_mixed` still builds legacy plans with the plan builder and
-stages its three on one transaction: its orders insert given rows with role
-players, which have no step spelling yet. The Node driver still sends every
-pipeline as legacy plans staged on a `Transaction`, until a later change
-moves it to step statements, so `pipeline.node.*` is not like for like with
-the other three SDKs.
+`staged_mixed` still builds legacy plans with the plan builder and stages
+its three on one transaction: its orders insert given rows with role
+players, which have no step spelling yet.
 
 The move to step statements changed what three pipelines send, so their
-results are not comparable with runs before it:
+results are not comparable with runs before it (the Node driver moved
+after the other three):
 
 - `fetch_by_key` and `fetch_filtered` read the same columns, but the step
   read adds an iid sort and a row cap (`limit 100001`) and reads the
@@ -158,9 +156,8 @@ pipeline ends.
 `perf/drivers/python`, `perf/drivers/node` and `perf/drivers/c` run the same
 data pipelines and seeds through the Python, Node and C SDKs, on the same
 schema (`perf/drivers/workspace`, applied with the `type-bridge` CLI), and
-write the same report format. The Python and C drivers send the same
-statement text as the Rust driver; the Node driver still sends legacy plans
-(see above). `migration_apply` is a CLI operation with no SDK entry, so only
+write the same report format, with the same statements as the Rust
+driver. `migration_apply` is a CLI operation with no SDK entry, so only
 the Rust report has it. Each iteration is timed in the host language;
 stage times come from a private recorder in the native module, which exists
 only when the binding is built with its `perf-stages` feature
@@ -185,7 +182,9 @@ The Node driver takes the built package (`npm run build:types` in
 `type-bridge-core/crates/node`), a native module built with
 `cargo build --release -p type-bridge-node --features perf-stages` and copied
 to a `.node` file, and a workspace made by
-`python -m perf.drivers.workspace --root DIR --cli CLI create`; see the
+`python -m perf.drivers.workspace --root DIR --cli CLI create` whose
+generated TypeScript package (`DIR/workspace/generated/typescript`) is
+compiled against that package, as `perf.drivers.build` does; see the
 header of `perf/drivers/node/pipelines.cjs`.
 
 The C driver compiles against the C schema package that `create` generates
