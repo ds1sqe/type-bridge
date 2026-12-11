@@ -3246,6 +3246,29 @@ async fn rows_named_by_iid_write_the_key_they_give_and_keep_the_one_they_omit_li
         stored(ann.clone()).await,
         (Some(text("anna")), Some(text("Ann 7")), 300)
     );
+    // Both rows give only a key: Cy's row, named by IID, writes his new
+    // key; Ann's row, named by her key, finds her and writes nothing.
+    typed
+        .update_many(&[
+            PartialUpdateEntity {
+                iid: Some(cy.clone()),
+                fields: vec![("partial-key", text("cy8"))],
+            },
+            PartialUpdateEntity {
+                iid: None,
+                fields: vec![("partial-key", text("anna"))],
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(cy.clone()).await,
+        (Some(text("cy8")), Some(text("Cy 7")), 300)
+    );
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("anna")), Some(text("Ann 7")), 300)
+    );
     database.delete_database().await.unwrap();
 }
 
