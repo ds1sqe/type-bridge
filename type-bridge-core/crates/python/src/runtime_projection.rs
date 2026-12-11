@@ -15447,12 +15447,10 @@ def public_state(value):
                                 })
                             })
                             .collect();
-                        let mut responses = vec![BatchResponse::Documents(documents)];
-                        if count == 0 {
-                            responses.push(BatchResponse::Documents(vec![]));
-                        }
-                        let (database, state) =
-                            BatchRecordingBackend::fixture(responses, fail_commit);
+                        let (database, state) = BatchRecordingBackend::fixture(
+                            vec![BatchResponse::Documents(documents)],
+                            fail_commit,
+                        );
                         let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
                         let transaction = borrowed.then(|| {
                             runtime
@@ -15520,7 +15518,8 @@ def public_state(value):
                         }
                         {
                             let state = state.lock().unwrap();
-                            assert_eq!(state.calls.len(), 1 + usize::from(count == 0));
+                            // One statement, even when the filter matches nothing.
+                            assert_eq!(state.calls.len(), 1);
                             assert_eq!(state.commits, usize::from(!borrowed));
                             assert_eq!(state.legacy_commits, 0);
                         }
@@ -15663,14 +15662,10 @@ def public_state(value):
                                 }
                             })
                             .collect();
-                                let diagnostic_read =
-                                    count == 0 && operation == ProjectedBatchOperation::Update;
-                                let mut responses = vec![BatchResponse::Documents(documents)];
-                                if diagnostic_read {
-                                    responses.push(BatchResponse::Documents(vec![]));
-                                }
-                                let (database, state) =
-                                    BatchRecordingBackend::fixture(responses, false);
+                                let (database, state) = BatchRecordingBackend::fixture(
+                                    vec![BatchResponse::Documents(documents)],
+                                    false,
+                                );
                                 let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
                                 let transaction = borrowed.then(|| {
                                     runtime
@@ -15821,7 +15816,8 @@ def public_state(value):
                                     runtime.block_on(transaction.commit_sdk()).unwrap();
                                 }
                                 let state = state.lock().unwrap();
-                                assert_eq!(state.calls.len(), 1 + usize::from(diagnostic_read));
+                                // One statement, even for an update whose IID matches nothing.
+                                assert_eq!(state.calls.len(), 1);
                                 assert_eq!(state.commits, 1);
                                 assert_eq!(state.legacy_commits, 0);
                                 assert_eq!(state.rollbacks, 0);
