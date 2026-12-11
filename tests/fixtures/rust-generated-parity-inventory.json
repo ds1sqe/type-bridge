@@ -470,7 +470,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["positive generated consumer failed"]
+          "anchors": ["positive step consumer failed"]
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
