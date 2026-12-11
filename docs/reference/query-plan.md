@@ -1357,7 +1357,8 @@ plan like any other:
   bind the subtype to read a subtype-only field.
 - A `Value` is a field (`thing.field(attribute)`, bound with `has`, or
   `thing.optional_field(attribute)`, bound in a `try` of its own), an IID, a literal,
-  arithmetic, a builtin or a schema function result; `value.compare(..)`,
+  arithmetic, a builtin, a schema function result, a reduce's output or
+  `value.required()` (below); `value.compare(..)`,
   `relation.links(role, player)`, `has`, `lacks`, `is`, `Condition::all`,
   `any`, `not` and `reachable` are conditions. `Value::thing(thing)` is
   the thing itself, valid only as a schema function's argument, where it
@@ -1371,7 +1372,8 @@ plan like any other:
   the SDKs spell it `set(field=None)`), `delete`, `link` (or unlink),
   `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists`,
   `distinct` and `reduce`. `plan(steps)` joins steps: their stages run in
-  order and the last step is the result.
+  order and the last step is the result. `optional(step)` is the step
+  with its write items optional (below).
 - `select(columns)` with nothing but a window after it is the answer's
   columns, and a `count`, `exists` or `reduce` of it is over the rows it
   answers. As the answer it leaves the match's handles in place, so a sort
@@ -1432,6 +1434,64 @@ plan like any other:
   zone offset fails the whole write in either input order. Different zones
   at one instant remain distinct in both the put and its answer. TypeDB also stores `0.0` and
   `-0.0` separately. An empty input answers no models without provider work.
+
+A reduce's `min`, `max`, `mean`, `median` and `std` outputs are absent
+for a group with no input value, as in TypeDB; `count` and `sum` are
+always set. A later step reads an absent output as any optional value: a
+comparison drops its row, a sort puts it first ascending. Written as it
+is, it is refused when the plan is built
+(`query_plan_write_optional_operand`), as TypeDB refuses it (`REP252`;
+`WCP14` before 3.15). Two spellings write it. `value.required()` is the
+value where it is set: `let $v = $value;` at the top level of a match
+after the reduce, which keeps only those rows, so a plain write takes it
+(from 3.15 that match starts with `isset $value;`, the guard TypeDB adds
+itself; read in the match that binds the value in a `try`, TypeDB
+refuses it, `REP44`). `optional(write)` makes every write item of the step
+optional: each runs only in the rows where the values and things it
+reads are set, and the other rows go on unwritten. A `set` is an
+optional update, an `unset` and an unlink optional deletions, a `link` an
+optional attach, and an `insert` attaches its fields after it, each in
+an optional item; a `put` and the delete of a thing have none and stay
+as they are. The ORM spells the item for the server: `if { isset $m; }
+then { .. }` on TypeDB 3.15 and newer, `try { .. }` before. On the shop,
+each account's smallest order total (Danial 30, Jack 12; Mina's order
+has no total, so her `min` is absent), kept as its `smallest-total`, with
+`per_account = order.step().reduce(vec![Value::thing(&account)],
+vec![(Min, Some(order.field(total)))])` and `smallest` its output:
+
+<!-- rows-example: smallest-optional -->
+```rust
+optional(&per_account.set(&account, vec![(smallest_total, smallest)])).count()
+```
+
+```typeql
+match $account isa! account; $order isa! order, links (buyer: $account);
+try { $order has total $order_total; };
+reduce $min_order_total = min($order_total) groupby $account;
+update if { isset $min_order_total; } then {
+  $account has smallest-total == $min_order_total; };
+reduce $PlanCount = count;
+```
+
+writes Danial and Jack and counts three rows, Mina's unwritten;
+
+<!-- rows-example: smallest-required -->
+```rust
+per_account.set(&account, vec![(smallest_total, smallest.required())]).count()
+```
+
+```typeql
+match $account isa! account; $order isa! order, links (buyer: $account);
+try { $order has total $order_total; };
+reduce $min_order_total = min($order_total) groupby $account;
+match isset $min_order_total;
+let $min_order_total_required = $min_order_total;
+update $account has smallest-total == $min_order_total_required;
+reduce $PlanCount = count;
+```
+
+writes the same two and counts two rows. Both store the same on 3.16
+and on 3.14.0 (`an_absent_output_is_written_only_where_it_is_set`).
 
 The steps fix the rows. Their model columns (including optional models),
 stage targets and players, conditions, and the owners of value reads
@@ -1747,6 +1807,8 @@ collected column adds a `distinct`.
 | `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |
 | `.exists()` | a read's exists; a writing statement's count above zero |
+| `value.required()` | `let $v = $value;` at the top level of a match after the stage that may leave the value absent, keeping the rows where it is set |
+| `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields attached after it, one block each |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
 | `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk |

@@ -2252,7 +2252,7 @@ mod rows_reference {
     use super::*;
     use type_bridge_contract::{
         query_plan::{ArithOp, Reducer},
-        query_steps::{Value, insert, plan, put},
+        query_steps::{Value, insert, optional, plan, put},
         schema::OwnsFactId,
         value::CanonicalValue,
     };
@@ -2309,6 +2309,13 @@ mod rows_reference {
         let (cheap, dearer, dearer_price) = cheap_and_dearer();
         let (account, order) = account_with_order();
         let (note, put_note) = note(&dearer);
+        // Each account's smallest order total; Mina's order has none.
+        let per_account = order.step().reduce(
+            vec![Value::thing(&account)],
+            vec![(Reducer::Min, Some(order.field(attr("total"))))],
+        );
+        let smallest = per_account.outputs()[0].clone();
+        let smallest_total = || OwnsFactId::new(ty("account"), attr("smallest-total")).unwrap();
         let once = |thing: &Thing| select(vec![Column::Model(thing.clone())]).distinct();
         let holding = insert(
             relation("holding"),
@@ -2460,6 +2467,21 @@ mod rows_reference {
                     persons.field(attr("score")),
                     OrderDirection::Ascending,
                 )]),
+            ),
+            (
+                "smallest-optional",
+                "optional(&per_account.set(&account, vec![(smallest_total, smallest)])).count()",
+                true,
+                optional(&per_account.set(&account, vec![(smallest_total(), smallest.clone())]))
+                    .count(),
+            ),
+            (
+                "smallest-required",
+                "per_account.set(&account, vec![(smallest_total, smallest.required())]).count()",
+                true,
+                per_account
+                    .set(&account, vec![(smallest_total(), smallest.required())])
+                    .count(),
             ),
             (
                 "missing-lookup",
