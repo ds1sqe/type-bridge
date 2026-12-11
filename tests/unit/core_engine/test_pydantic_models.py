@@ -489,6 +489,9 @@ def test_loaded_players_require_a_binding_at_the_call(generated: ModuleType) -> 
     for operation in (
         lambda: m.Purchase.insert(product=item),
         lambda: m.Purchase.put(product=bound, alternatives=[item]),
+        # A list of relation models takes their players as the single insert.
+        lambda: m.Purchase.insert([m.Purchase(product=item)]),
+        lambda: m.Purchase.put([m.Purchase(product=item)]),
         lambda: purchase.link(product=item),
         lambda: purchase.unlink(product=item),
         lambda: m.Purchase.product == item,

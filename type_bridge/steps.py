@@ -355,12 +355,18 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 raise TypeError(
                     f"{model.__name__} has a many-valued field: write its rows one by one"
                 )
-            if not any(isinstance(item, WriteRows) for item in cast(list[object], row)):
+            items = cast(list[object], row)
+            relation = issubclass(model, mv.Relation)
+            if not relation and not any(isinstance(item, WriteRows) for item in items):
                 return WriteMany[M](scope, model.__tb_registry__.bulk_step(model, row, put))
-            # Rows written as this model's own inserts or puts, players and all.
+            # Rows written as this model's own inserts or puts, players and all;
+            # a relation's model writes its fields and players as its single
+            # write does.
             written: list[tuple[list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]]] = []
-            for item in cast(list[object], row):
+            for item in items:
                 own = None
+                if relation and type(item) is model:
+                    item = _create(model, {}, item, put=put)
                 if isinstance(item, WriteRows):
                     write = cast("WriteRows[mv.Model]", item)
                     own = write._row if write._model is model else None
