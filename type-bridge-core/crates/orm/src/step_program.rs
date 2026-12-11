@@ -17,6 +17,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
+use type_bridge_contract::query_plan::lint::{Lint, LintLevel, LintLevels, plan_lints};
 use type_bridge_contract::query_plan::{Operation, QueryOutput, QueryPlan, Stage, WriteReturns};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
@@ -72,6 +73,7 @@ pub struct StepProgram {
     /// statement answers no rows and sends nothing.
     matches_nothing: bool,
     body: Body,
+    lints: Vec<Lint>,
 }
 
 fn answer_rows(result: &StepResult) -> Option<StagedAnswerRows> {
@@ -105,6 +107,7 @@ impl StepProgram {
     /// stack cannot prove complete.
     pub fn new(registry: Arc<DescriptorRegistry>, recorded: Recorded) -> Result<Self, Diagnostic> {
         let authority = MatchRequestAdapterAuthority::from_registry(&registry)?;
+        let utility_window = recorded.utility_window();
         let semantics = authority
             .context()
             .managed_state()
@@ -118,15 +121,23 @@ impl StepProgram {
             matches_nothing,
         } = recorded;
         let rows = answer_rows(&result);
+        let lints = |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window);
+        let mut found = Vec::new();
         let body = match models {
-            Models::None => Body::Plans(built(
-                &builder,
-                authority.declared(),
-                semantics,
-                &mut result,
-            )?),
+            Models::None => {
+                let plans;
+                (plans, found) = built(
+                    &builder,
+                    authority.declared(),
+                    semantics,
+                    utility_window,
+                    &mut result,
+                )?;
+                Body::Plans(plans)
+            }
             Models::Columns => {
                 let plan = builder.build(authority.declared(), semantics)?;
+                found = lints(&plan)?;
                 let QueryOutput::Rows { columns } = plan.output() else {
                     return Err(Diagnostic::new(
                         ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
@@ -180,6 +191,7 @@ impl StepProgram {
                 // Before a delete of the thing, this is its snapshot.
                 builder.fetch_held(thing, roles);
                 let plan = builder.build(authority.declared(), semantics)?;
+                found = lints(&plan)?;
                 let mut stack = crate::match_request::build_plan_fetch_stack(
                     &registry,
                     &plan,
@@ -209,6 +221,7 @@ impl StepProgram {
             default_window,
             matches_nothing,
             body,
+            lints: found,
         })
     }
 
@@ -224,6 +237,7 @@ impl StepProgram {
         authority: &QueryAuthority,
         recorded: Recorded,
     ) -> Result<Self, Diagnostic> {
+        let utility_window = recorded.utility_window();
         let Recorded {
             builder,
             mut result,
@@ -242,17 +256,55 @@ impl StepProgram {
             .managed_state()
             .managed_semantic_schema()
             .clone();
+        let (plans, lints) = built(
+            &builder,
+            authority.declared(),
+            semantics,
+            utility_window,
+            &mut result,
+        )?;
         Ok(Self {
-            body: Body::Plans(built(
-                &builder,
-                authority.declared(),
-                semantics,
-                &mut result,
-            )?),
+            body: Body::Plans(plans),
             result,
             default_window,
             matches_nothing,
+            lints,
         })
+    }
+
+    /// The statement's lints, found when it was built, at every level.
+    #[must_use]
+    pub fn lints(&self) -> &[Lint] {
+        &self.lints
+    }
+
+    /// Apply `levels` to the statement's lints before any I/O: a `deny`
+    /// refuses it with the lint's code, a `warn` emits one coded
+    /// `tracing` warning on the `type_bridge.plan` target.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first lint at `deny`.
+    pub fn check_lints(&self, levels: &LintLevels) -> Result<(), Diagnostic> {
+        if let Some(lint) = self
+            .lints
+            .iter()
+            .find(|lint| levels.level(lint.code()) == LintLevel::Deny)
+        {
+            return Err(lint.diagnostic());
+        }
+        for lint in &self.lints {
+            if levels.level(lint.code()) == LintLevel::Warn {
+                tracing::warn!(
+                    target: "type_bridge.plan",
+                    code = lint.code().as_str(),
+                    stage = lint.stage(),
+                    reason = lint.message(),
+                    "type_bridge.plan.lint"
+                );
+            }
+        }
+        Ok(())
     }
 
     /// What the statement answers.
@@ -285,12 +337,14 @@ impl StepProgram {
     ///
     /// Returns a lowering failure.
     pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
-        match &self.body {
+        let mut explanation = match &self.body {
             _ if self.matches_nothing => ExecutionProgram::Bound(&[]),
             Body::Plans(plans) => ExecutionProgram::Bound(plans),
             Body::Models(models, _) => models.0.execution_program(),
         }
-        .explain()
+        .explain()?;
+        explanation.lints = self.lints.iter().map(Into::into).collect();
+        Ok(explanation)
     }
 
     /// Run the statement in `transaction`, a context the caller owns and
@@ -314,6 +368,7 @@ impl StepProgram {
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
+        self.check_lints(transaction.lints()).map_err(failure)?;
         // Proved inside the writing stack's lease: a refused answer leaves
         // the caller's context rollback-only before it can commit.
         let resolve = |answers| self.resolved(answers, limits);
@@ -443,6 +498,8 @@ impl StepProgram {
         transaction: &mut Transaction,
         limits: QueryExecutionResourceLimits,
     ) -> Result<StagedStep, PendingError> {
+        self.check_lints(transaction.lints())
+            .map_err(|lint| PendingError::InvalidPlan(Box::new(lint)))?;
         // The trace is the program this transaction runs: a proxy without
         // hydration runs the stack's own plans.
         let program = match &self.body {
@@ -668,26 +725,31 @@ fn plan_outcome(mut answers: Vec<Arc<PlanAnswer>>) -> Result<StepOutcome, Diagno
 }
 
 /// The plans of a statement that answers no models, its value columns'
-/// optionality read from its one plan.
+/// optionality read from its one plan, and the statement's lints, found
+/// once on its first plan, whose stages every split statement shares.
 fn built(
     builder: &type_bridge_contract::query_plan::PlanBuilder,
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
+    utility_window: bool,
     result: &mut StepResult,
-) -> Result<Box<[QueryPlan]>, Diagnostic> {
-    let plans = builder
-        .build_plans(
-            declared,
-            semantics,
-            false,
-            type_bridge_contract::split::SplitLimits::CANONICAL,
-        )?
-        .plans()
-        .to_vec();
+) -> Result<(Box<[QueryPlan]>, Vec<Lint>), Diagnostic> {
+    let built = builder.build_plans(
+        declared,
+        semantics,
+        false,
+        type_bridge_contract::split::SplitLimits::CANONICAL,
+    )?;
+    // An empty list of rows sends no statement, so it has none to lint.
+    let lints = match built.plans().first() {
+        Some(plan) => plan_lints(plan, declared, utility_window)?,
+        None => Vec::new(),
+    };
+    let plans = built.plans().to_vec();
     if let [plan] = plans.as_slice() {
         value_columns(result, plan);
     }
-    Ok(plans.into_boxed_slice())
+    Ok((plans.into_boxed_slice(), lints))
 }
 
 /// `outcome`, refused when its rows break `result`: a one-row result with

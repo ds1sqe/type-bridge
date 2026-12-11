@@ -186,6 +186,31 @@ pub struct ExecutionProgramExplanation {
     pub read_statements: StatementCountRange,
     /// Write statements in the declared program.
     pub write_statements: StatementCountRange,
+    /// The statement's lints, whatever their level; absent when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lints: Vec<ExplainedLint>,
+}
+
+/// One lint of an explained statement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ExplainedLint {
+    /// The lint's code, a row of the error table.
+    pub code: String,
+    /// The index of the stage of the statement's plan it was found at.
+    pub stage: usize,
+    /// What the lint reports.
+    pub message: String,
+}
+
+impl From<&type_bridge_contract::query_plan::lint::Lint> for ExplainedLint {
+    fn from(lint: &type_bridge_contract::query_plan::lint::Lint) -> Self {
+        Self {
+            code: lint.code().as_str().to_owned(),
+            stage: lint.stage(),
+            message: lint.message().to_owned(),
+        }
+    }
 }
 
 /// Limits assumed by inspection before a proxy advertisement has been cached.
@@ -603,6 +628,12 @@ impl ExecutionProgramExplanation {
         }
         let mut blocks = Vec::new();
         push(&self.steps, &mut blocks);
+        blocks.extend(self.lints.iter().map(|lint| {
+            format!(
+                "# lint {} at stage {}: {}",
+                lint.code, lint.stage, lint.message
+            )
+        }));
         blocks.join("\n\n")
     }
 }
@@ -700,6 +731,7 @@ impl ExecutionProgramExplanation {
             steps,
             read_statements,
             write_statements,
+            lints: Vec::new(),
         })
     }
 }

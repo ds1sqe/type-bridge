@@ -3077,6 +3077,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "lint_window_order",
+      "message": "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie"
+    },
+    {
+      "category": "invalid_plan",
       "code": "literal_type_mismatch",
       "message": "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics"
     },
@@ -10569,6 +10574,11 @@
       "category": "result_decode",
       "code": "unknown_hydrated_descriptor",
       "message": "Unknown hydrated descriptor"
+    },
+    {
+      "category": "invalid_input",
+      "code": "unknown_lint_code",
+      "message": "the code names no lint"
     },
     {
       "category": "integrity",

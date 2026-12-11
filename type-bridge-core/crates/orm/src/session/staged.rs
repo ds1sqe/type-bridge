@@ -79,6 +79,9 @@ pub struct TransactionOptions {
     /// Typed plans default to 60000 ms; raw queries have no implicit deadline.
     /// An explicit unbounded value disables this deadline; commit is never interrupted.
     pub timeout: Option<crate::QueryTimeout>,
+    /// Lint levels for the statements staged here, inherited from the
+    /// database handle when unset.
+    pub lints: Option<Arc<type_bridge_contract::query_plan::lint::LintLevels>>,
 }
 impl TransactionOptions {
     /// Enable diagnostic timeline collection for each commit.
@@ -96,6 +99,11 @@ impl TransactionOptions {
     /// Set an explicit kind.
     pub fn with_kind(mut self, kind: TransactionKind) -> Self {
         self.kind = Some(kind);
+        self
+    }
+    /// Set the lint levels statements are staged under.
+    pub fn with_lints(mut self, lints: type_bridge_contract::query_plan::lint::LintLevels) -> Self {
+        self.lints = Some(Arc::new(lints));
         self
     }
     /// Set answer limits.
@@ -1853,6 +1861,15 @@ impl Transaction {
 
     /// Whether a fetch group's literal-IID hydrations stage as such: always
     /// on a direct target, over a proxy when it advertises hydration.
+    /// The lint levels statements staged here run under.
+    #[must_use]
+    pub fn lints(&self) -> &type_bridge_contract::query_plan::lint::LintLevels {
+        self.options
+            .lints
+            .as_deref()
+            .unwrap_or(&type_bridge_contract::query_plan::lint::DEFAULT_LINT_LEVELS)
+    }
+
     pub(crate) fn stages_hydration(&self) -> bool {
         match &self.backend {
             Backend::Proxy(proxy) => proxy.supports_hydration(),

@@ -58,6 +58,8 @@ pub(crate) use builder::FieldRead;
 pub use builder::{BuildSelection, PlanBuilder, Site};
 #[path = "query_plan_bulk.rs"]
 mod bulk;
+#[path = "query_plan_lint.rs"]
+pub mod lint;
 use bulk::BulkChunk;
 pub use bulk::{
     BuiltPlans, BulkCorrelation, BulkRowSlice, BulkRows, group_bulk_columns, group_bulk_rows,

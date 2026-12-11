@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use type_bridge_contract::limits::{QueryLimits, QueryLimitsError};
+use type_bridge_contract::query_plan::lint::LintLevels;
 
 use super::backend::AnswerCancellation;
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub struct Database {
     database_name: String,
     answer_limits: Option<QueryExecutionResourceLimits>,
     query_limits: Option<Arc<QueryLimits>>,
+    lints: Option<Arc<LintLevels>>,
 }
 
 /// Normalized outcome of creating the one database bound to a connection.
@@ -327,6 +329,7 @@ impl Database {
             database_name: database_name.into(),
             answer_limits: None,
             query_limits: None,
+            lints: None,
         }
     }
 
@@ -387,6 +390,7 @@ impl Database {
             database_name: database.to_string(),
             answer_limits: None,
             query_limits: None,
+            lints: None,
         })
     }
 
@@ -412,6 +416,7 @@ impl Database {
             database_name: database.to_string(),
             answer_limits: None,
             query_limits: None,
+            lints: None,
         })
     }
 
@@ -435,6 +440,7 @@ impl Database {
             database_name: database.to_string(),
             answer_limits: None,
             query_limits: None,
+            lints: None,
         })
     }
 
@@ -496,11 +502,35 @@ impl Database {
         }
     }
 
+    /// A handle over the same connection whose statements are staged under
+    /// `lints`: each lint found in a statement is allowed, warned or denied
+    /// at the level these give its code.
+    #[must_use]
+    pub fn with_lints(&self, lints: LintLevels) -> Self {
+        Self {
+            lints: Some(Arc::new(lints)),
+            ..self.clone()
+        }
+    }
+
+    /// The lint levels this handle stages statements under.
+    #[must_use]
+    pub fn lints(&self) -> &LintLevels {
+        self.lints
+            .as_deref()
+            .unwrap_or(&type_bridge_contract::query_plan::lint::DEFAULT_LINT_LEVELS)
+    }
+
     /// Create a deferred transaction. No provider transaction opens until commit.
+    /// It stages statements under this handle's lint levels unless
+    /// `options` set its own.
     pub fn transaction(
         &self,
         mut options: super::staged::TransactionOptions,
     ) -> super::staged::Transaction {
+        if options.lints.is_none() {
+            options.lints.clone_from(&self.lints);
+        }
         if let Some(ceiling) = self.answer_limits {
             let bounds = &mut options.answer_limits;
             bounds.answer.max_items = bounds.answer.max_items.min(ceiling.items);
@@ -654,6 +684,7 @@ impl Database {
             answer_limits,
         )
         .with_query_limits(self.query_limits.clone())
+        .with_lints(self.lints.clone())
     }
 
     /// Execute read-only plans in one read transaction, then close without
@@ -826,6 +857,7 @@ impl Database {
             database_name: format!("{}{suffix}", self.database_name),
             answer_limits: self.answer_limits,
             query_limits: self.query_limits.clone(),
+            lints: self.lints.clone(),
         }
     }
 

@@ -685,6 +685,7 @@ codes! {
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
     LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
     LIFECYCLE_HOOK_REJECTED = "lifecycle_hook_rejected", InvalidInput, "A lifecycle hook rejected the operation";
+    LINT_WINDOW_ORDER = "lint_window_order", InvalidPlan, "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie";
     LITERAL_TYPE_MISMATCH = "literal_type_mismatch", InvalidPlan, "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics";
     MALFORMED_CANONICAL_JSON = "malformed_canonical_json", InvalidContract, "input is not valid canonical JSON";
     MALFORMED_CAPABILITY_ID = "malformed_capability_id", InvalidContract, "capability ID must be a bounded lowercase namespaced identifier";
@@ -2402,6 +2403,7 @@ codes! {
     UNKNOWN_HYDRATED_ATTRIBUTE = "unknown_hydrated_attribute", ResultDecode, "hydrated attribute is not registered on its concrete descriptor";
     // Several sites use this code with different texts.
     UNKNOWN_HYDRATED_DESCRIPTOR = "unknown_hydrated_descriptor", ResultDecode, "Unknown hydrated descriptor";
+    UNKNOWN_LINT_CODE = "unknown_lint_code", InvalidInput, "the code names no lint";
     UNKNOWN_MODEL_IDENTITY = "unknown_model_identity", Integrity, "A hydrated model is not installed";
     UNKNOWN_NAMED_TIMEZONE = "unknown_named_timezone", InvalidContract, "named timezone is not present in the pinned IANA database";
     // Several sites use this code with different texts.

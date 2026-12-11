@@ -1200,6 +1200,15 @@ pub struct Recorded {
     pub matches_nothing: bool,
 }
 
+impl Recorded {
+    /// Whether the plan's last `limit` is the library's own, `one()`'s
+    /// `limit 2` or the default row cap, not the caller's: lints skip it.
+    #[must_use]
+    pub fn utility_window(&self) -> bool {
+        self.default_window || matches!(self.result, StepResult::One(_))
+    }
+}
+
 /// The rows a read returns without a limit of its own: the default window,
 /// one more row so that a truncated answer is refused.
 pub const DEFAULT_ROWS: u64 = 100_000;

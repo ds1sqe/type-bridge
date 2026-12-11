@@ -123,6 +123,7 @@ pub struct TransactionContext {
     execution_identity: DatabaseExecutionIdentity,
     answer_limits: Option<QueryExecutionResourceLimits>,
     query_limits: Option<Arc<type_bridge_contract::limits::QueryLimits>>,
+    lints: Option<Arc<type_bridge_contract::query_plan::lint::LintLevels>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -407,6 +408,7 @@ impl TransactionContext {
             execution_identity,
             answer_limits,
             query_limits: None,
+            lints: None,
         }
     }
 
@@ -416,6 +418,23 @@ impl TransactionContext {
     ) -> Self {
         self.query_limits = limits;
         self
+    }
+
+    pub(super) fn with_lints(
+        mut self,
+        lints: Option<Arc<type_bridge_contract::query_plan::lint::LintLevels>>,
+    ) -> Self {
+        self.lints = lints;
+        self
+    }
+
+    /// The lint levels statements executed here run under, inherited from
+    /// the database handle.
+    #[must_use]
+    pub fn lints(&self) -> &type_bridge_contract::query_plan::lint::LintLevels {
+        self.lints
+            .as_deref()
+            .unwrap_or(&type_bridge_contract::query_plan::lint::DEFAULT_LINT_LEVELS)
     }
 
     /// Immutable query policy inherited from the connection.
@@ -1175,6 +1194,7 @@ impl Clone for TransactionContext {
             execution_identity: self.execution_identity.clone(),
             answer_limits: self.answer_limits,
             query_limits: self.query_limits.clone(),
+            lints: self.lints.clone(),
         }
     }
 }
