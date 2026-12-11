@@ -469,7 +469,7 @@ async fn a_sort_binds_its_key_and_drops_the_rows_without_it() {
                 .explain()
                 .unwrap()
                 .text()
-                .contains("sort $person_code asc, $person_score asc, $person_iid asc;")
+                .contains("sort $person_code asc, $person_score asc;")
         );
         assert_eq!(
             program.result(),
@@ -544,20 +544,26 @@ async fn a_sort_binds_its_key_and_drops_the_rows_without_it() {
 async fn windowed_model_and_value_cells_keep_the_selected_rows() {
     each_route(async |route| {
         let p = Thing::subtypes(ty("person"));
-        let selected = select(vec![
+        let by_code = vec![(p.field(attr("code")), OrderDirection::Ascending)];
+        let sorted = select(vec![
             Column::Model(p.clone()),
             Column::Value(p.field(attr("code"))),
             Column::Value(p.field(attr("score"))),
-        ]);
+        ])
+        .sort(by_code.clone());
         let read = TransactionKind::Read;
-        let models = route.run(p.step().limit(2), read).await.unwrap();
-        let page = route.run(selected.limit(2), read).await.unwrap();
+        // Ordered by their key, the first two people are the same two
+        // whether the window answers models or cells.
+        let models = route
+            .run(p.step().sort(by_code).limit(2), read)
+            .await
+            .unwrap();
+        let page = route.run(sorted.limit(2), read).await.unwrap();
         let rows = page["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         for (index, row) in rows.iter().enumerate() {
             assert_eq!(row[0], models["rows"][index][0]);
         }
-        let sorted = selected.sort(vec![(p.field(attr("code")), OrderDirection::Ascending)]);
         for (window, cells) in [
             (sorted.limit(2), json!([["A", null], ["B", "1"]])),
             (sorted.offset(1).limit(2), json!([["B", "1"], ["C", "2"]])),
@@ -2100,11 +2106,10 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
                 item_names(&r.run(per_row.clone(), read).await.unwrap()),
                 ["Coke", "Coke", "Mug"]
             );
-            // The window orders by the selected item's IID.
+            // The row cap follows the distinct items, in TypeDB's order.
             let typeql = r.typeql(&per_item);
             assert!(
-                typeql.contains("select $item, $item_iid; distinct; sort $item_iid asc;")
-                    && typeql.contains(answer),
+                typeql.contains("select $item; distinct; limit 100001;"),
                 "{typeql}"
             );
             assert_eq!(selects_and_distincts(&typeql), (2, 1), "{typeql}");
@@ -3531,217 +3536,6 @@ const PURCHASE_RESET: &str =
 const PURCHASE_SEED: &str = r#"insert $coke isa item, has name "Coke", has price 19, has stock 30;
 $alice isa account, has code "alice", has balance 10;"#;
 
-/// The names in one model column of an answer, in row order; `-` where
-/// the column is absent.
-fn names_in_order(answer: &Json, column: usize) -> Vec<String> {
-    answer["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| match row[column].as_array() {
-            None => "-".to_owned(),
-            Some(cell) => cell[3..]
-                .iter()
-                .find_map(|cell| cell.as_str().filter(|s| ["Pen", "Mug", "Coke"].contains(s)))
-                .unwrap()
-                .to_owned(),
-        })
-        .collect()
-}
-
-/// The first window after a reduce, in a statement with no window before
-/// the reduce, is where the library adds its IID tie-break after a
-/// reduce: by the IIDs of the things its rows hold (a group thing, or a
-/// thing a later match names, an optional one included), never by a thing
-/// the reduce or a `select` dropped. Every other window keeps the rows
-/// TypeDB chooses: rows that hold no thing, a second window, and rows
-/// that tie on those IIDs. On the shop
-/// (Pen red and blue, Mug red, Coke none; IIDs in that order):
-///
-/// - the items after a count, limited to 2, are the plain read's two, as
-///   `reduce $n = count; match $i2 isa! item; let $k = iid($i2); sort $k;
-///   limit 2;` answers;
-/// - other items' prices after a count, a price kept by a `select` and
-///   another item: 9 rows, the first Pen's price 2, ordered by the later
-///   item and the kept price, not the dropped first item;
-/// - an optional alike item after a count, limited to 2: Pen with Pen
-///   twice (its red and blue tags), the same rows without the count;
-/// - the dear items after grouping by item, and the alike items after
-///   grouping by the optional alike item, limited to 1: Mug, and Pen;
-/// - another item after a count and a write, limited to 1: Pen, while Mug
-///   and Coke are written stock 0;
-/// - an item and its tags, limited to 2: Pen blue and Pen red, two rows,
-///   since the window follows the match of the tags (`match try { $i has
-///   tag $t; }; sort $k, $t; limit 2;`);
-/// - a reduce grouped by a thing answers its groups as model rows: tag
-///   counts Pen 2, Mug 1, Coke 0; per alike item the absent group first,
-///   then Pen 3, Mug 2; `first()` keeps the first group by IID;
-/// - grouped by a tag, `first()` is `limit 1` after the reduce: one group,
-///   TypeDB's choice.
-#[tokio::test]
-#[ignore = "requires a live TypeDB"]
-async fn a_window_after_a_reduce_orders_by_the_things_of_its_rows() {
-    use type_bridge_contract::{
-        migration_assertion::ValueComparator::{Equal, Greater},
-        query_plan::Reducer,
-        query_steps::{Value, plan},
-        schema::OwnsFactId,
-        value::CanonicalValue,
-    };
-    each_route_in(
-        (SHOP_YAML, SHOP_DEFINE),
-        (SHOP_RESET, SHOP_SEED),
-        async |r| {
-            let read = TransactionKind::Read;
-            let item = Thing::exact(ty("item"));
-            let other = Thing::exact(ty("item"));
-            let t = item.field(attr("tag"));
-            let price = item.field(attr("price"));
-            let dear = item.and(price.compare(Greater, &Value::literal(CanonicalValue::Long(3))));
-            let alike = other.and(other.field(attr("tag")).compare(Equal, &t));
-            let items = item.step().count();
-            let rows = async |step: Step| r.run(step, read).await.unwrap();
-            let cells = |answer: &Json| answer["rows"].as_array().unwrap().clone();
-
-            let plain = names_in_order(&rows(item.step().limit(2)).await, 0);
-            assert_eq!(plain, ["Pen", "Mug"]);
-            assert_eq!(
-                names_in_order(&rows(plan(&[items.clone(), item.step()]).limit(2)).await, 0),
-                plain
-            );
-            assert!(
-                r.typeql(&plan(&[items.clone(), item.step()]))
-                    .contains("sort $item_2_iid asc; limit 100001;")
-            );
-
-            let prices = plan(&[
-                items.clone(),
-                item.step(),
-                select(vec![Column::Value(price.clone())]),
-                other.step(),
-                select(vec![Column::Value(other.field(attr("price")))]),
-            ]);
-            assert_eq!(cells(&rows(prices.clone()).await).len(), 9);
-            assert_eq!(json!(cells(&rows(prices.limit(1)).await)), json!([["2"]]));
-
-            let with_alike = select(vec![
-                Column::Model(item.clone()),
-                Column::Optional(alike.clone()),
-            ]);
-            let pairs = |answer: &Json| {
-                names_in_order(answer, 0)
-                    .into_iter()
-                    .zip(names_in_order(answer, 1))
-                    .collect::<Vec<_>>()
-            };
-            let after_count =
-                pairs(&rows(plan(&[items.clone(), with_alike.clone()]).limit(2)).await);
-            assert_eq!(
-                after_count,
-                [
-                    ("Pen".to_owned(), "Pen".to_owned()),
-                    ("Pen".to_owned(), "Pen".to_owned())
-                ]
-            );
-            assert_eq!(pairs(&rows(with_alike.clone().limit(2)).await), after_count);
-
-            let per_item = item.step().reduce(
-                vec![Value::thing(&item)],
-                vec![(Reducer::Count, Some(t.clone()))],
-            );
-            let per_alike = with_alike
-                .clone()
-                .reduce(vec![Value::thing(&alike)], vec![(Reducer::Count, None)]);
-            assert_eq!(
-                names_in_order(
-                    &rows(plan(&[per_item.clone(), dear.step()]).limit(1)).await,
-                    0
-                ),
-                ["Mug"]
-            );
-            assert_eq!(
-                names_in_order(
-                    &rows(plan(&[per_alike.clone(), alike.step()]).limit(1)).await,
-                    0
-                ),
-                ["Pen"]
-            );
-
-            let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
-            let written = r
-                .run(
-                    plan(&[
-                        items.clone(),
-                        dear.set(vec![(stock, Value::literal(CanonicalValue::Long(0)))]),
-                        other.step(),
-                    ])
-                    .limit(1),
-                    TransactionKind::Write,
-                )
-                .await
-                .unwrap();
-            assert_eq!(names_in_order(&written, 0), ["Pen"]);
-            assert_eq!(
-                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
-                2
-            );
-            r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
-            r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
-
-            let tags = select(vec![
-                Column::Model(item.clone()),
-                Column::Value(item.field(attr("tag"))),
-            ]);
-            assert_eq!(
-                json!(
-                    cells(&rows(tags.clone().limit(2)).await)
-                        .iter()
-                        .map(|row| row[1].clone())
-                        .collect::<Vec<_>>()
-                ),
-                json!(["blue", "red"])
-            );
-            assert_eq!(
-                names_in_order(&rows(tags.clone().limit(2)).await, 0),
-                ["Pen", "Pen"]
-            );
-            assert_eq!(cells(&rows(tags.first()).await).len(), 1);
-
-            let counted = rows(per_item.clone()).await;
-            assert_eq!(names_in_order(&counted, 0), ["Pen", "Mug", "Coke"]);
-            assert_eq!(
-                json!(
-                    cells(&counted)
-                        .iter()
-                        .map(|row| row[1].clone())
-                        .collect::<Vec<_>>()
-                ),
-                json!(["2", "1", "0"])
-            );
-            let alikes = rows(per_alike.clone()).await;
-            assert_eq!(names_in_order(&alikes, 0), ["-", "Pen", "Mug"]);
-            assert_eq!(
-                json!(
-                    cells(&alikes)
-                        .iter()
-                        .map(|row| row[1].clone())
-                        .collect::<Vec<_>>()
-                ),
-                json!(["1", "3", "2"])
-            );
-            assert_eq!(names_in_order(&rows(per_item.first()).await, 0), ["Pen"]);
-
-            let per_tag = item
-                .step()
-                .reduce(vec![item.field(attr("tag"))], vec![(Reducer::Count, None)]);
-            let first = cells(&rows(per_tag.first()).await);
-            assert_eq!(first.len(), 1);
-            assert!(["red", "blue"].contains(&first[0][0].as_str().unwrap()));
-        },
-    )
-    .await;
-}
-
 /// A condition gates only the writes after the step that first mentions
 /// it. Alice (10) buys a Coke (19) written take, charge, record: the take
 /// runs on Coke's row, then the match of a buyer who can pay finds no row,
@@ -3948,9 +3742,16 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
             assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 2);
             let first = r.run(rows.first(), read).await.unwrap();
             let first = first["rows"].as_array().unwrap();
+            // One of the two rows, which TypeDB picks: an account and its
+            // own total.
             assert_eq!(first.len(), 1, "{first:?}");
-            assert!(first[0][0].as_array().unwrap().contains(&json!("danial")), "{first:?}");
-            assert_eq!(first[0][1], json!("30"), "{first:?}");
+            let account_of = first[0][0].as_array().unwrap();
+            assert!(
+                [("danial", "30"), ("jack", "12")]
+                    .iter()
+                    .any(|(code, total)| account_of.contains(&json!(code)) && first[0][1] == json!(total)),
+                "{first:?}"
+            );
 
             let (reorder, _) = insert(
                 order_type.clone(),
@@ -4609,6 +4410,189 @@ async fn a_wish_list_of_iids_reads_what_the_raw_or_reads() {
             assert_eq!(deleted.unwrap()["value"], 0);
             let left = r.run(item.step().count(), TransactionKind::Read).await;
             assert_eq!(left.unwrap()["value"], 3);
+        },
+    )
+    .await;
+}
+
+/// The lint warnings `stage` emits on the `type_bridge.plan` target, by code.
+fn lint_warnings<T>(stage: impl FnOnce() -> T) -> (T, Vec<String>) {
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::{Context, SubscriberExt};
+
+    struct Codes(Arc<Mutex<Vec<String>>>);
+    struct Code(Option<String>);
+    impl tracing::field::Visit for Code {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "code" {
+                self.0 = Some(value.to_owned());
+            }
+        }
+        fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Codes {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() == "type_bridge.plan"
+                && *event.metadata().level() == tracing::Level::WARN
+            {
+                let mut code = Code(None);
+                event.record(&mut code);
+                self.0.lock().unwrap().extend(code.0);
+            }
+        }
+    }
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Codes(Arc::clone(&codes)));
+    let result = tracing::subscriber::with_default(subscriber, stage);
+    let codes = codes.lock().unwrap().clone();
+    (result, codes)
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn two_people_cut_from_an_unsorted_list_warn_refuse_or_stay_silent() {
+    use type_bridge_contract::query_plan::lint::{LintLevel, LintLevels};
+    each_route(async |r| {
+        let people = Thing::subtypes(ty("person"));
+        let program = StepProgram::new(
+            r.installed.shared_match_registry().unwrap(),
+            people.step().limit(2).record().unwrap(),
+        )
+        .unwrap();
+        // Which two people TypeDB keeps is its own order: a lint, listed by
+        // explain whatever the level.
+        let explained = program.explain().unwrap();
+        assert_eq!(explained.lints.len(), 1);
+        assert_eq!(explained.lints[0].code, "lint_window_order");
+        for (level, warnings, runs) in [
+            (LintLevel::Warn, 1, true),
+            (LintLevel::Allow, 0, true),
+            (LintLevel::Deny, 0, false),
+        ] {
+            let options = TransactionOptions::default()
+                .with_kind(TransactionKind::Read)
+                .with_lints(LintLevels::new(level));
+            let mut tx = match r.proxy {
+                Some(proxy) => proxy.transaction(options),
+                None => r.db.transaction(options),
+            };
+            let (staged, codes) = lint_warnings(|| program.stage(&mut tx, Default::default()));
+            assert_eq!(codes, vec!["lint_window_order".to_owned(); warnings]);
+            match staged {
+                Ok(pending) => {
+                    assert!(runs);
+                    tx.commit().await.unwrap();
+                    let outcome = pending.outcome().unwrap();
+                    assert_eq!(outcome.to_json()["rows"], 2);
+                }
+                Err(refused) => {
+                    assert!(!runs);
+                    assert!(refused.to_string().contains("not fixed"), "{refused}");
+                    // Refused before anything was queued: nothing reaches the server.
+                    assert!(format!("{tx:?}").contains("staged_queries: 0"), "{tx:?}");
+                }
+            }
+        }
+        // A database handle's levels reach the transactions it opens.
+        if r.proxy.is_none() {
+            let denied = r.db.with_lints(LintLevels::new(LintLevel::Deny));
+            let mut tx = denied.transaction(TransactionOptions::default());
+            assert!(program.stage(&mut tx, Default::default()).is_err());
+        }
+    })
+    .await;
+}
+
+/// B-bay clears the two cheapest listings of its sold-out shelf. Paperback
+/// (12) is the cheapest; Iced tea and Lemonade tie at 15 for the second
+/// place, and TypeDB picks one. The delete answers the two it deleted, and
+/// lints: the snapshot orders the tie by IID so its capture and its delete
+/// agree, but which one the caller meant is not fixed. The same read with
+/// the tie-break step answers the same two listings every time and does
+/// not lint.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn b_bay_clears_its_two_cheapest_sold_out_listings() {
+    use super::shop;
+    use type_bridge_contract::{
+        migration_assertion::ValueComparator::Equal, query_steps::Value, value::CanonicalValue,
+    };
+    let seed = format!(
+        "{}\n$lemon isa item, has name \"Lemonade\", has price 15;\n\
+         $l7 isa listing, links (seller: $bay, product: $lemon), has stock 0;",
+        shop::SEED
+    );
+    let reset = "match { $x isa listing; } or { $x isa item; } or { $x isa store; }; delete $x;";
+    each_route_in(
+        (shop::SOURCE, shop::SCHEMA_TYPEQL),
+        (reset, &seed),
+        async |r| {
+            let bay = Thing::get(
+                shop::entity("store"),
+                attr("name"),
+                Value::literal(super::text("B-bay").unwrap()),
+            );
+            let item = Thing::exact(shop::entity("item"));
+            let listing = Thing::exact(shop::listing_type());
+            let sold_out = listing
+                .and(listing.links(shop::role("seller"), &bay))
+                .and(listing.links(shop::role("product"), &item))
+                .and(
+                    listing
+                        .field(attr("stock"))
+                        .compare(Equal, &Value::literal(CanonicalValue::Long(0))),
+                );
+            let by_price = sold_out
+                .step()
+                .sort(vec![(item.field(attr("price")), OrderDirection::Ascending)]);
+            let lints = |step: &Step| -> Vec<String> {
+                StepProgram::new(
+                    r.installed.shared_match_registry().unwrap(),
+                    step.record().unwrap(),
+                )
+                .unwrap()
+                .explain()
+                .unwrap()
+                .lints
+                .into_iter()
+                .map(|lint| lint.code)
+                .collect()
+            };
+            let iids = |answer: &Json| -> Vec<String> {
+                answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row[0][1].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            let read = TransactionKind::Read;
+
+            let cheapest = by_price.tie_break().limit(2);
+            assert_eq!(lints(&cheapest), Vec::<String>::new());
+            let first = iids(&r.run(cheapest.clone(), read).await.unwrap());
+            assert_eq!(first.len(), 2);
+            assert_eq!(iids(&r.run(cheapest, read).await.unwrap()), first);
+
+            let shelf = iids(&r.run(sold_out.step(), read).await.unwrap());
+            assert_eq!(shelf.len(), 5, "Coke, Iced tea, Paperback, Gift card, Lemonade");
+            let cleared = by_price.limit(2).delete(&listing);
+            assert_eq!(lints(&cleared), ["lint_window_order"]);
+            let mut deleted = iids(&r.run(cleared, TransactionKind::Write).await.unwrap());
+            let left = iids(&r.run(sold_out.step(), read).await.unwrap());
+            let mut gone: Vec<String> = shelf.into_iter().filter(|iid| !left.contains(iid)).collect();
+            deleted.sort();
+            gone.sort();
+            assert_eq!(deleted, gone);
+            let listed = |item: &str| {
+                format!(
+                    r#"match $l isa listing, links (seller: $s, product: $i); $s has name "B-bay"; $i has name "{item}"; select $l;"#
+                )
+            };
+            assert_eq!(super::row_count(r.db, &listed("Paperback")).await, 0);
+            let tied = super::row_count(r.db, &listed("Iced tea")).await
+                + super::row_count(r.db, &listed("Lemonade")).await;
+            assert_eq!(tied, 1, "one of the two at 15 is left");
         },
     )
     .await;
