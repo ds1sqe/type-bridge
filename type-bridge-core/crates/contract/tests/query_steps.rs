@@ -3032,6 +3032,43 @@ fn a_function_condition_beside_a_write_builds() {
     build(&[filtered.step(), set, filtered.step()]).unwrap();
 }
 
+/// A select of only a schema function's value holds no thing to order its
+/// rows by: its row cap is TypeDB's order, as `match try { let $v =
+/// top_score(); }; select $v; limit 100001;` answers its one row (10 with a
+/// score stored, absent with none, measured on TypeDB 3.16).
+#[test]
+fn a_select_of_only_a_function_is_capped_in_typedbs_order() {
+    use type_bridge_contract::id::FunctionId;
+    use type_bridge_contract::schema::{
+        FunctionBody, FunctionFact, FunctionReturnElement, FunctionReturnMode, FunctionSignature,
+        TypeReference,
+    };
+    use type_bridge_contract::value::ValueTypeTag;
+
+    let top = FunctionId::new("top_score").unwrap();
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Function(FunctionFact::new(
+        top.clone(),
+        FunctionSignature::new(
+            vec![],
+            FunctionReturnMode::scalar(FunctionReturnElement::new(
+                TypeReference::Value(ValueTypeTag::Long),
+                false,
+            )),
+        )
+        .unwrap(),
+        FunctionBody::new("match $a isa account, has score $s; return max($s);").unwrap(),
+    )));
+    let schema = declare(facts);
+    let plan = select(vec![Column::Value(Value::function(top, vec![]))])
+        .record()
+        .unwrap()
+        .builder
+        .build(&schema, semantics())
+        .unwrap();
+    assert_eq!(stage_kinds(&plan), ["match", "limit"]);
+}
+
 /// Writes that TypeDB accepts build, each running once per row of the
 /// stages before it: none adds a `select`, `distinct` or `limit` of its
 /// own.

@@ -261,8 +261,11 @@ These refusals hold in every order, each for TypeDB's reason:
 
 One order rule is the format's own: `offset` and `limit` need a `sort` since
 the last match (`query_plan_unordered_truncation`). TypeDB accepts an
-unsorted window. After a `reduce` the rule does not apply: a window there
-keeps the rows TypeDB chooses, as TypeDB runs it. A rows plan whose read stages after its last match or
+unsorted window. After a `reduce`, and over rows that hold no thing (no
+match names one and no write creates one: a schema function's value or
+constants alone), the rule does not apply: a window there keeps the rows
+TypeDB chooses, as TypeDB runs it. `select([Value(top_score())])` is
+`match try { let $v = top_score(); }; select $v; limit 100001;`, one row. A rows plan whose read stages after its last match or
 write are exactly `select; limit 1` needs no sort: it asks for any one witness
 row. Neither does a window over one row: one input row (no given rows, or
 one) and matches that only `let` constants (`match let $value = 1; select

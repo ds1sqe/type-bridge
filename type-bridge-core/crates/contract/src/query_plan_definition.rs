@@ -537,6 +537,31 @@ impl Stage {
         })
     }
 
+    /// Whether `stages` bind a thing: a match that names one, or a write
+    /// that creates one. Rows without one, a function's value or
+    /// constants, have nothing a sort could order them by.
+    fn stream_holds_thing(stages: &[Self]) -> bool {
+        fn names_thing(patterns: &[QueryPattern]) -> bool {
+            patterns.iter().any(|pattern| match pattern {
+                QueryPattern::Isa { .. }
+                | QueryPattern::Iid { .. }
+                | QueryPattern::Links { .. } => true,
+                QueryPattern::Or { branches } => branches.iter().any(|branch| names_thing(branch)),
+                QueryPattern::Try { patterns } => names_thing(patterns),
+                _ => false,
+            })
+        }
+        stages.iter().any(|stage| match stage {
+            Self::Match { patterns } => patterns.iter().any(|pattern| match pattern {
+                Pattern::Iid { .. } => true,
+                Pattern::Read(pattern) => names_thing(std::slice::from_ref(pattern)),
+                Pattern::Let { .. } => false,
+            }),
+            Self::Insert { .. } | Self::Put { .. } => true,
+            _ => false,
+        })
+    }
+
     /// Whether this stage mutates provider data.
     #[must_use]
     pub const fn is_write(&self) -> bool {
@@ -2241,8 +2266,9 @@ fn validate_read_tail(
     // The tail is the read stages ending `pipeline`, before a closing fetch;
     // each offset and limit in it needs a sort since the last match or
     // reduce, unless its rows are one row, which every order gives alike.
-    // After a reduce TypeDB keeps the rows it chooses, as the reference
-    // states, so a window there needs no sort.
+    // After a reduce, or over rows that hold no thing, TypeDB keeps the
+    // rows it chooses, as the reference states, so a window there needs no
+    // sort.
     let end = pipeline.len() - usize::from(matches!(pipeline.last(), Some(Stage::Fetch(_))));
     if !single_witness
         && (end - read_tail.len()..end).any(|index| {
@@ -2252,6 +2278,7 @@ fn validate_read_tail(
                 && pipeline[..index]
                     .iter()
                     .all(|stage| !matches!(stage, Stage::Reduce { .. }))
+                && Stage::stream_holds_thing(&pipeline[..index])
         })
     {
         return Err(invalid(
