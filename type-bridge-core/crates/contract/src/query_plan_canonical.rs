@@ -793,37 +793,6 @@ enum QueryOperandOrBinding {
 }
 
 impl ReadPlan {
-    /// The things the matches between a reduce and a window declare, and
-    /// the index of the last of those matches; `None` when no match
-    /// declares a thing.
-    fn rematched(&self, reduce: usize, window: usize) -> Option<(Vec<BindingId>, usize)> {
-        let last = (reduce..window)
-            .rev()
-            .find(|index| matches!(self.stages[*index], Stage::Match { .. }))?;
-        let mut things: Vec<BindingId> = self.stages[reduce..window]
-            .iter()
-            .filter_map(|stage| match stage {
-                Stage::Match { patterns } => Some(patterns),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|pattern| match pattern {
-                Pattern::Read(QueryPattern::Isa { binding, .. })
-                    if matches!(
-                        self.origins.get(usize::from(binding.get())),
-                        Some(Origin::Thing(_))
-                    ) =>
-                {
-                    Some(*binding)
-                }
-                _ => None,
-            })
-            .collect();
-        things.sort();
-        things.dedup();
-        (!things.is_empty()).then_some((things, last))
-    }
-
     fn root_things(&self) -> Vec<BindingId> {
         let mut things: Vec<_> = self
             .patterns
@@ -1072,56 +1041,30 @@ impl ReadPlan {
         let explicit = matches!(self.stages[window], Stage::Sort { .. });
         // A sort since the last match or reduce orders the window, as the
         // truncation rule reads it: a run split at a select must not hide it.
-        if !explicit && Stage::stream_is_sorted(&self.stages[..window]) {
+        if !explicit && Stage::stream_is_sorted(&self.stages[..window])
+            || self.stages[start..window]
+                .iter()
+                .any(|stage| matches!(stage, Stage::Reduce { .. }))
+        {
             return;
         }
-        // After a reduce, the rows are those of the matches after it, if
-        // any: they are ordered by the things those matches declare, and
-        // the tie-break's lets join the last of them.
-        let rematch = match self.stages[start..window]
-            .iter()
-            .rposition(|stage| matches!(stage, Stage::Reduce { .. }))
-        {
-            None => None,
-            Some(reduce) => match self.rematched(start + reduce, window) {
-                Some((things, last)) => Some((things, last, start + reduce)),
-                None => return,
-            },
-        };
+        let mut things = self.root_things();
         let mut optional = BTreeMap::new();
-        let (mut things, pool, after) = match &rematch {
-            Some((things, last, reduce)) => {
-                let pool: Vec<Pattern> = self.stages[*reduce..window]
-                    .iter()
-                    .filter_map(|stage| match stage {
-                        Stage::Match { patterns } => Some(patterns.iter().cloned()),
-                        _ => None,
-                    })
-                    .flatten()
-                    .collect();
-                (things.clone(), pool, *last)
-            }
-            None => {
-                let things = self.root_things();
-                for (position, pattern) in self.patterns.iter().enumerate() {
-                    if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
-                        for pattern in patterns {
-                            if let QueryPattern::Isa { binding, .. } = pattern
-                                && !things.contains(binding)
-                            {
-                                optional.insert(*binding, position);
-                            }
-                        }
+        for (position, pattern) in self.patterns.iter().enumerate() {
+            if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
+                for pattern in patterns {
+                    if let QueryPattern::Isa { binding, .. } = pattern
+                        && !things.contains(binding)
+                    {
+                        optional.insert(*binding, position);
                     }
                 }
-                (things, self.patterns.clone(), 0)
             }
-        };
+        }
         things.extend(optional.keys().copied());
-        let select = self.stages[after..window]
+        let select = self.stages[..window]
             .iter()
-            .rposition(|stage| matches!(stage, Stage::Select { .. }))
-            .map(|index| after + index);
+            .rposition(|stage| matches!(stage, Stage::Select { .. }));
         // Only the final run reads the plan's output columns.
         let output = if last { self.output.clone() } else { vec![] };
         let values = if explicit {
@@ -1139,7 +1082,7 @@ impl ReadPlan {
                 .filter(|binding| {
                     // Only a root ownership's value is known to be ordered;
                     // lets and function results are left out.
-                    pool.iter().any(|pattern| match pattern {
+                    self.patterns.iter().any(|pattern| match pattern {
                         Pattern::Read(
                             QueryPattern::Has {
                                 attribute,
@@ -1231,7 +1174,7 @@ impl ReadPlan {
             .into_iter()
             .filter(|thing| !authored_iids.contains(thing))
         {
-            let existing = pool.iter().find_map(|pattern| match pattern {
+            let existing = self.patterns.iter().find_map(|pattern| match pattern {
                 Pattern::Let {
                     binding,
                     expr: Expr::Iid { binding: of },
@@ -1240,12 +1183,7 @@ impl ReadPlan {
             });
             let iid = existing.unwrap_or_else(|| {
                 let (iid, pattern) = declare_iid(thing);
-                if rematch.is_some() {
-                    let Stage::Match { patterns } = &mut self.stages[after] else {
-                        unreachable!("the last match after the reduce")
-                    };
-                    patterns.push(pattern);
-                } else if let Some(position) = optional.get(&thing) {
+                if let Some(position) = optional.get(&thing) {
                     let Pattern::Read(QueryPattern::Try { patterns }) =
                         &mut self.patterns[*position]
                     else {
@@ -1268,9 +1206,8 @@ impl ReadPlan {
                 .map(|(_, binding)| OrderTerm::new(binding, OrderDirection::Ascending)),
         );
         // The tie-break's lets sit in the leading match, so every select
-        // before the window keeps them, not only one in this run; after a
-        // reduce, in the match they join.
-        for stage in &mut self.stages[after..window] {
+        // before the window keeps them, not only one in this run.
+        for stage in &mut self.stages[..window] {
             if let Stage::Select { bindings } = stage {
                 bindings.extend(terms.iter().map(OrderTerm::binding));
                 bindings.sort();
