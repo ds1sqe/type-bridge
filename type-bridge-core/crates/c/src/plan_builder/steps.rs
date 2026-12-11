@@ -1377,9 +1377,9 @@ pub unsafe extern "C" fn type_bridge_migration_transaction_read(
 
 /// Write in a migration callback: as
 /// [`type_bridge_migration_transaction_read`], and the statement may
-/// write. Its writes commit with the callback's transaction. Rows of
-/// `insert_rows` need a staged transaction and are refused
-/// (`plan_batch_requires_staging`).
+/// write. Its writes commit with the callback's transaction.
+/// `insert_many` and `put_many` rows need a staged transaction and are
+/// refused (`plan_batch_requires_staging`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_migration_transaction_write(
     transaction: *const crate::runtime::TypeBridgeWriteTransaction,

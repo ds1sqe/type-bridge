@@ -168,6 +168,13 @@ static bool listed(const char *identifier, char *const *expected, size_t count) 
     OK(type_bridge_plan_step_reduce(p, of, &key, 1, &count_reducer, &no_value, 1, &step));      \
     rows = fire(p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS);                                       \
     assert(row_count(rows) == size);                                                            \
+    for (size_t i = 0; i < size; ++i) {                                                         \
+      const char *group = NULL;                                                                 \
+      int64_t members = 0;                                                                      \
+      OK(type_bridge_rows_result_string(rows, i, 0, &group, &diagnostics));                     \
+      OK(type_bridge_rows_result_integer_64(rows, i, 1, &members, &diagnostics));               \
+      assert(listed(group, expected, size) && members == 1);                                    \
+    }                                                                                           \
     type_bridge_rows_result_free(&rows);                                                        \
     OK(tb_complex_##EDGE##_all(p, &edge));                                                      \
     OK(tb_complex_##EDGE##_where(                                                               \

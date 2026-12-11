@@ -22,10 +22,11 @@ static type_bridge_byte_view_t view(const char *s) {
   return (type_bridge_byte_view_t){(const uint8_t *)s, strlen(s)};
 }
 /* The refusal's code is `code`; the diagnostics are closed. */
-static void refused_with(type_bridge_status_t status, const char *code,
-                         type_bridge_execution_diagnostics_t **errors) {
+/* A refused call leaves its rows NULL and names the refusal. */
+static void refused_with(type_bridge_status_t status, const type_bridge_rows_result_t *rows,
+                         const char *code, type_bridge_execution_diagnostics_t **errors) {
   type_bridge_execution_diagnostic_view_v1_t error;
-  assert(status != TYPE_BRIDGE_STATUS_OK);
+  assert(status != TYPE_BRIDGE_STATUS_OK && rows == NULL);
   CHECK(type_bridge_execution_diagnostics_get_v1(*errors, 0, &error));
   assert(error.code.length == strlen(code) &&
          memcmp(error.code.data, code, error.code.length) == 0);
@@ -61,11 +62,11 @@ derive(type_bridge_write_transaction_t *tx, void *data,
                             &step));
   refused_with(type_bridge_migration_transaction_read(tx, p, &step, 1,
                                                       TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors),
-               "query_plan_read_only", errors);
+               rows, "query_plan_read_only", errors);
   CHECK(tb_users_person_insert_many(p, &(tb_users_person_values_t){.ssn = "bulk"}, 1, &step));
   refused_with(type_bridge_migration_transaction_write(tx, p, &step, 1,
                                                        TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors),
-               "plan_batch_requires_staging", errors);
+               rows, "plan_batch_requires_staging", errors);
   for (size_t i = 0; i < 2; i++) {
     tb_users_person_handle_t person;
     const tb_users_person_plan_view_t *updated = NULL;
@@ -304,11 +305,9 @@ int main(int argc, char **argv) {
     CHECK(tb_users_plan_open(NULL, &p, &errors));
     CHECK(tb_users_person_all(p, &people));
     CHECK(tb_users_person_rows(p, people, &step));
-    assert(type_bridge_migration_transaction_read(ctx.escaped, p, &step, 1,
-                                                  TYPE_BRIDGE_PLAN_STEP_ROWS, &rows,
-                                                  &errors) != TYPE_BRIDGE_STATUS_OK);
-    assert(rows == NULL);
-    CHECK(type_bridge_execution_diagnostics_close(&errors));
+    refused_with(type_bridge_migration_transaction_read(ctx.escaped, p, &step, 1,
+                                                        TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &errors),
+                 rows, "transaction_state_invalid", &errors);
     type_bridge_plan_builder_free(&p);
   }
   p = plan(catalog, ids, 1, 1);

@@ -2780,7 +2780,7 @@ type_bridge_proxy_connection_write(const type_bridge_proxy_connection_t *proxy,
  * callback's earlier writes, and the engine commits it when the callback
  * succeeds. migration_transaction_read refuses a statement that writes
  * (query_plan_read_only); migration_transaction_write runs any statement
- * except insert_rows rows, which need a staged transaction
+ * except insert_many and put_many rows, which need a staged transaction
  * (plan_batch_requires_staging). */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_migration_transaction_read(const type_bridge_write_transaction_t *transaction,
