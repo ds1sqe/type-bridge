@@ -56,6 +56,37 @@ fn the_two_cheapest_items_are_fixed_by_their_key_or_iid() {
 }
 
 #[test]
+fn the_two_cheapest_items_are_not_fixed_when_prices_tie() {
+    let item = Thing::exact(entity("item"));
+    let price = vec![(item.field(attribute("price")), OrderDirection::Ascending)];
+    // Any two items; the two cheapest, the cheapest one and the items after
+    // the cheapest when two cost the same: TypeDB cuts its own order of
+    // the tied rows.
+    assert_eq!(lints(&item.step().limit(2)), [(WINDOW, "limit")]);
+    let by_price = item.step().sort(price);
+    assert_eq!(lints(&by_price.limit(2)), [(WINDOW, "limit")]);
+    assert_eq!(lints(&by_price.first()), [(WINDOW, "limit")]);
+    assert_eq!(lints(&by_price.offset(1)), [(WINDOW, "offset")]);
+    // The tie-break orders the tied items by IID: the cut is fixed.
+    assert_eq!(lints(&by_price.tie_break().limit(2)), []);
+}
+
+#[test]
+fn a_tie_break_is_written_right_after_a_sort() {
+    let item = Thing::exact(entity("item"));
+    let price = vec![(item.field(attribute("price")), OrderDirection::Ascending)];
+    for misplaced in [
+        item.step().tie_break(),
+        item.step().sort(price).limit(2).tie_break(),
+    ] {
+        assert_eq!(
+            misplaced.record().unwrap_err().code(),
+            ErrorCode::QUERY_PLAN_STEP_TIE_BREAK_WITHOUT_SORT
+        );
+    }
+}
+
+#[test]
 fn a_window_the_library_writes_or_that_cuts_one_row_is_not_linted() {
     let item = Thing::exact(entity("item"));
     // `one()`'s own `limit 2`, and the row cap of a read with no window.
@@ -105,9 +136,14 @@ fn purchases_sorted_by_their_item_still_tie_between_buyers() {
         lints(
             &purchase
                 .step()
-                .sort(vec![by_item, by_purchase, by_buyer])
+                .sort(vec![by_item.clone(), by_purchase, by_buyer])
                 .limit(2)
         ),
+        []
+    );
+    // The tie-break orders the purchase, its buyer and its item by IID.
+    assert_eq!(
+        lints(&purchase.step().sort(vec![by_item]).tie_break().limit(2)),
         []
     );
 }

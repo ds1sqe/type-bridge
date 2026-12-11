@@ -639,28 +639,19 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
         );
         assert_eq!(plan.statement_counts(), (0, 1));
     }
-    // A read segment shapes a write's rows in any stage order; offset and
-    // limit still need a sort before them.
-    for (middle, expected) in [
-        (vec![limit()], Some("query_plan_unordered_truncation")),
-        (vec![sort()], None),
-        (
-            vec![limit(), sort()],
-            Some("query_plan_unordered_truncation"),
-        ),
-        (vec![sort(), Stage::Offset { rows: 1 }, limit()], None),
-        (vec![sort(), limit(), Stage::Distinct], None),
+    // A read segment shapes a write's rows in any stage order, a window
+    // with no sort before it too: TypeDB cuts its own order.
+    for middle in [
+        vec![limit()],
+        vec![sort()],
+        vec![limit(), sort()],
+        vec![sort(), Stage::Offset { rows: 1 }, limit()],
+        vec![sort(), limit(), Stage::Distinct],
     ] {
         let mut pipeline = vec![prefix()];
         pipeline.extend(middle);
         pipeline.push(attach());
-        assert_eq!(
-            QueryPlan::new(spec(pipeline, vec![]), &schema())
-                .err()
-                .map(|error| error.code().as_str().to_owned())
-                .as_deref(),
-            expected
-        );
+        QueryPlan::new(spec(pipeline, vec![]), &schema()).unwrap();
     }
     // A window after a write, and one before an update, are ordinary
     // segments.
@@ -682,91 +673,4 @@ fn sorted_bounded_attach_and_delete_keep_the_matching_binding_types() {
     ] {
         QueryPlan::new(spec(pipeline, vec![]), &schema()).unwrap();
     }
-}
-
-#[test]
-fn unordered_single_witness_requires_terminal_select_limit_one_and_read_only_rows() {
-    use type_bridge_contract::query_plan::{AttachItem, Operation};
-    let matched = || Stage::Match {
-        patterns: vec![isa(0, entity("account")).into()],
-    };
-    let selected = || Stage::Select {
-        bindings: vec![id(0)],
-    };
-    let plan = QueryPlan::new(
-        spec(
-            vec![matched(), selected(), Stage::Limit { rows: 1 }],
-            vec![0],
-        ),
-        &schema(),
-    )
-    .unwrap();
-    assert_eq!(plan.statement_counts(), (1, 0));
-    assert_eq!(
-        decode_query_plan(&plan.canonical_bytes().unwrap(), &schema()).unwrap(),
-        plan
-    );
-    for (tail, expected) in [
-        (
-            vec![selected(), Stage::Limit { rows: 2 }],
-            "query_plan_unordered_truncation",
-        ),
-        (
-            vec![
-                selected(),
-                Stage::Offset { rows: 0 },
-                Stage::Limit { rows: 1 },
-            ],
-            "query_plan_unordered_truncation",
-        ),
-        (
-            vec![Stage::Limit { rows: 1 }, selected()],
-            "query_plan_unordered_truncation",
-        ),
-    ] {
-        let mut pipeline = vec![matched()];
-        pipeline.extend(tail);
-        assert_eq!(
-            QueryPlan::new(spec(pipeline, vec![0]), &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            expected
-        );
-    }
-    for operation in [Operation::Count, Operation::Exists] {
-        let mut specification = spec(
-            vec![matched(), selected(), Stage::Limit { rows: 1 }],
-            vec![],
-        );
-        specification.operation = operation;
-        assert_eq!(
-            QueryPlan::new(specification, &schema())
-                .unwrap_err()
-                .code()
-                .as_str(),
-            "query_plan_unordered_truncation"
-        );
-    }
-    let write = Stage::Attach {
-        items: vec![AttachItem::Has {
-            optional: false,
-            owner: id(0),
-            field: field("score"),
-            operand: literal(1),
-        }],
-    };
-    assert_eq!(
-        QueryPlan::new(
-            spec(
-                vec![matched(), write, selected(), Stage::Limit { rows: 1 }],
-                vec![0]
-            ),
-            &schema()
-        )
-        .unwrap_err()
-        .code()
-        .as_str(),
-        "query_plan_unordered_truncation"
-    );
 }

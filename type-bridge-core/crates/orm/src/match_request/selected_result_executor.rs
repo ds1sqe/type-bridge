@@ -2825,7 +2825,7 @@ mod tests {
         assert!(!statement.contains("let $plan_model_input"), "{statement}");
         let (window, rematch) = statement.split_once("limit ").unwrap();
         assert!(
-            window.contains("select $person, $person_iid, $name, $name_2; distinct;"),
+            window.contains("select $person, $name, $name_2; distinct;"),
             "{statement}"
         );
         assert!(rematch.contains("== $name;"), "{statement}");
@@ -2876,7 +2876,7 @@ mod tests {
         assert!(!rematch.contains("== $name;"), "{statement}");
         // The window keeps only the given column the rematch reads.
         assert!(
-            window.contains("select $person, $person_iid, $name_2; distinct;"),
+            window.contains("select $person, $name_2; distinct;"),
             "{statement}"
         );
         // The hidden binding keeps its join to the root.

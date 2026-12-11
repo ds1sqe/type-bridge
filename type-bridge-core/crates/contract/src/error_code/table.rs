@@ -1890,6 +1890,7 @@ codes! {
     QUERY_PLAN_STEP_ROWS_ALONE = "query_plan_step_rows_alone", InvalidPlan, "insert_many and put_many are a statement of their own";
     QUERY_PLAN_STEP_ROWS_LITERAL = "query_plan_step_rows_literal", InvalidPlan, "insert_many and put_many rows hold literal fields only";
     QUERY_PLAN_STEP_THING_VALUE = "query_plan_step_thing_value", InvalidPlan, "a thing is a value only as a reduce's group or a schema function's argument";
+    QUERY_PLAN_STEP_TIE_BREAK_WITHOUT_SORT = "query_plan_step_tie_break_without_sort", InvalidPlan, "a tie-break orders the sort right before it; write it right after sort";
     QUERY_PLAN_STEP_VALUE_UNBOUND = "query_plan_step_value_unbound", InvalidPlan, "a sorted, selected, grouped, reduced or computed value must read a thing";
     // Several sites use this code with different texts.
     QUERY_PLAN_TRY_BINDING_SHARED = "query_plan_try_binding_shared", InvalidPlan, "Query plan try binding shared";
@@ -1906,7 +1907,6 @@ codes! {
     QUERY_PLAN_UNKNOWN_INPUT = "query_plan_unknown_input", InvalidPlan, "write references an undeclared input";
     QUERY_PLAN_UNKNOWN_INPUT_COLUMN = "query_plan_unknown_input_column", InvalidPlan, "pattern references an undeclared input column";
     QUERY_PLAN_UNKNOWN_TYPE = "query_plan_unknown_type", InvalidPlan, "plan references an undeclared schema type";
-    QUERY_PLAN_UNORDERED_TRUNCATION = "query_plan_unordered_truncation", InvalidPlan, "offset and limit require explicit sort";
     QUERY_PLAN_UPDATE_CARDINALITY = "query_plan_update_cardinality", InvalidPlan, "update requires a single-valued ownership; clear and attach collection values instead";
     QUERY_PLAN_VALUE_TYPE_MISMATCH = "query_plan_value_type_mismatch", InvalidPlan, "comparison operands belong to incompatible scalar domains";
     QUERY_PLAN_WIRE_MISMATCH = "query_plan_wire_mismatch", InvalidPlan, "staged reconstruction changes canonical bytes";

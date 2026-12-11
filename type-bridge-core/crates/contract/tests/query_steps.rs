@@ -384,10 +384,10 @@ fn the_last_step_decides_the_result() {
     };
     let built = all.builder.build(&schema(), semantics()).unwrap();
     assert_eq!(limits(&built), vec![100_001]);
-    // The match's rows, ordered by IID: the lowering adds no stage.
+    // The match's rows in TypeDB's order: the lowering adds no stage.
     assert!(matches!(
         built.pipeline(),
-        [Stage::Match { .. }, Stage::Sort { .. }, Stage::Limit { .. }]
+        [Stage::Match { .. }, Stage::Limit { .. }]
     ));
 
     let page = item
@@ -897,8 +897,7 @@ fn one_handle_is_one_variable() {
     );
     assert_eq!(price_reads(&regrouped), 1);
     // An optional column of the matched item is that variable, its
-    // condition joining the match: two columns of one binding, ordered by
-    // one IID tie-break.
+    // condition joining the match: two columns of one binding.
     let twice = build(&select(vec![
         Column::Model(item.clone()),
         Column::Optional(dear.clone()),
@@ -908,11 +907,6 @@ fn one_handle_is_one_variable() {
     };
     assert_eq!(columns[0], columns[1]);
     assert_eq!(price_reads(&twice), 1);
-    let tie_breaks = twice.pipeline().iter().find_map(|stage| match stage {
-        Stage::Sort { terms } => Some(terms.len()),
-        _ => None,
-    });
-    assert_eq!(tie_breaks, Some(1));
     // An optional field is bound in its own `try`, read there by a sort
     // key and a reducer.
     let maybe = item.optional_field(attribute("tag"));
@@ -1305,63 +1299,37 @@ fn naming_the_deleted_model_again_matches_it_afresh() {
 }
 
 #[test]
-fn a_step_sort_ends_in_the_things_iid_even_without_a_window() {
+fn a_step_sort_keeps_its_keys_and_a_tie_break_adds_the_iid() {
     use type_bridge_contract::query_plan::Pattern;
     let item = Thing::exact(entity("item"));
-    let by_price = (item.field(attribute("price")), OrderDirection::Descending);
-    for keys in [
-        vec![by_price.clone()],
-        vec![by_price, (item.iid(), OrderDirection::Ascending)],
-    ] {
-        let plan = build(&item.step().sort(keys).count());
-        let [Stage::Match { patterns }, ..] = plan.pipeline() else {
-            panic!("leading match")
-        };
-        let terms = plan
-            .pipeline()
+    let by_price = vec![(item.field(attribute("price")), OrderDirection::Descending)];
+    let sort_terms = |plan: &QueryPlan| {
+        plan.pipeline()
             .iter()
-            .find_map(|s| match s {
-                Stage::Sort { terms } => Some(terms),
+            .find_map(|stage| match stage {
+                Stage::Sort { terms } => Some(terms.clone()),
                 _ => None,
             })
-            .unwrap();
-        assert_eq!(terms.len(), 2);
-        assert_eq!(terms[0].direction(), OrderDirection::Descending);
-        assert_eq!(terms[1].direction(), OrderDirection::Ascending);
-        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())) || plan.pipeline().iter().any(|s| matches!(s, Stage::Match { patterns } if patterns.iter().any(|p| matches!(p, Pattern::Read(QueryPattern::Try { patterns }) if patterns.iter().any(|p| matches!(p,QueryPattern::Let { binding, expr: Expr::Iid { .. } } if *binding == terms[1].binding())))))));
-    }
-}
-
-#[test]
-fn an_unsorted_window_orders_by_iid_before_reducing() {
-    use type_bridge_contract::query_plan::Pattern;
-    let account = Thing::exact(entity("account"));
-    for (window, groups) in [
-        (account.step().limit(2), vec![]),
-        (
-            account.step().offset(1),
-            vec![account.field(attribute("id"))],
-        ),
-    ] {
-        let plan = build(&window.reduce(groups, vec![(Reducer::Count, None)]));
-        let stages = plan.pipeline();
-        let pos = stages
-            .iter()
-            .position(|s| matches!(s, Stage::Limit { .. } | Stage::Offset { .. }))
-            .unwrap();
-        let Stage::Sort { terms } = &stages[pos - 1] else {
-            panic!("sort before window")
-        };
-        let Stage::Match { patterns } = &stages[0] else {
-            panic!("leading match")
-        };
-        assert!(patterns.iter().any(|p| matches!(p, Pattern::Let { binding, expr: Expr::Iid {..} } if *binding == terms[0].binding())));
-        assert!(
-            stages[pos + 1..]
-                .iter()
-                .any(|s| matches!(s, Stage::Reduce { .. }))
-        );
-    }
+            .unwrap()
+    };
+    // The dearest items first; items of one price keep TypeDB's order.
+    let sorted = build(&item.step().sort(by_price.clone()).count());
+    assert_eq!(stage_kinds(&sorted), ["match", "sort"]);
+    assert_eq!(sort_terms(&sorted).len(), 1);
+    // With the tie-break, items of one price follow their IIDs, bound by a
+    // match right before the sort.
+    let broken = build(&item.step().sort(by_price).tie_break().count());
+    assert_eq!(stage_kinds(&broken), ["match", "match", "sort"]);
+    let terms = sort_terms(&broken);
+    assert_eq!(terms.len(), 2);
+    assert_eq!(terms[1].direction(), OrderDirection::Ascending);
+    let Stage::Match { patterns } = &broken.pipeline()[1] else {
+        panic!("the tie-break's match")
+    };
+    assert!(matches!(
+        patterns.as_slice(),
+        [Pattern::Let { binding, expr: Expr::Iid { .. } }] if *binding == terms[1].binding()
+    ));
 }
 
 #[test]
@@ -1885,8 +1853,8 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
 
     // A required column filters the answer's rows before its window, so
     // `first` and `count` are over the rows the select answers: `reduce
-    // ...; match let $least_required = $least; let $account_iid = ...;
-    // sort ...; limit 1;` and `... match let ...;` counted.
+    // ...; match let $least_required = $least; limit 1;` and `... match
+    // let ...;` counted.
     let required_rows = plan(&[
         per_buyer.clone(),
         select(vec![
@@ -1897,7 +1865,7 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
     for (step, stages) in [
         (
             required_rows.first(),
-            vec!["match", "reduce", "match", "sort", "limit"],
+            vec!["match", "reduce", "match", "limit"],
         ),
         (required_rows.count(), vec!["match", "reduce", "match"]),
     ] {
@@ -1982,8 +1950,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     let balance = owns(entity("account"), "balance");
     // The buyer who bought the most stocked item gets its purchase count
     // as its balance: an output is the sort key, the other the value
-    // written on the group. The buyer's IID breaks ties, bound in a match
-    // after the reduce.
+    // written on the group.
     let busiest = build(
         &per_buyer
             .sort(vec![(most.clone(), OrderDirection::Descending)])
@@ -1992,7 +1959,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     );
     assert_eq!(
         stage_kinds(&busiest),
-        ["match", "reduce", "match", "sort", "limit", "update"]
+        ["match", "reduce", "sort", "limit", "update"]
     );
     let Some(Stage::Reduce {
         assignments,
@@ -2040,13 +2007,9 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         refusal(&account.set(vec![(balance, bought)])),
         "query_plan_reduce_dropped_binding"
     );
-    // A read after a reduce is capped as any read. Its first window, with
-    // none before the reduce, gets the library's IID tie-break by the
-    // things its rows hold, a group thing or a thing a later match names
-    // (`reduce $c = count groupby $item; match let $i = iid($item); sort
-    // $i asc; limit 100001;`); rows that hold no thing keep TypeDB's
-    // order (`reduce $n = count; limit 100001;`). The answer's `select` is
-    // its returned columns.
+    // A read after a reduce is capped as any read, in TypeDB's order
+    // (`reduce $c = count groupby $item; limit 100001;`). The answer's
+    // `select` is its returned columns.
     let items = item.step().count();
     let n = items.outputs()[0].clone();
     let per_item = purchase
@@ -2060,42 +2023,35 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         ),
         (
             plan(&[per_item.clone(), select(vec![Column::Model(item.clone())])]),
-            vec!["match", "reduce", "match", "sort", "limit"],
+            vec!["match", "reduce", "limit"],
         ),
         (
             plan(&[
                 per_item.clone(),
                 select(vec![Column::Model(item.clone()), Column::Value(c.clone())]),
             ]),
-            vec!["match", "reduce", "match", "sort", "limit"],
+            vec!["match", "reduce", "limit"],
         ),
         (
             per_item.distinct(),
-            vec!["match", "reduce", "distinct", "match", "sort", "limit"],
+            vec!["match", "reduce", "distinct", "limit"],
         ),
         // The item named again after the count is matched afresh.
         (
             plan(&[items, select(vec![Column::Model(item.clone())])]),
-            vec!["match", "reduce", "match", "sort", "limit"],
+            vec!["match", "reduce", "match", "limit"],
         ),
         // A grouped reduce that ends the statement answers its groups as
-        // rows, a group thing as its model, capped and tie-broken as above.
-        (
-            per_item.clone(),
-            vec!["match", "reduce", "match", "sort", "limit"],
-        ),
+        // rows, a group thing as its model, capped as above.
+        (per_item.clone(), vec!["match", "reduce", "limit"]),
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
     }
-    // `first` and `one` narrow a grouped reduce with a `limit` after it:
-    // grouped by a thing, the tie-break is the thing's IID, after a sort
-    // written there too; grouped by values alone, TypeDB keeps the groups
-    // it chooses (`reduce $n = count groupby $tag; limit 1;`).
+    // `first` and `one` narrow a grouped reduce with a `limit` after it,
+    // in TypeDB's order of the groups (`reduce $n = count groupby $item;
+    // limit 1;`).
     for step in [per_item.first(), per_item.one()] {
-        assert_eq!(
-            stage_kinds(&build(&step)),
-            ["match", "reduce", "match", "sort", "limit"]
-        );
+        assert_eq!(stage_kinds(&build(&step)), ["match", "reduce", "limit"]);
     }
     assert_eq!(
         stage_kinds(&build(
@@ -2103,7 +2059,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
                 .sort(vec![(c.clone(), OrderDirection::Descending)])
                 .first()
         )),
-        ["match", "reduce", "match", "sort", "limit"]
+        ["match", "reduce", "sort", "limit"]
     );
     let per_tag = purchase.step().reduce(
         vec![item.field(attribute("tag"))],
@@ -2215,16 +2171,16 @@ fn a_later_step_keeps_the_conditions_on_a_group_thing() {
         (required(3).count(), vec!["has", "compare"]),
         (required(100).exists(), vec!["has", "compare"]),
         (sum(required(3), &tags), vec!["has", "compare"]),
-        (required(3), vec!["has", "compare", "iid"]),
+        (required(3), vec!["has", "compare"]),
         (optional(3).count(), vec!["isa", "has", "compare"]),
         (optional(100).exists(), vec!["isa", "has", "compare"]),
         (sum(optional(3), &alikes), vec!["isa", "has", "compare"]),
-        (optional(3), vec!["isa", "has", "compare", "iid"]),
+        (optional(3), vec!["isa", "has", "compare"]),
         (
             plan(&[per_alike.clone(), alike.step()]).count(),
             vec!["isa"],
         ),
-        (plan(&[per_alike.clone(), alike.step()]), vec!["isa", "iid"]),
+        (plan(&[per_alike.clone(), alike.step()]), vec!["isa"]),
     ] {
         assert_eq!(later(&step), patterns, "{step:?}");
     }
@@ -2288,22 +2244,19 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
 
     // A read answers a model per row; `distinct` after it compares whole
     // rows, cheap item included.
-    assert_eq!(
-        stage_kinds(&build(&dearer.step())),
-        ["match", "sort", "limit"]
-    );
+    assert_eq!(stage_kinds(&build(&dearer.step())), ["match", "limit"]);
     assert_eq!(
         stage_kinds(&build(&dearer.step().distinct())),
-        ["match", "distinct", "sort", "limit"]
+        ["match", "distinct", "limit"]
     );
     // After a `select` of the dearer item, a row per item.
     let items = build(&plan(&[dearer.step(), per_item().distinct()]));
     assert_eq!(
         stage_kinds(&items),
-        ["match", "select", "distinct", "sort", "limit"]
+        ["match", "select", "distinct", "limit"]
     );
-    // It keeps the dearer item, and its IID that orders the window.
-    assert_eq!(selected(&items), [2]);
+    // It keeps the dearer item alone.
+    assert_eq!(selected(&items), [1]);
     assert_eq!(
         stage_kinds(&build(
             &plan(&[dearer.step(), per_item().distinct()]).count()
@@ -2343,14 +2296,14 @@ fn select_and_distinct_are_recorded_where_they_are_written() {
     // As the answer, `select` is the answer's columns: no stage of its own.
     assert_eq!(
         stage_kinds(&build(&plan(&[dearer.step(), per_item()]))),
-        ["match", "sort", "limit"]
+        ["match", "limit"]
     );
     // A later step that reads a handle the `select` dropped matches it
     // afresh, as TypeQL binds a dropped name again in a later match: the
     // cheap items are every cheap item again, beside each dearer one.
     assert_eq!(
         stage_kinds(&build(&plan(&[dearer.step(), per_item(), cheap.step()]))),
-        ["match", "select", "match", "sort", "limit"]
+        ["match", "select", "match", "limit"]
     );
     let (cheap_purchase, _) = insert(purchase_type(), vec![], vec![(item_role(), cheap)]);
     assert_eq!(
@@ -2370,7 +2323,7 @@ fn a_value_in_scope_is_read_as_it_was_bound() {
     let scores = select(vec![Column::Value(score.clone())]).distinct();
     assert_eq!(
         stage_kinds(&build(&scores)),
-        ["match", "select", "distinct", "sort", "limit"]
+        ["match", "select", "distinct", "limit"]
     );
     assert_eq!(
         stage_kinds(&build(&scores.count())),
@@ -2839,7 +2792,7 @@ fn a_select_without_a_required_thing_answers_the_rows_its_try_makes() {
 }
 
 #[test]
-fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
+fn an_optional_model_breaks_ties_by_its_iid_in_a_try_and_keeps_its_window() {
     // Selected or sorted, the purchase's field is read where the purchase
     // is matched, so the purchase stays optional and the value is absent
     // with it, or without it.
@@ -2876,28 +2829,42 @@ fn an_optional_model_orders_by_its_optional_iid_and_keeps_its_window() {
     assert!(!built.output_is_optional(columns[0]));
     assert!(built.output_is_optional(columns[1]));
     assert!(built.output_is_optional(columns[2]));
-    let Some(Stage::Match { patterns }) = built.pipeline().first() else {
-        panic!("a leading match");
+    // Sorted by the account's score, ties broken: the tie-break's match
+    // binds the account's IID, and the purchase's in a `try`, so an
+    // account without a purchase keeps its row, its IID absent (it sorts
+    // first, as TypeDB sorts an absent value).
+    use type_bridge_contract::query_plan::Pattern;
+    let tied = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(purchase.clone()),
+    ])
+    .sort(vec![(
+        account.field(attribute("score")),
+        OrderDirection::Ascending,
+    )])
+    .tie_break();
+    let built = build(&tied);
+    let QueryOutput::Rows { columns } = built.output() else {
+        panic!("selected rows")
     };
-    let tried: Vec<_> = patterns
+    let tie_break = built
+        .pipeline()
         .iter()
-        .filter_map(|pattern| match pattern {
-            type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Try { patterns }) => {
-                Some(patterns)
-            }
-            _ => None,
-        })
-        .collect();
-    let [tried] = tried.as_slice() else {
-        panic!("one try: {patterns:#?}");
+        .position(|stage| matches!(stage, Stage::Sort { .. }))
+        .and_then(|sort| built.pipeline().get(sort - 1));
+    let Some(Stage::Match { patterns }) = tie_break else {
+        panic!("the tie-break's match: {:#?}", built.pipeline());
     };
-    assert!(tried.iter().any(|pattern| matches!(
-        pattern,
-        QueryPattern::Let {
-            expr: Expr::Iid { .. },
-            ..
-        }
-    )));
+    assert!(
+        matches!(patterns.as_slice(), [
+            Pattern::Let { expr: Expr::Iid { binding: account }, .. },
+            Pattern::Read(QueryPattern::Try { patterns: tried }),
+        ] if *account == columns[0] && matches!(tried.as_slice(), [
+            QueryPattern::Let { expr: Expr::Iid { binding: purchase }, .. },
+        ] if *purchase == columns[1])),
+        "{:#?}",
+        built.pipeline()
+    );
     let other = Thing::exact(purchase_type());
     let other = other.and(other.links(buyer_role(), &account));
     let both = select(vec![

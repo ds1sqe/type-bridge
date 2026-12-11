@@ -67,9 +67,8 @@ fn shelf_deletes_after_a_reduce_and_a_match_on_its_group() {
 }
 
 /// The shelf as steps: the reduce is a stage, its output the sort key and
-/// its group the listing the delete removes. The listing's IID, bound after
-/// the reduce, breaks ties in the sort (measured on TypeDB 3.16: it deletes
-/// two listings).
+/// its group the listing the delete removes (measured on TypeDB 3.16: it
+/// deletes two listings).
 #[test]
 fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
     let declared = declared();
@@ -81,7 +80,7 @@ fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
         .unwrap();
     lowers_to(
         &plan,
-        &["match", "reduce", "match", "sort", "limit", "delete"],
+        &["match", "reduce", "sort", "limit", "delete"],
         concat!(
             "given $stock: integer, $name: string; match $store isa store; $item isa! item; ",
             "$listing has stock $listing_stock; $store has name $store_name; ",
@@ -89,8 +88,53 @@ fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
             "$listing isa! listing, links (product: $item, seller: $store); ",
             "$listing_stock == $stock; $store_name == $name; ",
             "reduce $min_item_price = min($item_price) groupby $listing; ",
-            "match let $listing_iid = iid($listing); ",
-            "sort $min_item_price asc, $listing_iid asc; limit 2; delete $listing; reduce $PlanCount = count;",
+            "sort $min_item_price asc; limit 2; delete $listing; reduce $PlanCount = count;",
+        ),
+    );
+}
+
+/// B-bay's two cheapest listings, those of one price in IID order: the
+/// tie-break step's expansion is one match right before the sort that
+/// binds the IID of every thing of the row the sort does not order, the
+/// store being pinned by its key; their terms end the sort.
+#[test]
+fn a_tie_break_orders_the_rows_things_by_iid_after_the_sort_keys() {
+    use type_bridge_contract::query_steps::{Thing, Value};
+    let declared = declared();
+    let bay = Thing::get(
+        shop::entity("store"),
+        attribute("name"),
+        Value::literal(CanonicalValue::String(
+            CanonicalString::new("B-bay").unwrap(),
+        )),
+    );
+    let item = Thing::exact(shop::entity("item"));
+    let listing = Thing::exact(shop::listing_type());
+    let listing = listing
+        .and(listing.links(shop::role("seller"), &bay))
+        .and(listing.links(shop::role("product"), &item));
+    let plan = listing
+        .step()
+        .sort(vec![(
+            item.field(attribute("price")),
+            OrderDirection::Ascending,
+        )])
+        .tie_break()
+        .limit(2)
+        .record()
+        .unwrap()
+        .builder
+        .build(&declared, semantics(&declared))
+        .unwrap();
+    lowers_to(
+        &plan,
+        &["match", "match", "sort", "limit", "select"],
+        concat!(
+            "given $name: string; match $store isa store; $item isa! item; ",
+            "$store has name $store_name; $item has price $item_price; ",
+            "$listing isa! listing, links (product: $item, seller: $store); $store_name == $name; ",
+            "match let $listing_iid = iid($listing); let $item_iid = iid($item); ",
+            "sort $item_price asc, $listing_iid asc, $item_iid asc; limit 2; select $listing;",
         ),
     );
 }

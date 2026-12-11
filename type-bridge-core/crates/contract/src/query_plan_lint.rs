@@ -121,9 +121,15 @@ pub const LINTS: &[LintEntry] = &[LintEntry {
 /// library wrote itself.
 pub struct Scan<'a> {
     plan: &'a QueryPlan,
-    index: SchemaIndex<'a>,
-    profile: crate::semantic_profile::SemanticProfile,
+    facts: Facts<'a>,
     utility_window: Option<usize>,
+}
+
+/// The schema a scope is read against: which fields are keys and which a
+/// thing can own several of.
+pub(super) struct Facts<'a> {
+    pub(super) index: SchemaIndex<'a>,
+    pub(super) profile: crate::semantic_profile::SemanticProfile,
 }
 
 /// The lints of `plan`, in stage order. `utility_window` says the plan's
@@ -140,8 +146,10 @@ pub fn plan_lints(
 ) -> Result<Vec<Lint>, Diagnostic> {
     let scan = Scan {
         plan,
-        index: SchemaIndex::new(schema),
-        profile: plan_profile(plan.managed_semantics())?,
+        facts: Facts {
+            index: SchemaIndex::new(schema),
+            profile: plan_profile(plan.managed_semantics())?,
+        },
         utility_window: utility_window
             .then(|| {
                 plan.pipeline()
@@ -163,22 +171,27 @@ pub fn plan_lints(
     Ok(lints)
 }
 
-/// The things and fields a window's rows differ by, and what pins them.
+/// The things and fields a window's rows differ by, and what pins them:
+/// what `lint_window_order` checks a sort against and what the tie-break
+/// step appends to one.
 #[derive(Default)]
-struct Scope {
-    things: BTreeMap<BindingId, Option<TypeId>>,
+pub(super) struct Scope {
+    pub(super) things: BTreeMap<BindingId, Option<TypeId>>,
+    /// Things bound only in a `try` or an `or` branch: a row may lack them.
+    pub(super) optional: BTreeSet<BindingId>,
     /// Bindings of fields a thing can own several of, and reduce groups
-    /// that are values: only a sort term orders them.
-    values: BTreeSet<BindingId>,
+    /// that are values: only a sort term orders them. A duration has no
+    /// order in TypeDB and is not one.
+    pub(super) values: BTreeSet<BindingId>,
     /// Things a key or IID condition pins to one thing.
-    pinned: BTreeSet<BindingId>,
+    pub(super) pinned: BTreeSet<BindingId>,
     /// A binding that names a thing's IID or key, by the thing.
-    identifies: BTreeMap<BindingId, BindingId>,
+    pub(super) identifies: BTreeMap<BindingId, BindingId>,
     /// Whether every stage so far keeps one row per input row.
     one_row: bool,
 }
 
-impl Scan<'_> {
+impl Facts<'_> {
     fn key(&self, owner: Option<&TypeId>, attribute: &AttributeId) -> bool {
         owner.is_some_and(|owner| self.index.type_owns_key(owner, attribute))
     }
@@ -192,7 +205,7 @@ impl Scan<'_> {
     }
 
     /// The scope of the rows `stages` leave.
-    fn scope(&self, stages: &[Stage]) -> Scope {
+    pub(super) fn scope(&self, stages: &[Stage]) -> Scope {
         let mut scope = Scope {
             one_row: true,
             ..Scope::default()
@@ -228,6 +241,7 @@ impl Scan<'_> {
                         scope
                             .things
                             .insert(thing.binding, Some(thing.type_id.clone()));
+                        scope.optional.remove(&thing.binding);
                     }
                     scope.one_row &= matches!(stage, Stage::Insert { .. });
                 }
@@ -235,15 +249,18 @@ impl Scan<'_> {
                     for item in items {
                         if let DeleteItem::Thing { binding, .. } = item {
                             scope.things.remove(binding);
+                            scope.optional.remove(binding);
                         }
                     }
                 }
                 Stage::Select { bindings } => {
                     scope.things.retain(|thing, _| bindings.contains(thing));
+                    scope.optional.retain(|thing| bindings.contains(thing));
                     scope.values.retain(|value| bindings.contains(value));
                 }
                 Stage::Reduce { groups, .. } => {
                     scope.things.retain(|thing, _| groups.contains(thing));
+                    scope.optional.retain(|thing| groups.contains(thing));
                     scope.values = groups
                         .iter()
                         .filter(|group| !scope.things.contains_key(group))
@@ -261,26 +278,50 @@ impl Scan<'_> {
         let mut types = BTreeMap::new();
         let mut fields = Vec::new();
         let mut equal = Vec::new();
+        // A thing an earlier stage bound for every row stays required.
+        let mut required: BTreeSet<BindingId> = scope
+            .things
+            .keys()
+            .filter(|thing| !scope.optional.contains(thing))
+            .copied()
+            .collect();
+        let mut nested = BTreeSet::new();
         for pattern in patterns {
-            walk_positive(pattern, &mut |pattern| match pattern {
-                QueryPattern::Isa {
-                    binding, type_id, ..
-                } => {
-                    types.insert(*binding, type_id.clone());
-                    scope.things.entry(*binding).or_insert(None);
-                }
-                QueryPattern::Links {
-                    relation,
-                    relation_id,
-                    players,
-                    ..
-                } => {
-                    types.insert(*relation, relation_id.clone());
-                    scope.things.entry(*relation).or_insert(None);
-                    for player in players {
-                        scope.things.entry(player.player()).or_insert(None);
+            let top = std::ptr::from_ref::<QueryPattern>(pattern);
+            walk_positive(pattern, &mut |pattern| {
+                let mut bound = |thing: BindingId| {
+                    if std::ptr::eq(pattern, top) {
+                        required.insert(thing);
+                    } else {
+                        nested.insert(thing);
                     }
+                };
+                match pattern {
+                    QueryPattern::Isa {
+                        binding, type_id, ..
+                    } if matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) => {
+                        types.insert(*binding, type_id.clone());
+                        scope.things.entry(*binding).or_insert(None);
+                        bound(*binding);
+                    }
+                    QueryPattern::Links {
+                        relation,
+                        relation_id,
+                        players,
+                        ..
+                    } => {
+                        types.insert(*relation, relation_id.clone());
+                        scope.things.entry(*relation).or_insert(None);
+                        bound(*relation);
+                        for player in players {
+                            scope.things.entry(player.player()).or_insert(None);
+                            bound(player.player());
+                        }
+                    }
+                    _ => {}
                 }
+            });
+            walk_positive(pattern, &mut |pattern| match pattern {
                 QueryPattern::Iid { binding, .. } => {
                     scope.pinned.insert(*binding);
                 }
@@ -320,6 +361,8 @@ impl Scan<'_> {
                 _ => {}
             });
         }
+        scope.optional.extend(nested.difference(&required));
+        scope.optional.retain(|thing| !required.contains(thing));
         for (thing, type_id) in &mut scope.things {
             if type_id.is_none() {
                 *type_id = types.get(thing).cloned();
@@ -332,7 +375,9 @@ impl Scan<'_> {
                 if equal.contains(&attribute) {
                     scope.pinned.insert(owner);
                 }
-            } else if self.multi_valued(owner_type.as_ref(), attribute_id) {
+            } else if self.multi_valued(owner_type.as_ref(), attribute_id)
+                && self.index.attribute_domain(attribute_id) != Some(ValueTypeTag::Duration)
+            {
                 scope.values.insert(attribute);
             }
         }
@@ -376,7 +421,7 @@ fn window_order(scan: &Scan<'_>) -> Vec<usize> {
         })
         .filter(|(index, _)| {
             let before = &pipeline[..*index];
-            let scope = scan.scope(before);
+            let scope = scan.facts.scope(before);
             if scope.one_row && one_input_row {
                 return false;
             }

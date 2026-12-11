@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_counts_stay_one_read_and_one_write_and_an_unordered_limit_is_refused() {
+    fn snapshot_counts_stay_one_read_and_one_write() {
         let plan = crate::query_plan_exec::race::delete_doctors_returning();
         assert_eq!(plan.statement_counts(), (1, 1));
         let explanation = explain(&plan).unwrap();
@@ -166,17 +166,6 @@ mod tests {
             (explanation.read_statements, explanation.write_statements),
             plan.statement_counts()
         );
-        let mut wire = serde_json::to_value(&plan).unwrap();
-        wire["pipeline"].as_array_mut().unwrap().push(
-            serde_json::to_value(type_bridge_contract::query_plan::Stage::Limit { rows: 1 })
-                .unwrap(),
-        );
-        let error = type_bridge_contract::query_plan::decode_query_plan(
-            &type_bridge_contract::codec::to_canonical_json(&wire).unwrap(),
-            &crate::query_plan_exec::race::schema(),
-        )
-        .unwrap_err();
-        assert_eq!(error.code().as_str(), "query_plan_unordered_truncation");
     }
 
     #[test]

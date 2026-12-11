@@ -788,15 +788,6 @@ fn key_of(
     }
 }
 
-/// Where a window's tie-break binds an optional thing's IID: in the `try`
-/// at this position of the leading match or of a later stage's match, or,
-/// for a reduce's group that may be absent, in a `try` of its own.
-enum Place {
-    Leading(usize),
-    Stage(usize, usize),
-    Own,
-}
-
 /// A key request: one binding, or one operand.
 enum QueryOperandOrBinding {
     Binding(BindingId),
@@ -804,89 +795,6 @@ enum QueryOperandOrBinding {
 }
 
 impl ReadPlan {
-    /// The things in scope at `window` after the reduce at `reduce`: its
-    /// group things, then each thing a later match declares, less those a
-    /// later `select` or `delete` drops. A thing declared in a `try` is
-    /// optional, with its match and the `try`'s position there; an optional
-    /// group thing has none.
-    fn things_after_reduce(
-        &self,
-        reduce: usize,
-        window: usize,
-    ) -> (Vec<BindingId>, BTreeMap<BindingId, Place>) {
-        let is_thing = |binding: &BindingId| {
-            matches!(
-                self.origins.get(usize::from(binding.get())),
-                Some(Origin::Thing(_))
-            )
-        };
-        let mut things = BTreeSet::new();
-        let mut optional = BTreeMap::new();
-        for (index, stage) in self.stages[..window].iter().enumerate().skip(reduce) {
-            match stage {
-                Stage::Reduce { groups, .. } => {
-                    // A group thing matched only in a `try` may be absent:
-                    // its IID is bound in a `try` of its own after the reduce.
-                    let required = |thing: &BindingId| {
-                        self.patterns
-                            .iter()
-                            .chain(self.stages[..index].iter().flat_map(|stage| match stage {
-                                Stage::Match { patterns } => patterns.as_slice(),
-                                _ => &[],
-                            }))
-                            .any(|pattern| {
-                                matches!(pattern, Pattern::Read(QueryPattern::Isa { binding, .. })
-                                    if binding == thing)
-                            })
-                    };
-                    let (present, absent): (Vec<BindingId>, Vec<BindingId>) =
-                        groups.iter().copied().filter(is_thing).partition(required);
-                    things = present.into_iter().collect();
-                    optional = absent
-                        .into_iter()
-                        .map(|thing| (thing, Place::Own))
-                        .collect();
-                }
-                Stage::Match { patterns } => {
-                    for (position, pattern) in patterns.iter().enumerate() {
-                        match pattern {
-                            Pattern::Read(QueryPattern::Isa { binding, .. })
-                                if is_thing(binding) =>
-                            {
-                                things.insert(*binding);
-                            }
-                            Pattern::Read(QueryPattern::Try { patterns }) => {
-                                for pattern in patterns {
-                                    if let QueryPattern::Isa { binding, .. } = pattern
-                                        && is_thing(binding)
-                                    {
-                                        optional.insert(*binding, Place::Stage(index, position));
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Stage::Select { bindings } => {
-                    things.retain(|thing| bindings.contains(thing));
-                    optional.retain(|thing, _| bindings.contains(thing));
-                }
-                Stage::Delete { items } => {
-                    for item in items {
-                        if let DeleteItem::Thing { binding, .. } = item {
-                            things.remove(binding);
-                            optional.remove(binding);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        optional.retain(|thing, _| !things.contains(thing));
-        (things.into_iter().collect(), optional)
-    }
-
     fn root_things(&self) -> Vec<BindingId> {
         let mut things: Vec<_> = self
             .patterns
@@ -1080,396 +988,119 @@ impl ReadPlan {
         }
     }
 
-    /// Order windows and break ties in authored step sorts: a window keeps an earlier
-    /// step sort across a write. An unordered window is ordered by the
-    /// IIDs of its selected things, then by the visible value columns of
-    /// ordered types: a thing that owns several values gives rows that
-    /// differ only there. A read plan has one run.
-    fn order_window(&mut self, schema: &DeclaredSchema, step_sort: bool) {
-        let mut runs = Vec::new();
-        let mut start = 0;
-        for (index, stage) in self.stages.iter().enumerate() {
-            if stage.read_stage().is_none() {
-                if start < index {
-                    runs.push((start, index));
-                }
-                start = index + 1;
-            } else if matches!(stage, Stage::Select { .. })
-                && start < index
-                && self.stages[start..index]
-                    .iter()
-                    .any(|s| matches!(s, Stage::Sort { .. }))
-            {
-                runs.push((start, index));
-                start = index;
+    /// Complete the sorts `tie_breaks` names, and order a deletion
+    /// snapshot's windows: its capture and its delete are two statements
+    /// over one prefix, which must cut the same rows, so each window
+    /// before the snapshot's fetch is ordered totally, by a sort of its
+    /// own where it has none.
+    fn break_ties(&mut self, facts: &super::lint::Facts<'_>, tie_breaks: &BTreeSet<usize>) {
+        let mut sorts = tie_breaks.clone();
+        let mut added = BTreeSet::new();
+        let fetch = self.stages.windows(2).position(|pair| {
+            matches!(pair, [Stage::Fetch(document), Stage::Delete { items }]
+                if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding, .. } if *binding == document.thing)))
+        });
+        for window in (0..fetch.unwrap_or(0)).rev() {
+            if !matches!(
+                self.stages[window],
+                Stage::Offset { .. } | Stage::Limit { .. }
+            ) {
+                continue;
+            }
+            let sort = self.stages[..window]
+                .iter()
+                .rposition(|stage| {
+                    matches!(
+                        stage,
+                        Stage::Sort { .. } | Stage::Match { .. } | Stage::Reduce { .. }
+                    )
+                })
+                .filter(|index| matches!(self.stages[*index], Stage::Sort { .. }));
+            if let Some(sort) = sort {
+                sorts.insert(sort);
+            } else {
+                self.stages.insert(window, Stage::Sort { terms: vec![] });
+                let shift = |sort: usize| sort + usize::from(sort >= window);
+                sorts = sorts.into_iter().map(shift).collect();
+                added = added.into_iter().map(shift).collect();
+                sorts.insert(window);
+                added.insert(window);
             }
         }
-        if start < self.stages.len() {
-            runs.push((start, self.stages.len()));
-        }
-        let end = self.stages.len();
-        // Later runs first, so inserting a sort leaves earlier indices.
-        for (start, stop) in runs.into_iter().rev() {
-            self.order_run(start, stop, stop == end, schema, step_sort);
+        // Later sorts first, so a match inserted before one leaves the
+        // earlier indices.
+        for written in sorts.into_iter().rev() {
+            let sort = self.tie_break(written, facts);
+            // A sort the snapshot wrote with nothing to order by goes.
+            if added.contains(&written)
+                && matches!(&self.stages[sort], Stage::Sort { terms } if terms.is_empty())
+            {
+                self.stages.remove(sort);
+            }
         }
     }
 
-    fn order_run(
-        &mut self,
-        start: usize,
-        stop: usize,
-        last: bool,
-        schema: &DeclaredSchema,
-        step_sort: bool,
-    ) {
-        let Some(window) = self.stages[start..stop]
+    /// Append to the sort at `sort` the IID of every thing in scope that
+    /// no term identifies and no key or IID condition pins, then every
+    /// value a row can hold several of that is not a term: what
+    /// `lint_window_order` asks of a sort that orders rows totally. The IIDs are bound by a match right before the
+    /// sort, an optional thing's in a `try` (absent, it sorts first
+    /// ascending). Returns the sort's index after it.
+    fn tie_break(&mut self, sort: usize, facts: &super::lint::Facts<'_>) -> usize {
+        let mut before = Vec::with_capacity(sort + 1);
+        before.push(Stage::Match {
+            patterns: self.patterns.clone(),
+        });
+        before.extend(self.stages[..sort].iter().cloned());
+        let scope = facts.scope(&before);
+        let Stage::Sort { terms } = &self.stages[sort] else {
+            unreachable!("a tie-break completes a sort")
+        };
+        let mut identified: BTreeSet<BindingId> = terms
             .iter()
-            .position(|stage| {
-                matches!(stage, Stage::Offset { .. } | Stage::Limit { .. })
-                    || step_sort && matches!(stage, Stage::Sort { terms } if !terms.is_empty())
-            })
-            .map(|offset| start + offset)
-        else {
-            return;
-        };
-        let explicit = matches!(self.stages[window], Stage::Sort { .. });
-        // A sort since the last match or reduce orders the window, as the
-        // truncation rule reads it: a run split at a select must not hide it.
-        if !explicit && Stage::stream_is_sorted(&self.stages[..window]) {
-            return;
-        }
-        // The things of the window's rows: the leading match's, or after a
-        // reduce its group things and the things later matches declare,
-        // less those a select or delete dropped. An optional thing's IID is
-        // bound inside its `try`.
-        let reduce = self.stages[..window]
-            .iter()
-            .rposition(|stage| matches!(stage, Stage::Reduce { .. }));
-        let (mut things, optional) = match reduce {
-            None => {
-                let things = self.root_things();
-                let mut optional = BTreeMap::new();
-                for (position, pattern) in self.patterns.iter().enumerate() {
-                    if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
-                        for pattern in patterns {
-                            if let QueryPattern::Isa { binding, .. } = pattern
-                                && !things.contains(binding)
-                            {
-                                optional.insert(*binding, Place::Leading(position));
-                            }
-                        }
-                    }
-                }
-                (things, optional)
-            }
-            Some(reduce) => self.things_after_reduce(reduce, window),
-        };
-        things.extend(optional.keys().copied());
-        // The patterns that bind the window's values: the leading match's,
-        // and those of the matches after the last reduce or in this run. An
-        // authored sort keeps its keys; only a value a later match reads in
-        // a `try` before the window, a multi-valued answer column, is added.
-        let matched_from = reduce.map_or(start, |reduce| reduce + 1);
-        let mut pool: Vec<&QueryPattern> = Vec::new();
-        if reduce.is_none() && !explicit {
-            pool.extend(self.patterns.iter().filter_map(|pattern| match pattern {
-                Pattern::Read(pattern) => Some(pattern),
-                _ => None,
-            }));
-        }
-        for stage in &self.stages[matched_from..window] {
-            if let Stage::Match { patterns } = stage {
-                for pattern in patterns {
-                    match pattern {
-                        Pattern::Read(QueryPattern::Try { patterns }) => pool.extend(patterns),
-                        Pattern::Read(pattern) if !explicit => pool.push(pattern),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        let select = self.stages[..window]
-            .iter()
-            .rposition(|stage| matches!(stage, Stage::Select { .. }))
-            .filter(|index| reduce.is_none_or(|reduce| *index > reduce));
-        // Only the final run reads the plan's output columns.
-        let output = if last { self.output.clone() } else { vec![] };
-        let values = {
-            let visible = match select.map(|index| &self.stages[index]) {
-                Some(Stage::Select { bindings }) => bindings.clone(),
-                _ => output.clone(),
-            };
-            let index = SchemaIndex::new(schema);
-            let mut keys = Keys::new(self);
-            let mut values: Vec<(String, BindingId)> = visible
-                .into_iter()
-                .filter(|binding| !things.contains(binding))
-                .filter(|binding| {
-                    // Only an ownership's value is known to be ordered;
-                    // lets and function results are left out.
-                    pool.iter().any(|pattern| match pattern {
-                        QueryPattern::Has {
-                            attribute,
-                            attribute_id,
-                            ..
-                        }
-                        | QueryPattern::HasType {
-                            attribute,
-                            attribute_id,
-                            ..
-                        } if attribute == binding => index
-                            .attribute_domain(attribute_id)
-                            .is_some_and(|domain| domain != ValueTypeTag::Duration),
-                        _ => false,
-                    })
-                })
-                .map(|binding| (keys.key(binding), binding))
-                .collect();
-            values.sort();
-            values
-        };
-        let selected: Vec<BindingId> = match select.map(|index| &self.stages[index]) {
-            Some(Stage::Select { bindings }) if reduce.is_none() => bindings
-                .iter()
-                .filter(|binding| things.contains(binding))
-                .copied()
-                .collect(),
-            _ if output.iter().any(|binding| things.contains(binding)) => output
-                .iter()
-                .filter(|binding| things.contains(binding))
-                .copied()
-                .collect(),
-            _ => things,
-        };
-        // Two output columns may be one binding: one tie-break orders it.
-        let mut seen = BTreeSet::new();
-        let selected: Vec<BindingId> = selected
-            .into_iter()
-            .filter(|thing| seen.insert(*thing))
+            .filter_map(|term| scope.identifies.get(&term.binding()).copied())
             .collect();
-        let mut declare_iid = |thing| {
+        identified.extend(&scope.pinned);
+        let mut lets = Vec::new();
+        let mut added = Vec::new();
+        for thing in scope
+            .things
+            .keys()
+            .filter(|thing| !identified.contains(thing))
+        {
             let iid = id(self.bindings.len());
             self.bindings.push(AssertionBinding::new(
                 iid,
                 QueryVariable::new("iid").expect("static variable"),
             ));
             self.origins.push(Origin::Site {
-                binding: thing,
+                binding: *thing,
                 field: "iid".into(),
             });
-            (
-                iid,
-                Pattern::Let {
-                    binding: iid,
-                    expr: Expr::Iid { binding: thing },
-                },
-            )
-        };
-        let mut terms = Vec::new();
-        // An authored IID key already breaks ties for its own thing.
-        let mut authored_iids = BTreeSet::new();
-        if let Stage::Sort { terms } = &self.stages[window] {
-            let reads = self.patterns.iter().chain(
-                self.stages[..window]
-                    .iter()
-                    .filter_map(|s| match s {
-                        Stage::Match { patterns } => Some(patterns),
-                        _ => None,
-                    })
-                    .flatten(),
-            );
-            for pattern in reads {
-                if let Pattern::Read(pattern) = pattern {
-                    walk(std::slice::from_ref(pattern), &mut |p| {
-                        if let QueryPattern::Let {
-                            binding,
-                            expr: Expr::Iid { binding: owner },
-                        } = p
-                            && terms.iter().any(|term| term.binding() == *binding)
-                        {
-                            authored_iids.insert(*owner);
-                        }
-                    });
-                }
-            }
-        }
-        // After a reduce, the stage each IID is bound in, for the selects
-        // after it; a required thing's joins the window's own match.
-        let mut bound_at = Vec::new();
-        let mut after = Vec::new();
-        for thing in selected
-            .into_iter()
-            .filter(|thing| !authored_iids.contains(thing))
-        {
-            let existing = match reduce {
-                None => self.patterns.iter().find_map(|pattern| match pattern {
-                    Pattern::Let {
-                        binding,
-                        expr: Expr::Iid { binding: of },
-                    } if *of == thing => Some(*binding),
-                    _ => None,
-                }),
-                Some(_) => None,
-            };
-            let iid = existing.unwrap_or_else(|| {
-                let (iid, pattern) = declare_iid(thing);
-                let patterns = match optional.get(&thing) {
-                    Some(Place::Leading(position)) => Some(&mut self.patterns[*position]),
-                    Some(Place::Stage(stage, position)) => {
-                        bound_at.push((iid, *stage));
-                        match &mut self.stages[*stage] {
-                            Stage::Match { patterns } => Some(&mut patterns[*position]),
-                            _ => unreachable!("an optional thing's match"),
-                        }
-                    }
-                    Some(Place::Own) => {
-                        after.push(Pattern::Read(QueryPattern::Try {
-                            patterns: vec![QueryPattern::Let {
-                                binding: iid,
-                                expr: Expr::Iid { binding: thing },
-                            }],
-                        }));
-                        None
-                    }
-                    None if reduce.is_none() => {
-                        self.patterns.push(pattern.clone());
-                        None
-                    }
-                    None => {
-                        after.push(pattern.clone());
-                        None
-                    }
-                };
-                if let Some(Pattern::Read(QueryPattern::Try { patterns })) = patterns {
-                    patterns.push(QueryPattern::Let {
-                        binding: iid,
-                        expr: Expr::Iid { binding: thing },
-                    });
-                }
-                iid
-            });
-            terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
-        }
-        terms.extend(
-            values
-                .into_iter()
-                .map(|(_, binding)| OrderTerm::new(binding, OrderDirection::Ascending)),
-        );
-        let mut window = window;
-        if let Some(reduce) = reduce {
-            // The last match after the reduce with no select before the
-            // window binds the required things' IIDs; else a match of
-            // their own right before the window.
-            if !after.is_empty() {
-                let last = (reduce + 1..window)
-                    .rev()
-                    .take_while(|index| !matches!(self.stages[*index], Stage::Select { .. }))
-                    .find(|index| matches!(self.stages[*index], Stage::Match { .. }));
-                match last.map(|index| &mut self.stages[index]) {
-                    Some(Stage::Match { patterns }) => patterns.extend(after),
-                    _ => {
-                        self.stages.insert(window, Stage::Match { patterns: after });
-                        window += 1;
-                    }
-                }
-            }
-            for (index, stage) in self.stages[..window].iter_mut().enumerate() {
-                if let Stage::Select { bindings } = stage {
-                    bindings.extend(
-                        bound_at
-                            .iter()
-                            .filter(|(_, at)| *at < index)
-                            .map(|(iid, _)| *iid),
-                    );
-                    bindings.sort();
-                    bindings.dedup();
-                }
-            }
-        } else {
-            // The tie-break's lets sit in the leading match, so every select
-            // before the window keeps them, not only one in this run.
-            for stage in &mut self.stages[..window] {
-                if let Stage::Select { bindings } = stage {
-                    bindings.extend(terms.iter().map(OrderTerm::binding));
-                    bindings.sort();
-                    bindings.dedup();
-                }
-            }
-        }
-        // A created thing's IID is available after the write. Bind it before
-        // selecting its owner so select, distinct and sort stay in one run.
-        let mut late = Vec::new();
-        if (explicit
-            || self.stages[stop..]
-                .iter()
-                .all(|stage| matches!(stage, Stage::Fetch(_))))
-            && let [prefix @ .., Stage::Select { bindings }, Stage::Distinct] =
-                &mut self.stages[..window]
-        {
-            for stage in prefix {
-                if let Stage::Put { things, .. } | Stage::Insert { things } = stage {
-                    for thing in things {
-                        if bindings.contains(&thing.binding) {
-                            let (iid, pattern) = declare_iid(thing.binding);
-                            bindings.push(iid);
-                            late.push(pattern);
-                            terms.push(OrderTerm::new(iid, OrderDirection::Ascending));
-                        }
-                    }
-                }
-            }
-        }
-        // A window right after an insert or put is ordered first by the
-        // IIDs of the things it created, bound after it; so is a window
-        // after writes with no matched thing to order it.
-        if select.is_none() {
-            let created_by = |stages: &[Stage]| -> Vec<BindingId> {
-                stages
-                    .iter()
-                    .flat_map(|stage| match stage {
-                        Stage::Put { things, .. } | Stage::Insert { things } => {
-                            things.iter().map(|thing| thing.binding).collect()
-                        }
-                        _ => vec![],
-                    })
-                    .collect()
-            };
-            let mut created = created_by(&self.stages[start.saturating_sub(1)..start]);
-            if created.is_empty() && terms.is_empty() {
-                created = created_by(&self.stages[..window]);
-            }
-            let mut bound = Vec::new();
-            let mut first = Vec::new();
-            for thing in created {
-                let (iid, pattern) = declare_iid(thing);
-                bound.push(pattern);
-                first.push(OrderTerm::new(iid, OrderDirection::Ascending));
-            }
-            if !bound.is_empty() {
-                first.append(&mut terms);
-                terms = first;
-                self.stages.insert(window, Stage::Match { patterns: bound });
-                window += 1;
-            }
-        }
-        if terms.is_empty() {
-            return;
-        }
-        if let Stage::Sort { terms: authored } = &mut self.stages[window] {
-            terms.retain(|term| !authored.iter().any(|key| key.binding() == term.binding()));
-            authored.extend(terms);
-        } else {
-            self.stages.insert(window, Stage::Sort { terms });
-        }
-        if !late.is_empty() {
-            let before_select = window - 2;
-            if let Some(Stage::Match { patterns }) = self.stages[..before_select].last_mut() {
-                patterns.extend(late);
+            let expr = Expr::Iid { binding: *thing };
+            lets.push(if scope.optional.contains(thing) {
+                Pattern::Read(QueryPattern::Try {
+                    patterns: vec![QueryPattern::Let { binding: iid, expr }],
+                })
             } else {
-                self.stages
-                    .insert(before_select, Stage::Match { patterns: late });
+                Pattern::Let { binding: iid, expr }
+            });
+            added.push(OrderTerm::new(iid, OrderDirection::Ascending));
+        }
+        let Stage::Sort { terms } = &mut self.stages[sort] else {
+            unreachable!("a tie-break completes a sort")
+        };
+        for value in &scope.values {
+            if !terms.iter().any(|term| term.binding() == *value) {
+                added.push(OrderTerm::new(*value, OrderDirection::Ascending));
             }
         }
+        terms.extend(added);
+        if lets.is_empty() {
+            return sort;
+        }
+        self.stages.insert(sort, Stage::Match { patterns: lets });
+        sort + 1
     }
 
     /// Read `bind_value` cells back as the literals they carry.
@@ -1875,10 +1506,15 @@ impl ReadPlan {
         mut self,
         crosses: &BTreeSet<(BindingId, BindingId)>,
         schema: &DeclaredSchema,
-        step_sort: bool,
+        semantics: &ManagedSemanticSchemaFingerprint,
+        tie_breaks: &BTreeSet<usize>,
     ) -> Result<Self, Diagnostic> {
         self.connected(crosses, schema)?;
-        self.order_window(schema, step_sort);
+        let facts = super::lint::Facts {
+            index: SchemaIndex::new(schema),
+            profile: plan_profile(semantics)?,
+        };
+        self.break_ties(&facts, tie_breaks);
         self.implicit_literals();
         self.sort_patterns();
         self.renumber();

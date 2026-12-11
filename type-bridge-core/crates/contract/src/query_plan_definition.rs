@@ -162,9 +162,6 @@ pub fn query_plan_capability_vocabulary() -> CapabilitySet {
         "query.operation.page",
         "query.operation.distinct-count",
         "query.operation.distinct-exists",
-        "query.order.stable-selected",
-        "query.order.stable-root",
-        "query.order.stable-collection",
         "query.execution.same-snapshot-hydration",
         "query.execution.batch-identity-rebind",
         "query.input.given-rows",
@@ -514,59 +511,6 @@ impl From<ReadStage> for Stage {
 }
 
 impl Stage {
-    /// A write preserves the stream's order. A new match or reduction starts
-    /// a new stream and needs its own order before a window.
-    pub(super) fn stream_is_sorted(stages: &[Self]) -> bool {
-        stages
-            .iter()
-            .rev()
-            .take_while(|s| !matches!(s, Self::Match { .. } | Self::Reduce { .. }))
-            .any(|s| matches!(s, Self::Sort { .. }))
-    }
-
-    /// Whether `stages` make at most one row from one input row: their
-    /// matches only `let` constants (`match let $value = 1;`) and nothing
-    /// else adds a row, so a window over them needs no order.
-    fn stream_is_one_row(stages: &[Self]) -> bool {
-        stages.iter().all(|stage| match stage {
-            Self::Match { patterns } => patterns
-                .iter()
-                .all(|pattern| matches!(pattern, Pattern::Let { .. })),
-            Self::Select { .. }
-            | Self::Require { .. }
-            | Self::Distinct
-            | Self::Sort { .. }
-            | Self::Offset { .. }
-            | Self::Limit { .. } => true,
-            _ => false,
-        })
-    }
-
-    /// Whether `stages` bind a thing: a match that names one, or a write
-    /// that creates one. Rows without one, a function's value or
-    /// constants, have nothing a sort could order them by.
-    fn stream_holds_thing(stages: &[Self]) -> bool {
-        fn names_thing(patterns: &[QueryPattern]) -> bool {
-            patterns.iter().any(|pattern| match pattern {
-                QueryPattern::Isa { .. }
-                | QueryPattern::Iid { .. }
-                | QueryPattern::Links { .. } => true,
-                QueryPattern::Or { branches } => branches.iter().any(|branch| names_thing(branch)),
-                QueryPattern::Try { patterns } => names_thing(patterns),
-                _ => false,
-            })
-        }
-        stages.iter().any(|stage| match stage {
-            Self::Match { patterns } => patterns.iter().any(|pattern| match pattern {
-                Pattern::Iid { .. } => true,
-                Pattern::Read(pattern) => names_thing(std::slice::from_ref(pattern)),
-                Pattern::Let { .. } => false,
-            }),
-            Self::Insert { .. } | Self::Put { .. } => true,
-            _ => false,
-        })
-    }
-
     /// Whether this stage mutates provider data.
     #[must_use]
     pub const fn is_write(&self) -> bool {
@@ -1511,15 +1455,12 @@ fn validate_stages(
                 .iter()
                 .any(|stage| matches!(stage, ReadStage::Reduce { .. }));
             let visible = validate_read_tail(
-                &spec.pipeline[..stage_index],
                 &read_tail,
                 std::mem::take(&mut mandatory),
                 std::mem::take(&mut optional),
                 spec.bindings.len(),
                 limits.structural,
                 &scalar_types,
-                false,
-                one_input_row(spec),
             )?;
             if reduced {
                 reduced_dropped.extend(
@@ -2166,15 +2107,12 @@ fn validate_stages(
         }
     }
     let (mandatory, optional) = validate_read_tail(
-        &spec.pipeline,
         &read_tail,
         mandatory,
         optional,
         spec.bindings.len(),
         limits.structural,
         &scalar_types,
-        spec.operation == Operation::Rows,
-        one_input_row(spec),
     )?;
     reduced_scalar_types(
         &read_tail,
@@ -2252,22 +2190,14 @@ fn validate_stages(
     })
 }
 
-/// Whether the plan runs on one input row: no given rows, or one.
-fn one_input_row(spec: &PlanSpec) -> bool {
-    spec.given_rows.as_ref().is_none_or(|rows| rows.len() <= 1)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn validate_read_tail(
-    pipeline: &[Stage],
     read_tail: &[ReadStage],
     mandatory: BTreeSet<BindingId>,
     optional: BTreeSet<BindingId>,
     binding_count: usize,
     limits: StructuralLimits,
     scalar_types: &BTreeMap<BindingId, ValueTypeTag>,
-    allow_single_witness: bool,
-    one_input_row: bool,
 ) -> Result<(BTreeSet<BindingId>, BTreeSet<BindingId>), Diagnostic> {
     let (mandatory, optional) =
         validate_read_stages(read_tail, mandatory, optional, binding_count, limits)?;
@@ -2282,34 +2212,6 @@ fn validate_read_tail(
                 "sort requires an ordered value type; durations have no total order",
             ));
         }
-    }
-    let single_witness = allow_single_witness
-        && matches!(
-            read_tail,
-            [ReadStage::Select { .. }, ReadStage::Limit { rows: 1 }]
-        );
-    // The tail is the read stages ending `pipeline`, before a closing fetch;
-    // each offset and limit in it needs a sort since the last match or
-    // reduce, unless its rows are one row, which every order gives alike.
-    // After a reduce, or over rows that hold no thing, TypeDB keeps the
-    // rows it chooses, as the reference states, so a window there needs no
-    // sort.
-    let end = pipeline.len() - usize::from(matches!(pipeline.last(), Some(Stage::Fetch(_))));
-    if !single_witness
-        && (end - read_tail.len()..end).any(|index| {
-            matches!(pipeline[index], Stage::Offset { .. } | Stage::Limit { .. })
-                && !Stage::stream_is_sorted(&pipeline[..index])
-                && !(one_input_row && Stage::stream_is_one_row(&pipeline[..index]))
-                && pipeline[..index]
-                    .iter()
-                    .all(|stage| !matches!(stage, Stage::Reduce { .. }))
-                && Stage::stream_holds_thing(&pipeline[..index])
-        })
-    {
-        return Err(invalid(
-            ErrorCode::QUERY_PLAN_UNORDERED_TRUNCATION,
-            "offset and limit require explicit sort",
-        ));
     }
     Ok((mandatory, optional))
 }

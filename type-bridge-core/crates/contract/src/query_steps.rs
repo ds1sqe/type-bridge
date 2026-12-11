@@ -448,6 +448,9 @@ enum Stage {
     /// TypeQL's `distinct`.
     Distinct,
     Sort(Vec<(Value, OrderDirection)>),
+    /// The IID of every thing in scope, and every value a row can hold
+    /// several of, appended to the sort right before it.
+    TieBreak,
     Offset(u64),
     Limit(u64),
     Set(Thing, Vec<(OwnsFactId, Value)>),
@@ -617,7 +620,7 @@ fn result_things(stages: &[Stage], shape: &Shape) -> Vec<Thing> {
     let groups: Vec<&Thing> = match stages.iter().rev().find(|stage| {
         !matches!(
             stage,
-            Stage::Distinct | Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_)
+            Stage::Distinct | Stage::Sort(_) | Stage::TieBreak | Stage::Offset(_) | Stage::Limit(_)
         )
     }) {
         Some(Stage::Reduce(reduce)) => reduce
@@ -704,7 +707,10 @@ impl Step {
     fn narrowed(&self, stage: Option<Stage>, shape: Shape, narrow: Narrow) -> Self {
         let answer_select = self.0.answer_select.filter(|_| {
             stage.as_ref().is_none_or(|stage| {
-                matches!(stage, Stage::Sort(_) | Stage::Offset(_) | Stage::Limit(_))
+                matches!(
+                    stage,
+                    Stage::Sort(_) | Stage::TieBreak | Stage::Offset(_) | Stage::Limit(_)
+                )
             })
         });
         let mut stages = self.0.stages.clone();
@@ -733,7 +739,8 @@ impl Step {
         base.then(Some(Stage::Distinct), base.0.shape.clone())
     }
 
-    /// Order by single-valued terms, with row IIDs breaking ties. A key
+    /// Order by `terms`; rows equal on every term keep TypeDB's order
+    /// ([`Step::tie_break`] orders them). A key
     /// binds its field with `has` where the sort is written, so a row whose
     /// thing lacks it is not a row after the sort; a value already bound is
     /// that binding. A key on an optional column's thing is read in its
@@ -744,6 +751,22 @@ impl Step {
     pub fn sort(&self, terms: Vec<(Value, OrderDirection)>) -> Self {
         let base = self.staged();
         base.then(Some(Stage::Sort(terms)), base.0.shape.clone())
+    }
+
+    /// Order rows the sort right before this step leaves tied: the IID of
+    /// every thing in scope, then every value a thing in scope can own
+    /// several of, become its last ascending terms. An optional thing's IID
+    /// is read in a `try` and, absent, sorts first. Written anywhere but
+    /// right after [`Step::sort`] it is refused when recorded
+    /// (`query_plan_step_tie_break_without_sort`).
+    #[must_use]
+    pub fn tie_break(&self) -> Self {
+        let mut stages = self.0.stages.clone();
+        stages.push(Stage::TieBreak);
+        Self(Arc::new(StepNode {
+            stages,
+            ..self.0.as_ref().clone()
+        }))
     }
 
     /// Skip `rows` rows.
@@ -1871,6 +1894,7 @@ impl Flatten {
             | Stage::Select(_)
             | Stage::Distinct
             | Stage::Sort(_)
+            | Stage::TieBreak
             | Stage::Offset(_)
             | Stage::Limit(_)
             | Stage::Reduce(_)
@@ -2693,6 +2717,16 @@ impl Step {
         if let Some(recorded) = node.record_rows()? {
             return Ok(recorded);
         }
+        if node.stages.iter().enumerate().any(|(index, stage)| {
+            matches!(stage, Stage::TieBreak)
+                && !matches!(
+                    index.checked_sub(1).map(|i| &node.stages[i]),
+                    Some(Stage::Sort(_))
+                )
+        }) {
+            let code = ErrorCode::QUERY_PLAN_STEP_TIE_BREAK_WITHOUT_SORT;
+            return Err(Diagnostic::new(code, code.message()));
+        }
         if node.narrowed_early {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_NARROWED_EARLY,
@@ -2788,7 +2822,12 @@ impl StepNode {
         // and the sorts then order the answer's (a later match would not
         // keep their order).
         let mut answer = node.answer_select.unwrap_or(node.stages.len());
-        while answer > 0 && matches!(node.stages[answer - 1], Stage::Sort(_) | Stage::Match(_)) {
+        while answer > 0
+            && matches!(
+                node.stages[answer - 1],
+                Stage::Sort(_) | Stage::TieBreak | Stage::Match(_)
+            )
+        {
             answer -= 1;
         }
         let mut windowed = false;
@@ -2905,6 +2944,7 @@ impl StepNode {
                     flatten.builder.distinct();
                 }
                 Stage::Sort(terms) => flatten.sort(terms)?,
+                Stage::TieBreak => flatten.builder.tie_break(),
                 Stage::Offset(rows) => {
                     flatten.builder.offset(*rows);
                 }
@@ -3288,7 +3328,11 @@ impl Reads {
                     }))
             }
             Stage::Reduce(reduce) => reduce.reads(&mut reads),
-            Stage::Match(_) | Stage::Distinct | Stage::Limit(_) | Stage::Offset(_) => {}
+            Stage::Match(_)
+            | Stage::Distinct
+            | Stage::TieBreak
+            | Stage::Limit(_)
+            | Stage::Offset(_) => {}
             Stage::CreateRows { .. } => unreachable!("standalone rows"),
         }
         reads
@@ -3303,6 +3347,7 @@ impl Stage {
                 | Stage::Select(_)
                 | Stage::Distinct
                 | Stage::Sort(_)
+                | Stage::TieBreak
                 | Stage::Limit(_)
                 | Stage::Offset(_)
                 | Stage::Reduce(_)
@@ -3633,7 +3678,7 @@ impl Flatten {
             let key = self.bind_operand(value, operand);
             keys.push(OrderTerm::new(key, *direction));
         }
-        self.builder.step_sort(keys);
+        self.builder.sort(keys);
         Ok(())
     }
 

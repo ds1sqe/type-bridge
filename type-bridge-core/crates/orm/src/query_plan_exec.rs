@@ -3571,7 +3571,6 @@ mod tests {
                 ..,
                 Stage::Fetch(_),
                 Stage::Delete { .. },
-                Stage::Sort { .. },
                 Stage::Offset { rows: 1 },
                 Stage::Limit { rows: 2 }
             ]
@@ -3579,7 +3578,7 @@ mod tests {
         let lowered = lower(&plan).unwrap();
         let capture = tql::render(&lowered.snapshot.unwrap()).unwrap();
         assert!(
-            capture.contains("sort ") && capture.contains("offset 1; limit 2;"),
+            !capture.contains("sort ") && capture.contains("offset 1; limit 2;"),
             "{capture}"
         );
         let deletion = tql::render(&lowered.query).unwrap();

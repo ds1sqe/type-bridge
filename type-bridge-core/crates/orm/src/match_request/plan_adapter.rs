@@ -586,9 +586,10 @@ impl Draft<'_> {
         })
     }
 
-    /// Record the window's order fields and stages. An explicit order gains
-    /// IID tie-breaks for the selected bindings it does not order totally;
-    /// a window without an order is ordered by IID when built.
+    /// Record the window's order fields and stages. A page or bounded read
+    /// (`stable`) is ordered by its order fields, then by the IIDs of the
+    /// selected bindings they do not order totally; any other window keeps
+    /// TypeDB's order.
     fn window(
         &mut self,
         selected: &[super::BindingId],
@@ -638,7 +639,7 @@ impl Draft<'_> {
                 ));
             }
         }
-        if !terms.is_empty() {
+        if stable {
             for selected in selected.iter().filter(|binding| !keyed.contains(binding)) {
                 let binding = self.iid(*selected)?;
                 retained.push(binding);

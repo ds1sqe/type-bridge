@@ -106,7 +106,8 @@ pub struct PlanBuilder {
     _clone_probe: CloneProbe,
     limits: QueryLimits,
     step_keys: BTreeSet<OwnsFactId>,
-    step_sort: bool,
+    /// The sorts a tie-break completes, by stage.
+    tie_breaks: BTreeSet<usize>,
     // Two row variables can read the same ownership independently.
     step_fields: BTreeSet<OwnsFactId>,
     step_condition_count: usize,
@@ -846,10 +847,13 @@ impl PlanBuilder {
             .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
     }
 
-    /// Step sorts order equal keys by the identities of the selected row.
-    pub(crate) fn step_sort(&mut self, terms: Vec<OrderTerm>) {
-        self.step_sort = true;
-        self.sort(terms);
+    /// Complete the sort just recorded with the IID of every thing in
+    /// scope and every value a row can hold several of; anywhere else it
+    /// records nothing (the step refuses it first).
+    pub(crate) fn tie_break(&mut self) {
+        if matches!(self.stages.last(), Some(Stage::Sort { .. })) {
+            self.tie_breaks.insert(self.stages.len() - 1);
+        }
     }
 
     /// Intersect a result window with an immediately preceding authored limit.
@@ -1629,6 +1633,7 @@ impl PlanBuilder {
         } else {
             // A write's fetch sits in its stages: before the delete of the
             // fetched thing (a snapshot), else after the last write.
+            let mut tie_breaks = self.tie_breaks.clone();
             let (stages, fetch) = if self.writes() {
                 if let Some((after, document)) = fetch {
                     let deletion = self.stages[after..].iter().position(|stage| {
@@ -1638,6 +1643,10 @@ impl PlanBuilder {
                     });
                     let position = deletion.map_or(stages.len(), |offset| after + offset);
                     stages.insert(position, Stage::Fetch(document.clone()));
+                    tie_breaks = tie_breaks
+                        .into_iter()
+                        .map(|sort| sort + usize::from(sort >= position))
+                        .collect();
                 }
                 (stages, None)
             } else {
@@ -1654,7 +1663,7 @@ impl PlanBuilder {
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,
             }
-            .canonical(&self.crosses, schema, self.step_sort)?;
+            .canonical(&self.crosses, schema, &semantics, &tie_breaks)?;
             let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
             if !read.patterns.is_empty() {
                 pipeline.push(Stage::Match {

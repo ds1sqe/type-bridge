@@ -1936,8 +1936,7 @@ fn read_stages_between_writes_keep_write_merging_and_fetch_placement() {
 }
 
 #[test]
-fn read_terminals_keep_the_stages_written_and_windows_are_ordered() {
-    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
+fn read_terminals_keep_the_stages_written() {
     // A count counts the rows that reach it: the builder adds no `select`
     // and no `distinct`, so the caller writes them to count per thing.
     let count = |select: bool, distinct: bool| {
@@ -1978,18 +1977,15 @@ fn read_terminals_keep_the_stages_written_and_windows_are_ordered() {
         .distinct()
         .limit(2)
         .returning(vec![account]);
+    // A window keeps TypeDB's order: no sort is added.
     let built = window.build(&schema(), semantics()).unwrap();
-    assert_eq!(built.bindings()[1].variable().as_str(), "account_iid");
     assert_eq!(
         built.pipeline()[1..],
         [
             Stage::Select {
-                bindings: vec![id(0), id(1)]
+                bindings: vec![id(0)]
             },
             Stage::Distinct,
-            Stage::Sort {
-                terms: vec![OrderTerm::new(id(1), OrderDirection::Ascending)]
-            },
             Stage::Limit { rows: 2 },
         ]
     );
@@ -2367,29 +2363,7 @@ fn a_count_after_a_window_counts_the_window_rows() {
 }
 
 #[test]
-fn a_window_breaks_ties_by_its_visible_values_after_iids() {
-    let mut plan = PlanBuilder::new();
-    let account = plan.exact(entity("account"));
-    let score = plan.field(account, attribute("score"));
-    plan.limit(3).returning(vec![account, score]);
-    let built = plan.build(&schema(), semantics()).unwrap();
-    let Stage::Sort { terms } = &built.pipeline()[1] else {
-        panic!("{:?}", built.pipeline())
-    };
-    let names: Vec<_> = terms
-        .iter()
-        .map(|term| {
-            built.bindings()[usize::from(term.binding().get())]
-                .variable()
-                .as_str()
-        })
-        .collect();
-    assert_eq!(names, ["account_iid", "account_score"]);
-}
-
-#[test]
 fn write_plans_take_the_canonical_form() {
-    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm};
     // The order of a write's conditions cannot change its bytes.
     let build = |swap: bool| {
         let mut plan = PlanBuilder::new();
@@ -2419,29 +2393,22 @@ fn write_plans_take_the_canonical_form() {
             .unwrap()
     };
     assert_eq!(build(false), build(true));
-    // A window after a write is ordered by the IIDs of what it returns.
+    // A window after a write, or before one (`where.limit.set`), keeps
+    // TypeDB's order: no sort is added.
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     plan.update(account, field("score"), literal(1))
         .limit(1)
         .returning(vec![account]);
     let built = plan.build(&schema(), semantics()).unwrap();
-    let iid = built
-        .bindings()
-        .iter()
-        .find(|binding| binding.variable().as_str() == "account_iid")
-        .expect("the tie-break")
-        .id();
     assert!(
-        matches!(&built.pipeline()[1..], [
-            Stage::Update { .. },
-            Stage::Sort { terms },
-            Stage::Limit { rows: 1 },
-        ] if *terms == vec![OrderTerm::new(iid, OrderDirection::Ascending)]),
+        matches!(
+            &built.pipeline()[1..],
+            [Stage::Update { .. }, Stage::Limit { rows: 1 }]
+        ),
         "{:?}",
         built.pipeline()
     );
-    // So is a window before one (`where.limit.set`).
     let mut plan = PlanBuilder::new();
     let account = plan.exact(entity("account"));
     plan.limit(1).update(account, field("score"), literal(1));
@@ -2449,11 +2416,7 @@ fn write_plans_take_the_canonical_form() {
     assert!(
         matches!(
             &built.pipeline()[1..],
-            [
-                Stage::Sort { .. },
-                Stage::Limit { rows: 1 },
-                Stage::Update { .. },
-            ]
+            [Stage::Limit { rows: 1 }, Stage::Update { .. }]
         ),
         "{:?}",
         built.pipeline()

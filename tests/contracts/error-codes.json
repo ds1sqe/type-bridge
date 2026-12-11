@@ -8302,6 +8302,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_tie_break_without_sort",
+      "message": "a tie-break orders the sort right before it; write it right after sort"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_value_unbound",
       "message": "a sorted, selected, grouped, reduced or computed value must read a thing"
     },
@@ -8369,11 +8374,6 @@
       "category": "invalid_plan",
       "code": "query_plan_unknown_type",
       "message": "plan references an undeclared schema type"
-    },
-    {
-      "category": "invalid_plan",
-      "code": "query_plan_unordered_truncation",
-      "message": "offset and limit require explicit sort"
     },
     {
       "category": "invalid_plan",
