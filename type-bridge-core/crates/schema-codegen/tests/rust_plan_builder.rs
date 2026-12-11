@@ -630,6 +630,29 @@ fn gives_the_first_customer_a_bonus() -> Step {
         )
 }
 
+/// Noor's Paperback: the Book's own author and the SKU and price it
+/// inherits from Item, in the model's field order.
+fn adds_a_paperback() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, TypeId, TypeKind},
+        query_steps::{Value, insert},
+        schema::OwnsFactId,
+        value::{CanonicalString, CanonicalValue},
+    };
+    let entity = |label: &str| TypeId::new(TypeKind::Entity, label).unwrap();
+    let field = |owner: &str, attribute: &str, value: CanonicalValue| {
+        let owns = OwnsFactId::new(entity(owner), AttributeId::new(attribute).unwrap()).unwrap();
+        (owns, Value::literal(value))
+    };
+    let text = |word: &str| CanonicalValue::String(CanonicalString::new(word).unwrap());
+    let fields = vec![
+        field("book", "author", text("Noor Vale")),
+        field("item", "price", CanonicalValue::Long(9)),
+        field("item", "sku", text("paperback")),
+    ];
+    insert(entity("book"), fields, Vec::new()).0
+}
+
 #[test]
 fn shop_plans_match_each_actors_recording() {
     for story in [
@@ -665,6 +688,9 @@ fn shop_plans_match_each_actors_recording() {
         "the_first_customer_bonus_skips_an_account_without_an_opening_date",
         |_| [gives_the_first_customer_a_bonus()],
     );
+    check_shop_plan("noor_adds_her_paperback_to_the_catalog", |_| {
+        [adds_a_paperback()]
+    });
 }
 
 #[test]

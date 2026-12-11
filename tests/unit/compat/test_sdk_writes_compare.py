@@ -236,6 +236,7 @@ PACKERS = "packers_take_the_open_orders"
 PER_ROW = "night_owl_lists_coke_once_for_each_cheaper_drink"
 PUT_BOTH = "a_put_answers_both_coke_listings_night_owl_has"
 BONUS = "the_first_customer_bonus_skips_an_account_without_an_opening_date"
+PAPERBACK = "noor_adds_her_paperback_to_the_catalog"
 STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 
 
@@ -697,6 +698,13 @@ def test_offline_a_plan_that_differs_from_its_recording_fails(
             ),
             "proxy",
             "state",
+        ),
+        (
+            # The Book came back without the author it owns.
+            PAPERBACK,
+            lambda report: report["scenarios"][PAPERBACK]["direct"][1][0]["fields"].pop("author"),
+            "direct",
+            "answer",
         ),
         (
             # Alice's missing opening date sorted first and she got the bonus.

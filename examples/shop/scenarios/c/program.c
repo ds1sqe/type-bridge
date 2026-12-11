@@ -83,6 +83,28 @@ static type_bridge_status_t print_listings(const type_bridge_rows_result_t *rows
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+static type_bridge_status_t print_books(const type_bridge_rows_result_t *rows,
+                                        type_bridge_execution_diagnostics_t **diagnostics) {
+  size_t count;
+  TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+  fputs("[\"models\",[", stdout);
+  for (size_t index = 0; index < count; ++index) {
+    const tb_writes_book_plan_view_t *book;
+    TRY(tb_writes_book_at(rows, index, 0, &book, diagnostics));
+    if (index)
+      putchar(',');
+    printf("{\"type\":\"book\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", book->iid,
+           book->deleted ? "true" : "false");
+    json_string(book->sku);
+    printf(",\"price\":%" PRId64 ",\"author\":", book->price);
+    json_string(book->author);
+    fputs("},\"roles\":{}}", stdout);
+  }
+  puts("]]");
+  fflush(stdout);
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t print_accounts(const type_bridge_rows_result_t *rows,
                                            type_bridge_execution_diagnostics_t **diagnostics) {
   size_t count;
@@ -233,6 +255,7 @@ static const struct {
      print_listings},
     {"puts_a_coke_listing", puts_a_coke_listing, print_listings},
     {"gives_the_first_customer_a_bonus", gives_the_first_customer_a_bonus, print_accounts},
+    {"adds_a_paperback", adds_a_paperback, print_books},
 };
 
 static type_bridge_status_t run(const char *name, const char *actor, const char *route, int racing,

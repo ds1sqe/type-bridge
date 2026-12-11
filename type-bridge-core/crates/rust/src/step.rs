@@ -1346,11 +1346,15 @@ impl<M: ThingModel, V: Verb, R: Complete> Insert<M, One, V, R> {
 
 impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     fn build(
-        fields: Vec<(OwnsFactId, Value)>,
+        mut fields: Vec<(OwnsFactId, Value)>,
         players: Vec<(RoleId, Thing)>,
         fault: Fault,
         missing: Vec<(&'static str, &'static str)>,
     ) -> Self {
+        // The model's field order, not the setters' call order, so one
+        // statement has one plan in every SDK. The sort is stable: a
+        // multi-valued field keeps its values' order.
+        fields.sort_by(|(left, _), (right, _)| left.attribute().cmp(right.attribute()));
         // The created thing is fixed per value, so `select((&order, ..))`
         // names the thing this insert creates.
         let (type_id, _) = type_of::<M>();

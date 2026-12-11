@@ -1,4 +1,4 @@
-from shop_models import Account, Drink, Item, Listing, OrderLine, Store, plan
+from shop_models import Account, Book, Drink, Item, Listing, OrderLine, Store, plan
 
 
 def coke_at_b_bay():
@@ -85,3 +85,7 @@ def gives_the_first_customer_a_bonus(_store: str):
     account = Account.all()
     first = account.sort(account.opened_at).limit(1)
     return first.set(balance=first.balance + 5)
+
+
+def adds_a_paperback(_author: str):
+    return Book.insert(sku="paperback", price=9, author="Noor Vale")

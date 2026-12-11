@@ -1,4 +1,4 @@
-import { Account, Drink, Item, Listing, OrderLine, Store, plan } from "./index.js";
+import { Account, Book, Drink, Item, Listing, OrderLine, Store, plan } from "./index.js";
 
 function cokeAtBBay() {
   const coke = Drink.get("coke");
@@ -79,4 +79,8 @@ export function gives_the_first_customer_a_bonus(_store: string) {
   // The sort key binds the opening date: an account without one is not a row.
   const first = Account.all().sort(Account.openedAt).limit(1);
   return first.set({ balance: first.balance.add(5n) });
+}
+
+export function adds_a_paperback(_author: string) {
+  return Book.insert({ sku: "paperback", price: 9n, author: "Noor Vale" });
 }

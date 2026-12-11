@@ -192,3 +192,14 @@ static type_bridge_status_t gives_the_first_customer_a_bonus(type_bridge_plan_bu
   out->count = 1;
   return TYPE_BRIDGE_STATUS_OK;
 }
+
+static type_bridge_status_t adds_a_paperback(type_bridge_plan_builder_t *plan, const char *author,
+                                             statements_t *out) {
+  (void)author;
+  tb_writes_book_values_t book = {.sku = "paperback", .price = 9, .author = "Noor Vale"};
+  tb_step_t insert;
+  TRY(tb_writes_book_insert(plan, &book, &insert, NULL));
+  out->statements[0] = MODEL_ROWS(insert);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}

@@ -90,3 +90,7 @@ pub fn gives_the_first_customer_a_bonus(_store: &str) -> ModelRows<Account> {
         account.set(Account::BALANCE, account.balance() + 5_i64),
     ))
 }
+
+pub fn adds_a_paperback(_author: &str) -> ModelRows<Book> {
+    plan((Book::insert().sku("paperback").price(9_i64).author("Noor Vale"),))
+}

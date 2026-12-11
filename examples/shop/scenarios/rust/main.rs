@@ -254,6 +254,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "puts_a_coke_listing" => run_models!(puts_a_coke_listing),
         "gives_the_first_customer_a_bonus" => run_models!(gives_the_first_customer_a_bonus),
+        "adds_a_paperback" => run_models!(adds_a_paperback),
         _ => return Err(format!("Unknown statement {name}").into()),
     };
     println!("{output}");

@@ -504,6 +504,34 @@
         ],
         "orders": []
       }
+    },
+    "noor_adds_her_paperback_to_the_catalog": {
+      "statement": "adds_a_paperback",
+      "cast": ["noor"],
+      "given": "The catalog holds Coke, a Drink. A Book owns its author and inherits its SKU and price from Item.",
+      "when": "Noor adds her Paperback, a Book at 9.",
+      "then": "The Paperback comes back as a Book with its author, SKU and price, and the catalog holds it beside Coke.",
+      "claim": "An insert of a subtype writes its own and its inherited fields in one plan, the same in every SDK.",
+      "fails_if": "An SDK writes the fields in another order, so its plan differs from Noor’s recording, or the Book loses a field.",
+      "givens": [],
+      "answer": ["models", [
+        {"type": "book", "key": "paperback", "deleted": false, "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}, "roles": {}}
+      ]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+          {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 100}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 30}
+        ],
+        "orders": []
+      }
     }
   }
 }

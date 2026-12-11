@@ -354,8 +354,10 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
         values = {name: value for name, value in vars(row).items() if value is not None}
     fields: list[tuple[str, _StepValue]] = []
     players: list[tuple[str, _StepThing]] = []
-    for name, info in model.model_fields.items():
-        raw, domain, label = model.__tb_step_members__[name]
+    # The schema's member order, not pydantic's (inherited fields first), so
+    # one statement has one plan in every SDK.
+    for name, (raw, domain, label) in model.__tb_step_members__.items():
+        info = model.model_fields[name]
         if name not in values:
             if info.is_required():
                 model.__tb_registry__.validate_member_cardinality(model, raw, 0)
