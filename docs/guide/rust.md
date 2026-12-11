@@ -130,6 +130,8 @@ Field tokens compare with `eq` and `ne`; ordered fields also with `lt`,
 `le`, `gt` and `ge`; text fields with `contains`, `starts_with`,
 `ends_with` and `like`. A comparison takes a literal or another binding's
 single-valued field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
+`is_present()` tests that the thing owns a value of the field, and
+`!Item::PRICE.is_present()` that it owns none.
 `sort` takes a token (ascending), `token.desc()`, or a tuple of them.
 `get` takes a literal key: a key read from another binding is a join,
 which may match several, and is spelled `Item::where_(Item::ITEM_ID.eq(..))`.

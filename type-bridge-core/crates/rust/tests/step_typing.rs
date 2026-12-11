@@ -187,3 +187,21 @@ fn window_before_group_by() {
     ));
     fits(&groups, "group the first account");
 }
+
+#[test]
+fn a_present_field_is_owned_and_its_negation_owns_none() {
+    use type_bridge::__steps::{Thing, program};
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+
+    let thing = Thing::subtypes(TypeId::new(TypeKind::Entity, "item").unwrap());
+    let price = AttributeId::new("price").unwrap();
+    let priced = thing.and(thing.has(price.clone()));
+    let unpriced = thing.and(thing.has(price).not());
+    for (typed, native) in [
+        (Item::where_(Item::PRICE.is_present()), priced),
+        (Item::where_(!Item::PRICE.is_present()), unpriced),
+    ] {
+        let expected = program::<Shop>(&native.step()).unwrap().explain().unwrap();
+        assert_eq!(typed.explain().unwrap(), expected);
+    }
+}

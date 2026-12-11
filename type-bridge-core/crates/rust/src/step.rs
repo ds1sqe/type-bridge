@@ -625,6 +625,19 @@ comparisons!([TextValued],
 );
 
 impl<Owner: Model, A: QueryValued> FieldToken<Owner, A> {
+    /// The thing owns a value of this field; `!` for owns none.
+    #[must_use]
+    pub fn is_present(self) -> Cond<Owner> {
+        let (owns, fault) = owns_of(self);
+        Cond::new(
+            move |thing| match &owns {
+                Some(owns) => thing.has(owns.attribute().clone()),
+                None => thing.is(placeholder_type(), false),
+            },
+            fault,
+        )
+    }
+
     /// Sort by this field, largest first.
     #[must_use]
     pub fn desc(self) -> SortKey<Owner> {
