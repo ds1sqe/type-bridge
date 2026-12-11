@@ -145,6 +145,14 @@ role with several player types, initialize the union member for that model,
 for example `.guest = {.asset = asset}`. The handle carries its model
 ordinal. A NULL recording omits the role.
 
+An abstract model's handle plays a role as TypeDB has it. A write
+(`<m>_insert`, `<rel>_link_<role>`, `<rel>_unlink_<role>`) takes it when
+every concrete subtype plays the role: such a role takes a union
+`<rel>_plan_<role>_player_t`, even with one concrete player. A condition
+takes it when any concrete subtype plays the role, since TypeDB narrows it
+to those: where that admits more models than the write,
+`<rel>_links_<role>` takes `<rel>_plan_<role>_match_t`.
+
 A supplied host string must have a non-NULL pointer. A NULL string returns
 `TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`. Decimal and duration host strings
 must use canonical text, for example `"1.5"` and `"P1DT7200S"`.

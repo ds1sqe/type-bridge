@@ -4815,8 +4815,8 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "or one of its subtypes",
         ),
         (
-            "write-a-family-whose-root-does-not-play",
-            "let _ = Membership::insert(&Actor::all());",
+            "write-a-family-whose-subtypes-do-not-all-play",
+            "let _ = Employment::insert(&Actor::all());",
             "cannot be written in this role",
         ),
         (

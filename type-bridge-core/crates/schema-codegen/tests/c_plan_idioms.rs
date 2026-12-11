@@ -545,10 +545,11 @@ fn cross_binding_comparisons_check_the_scalar_type() {
 }
 
 #[test]
-fn an_abstract_binding_plays_a_role_its_concrete_descendants_all_play() {
+fn an_abstract_binding_plays_a_role_as_typedb_has_it() {
     // Person and robot are actors and both are members, so an actor binding
-    // links as a member, as TypeDB matches it. A robot plays no employee, so
-    // an actor binding is no employee: that role takes a person only.
+    // links as a member. A robot plays no employee: TypeDB narrows an actor
+    // binding to the persons in a condition, and refuses to write it as an
+    // employee (INF4), so that write takes a person only.
     let generated = package(
         "format: typebridge.schema/v2
 attributes:
@@ -571,9 +572,11 @@ plays:
     write_package(&generated, stage.path());
     let header = "#include <acme/models.h>\n";
     let positive = stage.path().join("actor-member.c");
-    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_membership_handle_t m, acme_actor_handle_t actor) {{ acme_membership_plan_member_player_t member; member.actor = actor; return acme_membership_links_member(p, m, member); }}\n")).unwrap();
+    fs::write(&positive, format!("{header}type_bridge_status_t link(type_bridge_plan_builder_t *p, acme_membership_handle_t m, acme_actor_handle_t actor, tb_step_t *step) {{ acme_membership_plan_member_player_t player; player.actor = actor; return acme_membership_link_member(p, m, player, step); }}
+tb_cond_t member(type_bridge_plan_builder_t *p, acme_membership_handle_t m, acme_actor_handle_t actor) {{ acme_membership_plan_member_player_t player; player.actor = actor; return acme_membership_links_member(p, m, player); }}
+tb_cond_t employee(type_bridge_plan_builder_t *p, acme_employment_handle_t e, acme_actor_handle_t actor) {{ acme_employment_plan_employee_match_t player; player.actor = actor; return acme_employment_links_employee(p, e, player); }}\n")).unwrap();
     let negative = stage.path().join("actor-employee.c");
-    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_employment_handle_t e, acme_actor_handle_t actor) {{ return acme_employment_links_employee(p, e, actor); }}\n")).unwrap();
+    fs::write(&negative, format!("{header}type_bridge_status_t wrong(type_bridge_plan_builder_t *p, acme_employment_handle_t e, acme_actor_handle_t actor, tb_step_t *step) {{ return acme_employment_link_employee(p, e, actor, step); }}\n")).unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let check = |source: &Path| {
             Command::new(compiler)
@@ -603,10 +606,10 @@ plays:
         let refused = check(&negative);
         assert!(
             !refused.status.success(),
-            "{compiler} admitted an actor binding as an employee"
+            "{compiler} wrote an actor binding as an employee"
         );
         assert!(
-            String::from_utf8_lossy(&refused.stderr).contains("acme_employment_links_employee"),
+            String::from_utf8_lossy(&refused.stderr).contains("acme_employment_link_employee"),
             "{compiler}: {}",
             String::from_utf8_lossy(&refused.stderr)
         );

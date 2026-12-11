@@ -108,8 +108,12 @@ export interface SortKey<S> { readonly [selfOf]: S; readonly descending: true }
 
 /** A role of a relation model `S` played by `P`. */
 export interface RoleRef<S, P> {
-  /** The relation links `player` in this role. */
-  eq(player: Thing<P>): Pred<S>;
+  /**
+   * The relation links `player` in this role. As in TypeDB, a binding of a
+   * family matches when some of its models play the role: the condition
+   * narrows it to those. A write takes the binding only when all of them do.
+   */
+  eq<M>(player: Thing<M> & ([Extract<M, P>] extends [never] ? never : unknown)): Pred<S>;
 }
 
 /** The explained program; `String(..)` is its TypeQL. */

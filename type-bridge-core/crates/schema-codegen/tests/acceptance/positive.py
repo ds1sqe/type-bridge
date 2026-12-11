@@ -609,6 +609,9 @@ def model_bindings(iid: Iid) -> None:
     actors = inputs.Actor.all()
     inputs.Membership.where(inputs.Membership.member == actors)
     inputs.Membership.insert(member=actors)
+    # A robot plays no employee, yet TypeDB matches an actor binding as one,
+    # narrowed to the persons; only a write refuses it (negative.py).
+    inputs.Employment.where(inputs.Employment.employee == actors)
     incoming = inputs.Person.all()
     path = inputs.reachable(
         person,

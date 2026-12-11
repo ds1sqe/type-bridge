@@ -1478,6 +1478,12 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 let player_name = model(projection, player)?.target_name().as_str();
                 let _ = writeln!(output, "impl RolePlayer<{player_name}> for {union} {{}}");
             }
+            let writable_ancestors = crate::abstract_role_players(
+                projection,
+                token.accepted_players(),
+                crate::RoleUse::Write,
+            )
+            .map_err(facet_error)?;
             let mut subtype_roots = BTreeSet::new();
             for player in token.accepted_players() {
                 let player_model = model(projection, player)?;
@@ -1496,13 +1502,9 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                     output,
                     "impl RolePlayerBinding<{root_name}, type_bridge::__codegen::Subtypes> for {union} {{}}"
                 );
-                // A write checks the family root's own type: it must play the
-                // role, declared or inherited.
-                let declared = type_bridge_contract::schema::PlaysFactId::new(
-                    root.clone(),
-                    token.role().clone(),
-                )?;
-                if projection.playing_facts().contains_key(&declared) {
+                // A condition narrows a family to its players; TypeDB writes
+                // one only when every concrete model in it plays the role.
+                if token.accepted_players().contains(&root) || writable_ancestors.contains(&root) {
                     let _ = writeln!(
                         output,
                         "impl RoleWritePlayer<{root_name}, type_bridge::__codegen::Subtypes> for {union} {{}}"

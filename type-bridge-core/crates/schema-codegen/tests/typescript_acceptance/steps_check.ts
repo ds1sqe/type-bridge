@@ -5,7 +5,7 @@ import type { Binding, Database, Grouped, Many as ManyValues, MigrationTransacti
 import { Many } from "./generated_plan_idioms/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
-import { Actor, Employee, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
+import { Actor, Employee, Employment, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -186,6 +186,18 @@ export async function steps(): Promise<void> {
   // @ts-expect-error collect takes a model binding
   collect(lines.nickname);
   const recorded = Interaction.get("X1").where(Interaction.actor.eq(actor));
+  // Every concrete actor (person, robot) is a member, so an actor binding
+  // plays the role in a match and in an insert. A robot plays no employee:
+  // TypeDB narrows the binding to the persons in a match, and refuses to
+  // write it as one (INF4).
+  const actors = Actor.all();
+  Membership.where(Membership.member.eq(actors));
+  Membership.insert({ member: actors });
+  Employment.where(Employment.employee.eq(actors));
+  // @ts-expect-error not every actor plays employee, so no write takes the binding
+  Employment.insert({ employee: actors });
+  // @ts-expect-error no robot plays employee
+  Employment.where(Employment.employee.eq(Robot.all()));
   const update = plan(actor.set({ score: 1n }), recorded.set({ nickname: "updated" }), select(recorded, actor));
   const h = await db.write(update);
   is<typeof h, [Models.Interaction, Models.Person][]>(true);

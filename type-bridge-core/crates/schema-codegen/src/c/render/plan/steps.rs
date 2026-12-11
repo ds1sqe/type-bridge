@@ -7,6 +7,7 @@
 //! of result rows (`at`). Wrappers register through tokens and
 //! call generic exports only.
 use super::*;
+use crate::RoleUse;
 use crate::c::render::CProjection;
 
 /// A relation's create roles are named one player each. Until the values
@@ -415,16 +416,24 @@ fn render_links(
     let handle = name(model, "handle_t")?;
     for (index, role) in roles::roles(model) {
         let member = roles::escaped_member(prefix, role.target_name())?;
-        let carrier = roles::carrier(projection, model, role, prefix)?;
-        let (player, accepted) = roles::player_handle(projection, role, prefix, "player")?;
-        let linked =
-            format!("{player}.recording == p && ({accepted}) ? {player}.binding : UINT32_MAX");
+        let bound = |role_use| -> Result<(String, String), Diagnostic> {
+            let carrier = roles::carrier(projection, model, role, prefix, role_use)?;
+            let (player, accepted) =
+                roles::player_handle(projection, role, prefix, "player", role_use)?;
+            let linked =
+                format!("{player}.recording == p && ({accepted}) ? {player}.binding : UINT32_MAX");
+            Ok((carrier, linked))
+        };
         let links = name(model, &format!("links_{member}"))?;
+        // TypeDB narrows a condition's abstract player to the descendants
+        // that play the role, but refuses it in a write unless they all do.
+        let (carrier, linked) = bound(RoleUse::Condition)?;
         let _ = writeln!(output, "/* `h` links `player` in this role. */
 static inline tb_cond_t {links}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player) {{
 uint32_t binding = {linked};
 return type_bridge_plan_step_links(p, h.recording == p ? h.binding : UINT32_MAX, type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u), binding);
 }}");
+        let (carrier, linked) = bound(RoleUse::Write)?;
         for (verb, unlink) in [("link", 0), ("unlink", 1)] {
             let function = name(model, &format!("{verb}_{member}"))?;
             let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, {handle} h, {carrier} player, tb_step_t *out_step) {{
@@ -532,8 +541,13 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     }
     for (index, role) in &create_roles {
         let member = roles::escaped_member(prefix, role.target_name())?;
-        let (player, accepted) =
-            roles::player_handle(projection, role, prefix, &format!("values->{member}"))?;
+        let (player, accepted) = roles::player_handle(
+            projection,
+            role,
+            prefix,
+            &format!("values->{member}"),
+            RoleUse::Write,
+        )?;
         let _ = writeln!(output, "if ({player}.recording != NULL) {{
             if ({player}.recording != p || !({accepted})) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
             roles[r] = type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u); players[r] = {player}.binding; ++r; }}");

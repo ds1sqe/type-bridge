@@ -200,22 +200,38 @@ fn projection_uses_ordered_collections(projection: &RuntimeProjection) -> bool {
     })
 }
 
+/// Where a binding stands for a role's player.
+#[derive(Clone, Copy)]
+enum RoleUse {
+    /// A condition: TypeDB narrows an abstract binding to the descendants
+    /// that play the role, so any abstract ancestor of a player stands.
+    Condition,
+    /// An insert, link or unlink: TypeDB refuses an abstract binding when
+    /// one of its concrete descendants plays no such role (INF4).
+    Write,
+}
+
 /// The abstract models a role admits as players besides its concrete
-/// `accepted_players`: their ancestors whose concrete descendants all play
-/// it, as TypeDB matches an abstract type's binding against its concrete
-/// descendants. Errs when a player or an ancestor is absent.
+/// `accepted_players`, as TypeDB matches an abstract type's binding against
+/// its concrete descendants: in a condition, every abstract ancestor of a
+/// player; in a write, those whose concrete descendants all play it. Errs
+/// when a player or an ancestor is absent.
 fn abstract_role_players(
     projection: &RuntimeProjection,
     accepted_players: &BTreeSet<TypeId>,
+    role_use: RoleUse,
 ) -> Result<BTreeSet<TypeId>, &'static str> {
-    let incompatible_ancestors: BTreeSet<_> = projection
-        .models()
-        .values()
-        .filter(|model| {
-            !model.declaration().is_abstract() && !accepted_players.contains(model.id())
-        })
-        .flat_map(|model| model.complete_read().nominal_upcasts())
-        .collect();
+    let incompatible_ancestors: BTreeSet<_> = match role_use {
+        RoleUse::Condition => BTreeSet::new(),
+        RoleUse::Write => projection
+            .models()
+            .values()
+            .filter(|model| {
+                !model.declaration().is_abstract() && !accepted_players.contains(model.id())
+            })
+            .flat_map(|model| model.complete_read().nominal_upcasts())
+            .collect(),
+    };
     let mut players = BTreeSet::new();
     for player in accepted_players {
         let projected = projection

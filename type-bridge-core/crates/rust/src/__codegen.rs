@@ -1705,12 +1705,12 @@ pub trait Playing: Model {
 }
 
 /// A role whose players may be written as a binding of `Player` in
-/// `Mode`: a concrete player as itself, a family only when its root
-/// declares or inherits the role, since a TypeQL write checks the
-/// variable's own type.
+/// `Mode`: a concrete player as itself, a family only when every concrete
+/// model in it plays the role, since TypeDB refuses to write a variable
+/// that may hold a non-player.
 #[diagnostic::on_unimplemented(
     message = "a binding of `{Player}` cannot be written in this role",
-    label = "`{Player}` does not declare the role, though some of its subtypes may",
+    label = "some concrete model in `{Player}` does not play the role",
     note = "insert one subtype's binding, or match through the family with a condition"
 )]
 pub trait RoleWritePlayer<Player: ThingModel, Mode> {}

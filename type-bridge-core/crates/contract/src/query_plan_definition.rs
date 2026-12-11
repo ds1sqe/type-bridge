@@ -3290,12 +3290,23 @@ impl<'a> SchemaIndex<'a> {
                 "player has no schema type",
             )
         })?;
-        for player in players {
-            let plays = self.ancestors(player).iter().any(|id| {
+        let declares = |player: &TypeId| {
+            self.ancestors(player).iter().any(|id| {
                 PlaysFactId::new(id.clone(), role.clone())
                     .ok()
                     .is_some_and(|id| self.schema.fact(&SchemaFactId::Plays(id)).is_some())
-            });
+            })
+        };
+        for player in players {
+            // As TypeDB checks a write: an abstract type that does not
+            // declare the role plays it when every concrete type under it
+            // does, since those are what the variable may hold.
+            let concrete: Vec<_> = self
+                .candidates(player, true)
+                .into_iter()
+                .filter(|id| !self.is_abstract(id))
+                .collect();
+            let plays = declares(player) || (!concrete.is_empty() && concrete.iter().all(declares));
             if !plays {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_UNDECLARED_PLAYS,

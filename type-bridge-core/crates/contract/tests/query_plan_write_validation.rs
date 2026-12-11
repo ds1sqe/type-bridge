@@ -86,6 +86,70 @@ fn relation_insert_checks_player_type_and_accepts_same_stage_player() {
 }
 
 #[test]
+fn an_abstract_player_is_written_when_every_concrete_subtype_plays() {
+    // As TypeDB: `match $p isa party; insert (member: $p) isa membership;`
+    // is accepted while every concrete party is an account, though party
+    // declares no member, and refused (INF4) once `other`, a party that
+    // plays no member, joins it.
+    let party = entity("party");
+    for (other_is_a_party, accepted) in [(false, true), (true, false)] {
+        let mut facts = schema_facts();
+        facts.push(SchemaFact::Type(TypeFact::new(party.clone()).unwrap()));
+        facts.push(SchemaFact::Annotation(
+            AnnotationFact::new(
+                AnnotationFactId::new(
+                    AnnotationSubjectId::Type(party.clone()),
+                    AnnotationKindId::Abstract,
+                ),
+                SchemaAnnotationValue::Presence,
+            )
+            .unwrap(),
+        ));
+        let mut members = vec![entity("account")];
+        if other_is_a_party {
+            members.push(entity("other"));
+        }
+        for member in members {
+            facts.push(SchemaFact::Sub(SubFact::new(
+                SubFactId::new(member, party.clone()).unwrap(),
+            )));
+        }
+        let plan = spec(
+            vec![
+                Stage::Match {
+                    patterns: vec![
+                        QueryPattern::Isa {
+                            binding: id(0),
+                            include_subtypes: true,
+                            type_id: party.clone(),
+                        }
+                        .into(),
+                    ],
+                },
+                Stage::Insert {
+                    things: vec![InsertThing {
+                        binding: id(1),
+                        type_id: relation(),
+                        fields: vec![],
+                        players: vec![(role(), id(0))],
+                    }],
+                },
+            ],
+            vec![1],
+        );
+        let result = QueryPlan::new(plan, &declare(facts));
+        if accepted {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.unwrap_err().code().as_str(),
+                "query_plan_undeclared_plays"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_read_revalidates_schema_instead_of_trusting_type_labels() {
     let plan = spec(
         vec![Stage::Match {

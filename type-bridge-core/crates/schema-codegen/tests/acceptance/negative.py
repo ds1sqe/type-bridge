@@ -298,8 +298,9 @@ def reject_step_operands() -> None:
     c, r, p, e = inputs.Counter, inputs.Robot, inputs.Person, inputs.Employment
     c.where(c.counter_value > "x")  # E: step_value:reportOperatorIssue,reportUnknownArgumentType
     e.where(e.employee == r.all())  # E: step_role_player:reportArgumentType
-    # A robot is an actor but plays no employee, so an actor binding does not either.
-    e.where(e.employee == inputs.Actor.all())  # E: step_abstract_role_player:reportArgumentType
+    # A robot is an actor but plays no employee, so TypeDB refuses to write
+    # an actor binding as one (INF4); a condition may match it (positive.py).
+    e.insert(employee=inputs.Actor.all())  # E: step_abstract_role_player:reportArgumentType
     p.get(42)  # E: step_wrong_key:reportArgumentType
     inputs.Actor.exact()  # E: step_abstract_exact:reportUnknownMemberType,reportAttributeAccessIssue
     d = p.val_duration

@@ -160,10 +160,17 @@ fn main() {
         .origin(&Person::get("P2"));
     let _: PhantomData<Vec<NetworkLink>> = out(&repeated);
 
-    // A family binding matches a role its subtypes play.
+    // Every concrete actor (person, robot) is a member, so an actor binding
+    // plays the role in a match and in an insert. A robot plays no employee:
+    // TypeDB narrows the binding to the persons in a match, and refuses to
+    // write it as one (the negative cases).
     let joined = Membership::where_(Membership::MEMBER.eq(&Actor::all()));
     let _: PhantomData<Vec<MembershipFamily>> = out(&joined);
     explained(&joined);
+    let enrolled = Membership::insert(&Actor::all());
+    let _: PhantomData<Vec<Membership>> = out(&enrolled);
+    explained(&enrolled);
+    explained(&Employment::where_(Employment::EMPLOYEE.eq(&Actor::all())));
 
     // A multi-valued field takes its values as a list.
     let aliased = Person::insert()

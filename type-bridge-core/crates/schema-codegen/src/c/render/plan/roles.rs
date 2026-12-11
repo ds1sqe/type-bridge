@@ -1,5 +1,6 @@
 //! Nominal role inputs for unordered player edits.
 use super::*;
+use crate::RoleUse;
 use std::collections::BTreeSet;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::TypeId;
@@ -28,45 +29,65 @@ pub(super) fn escaped_member(
         raw.to_owned()
     })
 }
-fn base(
-    model: &ModelProjection,
-    role: &RoleTokenProjection,
-    prefix: &str,
-) -> Result<String, Diagnostic> {
-    name(
-        model,
-        &format!(
-            "plan_{}_player",
-            escaped_member(prefix, role.target_name())?
-        ),
-    )
-}
-/// A role's player models: its concrete players and the abstract models
-/// whose bindings match players only.
+/// A role's player models where a binding stands for its player: its
+/// concrete players and the abstract models TypeDB admits there.
 pub(super) fn players(
     projection: &RuntimeProjection,
     role: &RoleTokenProjection,
+    role_use: RoleUse,
 ) -> Result<BTreeSet<TypeId>, Diagnostic> {
-    let mut players = crate::abstract_role_players(projection, role.accepted_players())
-        .map_err(|message| Diagnostic::new(ErrorCode::C_EMITTER_ROLE_PLAYER_MISSING, message))?;
+    let mut players = crate::abstract_role_players(projection, role.accepted_players(), role_use)
+        .map_err(|message| {
+        Diagnostic::new(ErrorCode::C_EMITTER_ROLE_PLAYER_MISSING, message)
+    })?;
     players.extend(role.accepted_players().iter().cloned());
     Ok(players)
+}
+/// The role's player unions: the write one, and the condition one when it
+/// admits more players (`<rel>_plan_<role>_match_t`).
+fn unions(
+    projection: &RuntimeProjection,
+    role: &RoleTokenProjection,
+) -> Result<Vec<(RoleUse, BTreeSet<TypeId>)>, Diagnostic> {
+    let write = players(projection, role, RoleUse::Write)?;
+    let condition = players(projection, role, RoleUse::Condition)?;
+    let mut unions = Vec::new();
+    if condition.len() > 1 && condition != write {
+        unions.push((RoleUse::Condition, condition));
+    }
+    if write.len() > 1 {
+        unions.push((RoleUse::Write, write));
+    }
+    Ok(unions)
 }
 pub(super) fn carrier(
     projection: &RuntimeProjection,
     model: &ModelProjection,
     role: &RoleTokenProjection,
     prefix: &str,
+    role_use: RoleUse,
 ) -> Result<String, Diagnostic> {
-    let players = players(projection, role)?;
+    let players = players(projection, role, role_use)?;
     if players.len() == 1 {
-        name(
+        return name(
             &projection.models()[players.first().expect("one player")],
             "handle_t",
-        )
-    } else {
-        generated_symbol(&base(model, role, prefix)?, "t")
+        );
     }
+    let union = match role_use {
+        RoleUse::Condition if players != self::players(projection, role, RoleUse::Write)? => {
+            "match"
+        }
+        _ => "player",
+    };
+    let base = name(
+        model,
+        &format!(
+            "plan_{}_{union}",
+            escaped_member(prefix, role.target_name())?
+        ),
+    )?;
+    generated_symbol(&base, "t")
 }
 /// Union carriers for roles with several player models, shared by both layers.
 pub(super) fn carrier_symbols(
@@ -76,8 +97,8 @@ pub(super) fn carrier_symbols(
     let mut symbols = Vec::new();
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
         for (_, role) in roles(model) {
-            if players(projection, role)?.len() > 1 {
-                symbols.push(carrier(projection, model, role, prefix)?);
+            for (role_use, _) in unions(projection, role)? {
+                symbols.push(carrier(projection, model, role, prefix, role_use)?);
             }
         }
     }
@@ -100,22 +121,20 @@ pub(super) fn render_carrier_types(
 ) -> Result<(), Diagnostic> {
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
         for (_, role) in roles(model) {
-            let players = players(projection, role)?;
-            if players.len() == 1 {
-                continue;
+            for (role_use, players) in unions(projection, role)? {
+                let ty = carrier(projection, model, role, prefix, role_use)?;
+                let _ = writeln!(output, "typedef union {ty} {{");
+                for player in &players {
+                    let player = &projection.models()[player];
+                    let _ = writeln!(
+                        output,
+                        "{} {};",
+                        name(player, "handle_t")?,
+                        escaped_member(prefix, player.target_name())?
+                    );
+                }
+                let _ = writeln!(output, "}} {ty};");
             }
-            let ty = carrier(projection, model, role, prefix)?;
-            let _ = writeln!(output, "typedef union {ty} {{");
-            for player in &players {
-                let player = &projection.models()[player];
-                let _ = writeln!(
-                    output,
-                    "{} {};",
-                    name(player, "handle_t")?,
-                    escaped_member(prefix, player.target_name())?
-                );
-            }
-            let _ = writeln!(output, "}} {ty};");
         }
     }
     Ok(())
@@ -133,7 +152,7 @@ pub(super) fn render_link_types(
             "/* Zero means no change. Arrays are borrowed only for this call; the recording retains their player IDs. */\ntypedef struct {link} {{"
         );
         for (_, role) in roles(model) {
-            let ty = carrier(projection, model, role, prefix)?;
+            let ty = carrier(projection, model, role, prefix, RoleUse::Write)?;
             let member = escaped_member(prefix, role.target_name())?;
             if role.multiplicity().container() == ProjectedContainer::Scalar {
                 let _ = writeln!(output, "{ty} {member};");
@@ -155,7 +174,7 @@ pub(super) fn render_create_members(
     for (_, role) in
         roles(model).filter(|(_, role)| model.create().roles().contains_key(role.role()))
     {
-        let ty = carrier(projection, model, role, prefix)?;
+        let ty = carrier(projection, model, role, prefix, RoleUse::Write)?;
         let member = escaped_member(prefix, role.target_name())?;
         if !members.insert(member.clone()) {
             return Err(Diagnostic::new(
@@ -207,8 +226,9 @@ pub(super) fn player_handle(
     role: &RoleTokenProjection,
     prefix: &str,
     value: &str,
+    role_use: RoleUse,
 ) -> Result<(String, String), Diagnostic> {
-    let players = players(projection, role)?;
+    let players = players(projection, role, role_use)?;
     if players.len() == 1 {
         return Ok((value.to_owned(), "true".to_owned()));
     }
@@ -255,7 +275,7 @@ pub(super) fn render_assignments(
         } else {
             format!("values->{member}")
         };
-        let (player, accepted) = player_handle(projection, role, prefix, &value)?;
+        let (player, accepted) = player_handle(projection, role, prefix, &value, RoleUse::Write)?;
         if let Some(function) = native {
             let _ = writeln!(output, "if ({player}.recording != NULL) {{
                 status = type_bridge_plan_builder_check_handle(p, {player}.recording, ({accepted}) ? {player}.binding : UINT32_MAX); if (status != TYPE_BRIDGE_STATUS_OK) return status;

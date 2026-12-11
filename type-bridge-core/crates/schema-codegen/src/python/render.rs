@@ -13,8 +13,8 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::value::ValueTypeTag;
 
 use crate::{
-    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE, abstract_role_players,
-    documentation_annotation, model_documentation,
+    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE, RoleUse,
+    abstract_role_players, documentation_annotation, model_documentation,
 };
 
 #[path = "plan.rs"]
@@ -1521,7 +1521,7 @@ fn compatible_role_bindings(
 ) -> Result<String, Diagnostic> {
     // An exact abstract binding can hydrate any concrete descendant.
     let abstract_players =
-        abstract_role_players(projection, accepted_players).map_err(facet_error)?;
+        abstract_role_players(projection, accepted_players, RoleUse::Write).map_err(facet_error)?;
     let mut bindings = BTreeSet::new();
     for player in accepted_players {
         let projected = projection

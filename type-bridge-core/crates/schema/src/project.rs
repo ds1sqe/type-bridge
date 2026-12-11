@@ -671,6 +671,8 @@ impl NameRegistry {
                         ["kind_t", "none", "t"]
                             .map(|op| format!("{}_plan_{raw}_player_{op}", owner.as_str())),
                     );
+                    // A condition's wider union, when it admits more players.
+                    family.push(format!("{}_plan_{raw}_match_t", owner.as_str()));
 
                     family.push(format!("{}_{raw}_player", owner.as_str()));
                     family
