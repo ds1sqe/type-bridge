@@ -1744,9 +1744,13 @@ async fn step_answer_reads_keep_fixed_rows() {
             Value::literal(CanonicalValue::Long(1)),
         );
         let read = TransactionKind::Read;
-        for (value, cells, total) in [
-            (bonus, json!(["2", "3"]), "5"),
-            (expr, json!(["2", "3"]), "5"),
+        // A function's cell is optional even as the sort key: TypeDB
+        // answers a `max`-style function that finds nothing as an absent
+        // cell (this `first`-style bonus answers no row instead). The
+        // expression is the sort key's binding: present in every row.
+        for (value, cells, total, optional) in [
+            (bonus, json!(["2", "3"]), "5", true),
+            (expr, json!(["2", "3"]), "5", false),
         ] {
             // Sorted by the value, A (no score, so no bonus) is not a row;
             // the reduce below reads it without a sort and keeps all three.
@@ -1763,8 +1767,7 @@ async fn step_answer_reads_keep_fixed_rows() {
             let StepResult::Rows(cols) = program.result() else {
                 panic!("selected rows")
             };
-            // The cell is the sort key's binding: present in every row.
-            assert_eq!(cols[1], ResultColumn::Value { optional: false });
+            assert_eq!(cols[1], ResultColumn::Value { optional });
             let result = r.run(select.clone(), read).await.unwrap();
             assert_eq!(
                 result["rows"]
