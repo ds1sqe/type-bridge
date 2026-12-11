@@ -1880,6 +1880,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Each SDK gives a built step statement's canonical plan bytes, one
+  entry per plan in execution order, without a connection: Python
+  `plan.plan_bytes()`, TypeScript `plan.planBytes()`, Rust
+  `IntoPlan::plan_bytes()`, and C `type_bridge_plan_step_plan_bytes`
+  (one plan's canonical JSON per line). The same statement gives the
+  same bytes in every SDK, and they are the bytes a capture build
+  records. The number and shapes of a statement's plans are not a
+  stable contract between releases: compare bytes of two builds of
+  the same library.
+
 - `type_bridge::debug::init()` installs the stderr trace subscriber in a
   Rust application when `RUST_LOG` is set (the whole of `RUST_LOG` is the
   filter).
@@ -2285,6 +2295,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   recorded read of the same query produce identical plans.
 
 ### Changed
+
+- The perf drivers (Python, Rust, C) and the races test fire step
+  statements of their generated packages; the Node driver's pipelines
+  and `staged_mixed` still send legacy plans. `batch_given_rows_1k`
+  now answers the inserted items, and `fetch_by_key` and
+  `fetch_filtered` read optional fields in `try` blocks with an IID
+  order, so their times are not comparable with earlier runs. The
+  binding ops (`build_purchase`, `build_rows_1k`, `encode_rows_1k`)
+  time step statements' plan bytes in all four SDKs; a TypeScript
+  statement keeps its built program, so its `encode_rows_1k` only
+  encodes.
+- The offline writes conformance run checks every shop scenario's
+  plan bytes in all four SDKs against the core's recordings.
 
 - Rust `SchemaManager::introspect` reads the schema only from TypeDB's
   schema export and returns the export's error. The fallback that scanned
@@ -2737,6 +2760,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `query_plan_answer_shape`.
 
 ### Fixed
+
+- The perf drivers delete each pipeline's database and its migration
+  journal through a connection bound to the package; since the
+  journal refusal they had failed on their first drop.
 
 - A read no longer merges two zoned datetimes of the same instant at
   different offsets into one value; TypeDB stores both.
