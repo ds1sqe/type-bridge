@@ -15,8 +15,8 @@
 //! Every pipeline gets a fresh database whose schema the in-process CLI
 //! migration applies, then runs warmup plus measured iterations one at a
 //! time. The pipelines fire typed step values (`type_bridge::step`) of the
-//! purchase package's step layer; `staged_mixed` and the `--binding` ops
-//! still build legacy plans (see `LEGACY_PIPELINE` and `binding`). The report holds each measured iteration's wall time and the
+//! purchase package's step layer; `staged_mixed` still builds legacy plans
+//! (see `LEGACY_PIPELINE`). The report holds each measured iteration's wall time and the
 //! exclusive time of every stage span inside it (see
 //! `type_bridge_perf::stages`); `python -m perf.harness.pipeline` derives
 //! the percentiles. Databases are deleted when their pipeline ends.
@@ -40,19 +40,20 @@ use purchase_models::{
     Account, AccountType, Doctor, DoctorType, Item, ItemType, Purchase, PurchaseType, Shop,
 };
 use serde_json::{Value as Json, json};
-use step_models::{ItemFields, ItemInsert};
+use step_models::{AccountFields, ItemFields, ItemInsert, PurchaseInsert};
 use type_bridge::__legacy::plan::Plan;
 use type_bridge::__legacy::staged::{PlanAnswer, TransactionKind, TransactionOptions};
-use type_bridge::step::{self, RowStage, Selected, Write};
+use type_bridge::step::{self, IntoPlan, RowStage, Rows, Selected, Write};
 use type_bridge::{ConnectionOptions, Database, SchemaPackage};
 use type_bridge_perf::stages::{self, StageTimes};
 
 /// The report format `perf.harness.pipeline` reads.
 const FORMAT: &str = "type-bridge-perf-pipelines/v1";
 const BINDING_FORMAT: &str = "type-bridge-perf-binding/v1";
-/// The offline `--binding` ops, in report order: build the purchase plan,
-/// build the 1k-row insert (encoding its given rows), and encode that plan's
-/// canonical bytes. None opens a database: staging needs a connected one.
+/// The offline `--binding` ops, in report order: the plan bytes of the
+/// purchase and of the 1k-row insert, built from their values, and the
+/// insert's plan bytes again from its statement value. None opens a
+/// database: staging needs a connected one.
 const BINDING_OPS: [&str; 3] = ["build_purchase", "build_rows_1k", "encode_rows_1k"];
 /// Items seeded for the key, filter, update pipelines.
 const SEEDED_ITEMS: i64 = 1_000;
@@ -357,6 +358,25 @@ fn delete_key(key: String) -> step::Plan<u64, Write, Shop> {
         .count()
 }
 
+/// The one-statement purchase of `I1` by `A1`, the binding ops' purchase.
+fn buy(order: &str) -> Rows<step_models::Purchase, Write, Shop> {
+    let item = step_models::Item::get("I1").where_(step_models::Item::STOCK.gt(0_i64));
+    let buyer =
+        step_models::Account::get("A1").where_(step_models::Account::BALANCE.ge(item.price()));
+    step::plan((
+        buyer.clone(),
+        item.set(step_models::Item::STOCK, item.stock() - 1_i64),
+        buyer.set(
+            step_models::Account::BALANCE,
+            buyer.balance() - item.price(),
+        ),
+        step_models::Purchase::insert()
+            .order_id(order)
+            .buyer(&buyer)
+            .item(&item),
+    ))
+}
+
 /// The connected SDK database and the package plans build against.
 struct Target {
     db: Database<Shop>,
@@ -405,30 +425,6 @@ fn expect(actual: usize, rows: usize) -> Result<()> {
     } else {
         Err(Failure::Answer(format!("{actual} rows, expected {rows}")))
     }
-}
-
-/// Insert items `{prefix}{n}` with stock `n` for each `n` in `numbers`.
-fn insert_items(
-    package: &SchemaPackage<Shop>,
-    prefix: &str,
-    numbers: impl Iterator<Item = i64>,
-) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let id = plan.input::<String>("item_id");
-    let stock = plan.input::<i64>("stock");
-    let price = plan.input::<i64>("price");
-    plan.insert::<Item>()
-        .field(ItemType::item_id, id)
-        .field(ItemType::stock, stock)
-        .field(ItemType::price, price);
-    for number in numbers {
-        plan.row([
-            id.value(format!("{prefix}{number}")),
-            stock.value(number),
-            price.value(5),
-        ]);
-    }
-    Ok(plan.build(package)?)
 }
 
 /// One stocked item and one funded account, enough for every purchase.
@@ -731,20 +727,15 @@ fn run(config: &Config) -> Result<()> {
     write_report(&config.out, &report(config, results))
 }
 
-/// One offline op; `rows` is the prebuilt 1k-row plan `encode_rows_1k` encodes.
-/// The ops build and encode legacy plans: a step statement has no public
-/// plan bytes in any SDK yet, and each SDK's overhead is measured against
-/// this baseline, so the four drivers move these ops together.
-fn binding_op(name: &str, package: &SchemaPackage<Shop>, rows: &Built) -> Result<()> {
-    match name {
-        "build_purchase" => drop(std::hint::black_box(purchase(package, "O0".into())?)),
-        "build_rows_1k" => drop(std::hint::black_box(insert_items(
-            package,
-            "batch-",
-            0..BATCH_ROWS as i64,
-        )?)),
-        _ => drop(std::hint::black_box(rows.canonical_bytes()?)),
-    }
+/// One offline op; `rows` is the prebuilt 1k-row statement `encode_rows_1k`
+/// takes the plan bytes of.
+fn binding_op(name: &str, rows: &step::Plan<Vec<step_models::Item>, Write, Shop>) -> Result<()> {
+    let bytes = match name {
+        "build_purchase" => buy("O0").plan_bytes()?,
+        "build_rows_1k" => insert_rows("batch-", 0..BATCH_ROWS as i64).plan_bytes()?,
+        _ => rows.plan_bytes()?,
+    };
+    drop(std::hint::black_box(bytes));
     Ok(())
 }
 
@@ -753,14 +744,13 @@ fn binding_op(name: &str, package: &SchemaPackage<Shop>, rows: &Built) -> Result
 fn binding(config: &Config) -> Result<()> {
     let _times = stages::install()
         .map_err(|error| Failure::Usage(format!("cannot install the stage layer: {error}")))?;
-    let package = purchase_models::package();
-    let rows = insert_items(&package, "batch-", 0..BATCH_ROWS as i64)?;
+    let rows = insert_rows("batch-", 0..BATCH_ROWS as i64);
     let mut ops = Vec::new();
     for name in BINDING_OPS {
         let mut samples = Vec::with_capacity(config.iterations);
         for number in 0..config.warmup + config.iterations {
             let started = Instant::now();
-            binding_op(name, &package, &rows)?;
+            binding_op(name, &rows)?;
             let elapsed = nanos(started);
             if number >= config.warmup {
                 samples.push(elapsed);

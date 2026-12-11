@@ -20,7 +20,8 @@
  * TYPEDB_PASSWORD.
  *
  * `--binding` instead times the offline ops of perf/harness/binding.py with
- * no TypeDB (only the workspace's declared schema) and writes a
+ * no TypeDB, on the step values of the workspace's generated TypeScript
+ * package (compiled by `perf.drivers.build`), and writes a
  * `type-bridge-perf-binding/v1` report.
  */
 
@@ -29,6 +30,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const FORMAT = "type-bridge-perf-pipelines/v1";
 const BINDING_FORMAT = "type-bridge-perf-binding/v1";
@@ -346,14 +348,39 @@ async function runPipeline(name, config, declared) {
   }
 }
 
-/** Time the offline ops: no database opens, since staging needs a connected one. */
-function binding(config, declared) {
-  const authority = new PlanAuthority(declared, SCOPE, PROFILE);
-  const rows = insertItems(authority, "batch-", 0, BATCH_ROWS);
+/** The one-statement purchase of I1 by A1, the binding ops' purchase. */
+function buy(m, order) {
+  const item = m.Item.get("I1").where(m.Item.stock.gt(0n));
+  const buyer = m.Account.get("A1").where(m.Account.balance.ge(item.price));
+  return m.plan(
+    buyer,
+    item.set({ stock: item.stock.sub(1n) }),
+    buyer.set({ balance: buyer.balance.sub(item.price) }),
+    m.Purchase.insert({ orderId: order, buyer, item }),
+  );
+}
+
+/** Items `batch-{n}` with stock `n`: one step statement over given rows. */
+function insertRows(m) {
+  return m.Item.insert(Array.from({ length: BATCH_ROWS }, (_, number) => (
+    { itemId: `batch-${number}`, stock: BigInt(number), price: 5n })));
+}
+
+/**
+ * Time the offline ops: no database opens, since staging needs a connected
+ * one. Each takes a step statement's plan bytes from the workspace's
+ * generated TypeScript package: the purchase and the 1k-row insert built
+ * from their values, and the same insert's plan bytes again from its
+ * statement value, which keeps its built program.
+ */
+async function binding(config) {
+  const entry = path.join(config.workspace, "generated/typescript/dist/index.js");
+  const m = await import(pathToFileURL(entry).href);
+  const rows = insertRows(m);
   const calls = {
-    build_purchase: () => purchase(authority, "O0"),
-    build_rows_1k: () => insertItems(authority, "batch-", 0, BATCH_ROWS),
-    encode_rows_1k: () => rows.canonicalBytes(),
+    build_purchase: () => buy(m, "O0").planBytes(),
+    build_rows_1k: () => insertRows(m).planBytes(),
+    encode_rows_1k: () => rows.planBytes(),
   };
   const ops = BINDING_OPS.map((name) => {
     const samples = [];
@@ -373,8 +400,8 @@ function write(out, report) {
 }
 async function main() {
   const config = parse(process.argv.slice(2));
+  if (config.binding) return write(config.out, await binding(config));
   const declared = fs.readFileSync(path.join(config.workspace, "declared-schema.json"));
-  if (config.binding) return write(config.out, binding(config, declared));
   const pipelines = [];
   for (const [name, operations] of PIPELINES) {
     if (config.only.length && !config.only.includes(name)) continue;

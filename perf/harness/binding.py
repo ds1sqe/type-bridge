@@ -7,9 +7,10 @@ Usage::
 
 A report is the ``type-bridge-perf-binding/v1`` JSON an SDK driver writes
 with ``--binding``: per op, the wall time of every measured call. The ops
-need no TypeDB: ``build_purchase`` builds the purchase plan with one given
-row, ``build_rows_1k`` builds the 1k-row insert (encoding its given rows),
-and ``encode_rows_1k`` encodes that plan's canonical bytes. Staging and
+need no TypeDB, and each takes a step statement's plan bytes, which builds
+its plans: ``build_purchase`` the one-statement purchase from its values,
+``build_rows_1k`` the 1k-row insert from its values, and ``encode_rows_1k``
+the same insert's plan bytes again from its statement value. Staging and
 answer decoding are not among them: every SDK's database handle connects
 when it opens, and an answer exists only after a commit.
 
@@ -20,8 +21,9 @@ The Rust report is the baseline and is required. Each op becomes:
 - ``binding.<sdk>.<op>.overhead`` in ns, for every SDK but Rust: its median
   minus Rust's, the host-language cost of the binding. A result holds only
   measures (``>= 0``), so a host path cheaper than Rust's records 0; the
-  console line prints the signed difference. C's ``encode_rows_1k`` copies
-  the bytes its built plan already holds, where the others encode.
+  console line prints the signed difference. A TypeScript statement keeps
+  its built program, so its ``encode_rows_1k`` only encodes, where the
+  others build the plans again.
 """
 
 from __future__ import annotations

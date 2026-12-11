@@ -187,14 +187,17 @@ reports cover exactly those SDKs; ids are `pipeline.<sdk>.<pipeline>`.
 ## Binding overhead
 
 The same drivers, run with `--binding`, time three offline operations with
-no TypeDB: `build_purchase` (the purchase plan with one given row),
-`build_rows_1k` (the 1k-row insert, which encodes its given rows) and
-`encode_rows_1k` (that plan's canonical bytes). Staging and answer decoding
+no TypeDB. Each takes a step statement's plan bytes (`plan_bytes()`,
+`planBytes()` or `type_bridge_plan_step_plan_bytes`), which builds its
+plans: `build_purchase` (the one-statement purchase, from its values),
+`build_rows_1k` (the 1k-row insert, from its values) and `encode_rows_1k`
+(the same insert's plan bytes again, from its statement value). Staging and answer decoding
 are not measured: every SDK's database handle connects when it opens, and
 an answer exists only after a commit, so both belong to the live pipelines.
 Each driver keeps the `perf-stages` build and the stage layer installed, so
-every SDK pays the same tracing cost. C's `encode_rows_1k` copies the bytes
-its built plan already holds, where the other SDKs encode them.
+every SDK pays the same tracing cost. A TypeScript statement keeps its
+built program, so its `encode_rows_1k` only encodes, where the other SDKs
+build the plans again.
 
 ```bash
 type-bridge-core/target/release/type-bridge-perf-pipelines --binding \

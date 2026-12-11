@@ -16,8 +16,8 @@
  * Statements are the generated step functions of <tb_perf/models.h>, the C
  * package `python -m perf.drivers.workspace create` generates into
  * DIR/workspace/generated/c, fired with type_bridge_database_read/write.
- * `staged_mixed` and the `--binding` ops still build legacy plans with the
- * ABI 1.7 plan builder (see LEGACY_PIPELINE and run_binding). Stage times come from `tb_perf_stages_json`, which only a
+ * `staged_mixed` still builds legacy plans with the ABI 1.7 plan builder
+ * (see LEGACY_PIPELINE). Stage times come from `tb_perf_stages_json`, which only a
  * `type-bridge-c` built with `--features perf-stages` exports; it is no part
  * of the C ABI, so it is declared here and in no header. Build:
  *
@@ -46,9 +46,9 @@
 
 #include <typebridge/type_bridge.h>
 #include <tb_perf/models.h>
-/* The legacy plan builder of the runtime, for staged_mixed and the
- * --binding ops only. It is included after the package header, so the
- * package keeps its step functions and no legacy ones. */
+/* The legacy plan builder of the runtime, for staged_mixed only. It is
+ * included after the package header, so the package keeps its step
+ * functions and no legacy ones. */
 #include <typebridge/type_bridge_legacy.h>
 
 /* The private recorder of a `perf-stages` build; see the header comment. */
@@ -202,33 +202,6 @@ typedef struct plan_args {
 
 typedef type_bridge_status_t (*plan_fn)(type_bridge_plan_builder_t *, const identities_t *,
                                         const plan_args_t *);
-
-static type_bridge_status_t insert_items(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                         const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t key, stock, price, item, row[3];
-  unsigned number;
-  char text[64];
-  CHECK(input(plan, "item_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &key));
-  CHECK(input(plan, "stock", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &stock));
-  CHECK(input(plan, "price", TYPE_BRIDGE_PROJECTED_VALUE_INTEGER, &price));
-  CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));
-  CHECK(type_bridge_plan_builder_thing_field(plan, item, id->item_id,
-                                             TYPE_BRIDGE_PLAN_OPERAND_INPUT, key));
-  CHECK(type_bridge_plan_builder_thing_field(plan, item, id->stock, TYPE_BRIDGE_PLAN_OPERAND_INPUT,
-                                             stock));
-  CHECK(type_bridge_plan_builder_thing_field(plan, item, id->price, TYPE_BRIDGE_PLAN_OPERAND_INPUT,
-                                             price));
-  for (number = args->from; number < args->to; ++number) {
-    snprintf(text, sizeof(text), "%s%u", args->prefix, number);
-    CHECK(type_bridge_plan_builder_value_string(plan, view(text), &row[0]));
-    CHECK(type_bridge_plan_builder_value_integer_64(plan, (int64_t)number, &row[1]));
-    CHECK(type_bridge_plan_builder_value_integer_64(plan, 5, &row[2]));
-    CHECK(type_bridge_plan_builder_row(plan, row, 3u));
-  }
-done:
-  return status;
-}
 
 static type_bridge_status_t owners(type_bridge_plan_builder_t *plan, const identities_t *id,
                                    const plan_args_t *args) {
@@ -474,6 +447,42 @@ static type_bridge_status_t delete_key(type_bridge_plan_builder_t *p, const plan
   tb_perf_item_handle_t item;
   CHECK(keyed(p, args->key, &item));
   CHECK(tb_perf_item_delete(p, item, step));
+done:
+  return status;
+}
+
+/* The one-statement purchase of I1 by A1, the binding ops' purchase: the
+ * buyer who can pay, take one, charge the price, record the purchase. */
+static type_bridge_status_t buy(type_bridge_plan_builder_t *p, const char *order,
+                                tb_step_t steps[4]) {
+  type_bridge_status_t status;
+  tb_perf_item_handle_t item;
+  tb_perf_account_handle_t buyer;
+  tb_perf_item_set_t take;
+  tb_perf_account_set_t pay;
+  tb_perf_purchase_values_t values;
+  tb_perf_purchase_handle_t created;
+  CHECK(tb_perf_item_get(p, "I1", &item));
+  CHECK(tb_perf_item_where(
+      p, &item, tb_integer_64_gt(tb_perf_item_plan_stock(p, item), tb_integer_64(0))));
+  CHECK(tb_perf_account_get(p, "A1", &buyer));
+  CHECK(tb_perf_account_where(p, &buyer,
+                              tb_integer_64_ge(tb_perf_account_plan_balance(p, buyer),
+                                               tb_perf_item_plan_price(p, item))));
+  CHECK(tb_perf_account_rows(p, buyer, &steps[0]));
+  memset(&take, 0, sizeof(take));
+  take.stock = tb_integer_64_sub(tb_perf_item_plan_stock(p, item), tb_integer_64(1));
+  CHECK(tb_perf_item_set(p, item, &take, &steps[1]));
+  memset(&pay, 0, sizeof(pay));
+  pay.balance = tb_integer_64_sub(tb_perf_account_plan_balance(p, buyer),
+                                  tb_perf_item_plan_price(p, item));
+  CHECK(tb_perf_account_set(p, buyer, &pay, &steps[2]));
+  memset(&values, 0, sizeof(values));
+  values.order_id = order;
+  values.has_order_id = true;
+  values.buyer = buyer;
+  values.item = item;
+  CHECK(tb_perf_purchase_insert(p, &values, &steps[3], &created));
 done:
   return status;
 }
@@ -856,56 +865,62 @@ static void make_parent(const char *path) {
 /* ------------------------------------------------------- binding overhead */
 
 /* The offline `--binding` ops, in report order. None opens a database:
- * staging needs a connected one. They build and encode legacy plans: a step
- * statement has no public plan bytes in any SDK yet, and each SDK's overhead
- * is measured against the Rust baseline, so the four drivers move them
- * together. */
+ * staging needs a connected one. Each takes a step statement's plan bytes,
+ * which builds its plans: the purchase and the 1k-row insert from their
+ * values, and the same insert's plan bytes again from its steps. All are
+ * built on one plan, as each pipeline keeps one. */
 static const char *const BINDING_OPS[] = {"build_purchase", "build_rows_1k", "encode_rows_1k"};
 #define BINDING_OP_COUNT (sizeof(BINDING_OPS) / sizeof(BINDING_OPS[0]))
 
-/* One op; `rows` is the prebuilt 1k-row plan `encode_rows_1k` encodes into
- * `buffer`, sized for it. */
-static type_bridge_status_t binding_op(size_t op, const type_bridge_schema_package_t *package,
-                                       const type_bridge_plan_t *rows, uint8_t *buffer,
-                                       size_t capacity) {
-  type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
-  type_bridge_plan_t *plan = NULL;
-  size_t length = 0u;
-  if (op == 0u) {
-    plan_args_t args = {NULL, "O0", 0u, 0u};
-    CHECK(build(package, purchase, &args, &plan));
-  } else if (op == 1u) {
-    plan_args_t args = {"batch-", NULL, 0u, BATCH_ROWS};
-    CHECK(build(package, insert_items, &args, &plan));
-  } else {
-    CHECK(type_bridge_plan_canonical_bytes(rows, buffer, capacity, &length));
-  }
-done:
-  type_bridge_plan_free(&plan);
+/* The plan bytes of the statement `steps`, answering its rows. */
+static type_bridge_status_t plan_bytes(type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                                       size_t count) {
+  type_bridge_status_t status;
+  type_bridge_canonical_bytes_t *bytes = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  status = type_bridge_plan_step_plan_bytes(plan, steps, count, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                            &bytes, &diagnostics);
+  (void)type_bridge_canonical_bytes_close(&bytes);
+  (void)type_bridge_execution_diagnostics_close(&diagnostics);
   return status;
 }
 
-static type_bridge_status_t run_binding(const config_t *config,
-                                        const type_bridge_schema_package_t *package) {
+/* One op; `rows` is the 1k-row insert `encode_rows_1k` takes the plan bytes of. */
+static type_bridge_status_t binding_op(size_t op, type_bridge_plan_builder_t *plan,
+                                       tb_step_t rows) {
   type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
-  type_bridge_plan_t *rows = NULL;
+  tb_step_t steps[4];
+  if (op == 0u) {
+    CHECK(buy(plan, "O0", steps));
+    CHECK(plan_bytes(plan, steps, 4u));
+  } else if (op == 1u) {
+    plan_args_t args = {"batch-", NULL, 0u, BATCH_ROWS};
+    CHECK(insert_rows(plan, &args, &steps[0]));
+    CHECK(plan_bytes(plan, steps, 1u));
+  } else {
+    CHECK(plan_bytes(plan, &rows, 1u));
+  }
+done:
+  return status;
+}
+
+static type_bridge_status_t run_binding(const config_t *config) {
+  type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
+  type_bridge_plan_builder_t *plan = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   plan_args_t args = {"batch-", NULL, 0u, BATCH_ROWS};
   uint64_t *samples = calloc((size_t)config->iterations * BINDING_OP_COUNT, sizeof(uint64_t));
-  uint8_t *buffer = NULL;
-  size_t capacity = 0u, op;
+  tb_step_t rows;
+  size_t op;
   unsigned number;
   FILE *out;
   if (samples == NULL) fail("out of memory");
-  CHECK(build(package, insert_items, &args, &rows));
-  /* A null buffer only reports the canonical length. */
-  status = type_bridge_plan_canonical_bytes(rows, NULL, 0u, &capacity);
-  if (status != TYPE_BRIDGE_STATUS_RESOURCE_LIMIT && status != TYPE_BRIDGE_STATUS_OK) goto done;
-  buffer = malloc(capacity);
-  if (buffer == NULL) fail("out of memory");
+  CHECK(tb_perf_plan_open(NULL, &plan, &diagnostics));
+  CHECK(insert_rows(plan, &args, &rows));
   for (op = 0u; op < BINDING_OP_COUNT; ++op) {
     for (number = 0u; number < config->warmup + config->iterations; ++number) {
       uint64_t started = now_ns();
-      CHECK(binding_op(op, package, rows, buffer, capacity));
+      CHECK(binding_op(op, plan, rows));
       if (number >= config->warmup)
         samples[op * config->iterations + number - config->warmup] = now_ns() - started;
     }
@@ -925,10 +940,9 @@ static type_bridge_status_t run_binding(const config_t *config,
   }
   fprintf(out, "]}\n");
   if (fclose(out) != 0) fail("cannot write the report");
-  status = TYPE_BRIDGE_STATUS_OK;
 done:
-  type_bridge_plan_free(&rows);
-  free(buffer);
+  type_bridge_plan_builder_free(&plan);
+  (void)type_bridge_execution_diagnostics_close(&diagnostics);
   free(samples);
   return status;
 }
@@ -947,11 +961,11 @@ int main(int argc, char **argv) {
   FILE *out;
   size_t index, written = 0u, only;
   unsigned number;
-  CHECK(tb_perf_schema_package_open(&package, &package_diagnostics));
   if (config.binding) {
-    status = run_binding(&config, package);
+    status = run_binding(&config);
     goto done;
   }
+  CHECK(tb_perf_schema_package_open(&package, &package_diagnostics));
   CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics));
   for (index = 0u; index < PIPELINE_COUNT; ++index) {
     int wanted = config.only_count == 0u;

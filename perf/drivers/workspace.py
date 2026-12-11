@@ -14,9 +14,12 @@ The Node and C drivers call it as a command for their setup::
 
 ``create`` copies the workspace into ``DIR/workspace``, makes the migration,
 generates the C schema package into ``DIR/workspace/generated/c`` (the C
-driver compiles against it) and the Python one into
+driver compiles against it), the Python one into
 ``DIR/workspace/generated/perf_models`` (the Python driver fires its steps,
-and ``drop`` deletes through it), and writes ``declared-schema.json`` there.
+and ``drop`` deletes through it) and the TypeScript one into
+``DIR/workspace/generated/typescript`` (``perf.drivers.build`` compiles it
+for the Node driver's binding ops), and writes ``declared-schema.json``
+there.
 TypeDB comes from the same ``TYPEDB_*`` variables the drivers read.
 """
 
@@ -54,6 +57,8 @@ bindings:
     output: generated/c
   python:
     output: generated/perf_models
+  typescript:
+    output: generated/typescript
 environments:
   perf:
     database: {database}

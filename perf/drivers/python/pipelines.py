@@ -11,8 +11,8 @@ The same data pipelines, seeds and statements as the Rust driver
 operation with no Python SDK entry, so only the Rust report has it.
 
 The pipelines fire step values of the workspace's generated ``perf_models``
-package through its ``connect``. ``staged_mixed`` and the ``--binding`` ops
-still build legacy plans; see ``LEGACY_PIPELINES`` and ``binding``.
+package through its ``connect``. ``staged_mixed`` still builds legacy plans;
+see ``LEGACY_PIPELINES``.
 
 Each iteration is timed from the Python call that starts building its
 statements to the last decoded answer. Stage times come from the private recorder
@@ -21,8 +21,8 @@ with ``--features perf-stages``. TypeDB comes from ``TYPEDB_ADDRESS``,
 ``TYPEDB_HTTP_PORT``, ``TYPEDB_USERNAME`` and ``TYPEDB_PASSWORD``.
 
 ``--binding`` instead times the offline ops of ``perf.harness.binding``
-with no TypeDB (the CLI still sets up the workspace for the declared
-schema) and writes a ``type-bridge-perf-binding/v1`` report.
+with no TypeDB (the CLI still sets up the workspace for its generated
+package) and writes a ``type-bridge-perf-binding/v1`` report.
 """
 
 from __future__ import annotations
@@ -115,9 +115,21 @@ def delete_key(m: ModuleType, key: str) -> Any:
     return m.Item.where(m.Item.item_id == key).delete().count()
 
 
+def buy(m: ModuleType, order: str) -> Any:
+    """The one-statement purchase of ``I1`` by ``A1``, the binding ops' purchase."""
+    item = m.Item.get("I1").where(m.Item.stock > 0)
+    buyer = m.Account.get("A1").where(m.Account.balance >= item.price)
+    return m.plan(
+        buyer,
+        item.set(stock=item.stock - 1),
+        buyer.set(balance=buyer.balance - item.price),
+        m.Purchase.insert(order_id=order, buyer=buyer, item=item),
+    )
+
+
 # ------------------------------------------------------------------ tokens
 # The generated token shapes for the purchase schema, hand-made for the
-# legacy plans of ``staged_mixed`` and ``--binding``.
+# legacy plans of ``staged_mixed``.
 
 
 def _model(kind: str, label: str) -> type[Any]:
@@ -153,17 +165,6 @@ BUYER, BOUGHT = _role(Purchase, "buyer"), _role(Purchase, "item")
 
 
 # ------------------------------------------------------------------- plans
-
-
-def insert_items(authority: PlanAuthority, prefix: str, numbers: range) -> Plan:
-    plan = _builder()
-    item_id = plan.input("item_id", "string")
-    stock = plan.input("stock", "integer")
-    price = plan.input("price", "integer")
-    plan.insert(Item).field(ITEM_ID, item_id).field(STOCK, stock).field(PRICE, price)
-    for number in numbers:
-        plan.row([item_id.value(f"{prefix}{number}"), stock.value(number), price.value(5)])
-    return plan.build(authority)
 
 
 def owners(authority: PlanAuthority) -> Plan:
@@ -410,19 +411,18 @@ def parse(argv: Sequence[str] | None, env: dict[str, str]) -> Config:
     )
 
 
-def binding(config: Config, declared: bytes) -> dict[str, object]:
+def binding(config: Config, m: ModuleType) -> dict[str, object]:
     """Time the offline ops: no database opens, since staging needs a connected one.
 
-    The ops build and encode legacy plans: a step statement has no public
-    plan bytes in any SDK yet, and the overhead each SDK reports is measured
-    against the Rust baseline, so the four drivers move these ops together.
+    Each op takes a step statement's plan bytes, which builds its plans:
+    the purchase and the 1k-row insert from their values, and the same
+    insert's plan bytes again from its statement value.
     """
-    authority = plan_authority(declared, SCOPE, PROFILE)
-    rows = insert_items(authority, "batch-", range(BATCH_ROWS))
+    rows = insert_rows(m, "batch-", range(BATCH_ROWS))
     calls: dict[str, Callable[[], object]] = {
-        "build_purchase": lambda: purchase(authority, "O0"),
-        "build_rows_1k": lambda: insert_items(authority, "batch-", range(BATCH_ROWS)),
-        "encode_rows_1k": rows.canonical_bytes,
+        "build_purchase": lambda: buy(m, "O0").plan_bytes(),
+        "build_rows_1k": lambda: insert_rows(m, "batch-", range(BATCH_ROWS)).plan_bytes(),
+        "encode_rows_1k": rows.plan_bytes,
     }
     ops = []
     for name in BINDING_OPS:
@@ -445,12 +445,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     global _builder
     package = workspace.models()
     _builder = importlib.import_module("._legacy", package.__name__)._adapters.Plan.builder
-    declared = workspace.declared()
     if config.binding:
         config.out.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(binding(config, declared), indent=2) + "\n"
+        text = json.dumps(binding(config, package), indent=2) + "\n"
         config.out.write_text(text, encoding="utf-8")
         return 0
+    declared = workspace.declared()
     pipelines = []
     for name, operations in PIPELINES.items():
         if config.only and name not in config.only:
