@@ -1880,6 +1880,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- `type_bridge::debug::init()` installs the stderr trace subscriber in a
+  Rust application when `RUST_LOG` is set (the whole of `RUST_LOG` is the
+  filter).
+
 - Models travel as the JSON TypeDB's `fetch { $x.* }` prints, in all
   four SDKs, read and printed by the core: keys are the schema's
   labels and values are spelled as `fetch` spells them. A feed
@@ -2537,11 +2541,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   cardinality check, including plain inserts. Ordered roles keep positions
   and repetitions, and ordered-distinct roles still reject duplicates.
 
-- Over a proxy, a keyed `update_many` validates every row before writing: a
-  missing IID or a changed key refuses the whole batch with
-  `query_plan_key_update` ("IID not found or key differs") and names the row.
-  Direct batches still skip a missing IID. Keyed proxy updates run one
-  additional diagnostic read in the same transaction.
+- An update writes a changed `@key` value as TypeDB does, on manager,
+  dynamic, batch and proxy paths; the library's key guards and the proxy's
+  diagnostic key read are gone. A key shared by two things is TypeDB's
+  refusal, reaching the caller as `provider_operation_failed` (`CNT9`,
+  rejection `unique`) with nothing written. A row named by IID writes the
+  key it gives, also in a batch that mixes IID and key rows; a Rust dynamic
+  replacement that leaves the key out keeps it, at every width and batch
+  size. An update whose IID matches nothing answers no thing, directly and
+  over a proxy. TypeDB checks `@key` and `@unique` after each write stage,
+  so a key or unique-value swap succeeds when both rows share a stage and
+  meets `CNT9` across stages; the reference lists where a batch is split.
+  The step `set` of a key is still refused (`query_plan_key_update`).
 
 - `migration plan` verifies every committed preview against its canonical
   manifest. A workspace authored before this change that contains a regex or
@@ -2892,12 +2903,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   previously hit the execution deadline. Cleanup after a deadline or
   cancellation no longer waits behind the busy query.
 
-- `update` refuses a changed `@key` value with `query_plan_key_update` and
-  writes nothing, on manager, dynamic, batch and proxy paths. It previously
-  reported success and kept the old key.
+- A replacement update too wide for one statement that changed a key kept
+  the old key without an error; it now writes the new key, and a wide
+  update no longer splits a key's removal from its re-attach.
 
-- Plan `update` on a multi-valued attribute, and deleting a key or a required
-  ownership without replacing it, are refused when the plan is built.
+- Plan `update` on a multi-valued attribute, and deleting a required
+  ownership without replacing it (a key included), are refused when the
+  plan is built. `query_plan_key_delete` is removed.
+
+- Generated C for a model without fields compiles with `-Werror`.
 
 - A keyless `put` that lists the same player more than once in an unordered
   role is idempotent.
