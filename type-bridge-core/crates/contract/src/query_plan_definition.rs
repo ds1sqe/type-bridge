@@ -1054,11 +1054,14 @@ impl QueryPlan {
             predicate_nodes: nodes,
             managed_semantics: spec.managed_semantics,
             optional_output: match &spec.output {
-                QueryOutput::Rows { columns } => columns
-                    .iter()
-                    .copied()
-                    .filter(|c| optional.contains(c))
-                    .collect(),
+                QueryOutput::Rows { columns } => {
+                    let called = function_results(&spec.pipeline);
+                    columns
+                        .iter()
+                        .copied()
+                        .filter(|c| optional.contains(c) || called.contains(c))
+                        .collect()
+                }
                 _ => Box::default(),
             },
             output: spec.output,
@@ -2640,6 +2643,25 @@ fn declare(
 
 fn has_attribute(types: &BTreeSet<TypeId>) -> bool {
     types.iter().any(|id| id.kind() == TypeKind::Attribute)
+}
+
+/// The bindings a match assigns from a schema function call at its top
+/// level. TypeDB answers such a cell absent when the function returns no
+/// value of a `max`-style reduction (`match let $v = top-score();` with no
+/// score stored answers `{v: absent}`), so an answer reads it as optional.
+fn function_results(pipeline: &[Stage]) -> BTreeSet<BindingId> {
+    pipeline
+        .iter()
+        .filter_map(|stage| match stage {
+            Stage::Match { patterns } => Some(patterns),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|pattern| match pattern {
+            Pattern::Read(QueryPattern::FunctionCall { assigned, .. }) => Some(*assigned),
+            _ => None,
+        })
+        .collect()
 }
 
 fn validate_operand(

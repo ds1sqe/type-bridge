@@ -265,10 +265,13 @@ unsorted window. After a `reduce`, and over rows that hold no thing (no
 match names one and no write creates one: a schema function's value or
 constants alone), the rule does not apply: a window there keeps the rows
 TypeDB chooses, as TypeDB runs it. `select([Value(top_score())])` is
-`match try { let $top_score = top_score(); }; limit 100001; select
-$top_score;`, one row: a schema function's value read alone is in a `try`
-and its column is optional, as TypeDB answers its cell absent when the
-function returns nothing. A rows plan whose read stages after its last match or
+`match let $top_score = top_score(); limit 100001; select $top_score;`,
+and its column is optional. With nothing to return, TypeDB answers a
+`max`-style function (`return max($s);`) as one row with the cell
+absent, so its count is 1, and a `first`-style one (`return first $s;`)
+as no row, so its count is 0 and its exists false; both servers, 3.14.0
+and 3.16, answer alike. Any top-level function result in an answer is an
+optional column for that reason. A rows plan whose read stages after its last match or
 write are exactly `select; limit 1` needs no sort: it asks for any one witness
 row. Neither does a window over one row: one input row (no given rows, or
 one) and matches that only `let` constants (`match let $value = 1; select
@@ -1700,9 +1703,11 @@ a window and after the last write or its answer window. A field of a present
 owner is read directly when the schema or a mandatory condition guarantees
 it. An expression over guaranteed inputs is also direct. Other scalar reads
 use `try`. A missing field or function result preserves the row and gives
-a null cell. A scalar function cell and an expression over a nullable input report
-`optional: true`, unless the same value is already bound in scope (a sort
-key, say), where it is present in every row. A multi-valued field as a
+a null cell. A scalar function cell reports `optional: true`, also when
+the call is bound in scope (a sort key or a condition, say), since TypeDB
+answers a `max`-style function that finds nothing as an absent cell; an
+expression over a nullable input reports it unless the same value is
+already bound in scope, where it is present in every row. A multi-valued field as a
 selected column or a reducer input binds one row per value in its `try`:
 a person with the tags 4 and 5 is two rows, and one without tags one
 row with the cell absent. The window follows the match of a multi-valued

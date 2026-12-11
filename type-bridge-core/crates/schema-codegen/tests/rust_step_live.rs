@@ -85,6 +85,15 @@ functions:
       typeql: |-
         match $d isa document, has score $s;
         return max($s);
+  first-score:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $d isa document, has score $attribute;
+          let $score = $attribute;
+        return first $score;
   score-count:
     parameters:
       - { name: document, type: document }
@@ -107,6 +116,7 @@ const DEFINE: &str = "define attribute person-id, value string; attribute nickna
     fun qualifying-score($document: document, $minimum: integer) -> integer: \
     match $document has score $attribute; let $score = $attribute; $score >= $minimum; return first $score; \
     fun top-score() -> integer: match $d isa document, has score $s; return max($s); \
+    fun first-score() -> integer: match $d isa document, has score $attribute; let $score = $attribute; return first $score; \
     fun score-count($document: document) -> integer: match $document has score $score; return count;";
 const PROFILE: &str = "typedb-3.13.6/v1";
 
@@ -392,19 +402,24 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
             }
             Some("function-only") => {
-                // Nothing else makes rows: `match try { let $top_score =
-                // top_score(); }; limit 100001; select $top_score;` answers
-                // one row, its cell absent with no score stored, and the
-                // stored maximum once there is one.
-                let read = select((top_score(),));
-                let typeql = read.explain()?.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                // A select of only a function's value is `match let
+                // $top_score = top-score(); limit 100001; select
+                // $top_score;`. With no score stored TypeDB answers the
+                // `max` one as a row with the cell absent and the `first`
+                // one as no row; with a score both answer it.
+                let top = select((top_score(),));
+                let first = select((first_score(),));
+                let typeql = top.explain()?.text().split_whitespace().collect::<Vec<_>>().join(" ");
                 assert!(
-                    typeql.contains("match try { let $top_score = top-score(); }; limit 100001; select $top_score;"),
+                    typeql.contains("match let $top_score = top-score(); limit 100001; select $top_score;"),
                     "{typeql}"
                 );
-                assert_eq!(db.read(read.clone()).await?, [(None,)]);
+                assert_eq!(db.read(top.clone()).await?, [(None,)]);
+                assert_eq!(db.read(first.clone()).await?, []);
+                assert_eq!(db.read(first.clone().first()).await?, None);
                 db.write(Letter::insert("scored").score(10)).await?;
-                assert_eq!(db.read(read).await?, [(Some(10),)]);
+                assert_eq!(db.read(top).await?, [(Some(10),)]);
+                assert_eq!(db.read(first).await?, [(Some(10),)]);
             }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;
@@ -535,7 +550,7 @@ fn missing_function_value_keeps_its_row() {
 
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn a_select_of_only_a_function_answers_one_row() {
+fn a_select_of_only_a_function_answers_as_typedb_does() {
     run_consumer(&["function-only"]);
 }
 

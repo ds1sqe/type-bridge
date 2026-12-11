@@ -3139,10 +3139,11 @@ fn a_function_condition_beside_a_write_builds() {
 }
 
 /// A select of only a schema function's value holds no thing to order its
-/// rows by: its row cap is TypeDB's order. The value is read in a `try`
-/// and its column is optional, as `match try { let $top_score =
-/// top_score(); }; limit 100001; select $top_score;` answers its one row,
-/// 10 with a score stored and absent with none (TypeDB 3.16).
+/// rows by: its row cap is TypeDB's order. The call is a top-level `let`,
+/// as TypeQL writes it (`match let $top_score = top_score(); limit 100001;
+/// select $top_score;`), and its column is optional: TypeDB answers a
+/// `max`-style function that finds nothing as one row with the cell
+/// absent, and a `first`-style one as no row.
 #[test]
 fn a_select_of_only_a_function_is_capped_in_typedbs_order() {
     use type_bridge_contract::id::FunctionId;
@@ -3176,10 +3177,7 @@ fn a_select_of_only_a_function_is_capped_in_typedbs_order() {
     assert_eq!(stage_kinds(&plan), ["match", "limit"]);
     assert!(matches!(
         patterns(&plan).as_slice(),
-        [
-            (0, QueryPattern::Try { .. }),
-            (1, QueryPattern::FunctionCall { .. })
-        ]
+        [(0, QueryPattern::FunctionCall { .. })]
     ));
     let QueryOutput::Rows { columns } = plan.output() else {
         panic!("rows")
