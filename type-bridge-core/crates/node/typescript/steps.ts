@@ -836,20 +836,28 @@ class StepModel {
     const entries = "__typebridgeModel" in values
       ? Object.entries(this.pkg.fields(values, this.spec.type))
       : fieldEntries(values);
+    const named = new Map<string, unknown>();
     for (const [name, value] of entries) {
       if (value === undefined) continue;
-      if (Object.hasOwn(this.spec.roles, name)) {
-        roles.push(this.role(name).role);
-        things.push(thingOf(value, this.pkg));
-        matched = true;
-        continue;
-      }
-      const field = this.field(name);
+      if (!Object.hasOwn(this.spec.roles, name)) this.field(name);
+      named.set(name, value);
+    }
+    // Fields and players follow the schema, not the object's key order, so
+    // one statement has one plan in every SDK.
+    for (const [name, field] of Object.entries(this.spec.fields)) {
+      if (!named.has(name)) continue;
+      const value = named.get(name);
       for (const item of Array.isArray(value) ? value : [value]) {
         if (item instanceof StepExpr) matched = true;
         owns.push(field.owns);
         fieldValues.push(operand(this.pkg, field.kind, item, null));
       }
+    }
+    for (const name of Object.keys(this.spec.roles)) {
+      if (!named.has(name)) continue;
+      roles.push(this.role(name).role);
+      things.push(thingOf(named.get(name), this.pkg));
+      matched = true;
     }
     return { owns, fieldValues, roles, things, matched };
   }

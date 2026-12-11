@@ -13,14 +13,15 @@ export function buys_a_coke(buyer: string) {
   const { coke, store, shelf } = cokeAtBBay();
   const account = Account.get(buyer).where(Account.balance.ge(coke.price));
   // The buyer who can pay is matched first: every condition comes before
-  // the first write.
+  // the first write. The insert's key order is free: its fields and players
+  // follow the schema, so it sends the other SDKs' plan.
   return plan(
     account,
     shelf.set({ stock: shelf.stock.sub(1n) }),
     account.set({ balance: account.balance.sub(coke.price) }),
     OrderLine.insert({
-      orderId: `${buyer}s-coke`, placedAt: "2026-12-02T09:00:00", quantity: 1n,
-      buyer: account, product: coke, seller: store,
+      seller: store, buyer: account, product: coke,
+      quantity: 1n, placedAt: "2026-12-02T09:00:00", orderId: `${buyer}s-coke`,
     }),
   );
 }
