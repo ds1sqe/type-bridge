@@ -20,7 +20,6 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
   tree_person_handle_t person;
   type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_canonical_bytes_t *explanation = NULL;
   if (strcmp(scenario, "get") == 0) {
     CHECK(tree_person_get(p, "L", &person));
     CHECK(tree_person_rows(p, person, &step));
@@ -54,20 +53,20 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
     uint32_t key, direction = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
     CHECK(type_bridge_plan_string_step_value(p, tree_person_plan_tag(p, person), &key));
     CHECK(type_bridge_plan_step_sort(p, step, &key, &direction, 1, &step));
+    /* A multi-valued sort key binds one row per value, as `match $p isa
+       person, has tag $t; sort $t;` does: L by "a" and by "b", then S by
+       "second"; P has no tag, so it is not a row. */
     CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
     CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
-    if (count != 3) fprintf(stderr, "sort returned %zu rows for three persons\n", count);
+    if (count != 3) fprintf(stderr, "sort returned %zu rows, expected one per tag\n", count);
     EXPECT(count == 3);
-    unsigned types = 0;
+    const uint32_t sorted[] = {tree_lead_model.ordinal, tree_lead_model.ordinal,
+                               tree_staff_model.ordinal};
     for (size_t i = 0; i < count; ++i) {
       const tree_person_plan_view_t *value;
       CHECK(tree_person_at(rows, i, 0, &value, &diagnostics));
-      types |= value->kind == tree_person_model.ordinal  ? 1u
-               : value->kind == tree_staff_model.ordinal ? 2u
-               : value->kind == tree_lead_model.ordinal  ? 4u
-                                                        : 0u;
+      EXPECT(value->kind == sorted[i]);
     }
-    EXPECT(types == 7);
   } else if (strcmp(scenario, "window_reduce") == 0) {
     uint32_t reducer = TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT, value = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
     CHECK(type_bridge_plan_step_limit(p, step, 2, &step));
@@ -111,10 +110,36 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
       CHECK(type_bridge_plan_integer_64_step_value(p, tree_person_plan_score(p, person), &ids[1]));
     CHECK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
     if (many) {
-      type_bridge_status_t status = type_bridge_plan_step_explain(
-          p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &explanation, &diagnostics);
-      if (status == TYPE_BRIDGE_STATUS_OK) fprintf(stderr, "bare multi-valued tag column accepted at build\n");
-      EXPECT(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && explanation == NULL && diagnostics != NULL);
+      /* A multi-valued column binds one row per value in its `try`, as
+         `match $p isa person; try { $p has tag $t; }; select $p, $t;`
+         does: P without a tag is one row with the cell absent, S with
+         "second" one row, and L with "a" and "b" two rows. */
+      CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
+      CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+      if (count != 4) fprintf(stderr, "tag column returned %zu rows, expected one per tag and P\n", count);
+      EXPECT(count == 4);
+      unsigned seen = 0;
+      for (size_t i = 0; i < count; ++i) {
+        bool absent;
+        const char *tag = NULL;
+        const tree_person_plan_view_t *model;
+        CHECK(tree_person_at(rows, i, 0, &model, &diagnostics));
+        CHECK(type_bridge_rows_result_absent(rows, i, 1, &absent, &diagnostics));
+        if (model->kind == tree_person_model.ordinal) {
+          EXPECT(absent);
+          seen |= 1;
+          continue;
+        }
+        EXPECT(!absent);
+        CHECK(type_bridge_rows_result_string(rows, i, 1, &tag, &diagnostics));
+        unsigned bit = model->kind == tree_staff_model.ordinal && strcmp(tag, "second") == 0 ? 2u
+                       : model->kind == tree_lead_model.ordinal && strcmp(tag, "a") == 0    ? 4u
+                       : model->kind == tree_lead_model.ordinal && strcmp(tag, "b") == 0    ? 8u
+                                                                                             : 0u;
+        EXPECT(bit != 0 && (seen & bit) == 0);
+        seen |= bit;
+      }
+      EXPECT(seen == 15);
     } else {
       CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
       CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
@@ -172,7 +197,6 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
   }
   failed = 0;
 cleanup:
-  type_bridge_canonical_bytes_close(&explanation);
   type_bridge_rows_result_free(&rows);
   type_bridge_execution_diagnostics_close(&diagnostics);
   return failed;

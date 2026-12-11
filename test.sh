@@ -1100,7 +1100,6 @@ run_live_lane() {
                 -p type-bridge-orm --lib
         rm -f -- "$wide_proxy_trace"
         run_step "drop the wide proxy database" drop_databases "type_bridge_wide_proxy_${$}"
-        # The skipped test waits on the typed pipeline (its ignore reason).
         run_step "compiled C17 step plans, direct and over a proxy" \
             run_with_timeout 30m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -1108,8 +1107,7 @@ run_live_lane() {
                 TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
                 TB_STAGED_DATABASE_PREFIX="type_bridge_c_steps_${$}_" \
             cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test step_abi -- --ignored \
-                --skip compiled_c_step_family_list_sort
+                -p type-bridge-c --test step_abi -- --ignored
 
         printf "${BOLD}━━━ Generated C entity and relation CRUD (integration) ━━━${RESET}\n\n"
         if [[ -n "$sdk_report_dir" ]]; then

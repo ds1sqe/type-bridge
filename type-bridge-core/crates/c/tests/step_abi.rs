@@ -1264,7 +1264,7 @@ fn compiled_c_step_family_sort_binds_its_key() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "waiting for the typed pipeline to sort multi-valued fields as TypeDB does"]
+#[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_list_sort() {
     compiled_c_steps_live(Some("list_sort"));
 }
