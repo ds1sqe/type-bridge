@@ -734,8 +734,9 @@ impl Module<'_> {
             let override_hint = if restores_exact {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
             } else if parent_write.is_some_and(|p| {
-                // An entity's overloads name its own model, not its parent's.
-                !self.stub || whole || narrows_write(m, p)
+                // Overloads of an entity or a list write name their own
+                // model, not the parent's.
+                !self.stub || whole || bulk || narrows_write(m, p)
             }) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
             } else {
@@ -756,6 +757,9 @@ impl Module<'_> {
                         "list[_s.WriteRows[_Self]]"
                     };
                     writeln!(model, "    @_overload\n    @classmethod\n    def insert(cls, rows: {rows}, /) -> _s.WriteMany[_Self]: ...").unwrap();
+                    if !whole {
+                        model.push_str("    @_overload\n");
+                    }
                 }
                 if whole {
                     // A loaded or read entity writes every field it holds.

@@ -174,8 +174,8 @@ export async function steps(): Promise<void> {
   Employee.insert([{ identifier: "E1", partyName: "Eve" }]);
   // @ts-expect-error input rows accept literal values only
   Employee.put([{ ...input[0], rank: actor.score }]);
-  // @ts-expect-error a relation with a required player cannot be inserted from literal rows
-  Interaction.insert([{ identifier: "X1", target }]);
+  // A relation's rows name their players with bindings, as a single insert does.
+  Interaction.insert([{ identifier: "X1", target }]).count();
   // @ts-expect-error a list write is a standalone plan
   plan(Employee.insert(input), actor);
   // @ts-expect-error a list write has no window
