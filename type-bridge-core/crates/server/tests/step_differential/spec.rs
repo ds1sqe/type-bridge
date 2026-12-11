@@ -231,6 +231,9 @@ impl Answer {
 #[derive(Debug, Default)]
 pub struct Slice {
     pub sort: Vec<(Value, bool)>,
+    /// The sort ends with the tie-break step: tied rows follow their
+    /// things' IIDs.
+    pub tie_break: bool,
     pub offset: usize,
     pub limit: Option<usize>,
 }
@@ -238,6 +241,7 @@ impl Slice {
     fn window(key: Field) -> Self {
         Self {
             sort: vec![(Value::Field(key), false)],
+            tie_break: false,
             offset: 1,
             limit: Some(1),
         }
@@ -421,6 +425,7 @@ impl Case {
             }
             Window::Price => {
                 before.sort.push((field(price), true));
+                before.tie_break = true;
                 before.limit = Some(1);
             }
             Window::After => {
@@ -574,6 +579,7 @@ impl Case {
                             &mut after
                         };
                         slice.sort = vec![(Value::Bonus(Item), false)];
+                        slice.tie_break = true;
                         slice.limit = Some(2);
                         sum(field(Item.key()))
                     }

@@ -128,6 +128,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         steps.push(
             a.step()
                 .sort(vec![(a.field(attr("price")), OrderDirection::Descending)])
+                .tie_break()
                 .limit(1),
         );
     }
@@ -394,6 +395,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             End::BonusSum => base.reduce(vec![], vec![(Reducer::Sum, Some(bonus))]),
             End::BonusOrder => base
                 .sort(vec![(bonus, OrderDirection::Ascending)])
+                .tie_break()
                 .limit(2)
                 .reduce(
                     vec![],

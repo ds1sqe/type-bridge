@@ -20,7 +20,9 @@ pub enum Decision {
     // The specification gives no diagnostic precedence across independent faults.
     OverlappingRules(BTreeSet<(&'static str, &'static str)>),
     Run(Observation),
-    ByIid(Observation, usize),
+    /// One of the answer's rows, which TypeDB picks: `first()` over
+    /// several unsorted rows.
+    AnyRow(Observation),
 }
 
 fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
@@ -65,20 +67,11 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     }
     // 13.4: the deleted snapshot, the delete's own result, is fetched right
     // before its delete, after a read-only prefix, with only a window after
-    // the delete. A sort after it reads in a match of its own. Behind a
-    // write prefix, a deleted thing first matched after that write, with a
-    // narrowing window after the delete, leaves the fetch out of place as
-    // well. A `select` naming the deleted thing matches it afresh instead.
+    // the delete. A sort after it reads in a match of its own. A `select`
+    // naming the deleted thing matches it afresh instead.
     let snapshot = matches!(c.end, End::Models | End::First | End::One);
-    if let Some(&v) = models.iter().find(|v| snapshot && deleted.contains(v)) {
-        let narrowed = matches!(c.end, End::First | End::One);
-        let at = s
-            .writes
-            .iter()
-            .position(|w| matches!(w, Write::Delete(d) if *d == v));
-        let rematched =
-            s.mentions.iter().find(|m| m.1 == v).map(|m| m.0) == at.map(|i| i + 1) && at != Some(0);
-        if !s.after.sort.is_empty() || (narrowed && rematched) {
+    if models.iter().any(|v| snapshot && deleted.contains(v)) {
+        if !s.after.sort.is_empty() {
             refuse("13.4", "query_plan_fetch_not_last");
         } else if s.writes.len() > 1 {
             refuse("13.4", "query_plan_fetch_delete_prefix");
@@ -317,7 +310,7 @@ fn window<'a>(
     optional: &BTreeSet<Var>,
     db: &Db,
     c: &Case,
-    iid: &impl Fn(&Model) -> &'a str,
+    iid: &impl Fn(usize) -> &'a str,
 ) {
     if !s.sort.is_empty() {
         // A sort binds its keys with `has`: a row without one drops out.
@@ -335,11 +328,15 @@ fn window<'a>(
                     return if desc { ord.reverse() } else { ord };
                 }
             }
-            // 14.6: numeric keys may tie; TypeDB's last key is row identity.
+            // Rows that tie on every term come in an order TypeDB picks.
+            // The oracle takes their things' IIDs, the order the tie-break
+            // step writes; a case whose answer depends on it writes that
+            // step (`only_a_tie_broken_window_answers_by_iid`).
             let ids = |r: &Row| {
                 r.iter()
                     .filter(|(k, _)| matches!(k, Slot::Thing(_)))
-                    .filter_map(|(_, i)| db[*i].as_ref().map(iid))
+                    .filter(|(_, i)| db[**i].is_some())
+                    .map(|(_, i)| iid(*i))
                     .collect::<Vec<_>>()
             };
             ids(a).cmp(&ids(b))
@@ -357,6 +354,9 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         return d;
     }
     let initial = seed();
+    // A thing keeps its IID when a write changes it; a created one has none
+    // the caller knows.
+    let iid = |i: usize| initial.get(i).map_or("", &iid);
     let mut db: Db = initial.iter().cloned().map(Some).collect();
     let mut rows = vec![Row::new()];
     let mut scope = BTreeSet::new();
@@ -569,10 +569,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             committed: false,
         });
     }
-    let mut by_iid = None;
-    if c.end == End::First && rows.len() > 1 {
-        by_iid = Some(0);
-    }
+    let any_row = c.end == End::First && rows.len() > 1;
     // 14.2, 14.7 and 14.8: cells preserve the fixed rows. Only group keys select groups.
     // A value column read first by the answer reads what the writes stored.
     let answer = match &s.answer {
@@ -690,8 +687,8 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         answer: Ok(answer),
         committed: true,
     };
-    if let Some(i) = by_iid {
-        Decision::ByIid(o, i)
+    if any_row {
+        Decision::AnyRow(o)
     } else {
         Decision::Run(o)
     }

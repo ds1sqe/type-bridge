@@ -234,7 +234,7 @@ fn build_decisions_match_the_oracle() {
                 );
                 overlapping.extend(rules);
             }
-            Decision::Run(_) | Decision::ByIid(..) => assert_eq!(actual, None, "{}", case.name),
+            Decision::Run(_) | Decision::AnyRow(_) => assert_eq!(actual, None, "{}", case.name),
         }
     }
     assert!(
@@ -256,7 +256,7 @@ fn build_decisions_match_the_oracle() {
 }
 
 #[test]
-fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
+fn a_tie_broken_window_follows_iid_order_even_when_item_keys_run_backwards() {
     let case = cases::cases(0)
         .into_iter()
         .find(|c| c.end == cases::End::ItemId)
@@ -276,11 +276,58 @@ fn a_tied_window_follows_iid_order_even_when_item_keys_run_backwards() {
     }
 }
 
+/// TypeDB cuts rows that tie on every sort term in an order of its own,
+/// and the oracle takes their IIDs'. A case whose answer changes when the
+/// IIDs run the other way means one order, so it writes the tie-break
+/// step, which orders the tied rows by IID too.
+#[test]
+fn only_a_tie_broken_window_answers_by_iid() {
+    let seed = data::seed();
+    let iids = |backwards: bool| -> Vec<String> {
+        (0..seed.len())
+            .map(|i| format!("{:02}", if backwards { 99 - i } else { i }))
+            .collect()
+    };
+    let (forwards, backwards) = (iids(false), iids(true));
+    let answer = |case: &Case, iids: &[String]| {
+        let decision = oracle::evaluate(case, |m| {
+            seed.iter()
+                .position(|s| s == m)
+                .map_or("", |i| iids[i].as_str())
+        });
+        serde_json::to_string(&decision).unwrap()
+    };
+    let mut by_iid = vec![];
+    for case in cases::cases(3) {
+        if answer(&case, &forwards) != answer(&case, &backwards) {
+            let s = case.describe();
+            assert!(
+                s.before.tie_break || s.after.tie_break,
+                "{} answers by TypeDB's order of tied rows",
+                case.name
+            );
+            by_iid.push(case.name);
+        }
+    }
+    // The most expensive item, of two at one price, and the items cheapest
+    // by a function after a write gave all three one value.
+    assert_eq!(
+        by_iid,
+        [
+            "tie-model",
+            "tie-value",
+            "tie-reduce",
+            "tie-write",
+            "writing-function/[Set(Literal)]/All/None/None/BonusOrder"
+        ]
+    );
+}
+
 impl Actual {
     fn agrees_with(&self, expected: &Decision) -> bool {
         match (self, expected) {
             (Self::Build(actual), Decision::Refuse { code, .. }) => actual == code,
-            (Self::Live(observed), Decision::Run(want) | Decision::ByIid(want, _)) => {
+            (Self::Live(observed), Decision::Run(want) | Decision::AnyRow(want)) => {
                 observed == want
             }
             _ => false,
@@ -323,26 +370,28 @@ impl Runner<'_> {
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
-            if let Decision::ByIid(want, offset) = expected {
+            if let Decision::AnyRow(want) = expected {
                 let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
                 let deleting = c.ops.last() == Some(&cases::Op::Delete);
                 let inserting = matches!(c.ops.last(), Some(cases::Op::Insert(_)));
                 let eligible = if deleting { &self.before } else { &after };
-                // Each route gets fresh provider IIDs. Restrict the raw
-                // snapshot to oracle candidates before looking at the reply.
-                let (iid, first) = eligible.0.iter().filter_map(|(iid, model)| {
-                    if inserting && self.before.0.contains_key(iid) { return None; }
-                    candidates.iter().find(|row| {
-                        let (answer, _) = &row[0];
-                        if deleting {
-                            matches!((answer, model), (Model::Item {id:a,..}, Model::Item {id:b,..}) if a==b)
-                        } else { answer == model }
-                    }).map(|row| (iid,row.clone()))
-                }).nth(*offset).ok_or_else(|| "no oracle candidate in raw IID snapshot".to_owned())?;
-                *candidates = vec![first];
-                if rows["rows"][0][0][1].as_str() != Some(iid.as_str()) {
-                    return Err("window returned the wrong eligible IID".to_owned());
-                }
+                // Each route gets fresh provider IIDs: the reply's IID names
+                // the row TypeDB chose, which must be one of the oracle's.
+                let chosen = rows["rows"][0][0][1]
+                    .as_str()
+                    .filter(|iid| !(inserting && self.before.0.contains_key(*iid)))
+                    .and_then(|iid| eligible.0.get(iid))
+                    .and_then(|model| {
+                        candidates.iter().find(|row| {
+                            let (answer, _) = &row[0];
+                            if deleting {
+                                matches!((answer, model), (Model::Item {id:a,..}, Model::Item {id:b,..}) if a==b)
+                            } else { answer == model }
+                        })
+                    })
+                    .cloned()
+                    .ok_or_else(|| "first() answered a row the oracle does not".to_owned())?;
+                *candidates = vec![chosen];
             }
             decode(rows, &self.before, &after, program.result())
         });
@@ -433,10 +482,13 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
             Decision::Refuse { .. } | Decision::OverlappingRules(_)
         ));
         built += usize::from(matches!(direct, Actual::Live(_)));
-        let by_iid =
-            matches!(expected_direct, Decision::ByIid(..)) || c.window == cases::Window::Price;
+        // Each route has its own IIDs, so a row TypeDB or the IIDs choose
+        // may differ between them.
+        let chosen = matches!(expected_direct, Decision::AnyRow(_))
+            || c.describe().before.tie_break
+            || c.describe().after.tie_break;
         disagreements += usize::from(differs == Some(true));
-        route_differences += usize::from(direct != proxy && (!by_iid || differs == Some(true)));
+        route_differences += usize::from(direct != proxy && (!chosen || differs == Some(true)));
         let row = json!({
             "statement":c.name, "syntax":c, "server":version, "n":n,
             "expected":expected_direct, "expected_proxy":expected_proxy, "direct":direct, "proxy":proxy,
