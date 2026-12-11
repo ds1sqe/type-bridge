@@ -112,6 +112,8 @@ pub struct PlanBuilder {
     step_condition_count: usize,
     // Positions of step answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
+    // The match that reads a step's answer columns after its window.
+    step_answer: Option<usize>,
     bindings: Vec<AssertionBinding>,
     origins: Vec<Origin>,
     types: BTreeMap<BindingId, TypeId>,
@@ -843,17 +845,6 @@ impl PlanBuilder {
         }
     }
 
-    /// Whether a window added now is ordered without a sort the caller did
-    /// not write: no reduce before it, so the canonical form breaks ties by
-    /// the rows' IIDs, or a sort since the last match or reduce.
-    pub(crate) fn window_is_ordered(&self) -> bool {
-        !self
-            .stages
-            .iter()
-            .any(|stage| matches!(stage, Stage::Reduce { .. }))
-            || Stage::stream_is_sorted(&self.stages)
-    }
-
     pub(crate) fn step_field(&mut self, field: OwnsFactId) {
         self.step_fields.insert(field);
     }
@@ -868,6 +859,65 @@ impl PlanBuilder {
             _ => &self.patterns,
         };
         self.step_reads.push((self.rematch, patterns.len() - 1));
+    }
+
+    /// The answer's columns are read in the match `rematch` opened: a
+    /// multi-valued one moves the window after it (see
+    /// [`Self::window_after_rows`]).
+    pub(crate) fn step_answer(&mut self) {
+        self.step_answer = self.rematch;
+    }
+
+    /// A window counts the answer's rows, so it follows the match that
+    /// reads a multi-valued answer column: read after it, each value would
+    /// add a row past the limit.
+    fn window_after_rows(
+        &self,
+        index: &SchemaIndex<'_>,
+        profile: &crate::semantic_profile::SemanticProfile,
+        stages: &mut [Stage],
+    ) {
+        let Some(read) = self.step_answer else {
+            return;
+        };
+        let Some(Stage::Match { patterns }) = stages.get(read) else {
+            return;
+        };
+        let multi = |pattern: &QueryPattern| match pattern {
+            QueryPattern::Has {
+                owner,
+                attribute_id,
+                ..
+            } => self.types.get(owner).is_none_or(|type_id| {
+                index
+                    .type_ownership_bounds(type_id, attribute_id, profile)
+                    .is_none_or(|(_, maximum)| maximum.is_none_or(|maximum| maximum > 1))
+            }),
+            _ => false,
+        };
+        // Collected members are not windowed: their match stays after it.
+        let collects = patterns.iter().any(|pattern| {
+            matches!(pattern, Pattern::Read(QueryPattern::Try { patterns })
+                if patterns.iter().any(|p| matches!(p, QueryPattern::Isa { .. })))
+        });
+        let multi_valued = patterns.iter().any(|pattern| match pattern {
+            Pattern::Read(QueryPattern::Try { patterns }) => patterns.iter().any(multi),
+            Pattern::Read(pattern) => multi(pattern),
+            _ => false,
+        });
+        let window = stages[..read]
+            .iter()
+            .rev()
+            .take_while(|stage| {
+                matches!(
+                    stage,
+                    Stage::Sort { .. } | Stage::Offset { .. } | Stage::Limit { .. }
+                )
+            })
+            .count();
+        if multi_valued && !collects && window > 0 {
+            stages[read - window..=read].rotate_right(1);
+        }
     }
 
     fn resolve_step_fields(
@@ -981,6 +1031,7 @@ impl PlanBuilder {
             }
             patterns.splice(position..=position, direct);
         }
+        self.window_after_rows(&index, &profile, stages);
         Ok(())
     }
 

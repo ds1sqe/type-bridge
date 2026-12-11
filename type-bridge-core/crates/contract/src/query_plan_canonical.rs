@@ -786,6 +786,15 @@ fn key_of(
     }
 }
 
+/// Where a window's tie-break binds an optional thing's IID: in the `try`
+/// at this position of the leading match or of a later stage's match, or,
+/// for a reduce's group that may be absent, in a `try` of its own.
+enum Place {
+    Leading(usize),
+    Stage(usize, usize),
+    Own,
+}
+
 /// A key request: one binding, or one operand.
 enum QueryOperandOrBinding {
     Binding(BindingId),
@@ -793,6 +802,89 @@ enum QueryOperandOrBinding {
 }
 
 impl ReadPlan {
+    /// The things in scope at `window` after the reduce at `reduce`: its
+    /// group things, then each thing a later match declares, less those a
+    /// later `select` or `delete` drops. A thing declared in a `try` is
+    /// optional, with its match and the `try`'s position there; an optional
+    /// group thing has none.
+    fn things_after_reduce(
+        &self,
+        reduce: usize,
+        window: usize,
+    ) -> (Vec<BindingId>, BTreeMap<BindingId, Place>) {
+        let is_thing = |binding: &BindingId| {
+            matches!(
+                self.origins.get(usize::from(binding.get())),
+                Some(Origin::Thing(_))
+            )
+        };
+        let mut things = BTreeSet::new();
+        let mut optional = BTreeMap::new();
+        for (index, stage) in self.stages[..window].iter().enumerate().skip(reduce) {
+            match stage {
+                Stage::Reduce { groups, .. } => {
+                    // A group thing matched only in a `try` may be absent:
+                    // its IID is bound in a `try` of its own after the reduce.
+                    let required = |thing: &BindingId| {
+                        self.patterns
+                            .iter()
+                            .chain(self.stages[..index].iter().flat_map(|stage| match stage {
+                                Stage::Match { patterns } => patterns.as_slice(),
+                                _ => &[],
+                            }))
+                            .any(|pattern| {
+                                matches!(pattern, Pattern::Read(QueryPattern::Isa { binding, .. })
+                                    if binding == thing)
+                            })
+                    };
+                    let (present, absent): (Vec<BindingId>, Vec<BindingId>) =
+                        groups.iter().copied().filter(is_thing).partition(required);
+                    things = present.into_iter().collect();
+                    optional = absent
+                        .into_iter()
+                        .map(|thing| (thing, Place::Own))
+                        .collect();
+                }
+                Stage::Match { patterns } => {
+                    for (position, pattern) in patterns.iter().enumerate() {
+                        match pattern {
+                            Pattern::Read(QueryPattern::Isa { binding, .. })
+                                if is_thing(binding) =>
+                            {
+                                things.insert(*binding);
+                            }
+                            Pattern::Read(QueryPattern::Try { patterns }) => {
+                                for pattern in patterns {
+                                    if let QueryPattern::Isa { binding, .. } = pattern
+                                        && is_thing(binding)
+                                    {
+                                        optional.insert(*binding, Place::Stage(index, position));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Stage::Select { bindings } => {
+                    things.retain(|thing| bindings.contains(thing));
+                    optional.retain(|thing, _| bindings.contains(thing));
+                }
+                Stage::Delete { items } => {
+                    for item in items {
+                        if let DeleteItem::Thing { binding } = item {
+                            things.remove(binding);
+                            optional.remove(binding);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        optional.retain(|thing, _| !things.contains(thing));
+        (things.into_iter().collect(), optional)
+    }
+
     fn root_things(&self) -> Vec<BindingId> {
         let mut things: Vec<_> = self
             .patterns
@@ -1041,35 +1133,66 @@ impl ReadPlan {
         let explicit = matches!(self.stages[window], Stage::Sort { .. });
         // A sort since the last match or reduce orders the window, as the
         // truncation rule reads it: a run split at a select must not hide it.
-        if !explicit && Stage::stream_is_sorted(&self.stages[..window])
-            || self.stages[start..window]
-                .iter()
-                .any(|stage| matches!(stage, Stage::Reduce { .. }))
-        {
+        if !explicit && Stage::stream_is_sorted(&self.stages[..window]) {
             return;
         }
-        let mut things = self.root_things();
-        let mut optional = BTreeMap::new();
-        for (position, pattern) in self.patterns.iter().enumerate() {
-            if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
+        // The things of the window's rows: the leading match's, or after a
+        // reduce its group things and the things later matches declare,
+        // less those a select or delete dropped. An optional thing's IID is
+        // bound inside its `try`.
+        let reduce = self.stages[..window]
+            .iter()
+            .rposition(|stage| matches!(stage, Stage::Reduce { .. }));
+        let (mut things, optional) = match reduce {
+            None => {
+                let things = self.root_things();
+                let mut optional = BTreeMap::new();
+                for (position, pattern) in self.patterns.iter().enumerate() {
+                    if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
+                        for pattern in patterns {
+                            if let QueryPattern::Isa { binding, .. } = pattern
+                                && !things.contains(binding)
+                            {
+                                optional.insert(*binding, Place::Leading(position));
+                            }
+                        }
+                    }
+                }
+                (things, optional)
+            }
+            Some(reduce) => self.things_after_reduce(reduce, window),
+        };
+        things.extend(optional.keys().copied());
+        // The patterns that bind the window's values: the leading match's,
+        // and those of the matches after the last reduce or in this run. An
+        // authored sort keeps its keys; only a value a later match reads in
+        // a `try` before the window, a multi-valued answer column, is added.
+        let matched_from = reduce.map_or(start, |reduce| reduce + 1);
+        let mut pool: Vec<&QueryPattern> = Vec::new();
+        if reduce.is_none() && !explicit {
+            pool.extend(self.patterns.iter().filter_map(|pattern| match pattern {
+                Pattern::Read(pattern) => Some(pattern),
+                _ => None,
+            }));
+        }
+        for stage in &self.stages[matched_from..window] {
+            if let Stage::Match { patterns } = stage {
                 for pattern in patterns {
-                    if let QueryPattern::Isa { binding, .. } = pattern
-                        && !things.contains(binding)
-                    {
-                        optional.insert(*binding, position);
+                    match pattern {
+                        Pattern::Read(QueryPattern::Try { patterns }) => pool.extend(patterns),
+                        Pattern::Read(pattern) if !explicit => pool.push(pattern),
+                        _ => {}
                     }
                 }
             }
         }
-        things.extend(optional.keys().copied());
         let select = self.stages[..window]
             .iter()
-            .rposition(|stage| matches!(stage, Stage::Select { .. }));
+            .rposition(|stage| matches!(stage, Stage::Select { .. }))
+            .filter(|index| reduce.is_none_or(|reduce| *index > reduce));
         // Only the final run reads the plan's output columns.
         let output = if last { self.output.clone() } else { vec![] };
-        let values = if explicit {
-            vec![]
-        } else {
+        let values = {
             let visible = match select.map(|index| &self.stages[index]) {
                 Some(Stage::Select { bindings }) => bindings.clone(),
                 _ => output.clone(),
@@ -1080,21 +1203,19 @@ impl ReadPlan {
                 .into_iter()
                 .filter(|binding| !things.contains(binding))
                 .filter(|binding| {
-                    // Only a root ownership's value is known to be ordered;
+                    // Only an ownership's value is known to be ordered;
                     // lets and function results are left out.
-                    self.patterns.iter().any(|pattern| match pattern {
-                        Pattern::Read(
-                            QueryPattern::Has {
-                                attribute,
-                                attribute_id,
-                                ..
-                            }
-                            | QueryPattern::HasType {
-                                attribute,
-                                attribute_id,
-                                ..
-                            },
-                        ) if attribute == binding => index
+                    pool.iter().any(|pattern| match pattern {
+                        QueryPattern::Has {
+                            attribute,
+                            attribute_id,
+                            ..
+                        }
+                        | QueryPattern::HasType {
+                            attribute,
+                            attribute_id,
+                            ..
+                        } if attribute == binding => index
                             .attribute_domain(attribute_id)
                             .is_some_and(|domain| domain != ValueTypeTag::Duration),
                         _ => false,
@@ -1106,7 +1227,7 @@ impl ReadPlan {
             values
         };
         let selected: Vec<BindingId> = match select.map(|index| &self.stages[index]) {
-            Some(Stage::Select { bindings }) => bindings
+            Some(Stage::Select { bindings }) if reduce.is_none() => bindings
                 .iter()
                 .filter(|binding| things.contains(binding))
                 .copied()
@@ -1170,31 +1291,58 @@ impl ReadPlan {
                 }
             }
         }
+        // After a reduce, the stage each IID is bound in, for the selects
+        // after it; a required thing's joins the window's own match.
+        let mut bound_at = Vec::new();
+        let mut after = Vec::new();
         for thing in selected
             .into_iter()
             .filter(|thing| !authored_iids.contains(thing))
         {
-            let existing = self.patterns.iter().find_map(|pattern| match pattern {
-                Pattern::Let {
-                    binding,
-                    expr: Expr::Iid { binding: of },
-                } if *of == thing => Some(*binding),
-                _ => None,
-            });
+            let existing = match reduce {
+                None => self.patterns.iter().find_map(|pattern| match pattern {
+                    Pattern::Let {
+                        binding,
+                        expr: Expr::Iid { binding: of },
+                    } if *of == thing => Some(*binding),
+                    _ => None,
+                }),
+                Some(_) => None,
+            };
             let iid = existing.unwrap_or_else(|| {
                 let (iid, pattern) = declare_iid(thing);
-                if let Some(position) = optional.get(&thing) {
-                    let Pattern::Read(QueryPattern::Try { patterns }) =
-                        &mut self.patterns[*position]
-                    else {
-                        unreachable!()
-                    };
+                let patterns = match optional.get(&thing) {
+                    Some(Place::Leading(position)) => Some(&mut self.patterns[*position]),
+                    Some(Place::Stage(stage, position)) => {
+                        bound_at.push((iid, *stage));
+                        match &mut self.stages[*stage] {
+                            Stage::Match { patterns } => Some(&mut patterns[*position]),
+                            _ => unreachable!("an optional thing's match"),
+                        }
+                    }
+                    Some(Place::Own) => {
+                        after.push(Pattern::Read(QueryPattern::Try {
+                            patterns: vec![QueryPattern::Let {
+                                binding: iid,
+                                expr: Expr::Iid { binding: thing },
+                            }],
+                        }));
+                        None
+                    }
+                    None if reduce.is_none() => {
+                        self.patterns.push(pattern.clone());
+                        None
+                    }
+                    None => {
+                        after.push(pattern.clone());
+                        None
+                    }
+                };
+                if let Some(Pattern::Read(QueryPattern::Try { patterns })) = patterns {
                     patterns.push(QueryPattern::Let {
                         binding: iid,
                         expr: Expr::Iid { binding: thing },
                     });
-                } else {
-                    self.patterns.push(pattern);
                 }
                 iid
             });
@@ -1205,13 +1353,45 @@ impl ReadPlan {
                 .into_iter()
                 .map(|(_, binding)| OrderTerm::new(binding, OrderDirection::Ascending)),
         );
-        // The tie-break's lets sit in the leading match, so every select
-        // before the window keeps them, not only one in this run.
-        for stage in &mut self.stages[..window] {
-            if let Stage::Select { bindings } = stage {
-                bindings.extend(terms.iter().map(OrderTerm::binding));
-                bindings.sort();
-                bindings.dedup();
+        let mut window = window;
+        if let Some(reduce) = reduce {
+            // The last match after the reduce with no select before the
+            // window binds the required things' IIDs; else a match of
+            // their own right before the window.
+            if !after.is_empty() {
+                let last = (reduce + 1..window)
+                    .rev()
+                    .take_while(|index| !matches!(self.stages[*index], Stage::Select { .. }))
+                    .find(|index| matches!(self.stages[*index], Stage::Match { .. }));
+                match last.map(|index| &mut self.stages[index]) {
+                    Some(Stage::Match { patterns }) => patterns.extend(after),
+                    _ => {
+                        self.stages.insert(window, Stage::Match { patterns: after });
+                        window += 1;
+                    }
+                }
+            }
+            for (index, stage) in self.stages[..window].iter_mut().enumerate() {
+                if let Stage::Select { bindings } = stage {
+                    bindings.extend(
+                        bound_at
+                            .iter()
+                            .filter(|(_, at)| *at < index)
+                            .map(|(iid, _)| *iid),
+                    );
+                    bindings.sort();
+                    bindings.dedup();
+                }
+            }
+        } else {
+            // The tie-break's lets sit in the leading match, so every select
+            // before the window keeps them, not only one in this run.
+            for stage in &mut self.stages[..window] {
+                if let Stage::Select { bindings } = stage {
+                    bindings.extend(terms.iter().map(OrderTerm::binding));
+                    bindings.sort();
+                    bindings.dedup();
+                }
             }
         }
         // A created thing's IID is available after the write. Bind it before
@@ -1240,7 +1420,6 @@ impl ReadPlan {
         // A window right after an insert or put is ordered first by the
         // IIDs of the things it created, bound after it; so is a window
         // after writes with no matched thing to order it.
-        let mut window = window;
         if select.is_none() {
             let created_by = |stages: &[Stage]| -> Vec<BindingId> {
                 stages

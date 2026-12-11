@@ -67,8 +67,9 @@ fn shelf_deletes_after_a_reduce_and_a_match_on_its_group() {
 }
 
 /// The shelf as steps: the reduce is a stage, its output the sort key and
-/// its group the listing the delete removes, with no match between them
-/// (measured on TypeDB 3.16: it deletes two listings).
+/// its group the listing the delete removes. The listing's IID, bound after
+/// the reduce, breaks ties in the sort (measured on TypeDB 3.16: it deletes
+/// two listings).
 #[test]
 fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
     let declared = declared();
@@ -80,7 +81,7 @@ fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
         .unwrap();
     lowers_to(
         &plan,
-        &["match", "reduce", "sort", "limit", "delete"],
+        &["match", "reduce", "match", "sort", "limit", "delete"],
         concat!(
             "given $stock: integer, $name: string; match $store isa store; $item isa! item; ",
             "$listing has stock $listing_stock; $store has name $store_name; ",
@@ -88,7 +89,8 @@ fn the_shelf_written_as_steps_reduces_then_sorts_and_deletes_its_group() {
             "$listing isa! listing, links (product: $item, seller: $store); ",
             "$listing_stock == $stock; $store_name == $name; ",
             "reduce $min_item_price = min($item_price) groupby $listing; ",
-            "sort $min_item_price asc; limit 2; delete $listing; reduce $PlanCount = count;",
+            "match let $listing_iid = iid($listing); ",
+            "sort $min_item_price asc, $listing_iid asc; limit 2; delete $listing; reduce $PlanCount = count;",
         ),
     );
 }

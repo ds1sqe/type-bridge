@@ -2441,6 +2441,27 @@ impl Step {
     /// when the recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
+        // A reduce grouped by a thing answers its groups as rows, a thing
+        // as its model: the reduce stage, then those rows as the answer.
+        if let Shape::Reduce { reduce, .. } = &node.shape
+            && reduce
+                .groups
+                .iter()
+                .any(|group| matches!(group.0.as_ref(), ValueNode::Thing(_)))
+        {
+            let staged = self.staged();
+            return Self(Arc::new(StepNode {
+                stages: staged.0.stages.clone(),
+                shape: staged.0.shape.clone(),
+                narrow: node.narrow,
+                crosses: staged.0.crosses.clone(),
+                narrowed_early: node.narrowed_early,
+                is_result: node.is_result,
+                result_early: node.result_early,
+                answer_select: None,
+            }))
+            .record();
+        }
         if matches!(&node.shape, Shape::Rows(columns) if columns.is_empty()) {
             let code = ErrorCode::QUERY_PLAN_OUTPUT_LIMIT;
             return Err(Diagnostic::new(code, code.message()));
@@ -2766,20 +2787,15 @@ impl Flatten {
                         self.builder.step_limit(rows);
                     }
                     // A match that binds nothing yet, or constants
-                    // alone, makes one row. After a reduce, only a sort
-                    // the caller wrote orders the rows: TypeDB answers
-                    // every group without one, and so does the plan.
-                    None if !windowed
-                        && !writes
-                        && self.binds_rows()
-                        && self.builder.window_is_ordered() =>
-                    {
+                    // alone, makes one row.
+                    None if !windowed && !writes && self.binds_rows() => {
                         default_window = true;
                         self.builder.limit(DEFAULT_ROWS + 1);
                     }
                     None => {}
                 }
                 self.read_answer(&node.shape)?;
+                self.builder.step_answer();
                 let (bindings, shapes) = self.columns(columns)?;
                 // A write's one model is fetched in place, its snapshot
                 // before a delete; several are read back after the write,

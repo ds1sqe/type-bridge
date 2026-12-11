@@ -2241,12 +2241,17 @@ fn validate_read_tail(
     // The tail is the read stages ending `pipeline`, before a closing fetch;
     // each offset and limit in it needs a sort since the last match or
     // reduce, unless its rows are one row, which every order gives alike.
+    // After a reduce TypeDB keeps the rows it chooses, as the reference
+    // states, so a window there needs no sort.
     let end = pipeline.len() - usize::from(matches!(pipeline.last(), Some(Stage::Fetch(_))));
     if !single_witness
         && (end - read_tail.len()..end).any(|index| {
             matches!(pipeline[index], Stage::Offset { .. } | Stage::Limit { .. })
                 && !Stage::stream_is_sorted(&pipeline[..index])
                 && !(one_input_row && Stage::stream_is_one_row(&pipeline[..index]))
+                && pipeline[..index]
+                    .iter()
+                    .all(|stage| !matches!(stage, Stage::Reduce { .. }))
         })
     {
         return Err(invalid(

@@ -1775,7 +1775,8 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     let balance = owns(entity("account"), "balance");
     // The buyer who bought the most stocked item gets its purchase count
     // as its balance: an output is the sort key, the other the value
-    // written on the group.
+    // written on the group. The buyer's IID breaks ties, bound in a match
+    // after the reduce.
     let busiest = build(
         &per_buyer
             .sort(vec![(most.clone(), OrderDirection::Descending)])
@@ -1784,7 +1785,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     );
     assert_eq!(
         stage_kinds(&busiest),
-        ["match", "reduce", "sort", "limit", "update"]
+        ["match", "reduce", "match", "sort", "limit", "update"]
     );
     let Some(Stage::Reduce {
         assignments,
@@ -1832,10 +1833,12 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         refusal(&account.set(vec![(balance, bought)])),
         "query_plan_reduce_dropped_binding"
     );
-    // A select or distinct after a reduce runs as TypeDB runs it: the row
-    // cap would need a sort the caller did not write, so no `limit` is
-    // placed (`match $item isa! item; reduce $n = count; select $n;`; the
-    // answer's `select` is its returned columns).
+    // A read after a reduce is capped as any read: ordered by the IIDs of
+    // the things its rows hold, a group thing or a thing a later match
+    // names (`reduce $c = count groupby $item; match let $i = iid($item);
+    // sort $i asc; limit 100001;`), and in TypeDB's order when they hold
+    // none (`reduce $n = count; limit 100001;`); the answer's `select` is
+    // its returned columns.
     let items = item.step().count();
     let n = items.outputs()[0].clone();
     let per_item = purchase
@@ -1845,43 +1848,62 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
     for (step, stages) in [
         (
             plan(&[items.clone(), select(vec![Column::Value(n)])]),
-            vec!["match", "reduce"],
+            vec!["match", "reduce", "limit"],
         ),
         (
             plan(&[per_item.clone(), select(vec![Column::Model(item.clone())])]),
-            vec!["match", "reduce"],
+            vec!["match", "reduce", "match", "sort", "limit"],
         ),
         (
             plan(&[
                 per_item.clone(),
                 select(vec![Column::Model(item.clone()), Column::Value(c.clone())]),
             ]),
-            vec!["match", "reduce"],
+            vec!["match", "reduce", "match", "sort", "limit"],
         ),
-        (per_item.distinct(), vec!["match", "reduce", "distinct"]),
+        (
+            per_item.distinct(),
+            vec!["match", "reduce", "distinct", "match", "sort", "limit"],
+        ),
         // The item named again after the count is matched afresh.
         (
             plan(&[items, select(vec![Column::Model(item.clone())])]),
-            vec!["match", "reduce", "match"],
+            vec!["match", "reduce", "match", "sort", "limit"],
+        ),
+        // A grouped reduce that ends the statement answers its groups as
+        // rows, a group thing as its model, ordered and capped as above.
+        (
+            per_item.clone(),
+            vec!["match", "reduce", "match", "sort", "limit"],
         ),
     ] {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
     }
-    // `first` and `one` narrow a grouped reduce with a `limit` after it,
-    // which TypeDB runs on its groups in no order: like a `limit` written
-    // there, it needs a sort, and with one it is that window.
-    assert_eq!(
-        refusal(&per_item.first()),
-        "query_plan_unordered_truncation"
-    );
-    assert_eq!(refusal(&per_item.one()), "query_plan_unordered_truncation");
+    // `first` and `one` narrow a grouped reduce with a `limit` after it:
+    // grouped by a thing, its groups are ordered by the thing's IID, after
+    // a sort written there too; grouped by values alone, TypeDB keeps the
+    // groups it chooses (`reduce $n = count groupby $tag; limit 1;`).
+    for step in [per_item.first(), per_item.one()] {
+        assert_eq!(
+            stage_kinds(&build(&step)),
+            ["match", "reduce", "match", "sort", "limit"]
+        );
+    }
     assert_eq!(
         stage_kinds(&build(
             &per_item
                 .sort(vec![(c.clone(), OrderDirection::Descending)])
                 .first()
         )),
-        ["match", "reduce", "sort", "limit"]
+        ["match", "reduce", "match", "sort", "limit"]
+    );
+    let per_tag = purchase.step().reduce(
+        vec![item.field(attribute("tag"))],
+        vec![(Reducer::Count, None)],
+    );
+    assert_eq!(
+        stage_kinds(&build(&per_tag.first())),
+        ["match", "match", "reduce", "limit"]
     );
     // A group thing of an optional column stays optional: its `try` is
     // kept in the terminal reduce and before a reduce stage, and TypeDB's
@@ -1970,6 +1992,8 @@ fn a_later_step_keeps_the_conditions_on_a_group_thing() {
                 type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Value { .. }) => {
                     "compare"
                 }
+                // A read's IID tie-break.
+                type_bridge_contract::query_plan::Pattern::Let { .. } => "iid",
                 other => panic!("unexpected pattern {other:?}"),
             })
             .collect::<Vec<_>>()
@@ -1983,16 +2007,16 @@ fn a_later_step_keeps_the_conditions_on_a_group_thing() {
         (required(3).count(), vec!["has", "compare"]),
         (required(100).exists(), vec!["has", "compare"]),
         (sum(required(3), &tags), vec!["has", "compare"]),
-        (required(3), vec!["has", "compare"]),
+        (required(3), vec!["has", "compare", "iid"]),
         (optional(3).count(), vec!["isa", "has", "compare"]),
         (optional(100).exists(), vec!["isa", "has", "compare"]),
         (sum(optional(3), &alikes), vec!["isa", "has", "compare"]),
-        (optional(3), vec!["isa", "has", "compare"]),
+        (optional(3), vec!["isa", "has", "compare", "iid"]),
         (
             plan(&[per_alike.clone(), alike.step()]).count(),
             vec!["isa"],
         ),
-        (plan(&[per_alike.clone(), alike.step()]), vec!["isa"]),
+        (plan(&[per_alike.clone(), alike.step()]), vec!["isa", "iid"]),
     ] {
         assert_eq!(later(&step), patterns, "{step:?}");
     }

@@ -260,8 +260,9 @@ These refusals hold in every order, each for TypeDB's reason:
 | `query_plan_fetch_not_last` | `fetch` ends a TypeQL pipeline; a deletion snapshot (below) is the one exception |
 
 One order rule is the format's own: `offset` and `limit` need a `sort` since
-the last match or reduce (`query_plan_unordered_truncation`). TypeDB accepts
-an unsorted window. A rows plan whose read stages after its last match or
+the last match (`query_plan_unordered_truncation`). TypeDB accepts an
+unsorted window. After a `reduce` the rule does not apply: a window there
+keeps the rows TypeDB chooses, as TypeDB runs it. A rows plan whose read stages after its last match or
 write are exactly `select; limit 1` needs no sort: it asks for any one witness
 row. Neither does a window over one row: one input row (no given rows, or
 one) and matches that only `let` constants (`match let $value = 1; select
@@ -1379,7 +1380,9 @@ plan like any other:
   select([dearer]).distinct()])` answers each item once, and a count after
   it counts 2.
 - `reduce(groups, reducers)` and `count()` as the last step answer the
-  groups and outputs, or the number of rows. Before another step each is
+  groups and outputs, or the number of rows; grouped by a thing, the
+  groups are rows with the thing as its model, ordered and capped as a
+  read after a reduce is ([Result shapes](#result-shapes)). Before another step each is
   TypeQL's `reduce` stage: the rows after it are its groups and its
   outputs. A group is a value, or a thing as `Value::thing(thing)`, which
   stays matched for later steps. `step.outputs()` gives the outputs, one
@@ -1499,13 +1502,13 @@ The last step decides what the statement answers (`StepResult`):
 
 | Last step | Recorded terminal | Result |
 |---|---|---|
-| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001`, except after a `reduce` stage with no sort written since it, where the bound would need a sort the caller did not write and TypeDB answers every row | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
+| a thing, `select`, `cross` (read) | `returning` the columns; without a limit of its own (an offset alone is not one), `limit 100001` | `Rows`; more than 100000 rows is `query_model_complete_rows_exceeded` |
 | `select` with a collected column | the window over the other columns, the members' later match, `returning` the columns | `Rows`, each collected column a list per row |
 | `.first()` | `limit 1` | `Optional` |
 | `.one()` | `limit 2` | `One`; zero or two rows is `query_model_exactly_one` |
 | `.count()` | a read count or, for a writing statement, a [write count](#write-counts) (`Write { Matched }`) | `Count` |
 | `.exists()` | a read exists or, for a writing statement, its write count above zero | `Exists` |
-| `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values` |
+| `.reduce(groups, reducers)` | `reduce`, returning groups then reducers | `Values`; with a thing among the groups, `Rows`, a group thing as its model, as `plan([reduce, select(groups and outputs)])` answers |
 | `.count()` or `.reduce(..)` before another step | the `reduce` stage, then the later steps over its groups and outputs | the later steps' |
 | `set`, `unset`, `delete`, `link` | the write, then a fetch of the written thing (a snapshot before a delete) | `Rows` of its model |
 | `insert` or `put` | the write and its fetch | `Rows` of its model |
@@ -1528,12 +1531,29 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`).
 
-On a grouped `.reduce(..)` they are a `limit` after the reduce
-(`reduce $c = count($t) groupby $item; limit 1;`), which TypeDB runs on
-the groups in no order; like a `limit` written there, it needs a sort
-written after the reduce (`query_plan_unordered_truncation`), and with
-one, `reduce(..).sort(..).first()` keeps the first group. Without
-groups a reduce answers one row, which they leave as it is.
+On a grouped `.reduce(..)` they are a `limit` after the reduce. A window
+after a reduce, a caller's or the row cap, is ordered as any window is,
+by the IIDs of the things its rows hold: a group thing, bound after the
+reduce (`reduce $c = count($t) groupby $item; match let $k = iid($item);
+sort $k asc; limit 1;`, an absent group's in a `try` of its own, first),
+or a thing a later match names, an optional column's in its `try`; never
+a thing the reduce or a `select` dropped. A sort written there keeps its
+keys and gains the same IIDs. Rows that hold no thing, a count or groups
+of values, are in TypeDB's order: `reduce $n = count groupby $t; limit 1;`
+keeps the one group TypeDB chooses. Without groups a reduce answers one
+row, which they leave as it is. On the shop
+(`a_window_after_a_reduce_orders_by_the_things_of_its_rows`):
+
+| Steps | TypeQL after the reduce | TypeDB answers |
+|---|---|---|
+| `plan([items.count(), item.step()]).limit(2)` | `match $item_2 isa! item; let $k = iid($item_2); sort $k asc; limit 2;` | Pen, Mug: the plain read's two |
+| `plan([count, item.step(), select([Value(price)]), other.step(), select([Value(other.price)])]).limit(1)` | `... select $item_2_price; match $item_3 isa! item; let $k = iid($item_3); sort $k asc, $item_2_price asc; limit 1;` | 2 (of 9 rows); the dropped `$item_2` orders nothing |
+| `plan([count, select([Model(item), Optional(alike)])]).limit(2)` | `try { $item_3 isa! item; ...; let $k3 = iid($item_3); }; let $k2 = iid($item_2); sort $k2 asc, $k3 asc; limit 2;` | Pen with Pen, twice (red and blue), as without the count |
+| `plan([per_item, dear.step()]).limit(1)`, grouped by the required item | `match $item has price $p; $p > 3; let $k = iid($item); sort $k asc; limit 1;` | Mug |
+| `plan([count, dear.set(stock = 0), other.step()]).limit(1)` | `update ...; match $item_3 isa! item; let $k2 = iid($item_2); let $k3 = iid($item_3); sort $k2 asc, $k3 asc; limit 1;` | Pen; Mug and Coke written 0 |
+| `per_item`, a terminal reduce grouped by the item | `match let $k = iid($item); sort $k asc; limit 100001; select $item, $c;` | Pen 2, Mug 1, Coke 0, as model rows |
+| grouped by the optional alike item | `match try { isset $o; let $k = iid($o); }; sort $k asc; ...` | the absent group 1, Pen 3, Mug 2 |
+| `item.step().reduce([tag], count).first()` | `reduce $n = count groupby $item_tag; limit 1;` | one group, TypeDB's choice |
 
 A deleting statement answers its count or, when it ends on the delete, its
 deleted models: `p.delete()` answers a snapshot of each, including its IID,
@@ -1604,7 +1624,12 @@ a null cell. A scalar function cell and an expression over a nullable input repo
 key, say), where it is present in every row. A multi-valued field as a
 selected column or a reducer input binds one row per value in its `try`:
 a person with the tags 4 and 5 is two rows, and one without tags one
-row with the cell absent.
+row with the cell absent. The window follows the match of a multi-valued
+column, so it counts those rows, ordered after the IIDs by the value:
+`select([Model(item), Value(tag)]).limit(2)` is `match try { $item has
+tag $t; }; sort $k asc, $t asc; limit 2;`, Pen blue and Pen red on the
+shop, where a window before that match would answer three rows. A
+collected column's members still follow the window.
 
 A read or a sort before the first write binds its sort keys in the leading
 match. A sort after the last write binds them in a match before that sort.
@@ -1696,7 +1721,7 @@ collected column adds a `distinct`.
 | a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
 | `thing.optional_field(attribute)` | `try { $p has score $s; };` where the handle rule binds it |
-| a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded`; none after a `reduce` stage unless a sort follows it: `reduce $n = count; select $n;` |
+| a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded`; after a `reduce` too, in TypeDB's order where its rows hold no thing: `reduce $n = count; limit 100001; select $n;` |
 | `.first()` | `limit 1;`, answering at most one row |
 | `.one()` | `limit 2;`, answering exactly one row or `query_model_exactly_one` |
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |
