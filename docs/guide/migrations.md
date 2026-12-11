@@ -656,7 +656,9 @@ static type_bridge_status_t derive_gender(type_bridge_write_transaction_t *tx,
   type_bridge_plan_builder_free(&p);
   return status;
 }
-``` Return an error status, optionally transferring owned execution
+```
+
+Return an error status, optionally transferring owned execution
 diagnostics, to fail the callback. The context must be callable from a worker
 thread and remain live until the catalog and all derived plans close. Close
 those owners before closing the database; they retain borrowed handle storage.
