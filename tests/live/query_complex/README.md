@@ -127,11 +127,8 @@ refer to the canonical filter unless the compatibility lookup is named.
 Abstract managers and subtype bindings read descendants. Generic PlanBuilder reads
 require `subtypes` explicitly; `exact` on an abstract type fails at build with
 `query_plan_abstract_exact_read`. Rust typed query sessions refuse abstract
-`exact` at compile time, and C omits its generated generic exact factory for
-abstract models; the public low-level C builder receives the same build error.
-The C program checks the generic-plan refusal and subtype-count parity with
-managers; the step programs read abstract models through their subtype
-bindings.
+`exact` at compile time, and C generates no `<m>_exact` for an abstract model.
+The step programs read abstract models through their subtype bindings.
 
 | Comparison shape (all SDKs) | Typed query | Canonical manager | Generic Plan | Raw TypeQL |
 | --- | --- | --- | --- | --- |
@@ -157,11 +154,11 @@ The abstract-read matrix uses abstract entity `Party`, abstract relation
 | Nested role-player hydration | Both model kinds | Both model kinds | Both model kinds |
 | Field and non-root model group keys | Both model kinds | Both model kinds | Both model kinds |
 | Sort key, page with total, collected page | Both model kinds | Both model kinds | Both model kinds |
-| Filtered reads / IID lookup | Both model kinds | Both model kinds | No abstract canonical manager; typed queries above |
+| Filtered reads / IID lookup | Both model kinds | Both model kinds | Filtered reads; C has no IID condition yet |
 
 Grouping a root by that same binding remains an intentional contract refusal;
 the model-group test groups selected relation roots by their abstract player.
-Rust, Python and TypeScript check abstract exact reads statically. Dynamic calls and the C binding factory report `query_plan_abstract_exact_read`.
+All four SDKs check abstract exact reads statically.
 
 The fixture is registered as an ordinary integration test in
 `tests/integration/schema/test_query_complex_live.py`. The CI schema integration
@@ -170,8 +167,8 @@ acceptance. See the testing guide for the pytest command. Larger size values
 remain available to the scaling plan through the standalone runner/data generator.
 
 The correctness programs read through step values: `step_queries.ts`,
-`step_queries.py` and `step_queries.rs` build the same join, and the scaling
-runner reads `step_queries.ts` too. A joined plan writes in Rust, so the Rust
+`step_queries.py`, `step_queries.rs` and the `step_join` of `c.c` build the
+same join, and the scaling runner reads `step_queries.ts` too. A joined plan writes in Rust, so the Rust
 program reads the join in a write transaction that writes nothing.
 `queries.py` and `queries.ts` keep the legacy session for perf scaling (and
 its 2.3.3 comparison); the legacy session also serves the reads with no step
@@ -179,7 +176,8 @@ spelling yet, each named where the program uses it: sorted tuple rows in
 Python and Rust, counting the distinct models of one tuple column, grouping
 by a model, collecting the players of a row's relation, a statement limit (a
 step read is one statement) and the hydration trace (a step read has no
-deferred hydration). The C program still reads through the legacy session.
-The Python files require a staged generated package; the runner explicitly
+deferred hydration). C keeps three such reads (counting the distinct models of
+one tuple column, grouping by a model, collecting the players of a row's
+relation) in `c_legacy.c`, compiled with the legacy layers beside `c.c`. The Python files require a staged generated package; the runner explicitly
 invokes Pyright on `python.py` in its staged project. The Node and Rust
 runners copy their helpers alongside the program.

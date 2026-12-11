@@ -188,6 +188,7 @@ type-bridge = {{ path = "{CORE / "crates/rust"}" }}
             "-I",
             str(stage / "generated/c/include"),
             str(source / "c.c"),
+            str(source / "c_legacy.c"),
             str(model_object),
             "-L",
             str(target / "debug"),
