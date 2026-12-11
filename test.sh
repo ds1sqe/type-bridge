@@ -184,6 +184,25 @@ run_with_timeout() {
     timeout --kill-after=5s "$@"
 }
 
+# drop_databases <name>...: delete these databases from the lane's server.
+drop_databases() {
+    run_with_timeout 2m uv run python - "$TYPEDB_ADDRESS" "$TYPEDB_HTTP_PORT" "$@" <<'PY'
+import sys
+
+from type_bridge import Database
+
+address, port, *names = sys.argv[1:]
+for name in names:
+    database = Database(address=address, database=name, http_port=int(port))
+    database.connect()
+    try:
+        if database.database_exists():
+            database.delete_database()
+    finally:
+        database.close()
+PY
+}
+
 run_step() {
     local name="$1"
     shift
@@ -950,18 +969,26 @@ run_live_lane() {
             uv run pytest tests/live/races -m slow -q -p no:cacheprovider
     fi
 
+    # The ORM integration tests recreate the databases they are named, so
+    # each run names its own and drops them afterwards.
+    orm_databases=("type_bridge_orm_live_${$}" "type_bridge_orm_dynamic_live_${$}")
     run_step "cargo test -p type-bridge-orm --features integration-tests --test integration" \
         run_with_timeout 15m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_RUST_BINDING_INTG_DATABASE="${orm_databases[0]}" \
+            TYPE_BRIDGE_RUST_INTG_DATABASE="${orm_databases[1]}" \
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-orm --features integration-tests --test integration -- \
             --nocapture --test-threads=1
     run_step "cargo test -p type-bridge-orm --features integration-tests --test integration (ignored)" \
         run_with_timeout 40m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_RUST_BINDING_INTG_DATABASE="${orm_databases[0]}" \
+            TYPE_BRIDGE_RUST_INTG_DATABASE="${orm_databases[1]}" \
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-orm --features integration-tests --test integration -- \
             --ignored --test-threads=1
+    run_step "drop the ORM integration databases" drop_databases "${orm_databases[@]}"
 
     printf "${BOLD}━━━ Production staged server (integration) ━━━${RESET}\n\n"
     run_step "type-bridge-server staged binary live smoke" \

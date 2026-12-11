@@ -51,8 +51,10 @@ def test_rust_orm_live_suite_is_serialized_locally_and_in_ci() -> None:
     end = local_source.index('printf "${BOLD}━━━ Production staged server', start)
     local_command = " ".join(local_source[start:end].replace("\\\n", " ").split())
 
+    # test.sh runs the suite twice, its ordinary and its ignored tests; both are serial.
     assert expected_tail in local_command
-    assert local_command.count("--test-threads=1") == 1
+    assert local_command.count("--test integration --") == 2
+    assert local_command.count("--test-threads=1") == 2
 
 
 def test_ordered_four_binding_compiler_smoke_runs_after_node_build() -> None:
