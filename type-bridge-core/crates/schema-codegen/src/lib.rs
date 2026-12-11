@@ -2,7 +2,7 @@
 
 #![deny(missing_docs)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod c;
 mod package;
@@ -18,6 +18,7 @@ pub use typescript::TypeScriptEmitter;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::TypeId;
 use type_bridge_contract::projection::{
     BindingTarget, ModelProjection, ProjectedAnnotation, ProjectionConfig, RuntimeProjection,
 };
@@ -197,6 +198,43 @@ fn projection_uses_ordered_collections(projection: &RuntimeProjection) -> bool {
                 .values()
                 .any(|role| !role.multiplicity().collection_mode().is_unordered())
     })
+}
+
+/// The abstract models a role admits as players besides its concrete
+/// `accepted_players`: their ancestors whose concrete descendants all play
+/// it, as TypeDB matches an abstract type's binding against its concrete
+/// descendants. Errs when a player or an ancestor is absent.
+fn abstract_role_players(
+    projection: &RuntimeProjection,
+    accepted_players: &BTreeSet<TypeId>,
+) -> Result<BTreeSet<TypeId>, &'static str> {
+    let incompatible_ancestors: BTreeSet<_> = projection
+        .models()
+        .values()
+        .filter(|model| {
+            !model.declaration().is_abstract() && !accepted_players.contains(model.id())
+        })
+        .flat_map(|model| model.complete_read().nominal_upcasts())
+        .collect();
+    let mut players = BTreeSet::new();
+    for player in accepted_players {
+        let projected = projection
+            .models()
+            .get(player)
+            .ok_or("role token references an absent player model")?;
+        for ancestor in projected.complete_read().nominal_upcasts() {
+            let ancestor = projection
+                .models()
+                .get(ancestor)
+                .ok_or("role token references an absent nominal ancestor")?;
+            if ancestor.declaration().is_abstract()
+                && !incompatible_ancestors.contains(ancestor.id())
+            {
+                players.insert(ancestor.id().clone());
+            }
+        }
+    }
+    Ok(players)
 }
 
 /// Whether a model has step inserts: a create input whose fields and roles

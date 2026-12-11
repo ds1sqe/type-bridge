@@ -535,7 +535,8 @@ impl Module<'_> {
     /// A role's player bindings: its concrete players and the abstract
     /// models whose bindings match players only.
     fn role_players(&mut self, accepted_players: &BTreeSet<TypeId>) -> Result<String, Diagnostic> {
-        let mut players = abstract_role_players(self.projection, accepted_players)?;
+        let mut players =
+            abstract_role_players(self.projection, accepted_players).map_err(facet_error)?;
         players.extend(accepted_players.iter().cloned());
         let mut queries = Vec::new();
         for player in &players {

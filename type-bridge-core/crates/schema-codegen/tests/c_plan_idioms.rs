@@ -544,6 +544,75 @@ fn cross_binding_comparisons_check_the_scalar_type() {
     }
 }
 
+#[test]
+fn an_abstract_binding_plays_a_role_its_concrete_descendants_all_play() {
+    // Person and robot are actors and both are members, so an actor binding
+    // links as a member, as TypeDB matches it. A robot plays no employee, so
+    // an actor binding is no employee: that role takes a person only.
+    let generated = package(
+        "format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+entities:
+  actor: { abstract: true, owns: { name: { key: true } } }
+  person: { sub: actor }
+  robot: { sub: actor }
+relations:
+  membership: { relates: { member: { card: 1 } } }
+  employment: { relates: { employee: { card: 1 } } }
+plays:
+  person: { membership: [member], employment: [employee] }
+  robot: { membership: [member] }
+",
+        ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap()),
+    )
+    .unwrap();
+    let stage = Stage::new();
+    write_package(&generated, stage.path());
+    let header = "#include <acme/models.h>\n";
+    let positive = stage.path().join("actor-member.c");
+    fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_membership_handle_t m, acme_actor_handle_t actor) {{ acme_membership_plan_member_player_t member; member.actor = actor; return acme_membership_links_member(p, m, member); }}\n")).unwrap();
+    let negative = stage.path().join("actor-employee.c");
+    fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_employment_handle_t e, acme_actor_handle_t actor) {{ return acme_employment_links_employee(p, e, actor); }}\n")).unwrap();
+    for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
+        let check = |source: &Path| {
+            Command::new(compiler)
+                .args([
+                    "-x",
+                    language,
+                    &format!("-std={standard}"),
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsyntax-only",
+                    "-I",
+                ])
+                .arg(runtime_include())
+                .arg("-I")
+                .arg(stage.path().join("include"))
+                .arg(source)
+                .output()
+                .unwrap()
+        };
+        let accepted = check(&positive);
+        assert!(
+            accepted.status.success(),
+            "{compiler}: {}",
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+        let refused = check(&negative);
+        assert!(
+            !refused.status.success(),
+            "{compiler} admitted an actor binding as an employee"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("acme_employment_links_employee"),
+            "{compiler}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+}
+
 /// The generated header text: `models.h` and the legacy layers it includes
 /// under `TYPE_BRIDGE_C_LEGACY_V2`.
 fn header_text(package: &GeneratedPackage, prefix: &str) -> String {

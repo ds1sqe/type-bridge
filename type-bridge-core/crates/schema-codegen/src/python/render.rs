@@ -13,7 +13,7 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::value::ValueTypeTag;
 
 use crate::{
-    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
+    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE, abstract_role_players,
     documentation_annotation, model_documentation,
 };
 
@@ -1514,49 +1514,14 @@ fn projected_union(
         .join(" | "))
 }
 
-/// The abstract models a role admits as players: ancestors of its players
-/// whose concrete descendants all play it, as TypeDB matches an abstract
-/// type's binding against its concrete descendants.
-fn abstract_role_players(
-    projection: &RuntimeProjection,
-    accepted_players: &BTreeSet<TypeId>,
-) -> Result<BTreeSet<TypeId>, Diagnostic> {
-    let incompatible_ancestors: BTreeSet<_> = projection
-        .models()
-        .values()
-        .filter(|model| {
-            !model.declaration().is_abstract() && !accepted_players.contains(model.id())
-        })
-        .flat_map(|model| model.complete_read().nominal_upcasts())
-        .collect();
-    let mut players = BTreeSet::new();
-    for player in accepted_players {
-        let projected = projection
-            .models()
-            .get(player)
-            .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        for ancestor in projected.complete_read().nominal_upcasts() {
-            let ancestor = projection
-                .models()
-                .get(ancestor)
-                .ok_or_else(|| facet_error("role token references an absent nominal ancestor"))?;
-            if ancestor.declaration().is_abstract()
-                && !incompatible_ancestors.contains(ancestor.id())
-            {
-                players.insert(ancestor.id().clone());
-            }
-        }
-    }
-    Ok(players)
-}
-
 fn compatible_role_bindings(
     projection: &RuntimeProjection,
     accepted_players: &BTreeSet<TypeId>,
     prefix: &str,
 ) -> Result<String, Diagnostic> {
     // An exact abstract binding can hydrate any concrete descendant.
-    let abstract_players = abstract_role_players(projection, accepted_players)?;
+    let abstract_players =
+        abstract_role_players(projection, accepted_players).map_err(facet_error)?;
     let mut bindings = BTreeSet::new();
     for player in accepted_players {
         let projected = projection

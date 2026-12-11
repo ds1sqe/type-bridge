@@ -1,6 +1,8 @@
 //! Nominal role inputs for unordered player edits.
 use super::*;
+use std::collections::BTreeSet;
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::TypeId;
 
 pub(super) fn roles(
     model: &ModelProjection,
@@ -39,15 +41,27 @@ fn base(
         ),
     )
 }
+/// A role's player models: its concrete players and the abstract models
+/// whose bindings match players only.
+pub(super) fn players(
+    projection: &RuntimeProjection,
+    role: &RoleTokenProjection,
+) -> Result<BTreeSet<TypeId>, Diagnostic> {
+    let mut players = crate::abstract_role_players(projection, role.accepted_players())
+        .map_err(|message| Diagnostic::new(ErrorCode::C_EMITTER_ROLE_PLAYER_MISSING, message))?;
+    players.extend(role.accepted_players().iter().cloned());
+    Ok(players)
+}
 pub(super) fn carrier(
     projection: &RuntimeProjection,
     model: &ModelProjection,
     role: &RoleTokenProjection,
     prefix: &str,
 ) -> Result<String, Diagnostic> {
-    if role.accepted_players().len() == 1 {
+    let players = players(projection, role)?;
+    if players.len() == 1 {
         name(
-            &projection.models()[role.accepted_players().first().expect("one player")],
+            &projection.models()[players.first().expect("one player")],
             "handle_t",
         )
     } else {
@@ -61,8 +75,10 @@ pub(super) fn carrier_symbols(
 ) -> Result<Vec<String>, Diagnostic> {
     let mut symbols = Vec::new();
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
-        for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
-            symbols.push(carrier(projection, model, role, prefix)?);
+        for (_, role) in roles(model) {
+            if players(projection, role)?.len() > 1 {
+                symbols.push(carrier(projection, model, role, prefix)?);
+            }
         }
     }
     Ok(symbols)
@@ -83,10 +99,14 @@ pub(super) fn render_carrier_types(
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     for model in models(projection).filter(|model| roles(model).next().is_some()) {
-        for (_, role) in roles(model).filter(|(_, role)| role.accepted_players().len() > 1) {
+        for (_, role) in roles(model) {
+            let players = players(projection, role)?;
+            if players.len() == 1 {
+                continue;
+            }
             let ty = carrier(projection, model, role, prefix)?;
             let _ = writeln!(output, "typedef union {ty} {{");
-            for player in role.accepted_players() {
+            for player in &players {
                 let player = &projection.models()[player];
                 let _ = writeln!(
                     output,
@@ -188,14 +208,15 @@ pub(super) fn player_handle(
     prefix: &str,
     value: &str,
 ) -> Result<(String, String), Diagnostic> {
-    if role.accepted_players().len() == 1 {
+    let players = players(projection, role)?;
+    if players.len() == 1 {
         return Ok((value.to_owned(), "true".to_owned()));
     }
-    let first = role.accepted_players().first().expect("multi-player role");
+    let first = players.first().expect("multi-player role");
     let member = escaped_member(prefix, projection.models()[first].target_name())?;
     let handle = format!("{value}.{member}");
     let mut ordinals = Vec::new();
-    for player in role.accepted_players() {
+    for player in &players {
         let ordinal = model_token_ordinal(projection, player)?;
         ordinals.push(format!("{handle}.model_ordinal == {ordinal}u"));
     }
