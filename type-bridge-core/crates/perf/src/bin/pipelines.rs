@@ -330,8 +330,8 @@ fn insert_rows(
     step_models::Item::insert_many(numbers.map(|number| {
         step_models::Item::insert()
             .item_id(format!("{prefix}{number}"))
-            .stock(number)
             .price(5_i64)
+            .stock(number)
     }))
 }
 
