@@ -2977,7 +2977,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bulk_answers_correlate_values_and_restore_interleaved_input_order() {
+    fn bulk_answers_correlate_values_and_restore_input_order() {
         use type_bridge_contract::query_plan::PlanBuilder;
         use type_bridge_contract::schema::OwnsFactId;
         use type_bridge_contract::split::SplitLimits;
@@ -3022,13 +3022,15 @@ mod tests {
             }
             serde_json::json!({"_iid":format!("0x{:02x}",id.as_bytes().last().unwrap()),"_type":"item","attributes":attributes})
         };
+        // Runs of one shape in row order, I1, I2, then I3 and I4, whose
+        // documents come back in another order.
         let answers = vec![
-            Arc::new(PlanAnswer::Documents(vec![
-                document("I3", Some(3)),
-                document("I1", Some(1)),
-            ])),
-            Arc::new(PlanAnswer::Documents(vec![document("I4", Some(4))])),
+            Arc::new(PlanAnswer::Documents(vec![document("I1", Some(1))])),
             Arc::new(PlanAnswer::Documents(vec![document("I2", None::<i64>)])),
+            Arc::new(PlanAnswer::Documents(vec![
+                document("I4", Some(4)),
+                document("I3", Some(3)),
+            ])),
         ];
         let validated = built
             .plans()
@@ -3058,15 +3060,15 @@ mod tests {
             vec!["I1", "I2", "I3", "I4"]
         );
         let mut wrong = answers.clone();
-        wrong[0] = Arc::new(PlanAnswer::Documents(vec![
-            document("wrong", Some(3)),
-            document("I1", Some(1)),
+        wrong[2] = Arc::new(PlanAnswer::Documents(vec![
+            document("wrong", Some(4)),
+            document("I3", Some(3)),
         ]));
-        let PlanAnswer::Documents(documents) = wrong[0].as_ref() else {
+        let PlanAnswer::Documents(documents) = wrong[2].as_ref() else {
             panic!("documents")
         };
         assert_eq!(
-            resolve_plan_with_wire(&built.plans()[0], QueryResult::Documents(documents.clone()))
+            resolve_plan_with_wire(&built.plans()[2], QueryResult::Documents(documents.clone()))
                 .err()
                 .unwrap()
                 .code()

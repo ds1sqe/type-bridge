@@ -1402,6 +1402,7 @@ fn model_bulk_groups_shapes_splits_limits_and_preserves_explicit_bytes() {
             SplitLimits::new(2, usize::MAX),
         )
         .unwrap();
+    // Runs of one shape in row order: a, then b, then c and d.
     assert_eq!(built.plans().len(), 3);
     assert_eq!(
         built
@@ -1409,7 +1410,7 @@ fn model_bulk_groups_shapes_splits_limits_and_preserves_explicit_bytes() {
             .unwrap()
             .map(|group| group.positions.to_vec())
             .collect::<Vec<_>>(),
-        vec![vec![0, 2], vec![3], vec![1]]
+        vec![vec![0], vec![1], vec![2, 3]]
     );
     let mut explicit = PlanBuilder::new();
     let account = explicit.insert(entity("account"));
@@ -1430,10 +1431,10 @@ fn model_bulk_groups_shapes_splits_limits_and_preserves_explicit_bytes() {
         )
         .fetch(account, vec![]);
     explicit
-        .row(vec![text("a"), Some(CanonicalValue::Long(1))])
-        .row(vec![text("c"), Some(CanonicalValue::Long(2))]);
+        .row(vec![text("c"), Some(CanonicalValue::Long(2))])
+        .row(vec![text("d"), Some(CanonicalValue::Long(3))]);
     assert_eq!(
-        built.plans()[0].canonical_bytes().unwrap(),
+        built.plans()[2].canonical_bytes().unwrap(),
         explicit
             .build(&schema(), semantics())
             .unwrap()

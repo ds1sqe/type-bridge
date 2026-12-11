@@ -723,7 +723,8 @@ impl PlanBuilder {
         operands
     }
 
-    /// Record a scalar entity bulk write, grouped by present fields in core.
+    /// Record a scalar entity bulk write, in runs of rows with the same present
+    /// fields.
     /// Finalize with [`Self::build_plans`] so limits can split the groups.
     pub fn bind_model_rows(
         &mut self,
@@ -746,10 +747,11 @@ impl PlanBuilder {
     }
 
     /// Record a rows write as `rows`, each a single insert or put with the
-    /// thing it creates. Built, each row is its own plan, and rows whose
-    /// plans differ only in their given rows share one statement over all
-    /// their rows, in first-seen order and split by the limits; TypeQL runs
-    /// each statement as written. A count or exists set on this builder
+    /// thing it creates. Built, each row is its own plan, and consecutive
+    /// rows whose plans differ only in their given rows share one statement,
+    /// split by the limits. The statements keep the rows' order, so each row
+    /// sees what the rows before it wrote; TypeQL runs each statement as
+    /// written. A count or exists set on this builder
     /// applies to every statement.
     pub fn bind_statement_rows(&mut self, rows: Vec<(PlanBuilder, BindingId)>) -> &mut Self {
         self.statement_rows = Some(rows.into());
@@ -1697,7 +1699,8 @@ impl PlanBuilder {
     }
 
     /// Build a generated program, splitting scalar entity bulk rows only when
-    /// their field shape or the supplied row/byte limits require it. All
+    /// a row changes the field shape or the supplied row/byte limits require
+    /// it. All
     /// returned plans belong to the same transaction.
     ///
     /// # Errors
@@ -1912,8 +1915,8 @@ impl PlanBuilder {
 
     /// The statements of a rows write recorded row by row: each row built
     /// as its own plan (a model selection fetches the thing the row
-    /// creates), then the rows of plans equal but for their given rows
-    /// merged into one statement, as TypeQL runs `given` rows.
+    /// creates), then consecutive rows of plans equal but for their given
+    /// rows merged into one statement, as TypeQL runs `given` rows.
     fn statement_plans(
         &self,
         rows: &[(PlanBuilder, BindingId)],
@@ -1953,8 +1956,8 @@ impl PlanBuilder {
             };
             return Ok(BuiltPlans::statements(vec![], projection));
         }
-        // Each template with its canonical bytes and its rows; a plan with
-        // no given rows is a statement of its own.
+        // Each run of one template with its canonical bytes and its rows; a
+        // plan with no given rows is a statement of its own.
         type Group = (QueryPlan, Option<(Vec<u8>, Vec<InputRow>)>);
         let mut groups: Vec<Group> = Vec::new();
         for (row, created) in rows {
@@ -1978,8 +1981,9 @@ impl PlanBuilder {
             let template = plan.without_given_rows(schema)?;
             let bytes = template.canonical_bytes()?;
             match groups
-                .iter_mut()
-                .find_map(|(_, group)| group.as_mut().filter(|(seen, _)| *seen == bytes))
+                .last_mut()
+                .and_then(|(_, group)| group.as_mut())
+                .filter(|(seen, _)| *seen == bytes)
             {
                 Some((_, merged)) => merged.extend(given),
                 None => groups.push((template, Some((bytes, given)))),

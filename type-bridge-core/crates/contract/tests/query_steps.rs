@@ -3103,6 +3103,103 @@ fn rows_of_literals_are_a_statement_of_their_own() {
     assert_eq!(refusal(&read), "query_plan_step_rows_literal");
 }
 
+/// Purchases written as rows run in the caller's order, as the rows would
+/// run one by one in raw TypeQL: consecutive rows whose statements differ
+/// only in their literals are one statement of `given` rows, and any other
+/// row starts a statement, so a row sees what the rows before it wrote.
+#[test]
+fn relation_rows_are_statements_in_row_order() {
+    use type_bridge_contract::query_steps::{Row, insert_many, put_many};
+    use type_bridge_contract::split::SplitLimits;
+    let account = |id| Thing::get(entity("account"), attribute("id"), Value::literal(text(id)));
+    let item = |id| {
+        Thing::get(
+            entity("item"),
+            attribute("item-id"),
+            Value::literal(text(id)),
+        )
+    };
+    let pinned = |iid| {
+        let account = Thing::exact(entity("account"));
+        account.and(
+            account
+                .iid()
+                .compare(ValueComparator::Equal, &Value::literal(text(iid))),
+        )
+    };
+    let purchase = |id: &str, buyer: Option<Thing>, bought: Thing| Row {
+        fields: vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text(id)),
+        )],
+        players: buyer
+            .map(|buyer| (buyer_role(), buyer))
+            .into_iter()
+            .chain([(item_role(), bought)])
+            .collect(),
+    };
+    // The purchase ids each statement sends, statement by statement.
+    let sent = |step: Step| -> Vec<Vec<String>> {
+        let built = step
+            .record()
+            .unwrap()
+            .builder
+            .build_plans(&schema(), semantics(), false, SplitLimits::CANONICAL)
+            .unwrap();
+        built
+            .plans()
+            .iter()
+            .map(|plan| {
+                let column = plan
+                    .inputs()
+                    .iter()
+                    .position(|input| input.public_name().as_str().contains("purchase"))
+                    .unwrap();
+                plan.given_rows()
+                    .unwrap()
+                    .iter()
+                    .map(|row| match &row.values()[column] {
+                        Some(CanonicalValue::String(id)) => id.as_str().to_owned(),
+                        other => panic!("a purchase id, not {other:?}"),
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    // Jack's Coke and Danial's Pen are one statement. The walk-in Mug has
+    // no buyer, a statement of its own, and Mina's Pen, though it reads
+    // like the first two, comes after the Mug and so runs after it.
+    let shop = vec![
+        purchase("jack-coke", Some(account("jack")), item("Coke")),
+        purchase("danial-pen", Some(account("danial")), item("Pen")),
+        purchase("walk-in-mug", None, item("Mug")),
+        purchase("mina-pen", Some(account("mina")), item("Pen")),
+    ];
+    let in_order = [
+        vec!["jack-coke", "danial-pen"],
+        vec!["walk-in-mug"],
+        vec!["mina-pen"],
+    ];
+    assert_eq!(sent(insert_many(purchase_type(), shop.clone())), in_order);
+    assert_eq!(sent(put_many(purchase_type(), shop)), in_order);
+    // TypeQL takes no IID as a given value, so a buyer named by IID stays
+    // in the statement: Jack's two purchases by his IID are one statement,
+    // Danial's by his another.
+    let jack = "0x1e00000000000000000001";
+    let danial = "0x1e00000000000000000002";
+    let by_iid = vec![
+        purchase("jack-pen", Some(pinned(jack)), item("Pen")),
+        purchase("jack-mug", Some(pinned(jack)), item("Mug")),
+        purchase("danial-ink", Some(pinned(danial)), item("Ink")),
+    ];
+    assert_eq!(
+        sent(insert_many(purchase_type(), by_iid)),
+        [vec!["jack-pen", "jack-mug"], vec!["danial-ink"]]
+    );
+    // No purchases send nothing.
+    assert!(sent(insert_many(purchase_type(), vec![])).is_empty());
+}
+
 /// Jack buys a Coke. The answer names Jack's purchases, which the insert
 /// did not write: they are matched in a match after the insert, the new
 /// one among them, as TypeDB matches a thing first named after a write. The

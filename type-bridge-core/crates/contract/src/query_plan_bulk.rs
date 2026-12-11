@@ -73,7 +73,8 @@ fn result_error() -> Diagnostic {
     )
 }
 
-/// Same-shape rows in first-appearance order, with their original positions.
+/// A run of consecutive rows with the same present fields, with their
+/// original positions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BulkRows {
     /// Owned fields, in canonical order, present in every row of this group.
@@ -188,7 +189,8 @@ impl BuiltPlans {
         self.correlated
     }
 
-    /// Plans in first-seen shape and then chunk order; empty bulk has none.
+    /// Plans in row order, a run of one shape split into chunks; empty bulk
+    /// has none.
     #[must_use]
     pub fn plans(&self) -> &[QueryPlan] {
         &self.plans
@@ -519,9 +521,10 @@ impl BulkRowSlice<'_> {
     }
 }
 
-/// Group bulk rows by present fields, preserving first-seen group order and
-/// row order inside each group. Values and schema validation stay with the
-/// ordinary plan builder.
+/// Group bulk rows into runs of consecutive rows with the same present
+/// fields, so the statements run the rows in the caller's order and each
+/// sees what the rows before it wrote. Values and schema validation stay
+/// with the ordinary plan builder.
 ///
 /// # Errors
 /// Refuses duplicate assignments to one owned field in a row.
@@ -583,7 +586,7 @@ pub fn group_bulk_columns(
         return Err(duplicate_bulk_field());
     }
     let mut groups: Vec<BulkRows> = Vec::new();
-    let mut shapes = BTreeMap::new();
+    let mut last_shape = None;
     for (position, mut row) in rows.into_iter().enumerate() {
         if row.len() != columns.len() {
             return Err(invalid(
@@ -599,20 +602,17 @@ pub fn group_bulk_columns(
                 values.push(value);
             }
         }
-        let group = if let Some(group) = shapes.get(&fields) {
-            *group
-        } else {
-            let group = groups.len();
+        if last_shape.as_ref() != Some(&fields) {
             groups.push(BulkRows {
                 fields: fields.iter().map(|index| columns[*index].clone()).collect(),
                 values: vec![],
                 positions: vec![],
             });
-            shapes.insert(fields, group);
-            group
-        };
-        groups[group].values.push(values);
-        groups[group].positions.push(position);
+            last_shape = Some(fields);
+        }
+        let group = groups.last_mut().expect("a group was pushed");
+        group.values.push(values);
+        group.positions.push(position);
     }
     Ok(groups)
 }
@@ -632,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn interleaved_shapes_and_limit_chunks_retain_input_positions() {
+    fn interleaved_shapes_keep_row_order_and_limit_chunks_retain_positions() {
         let a = || vec![(field("price"), CanonicalValue::Long(3))];
         let b = || {
             vec![
@@ -640,13 +640,15 @@ mod tests {
                 (field("price"), CanonicalValue::Long(4)),
             ]
         };
-        let groups = group_bulk_rows(vec![a(), b(), a(), a()]).unwrap();
+        // A later row of the first shape starts a run of its own, so the
+        // statements run the rows in the caller's order.
+        let groups = group_bulk_rows(vec![a(), b(), a(), a(), a()]).unwrap();
         assert_eq!(
             groups
                 .iter()
                 .map(|group| group.positions.clone())
                 .collect::<Vec<_>>(),
-            vec![vec![0, 2, 3], vec![1]]
+            vec![vec![0], vec![1], vec![2, 3, 4]]
         );
         assert_eq!(groups[1].fields, vec![field("price"), field("stock")]);
         assert_eq!(
@@ -655,16 +657,16 @@ mod tests {
         );
         let ranges = split(
             10,
-            &vec![SplitUnit { rows: 1, bytes: 5 }; groups[0].values.len()],
+            &vec![SplitUnit { rows: 1, bytes: 5 }; groups[2].values.len()],
             SplitLimits::new(2, 100),
         )
         .unwrap();
         assert_eq!(
             ranges
                 .iter()
-                .map(|range| groups[0].positions[range.clone()].to_vec())
+                .map(|range| groups[2].positions[range.clone()].to_vec())
                 .collect::<Vec<_>>(),
-            vec![vec![0, 2], vec![3]]
+            vec![vec![2, 3], vec![4]]
         );
     }
 

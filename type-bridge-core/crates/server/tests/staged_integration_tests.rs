@@ -3642,7 +3642,6 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
     let one_shape = vec![insert_many(item.clone(), bulk(0, 6, false))];
     let two_shapes = vec![insert_many(item.clone(), bulk(0, 6, true))];
     let put = vec![put_many(item.clone(), bulk(0, 6, true))];
-    let identical = vec![put_many(item.clone(), vec![row(0, false).into(); 6])];
     let singles = (0..6)
         .map(|i| insert(item.clone(), row(i, false), vec![]).0)
         .collect();
@@ -3711,13 +3710,6 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
         ),
         ("six singles", singles, 3, Some(3), None),
         ("two sets", sets().to_vec(), 3, Some(3), None),
-        (
-            "six identical puts",
-            identical,
-            1,
-            Some(1),
-            Some((vec![1], (1, 0))),
-        ),
         ("value step cap", counts(), 2, Some(1), None),
         ("plain plan cap", counts(), 1, None, None),
     ] {

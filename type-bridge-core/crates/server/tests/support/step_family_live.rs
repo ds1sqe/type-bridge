@@ -1877,7 +1877,7 @@ async fn step_answer_reads_keep_fixed_rows() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_put_answers_each_matched_or_inserted_thing_once() {
+async fn step_put_answers_what_each_row_matches_or_inserts() {
     use type_bridge_contract::{
         query_steps::{Value, put, put_many},
         schema::OwnsFactId,
@@ -1908,7 +1908,6 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
                 .map(|row| row[0][1].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>();
             iids.sort_unstable();
-            assert!(iids.windows(2).all(|pair| pair[0] != pair[1]));
             iids
         };
         let write = async |step| iids(r.run(step, TransactionKind::Write).await.unwrap());
@@ -1943,25 +1942,33 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
             1
         );
 
+        // Each row's put runs on its own: two rows naming a new "a" put an
+        // organisation each, as TypeDB's put of two given rows does, and the
+        // answer is the two organisations, once each.
         let repeated = write(batch(&["a", "a"])).await;
-        assert_eq!(repeated.len(), 1);
-        assert!(!mixed.contains(&repeated[0]));
+        assert_eq!(repeated.len(), 2);
+        assert!(repeated.iter().all(|iid| !mixed.contains(iid)));
         assert_eq!(
             staged_live::row_count(
                 r.db,
                 r#"match $o isa organisation, has name "a"; select $o;"#
             )
             .await,
-            1
+            2
         );
         let mut all = mixed;
         all.extend(repeated);
         all.sort_unstable();
         assert_eq!(stored().await, all);
 
-        // The empty pattern in a separate field group also matches both Bs.
+        // The empty row and the B row are two statements, as two raw puts:
+        // the first answers every organisation and the second both Bs
+        // again, so the Bs are answered twice and nothing is written.
         let overlapping = put_many(org.clone(), vec![vec![].into(), row(literal("B")).into()]);
-        assert_eq!(write(overlapping).await, all);
+        let mut twice = all.clone();
+        twice.extend(dup);
+        twice.sort_unstable();
+        assert_eq!(write(overlapping).await, twice);
         assert_eq!(stored().await, all);
     })
     .await;
@@ -4174,7 +4181,8 @@ async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
 /// match $account isa account, has code == $code; insert $order isa
 /// order, links (buyer: $account), has total == $total;` writes them, on
 /// 3.16 and 3.14.0. The rows answer the two orders. Danial twice is one
-/// given row behind the match, so TypeDB writes it once, raw and library.
+/// order, raw and library: TypeDB writes equal given rows behind a match
+/// once per 64-row batch it reads.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn orders_by_buyer_code_write_what_the_raw_rows_write() {
@@ -4318,6 +4326,96 @@ async fn orders_by_buyer_code_write_what_the_raw_rows_write() {
             assert_eq!(counted["value"], 0);
             let answered = r.run(none, TransactionKind::Write).await.unwrap();
             assert_eq!(answered["rows"], json!([]));
+        },
+    )
+    .await;
+}
+
+/// Danial orders for 1, Alice opens an order with no total, then Alice
+/// orders for 2, as `put_many` rows. The rows run in that order, each
+/// seeing what the rows before it wrote, as raw TypeQL's three puts in that
+/// order: Alice's open order has no total of 2, so her last row puts a
+/// second order. Accounts Ant with a smallest total of 1, Bee, then Bee
+/// with 2 fail as the raw puts in that order fail: the third puts a second
+/// Bee (`CNT9`), and nothing is written.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn put_rows_run_in_the_callers_order_as_raw_puts_do() {
+    use type_bridge_contract::{
+        query_steps::{Row, Value, put_many},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let reset = async || {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+            let order = TypeId::new(TypeKind::Relation, "order").unwrap();
+            let buyer = RoleId::new("order", "buyer").unwrap();
+            let total = OwnsFactId::new(order.clone(), attr("total")).unwrap();
+            let number = |n| Value::literal(CanonicalValue::Long(n));
+            let code = |c: &str| Value::literal(super::text(c).unwrap());
+            let ordered = |account: &str, amount: Option<i64>| Row {
+                fields: amount.map(|n| (total.clone(), number(n))).into_iter().collect(),
+                players: vec![(buyer.clone(), Thing::get(ty("account"), attr("code"), code(account)))],
+            };
+            let alices_orders = async || {
+                super::row_count(
+                    r.db,
+                    r#"match $o isa order, links (buyer: $a); $a has code "alice"; select $o;"#,
+                )
+                .await
+            };
+            let rows = put_many(
+                order.clone(),
+                vec![ordered("danial", Some(1)), ordered("alice", None), ordered("alice", Some(2))],
+            );
+            r.run(rows, TransactionKind::Write).await.unwrap();
+            assert_eq!(alices_orders().await, 2);
+            reset().await;
+            r.db.execute_raw(
+                r#"match $danial isa account, has code "danial";
+                put $first isa order, links (buyer: $danial), has total 1;
+                match $alice isa account, has code "alice";
+                put $open isa order, links (buyer: $alice);
+                put $second isa order, links (buyer: $alice), has total 2;"#,
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            assert_eq!(alices_orders().await, 2);
+            reset().await;
+
+            let account = ty("account");
+            let owned = |name| OwnsFactId::new(account.clone(), attr(name)).unwrap();
+            let opened = |name: &str, smallest: Option<i64>| -> Row {
+                std::iter::once((owned("code"), code(name)))
+                    .chain(smallest.map(|n| (owned("smallest-total"), number(n))))
+                    .collect::<Vec<_>>()
+                    .into()
+            };
+            r.assert_duplicate_key(put_many(
+                account.clone(),
+                vec![opened("Ant", Some(1)), opened("Bee", None), opened("Bee", Some(2))],
+            ))
+            .await;
+            let raw = r
+                .db
+                .execute_raw(
+                    r#"put $ant isa account, has code "Ant", has smallest-total 1;
+                    put $bee isa account, has code "Bee";
+                    put $second isa account, has code "Bee", has smallest-total 2;"#,
+                    TxType::Write,
+                )
+                .await
+                .unwrap_err();
+            assert!(raw.to_string().contains("CNT9"), "{raw}");
+            let new_accounts = r#"match $a isa account, has code $c; { $c == "Ant"; } or { $c == "Bee"; }; select $a;"#;
+            assert_eq!(super::row_count(r.db, new_accounts).await, 0);
         },
     )
     .await;
