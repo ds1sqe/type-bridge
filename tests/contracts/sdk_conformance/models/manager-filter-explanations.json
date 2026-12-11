@@ -6,7 +6,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "3b48ae44c6d92f4bdc2a1dc3607ee679e7533d5996b7f6e8a0cfea057b32edef",
+          "digest": "4c33fcac61ff2f5d9006b83e153193546a62bdc8b491167a3ef65507ca3cb175",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -49,17 +49,12 @@
                     }
                   ],
                   "variable": "person_score"
-                },
-                {
-                  "id": 3,
-                  "possible_types": [],
-                  "variable": "person_iid"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "d3d52d6eafc1dad0f99b7d546c4433197fd3cdd7181d4c538d5120bed7a69dae",
+                "digest": "c2425ea845a4a8eec3b07284634746e417e622e319faad531065a17b663fdb12",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -84,11 +79,9 @@
               },
               "read_statements": 1,
               "required_capabilities": [
-                "query.expr.iid",
                 "query.fetch.thing",
                 "query.input.columns",
                 "query.input.given-rows",
-                "query.let",
                 "query.output.rows",
                 "query.pattern.has",
                 "query.pattern.isa",
@@ -97,11 +90,10 @@
                 "query.plan.v3",
                 "query.stage.distinct",
                 "query.stage.limit",
-                "query.stage.select",
-                "query.stage.sort"
+                "query.stage.select"
               ],
               "statements": [
-                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; let $person_iid = iid($person); select $person, $person_iid; distinct; sort $person_iid asc; limit 100001; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
+                "given $score: integer, $foo__bar: integer; match $person isa! person; $person has foo__bar $person_foo__bar; $person has score $person_score; $person_score > $score; $person_foo__bar >= $foo__bar; select $person; distinct; limit 100001; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
               ],
               "write_statements": 0
             },
@@ -427,7 +419,7 @@
         "fingerprint": {
           "algorithm": "sha256",
           "canonicalization": "typebridge.canonical-json/v1",
-          "digest": "f62d4f5fb9799d6a81d0abc5ba5a7ce884364e175c69b229438e2c676e136f52",
+          "digest": "57598fed5f50d20f8aa59149225956b0b006b23db8eacc97eb983081a8ba8ed5",
           "domain": "typebridge.execution-program-shape"
         },
         "format": "typebridge.execution-program-explanation/v1",
@@ -460,17 +452,12 @@
                     }
                   ],
                   "variable": "person_identifier"
-                },
-                {
-                  "id": 2,
-                  "possible_types": [],
-                  "variable": "person_iid"
                 }
               ],
               "fingerprint": {
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.query-plan-c14n/v3",
-                "digest": "f0b28b38bcce9c794f1f042cd850558363ce6ac41bd12fe90a3ecc36b7ae2475",
+                "digest": "903cfcc3eb64519b842487005434db94f757a8cf5eb5f1931ced80abcb38ab63",
                 "domain": "typebridge.query.plan-shape"
               },
               "format": "typebridge.query-plan/v3",
@@ -490,11 +477,9 @@
               },
               "read_statements": 1,
               "required_capabilities": [
-                "query.expr.iid",
                 "query.fetch.thing",
                 "query.input.columns",
                 "query.input.given-rows",
-                "query.let",
                 "query.output.rows",
                 "query.pattern.has",
                 "query.pattern.isa",
@@ -503,11 +488,10 @@
                 "query.plan.v3",
                 "query.stage.distinct",
                 "query.stage.limit",
-                "query.stage.select",
-                "query.stage.sort"
+                "query.stage.select"
               ],
               "statements": [
-                "given $identifier: string; match $person isa! person; $person has identifier $person_identifier; $person_identifier == $identifier; let $person_iid = iid($person); select $person, $person_iid; distinct; sort $person_iid asc; limit 2; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
+                "given $identifier: string; match $person isa! person; $person has identifier $person_identifier; $person_identifier == $identifier; select $person; distinct; limit 2; match $person isa! $PlanFetchType; fetch { \"_iid\": iid($person), \"_type\": label($PlanFetchType), \"attributes\": {  $person.*}};"
               ],
               "write_statements": 0
             },
