@@ -227,7 +227,10 @@ fn compile() -> (
 
 /// The generated package for [`keyed_source`].
 pub fn package() -> SchemaPackage<Shop> {
-    package_claiming(SCOPE)
+    // Built once: a plan's schema reads its package on every statement, and
+    // the SDK caches a verified package by the identity of its evidence.
+    static PACKAGE: std::sync::OnceLock<SchemaPackage<Shop>> = std::sync::OnceLock::new();
+    *PACKAGE.get_or_init(|| package_claiming(SCOPE))
 }
 
 /// [`package`] tampered to claim a managed scope its authority does not have.
