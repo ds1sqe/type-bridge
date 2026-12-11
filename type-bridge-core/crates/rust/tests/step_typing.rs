@@ -149,6 +149,29 @@ fn the_purchase_records_the_core_calls_it_spells() {
     );
 }
 
+/// The purchase's players set item first: the insert links them in the
+/// relation's role order, buyer then item, as Python, TypeScript and C do,
+/// so both call orders record the native purchase.
+#[test]
+fn the_purchase_records_one_plan_whatever_order_its_players_are_set_in() {
+    let item = Item::get("I1").where_(Item::STOCK.gt(0));
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    let item_first = plan((
+        buyer.clone(),
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().item(&item).order_id("O1").buyer(&buyer),
+    ));
+    let native = native_purchase::native_purchase::<Shop>("O1");
+    for (order, typed) in [("buyer first", purchase("O1")), ("item first", item_first)] {
+        assert_eq!(
+            typed.explain().unwrap().canonical_bytes().unwrap(),
+            native.canonical_bytes().unwrap(),
+            "{order}"
+        );
+    }
+}
+
 #[test]
 fn clearing_an_optional_field_records_unset_after_assignments() {
     use type_bridge::__steps::{Thing, Value, program};
