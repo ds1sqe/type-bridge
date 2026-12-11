@@ -1475,7 +1475,13 @@ OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orde
 ### Rust
 
 <!-- walkthrough:insert_many:call:rust -->
-Rust steps have no bulk insert for relation rows with role players yet.
+```rust
+let lines: Vec<OrderLine> = db
+    .write(OrderLine::insert_many(["L1", "L2"].map(|key| {
+        OrderLine::insert().order_id(key).quantity(1).buyer(&Account::get("A1")).item(&Item::get("I1"))
+    })))
+    .await?;
+```
 
 ### C
 

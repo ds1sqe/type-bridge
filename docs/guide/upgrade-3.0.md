@@ -559,12 +559,14 @@ A Rust insert answers `Vec<Item>`; `.one()` gives the model
 
 ## Keyless put
 
-The following rules apply to manager writes. A standalone Rust step
-`Model::put(..)` returns all matching models in a vector.
-In TypeScript, `db.write(Model.put(row))` also returns all matching models.
-A put with an array of rows returns a flat list of the models TypeDB answers for its rows.
+A standalone Rust step `Model::put(..)` returns all matching models in a
+vector. In TypeScript, `db.write(Model.put(row))` also returns all matching
+models. A step put of a list of rows runs every row as TypeDB does, in the
+rows' order, and returns a flat list of the models TypeDB answers for its
+rows.
 
-Manager `put` on a model without a key is TypeQL `put` of the whole given
+The rest of this section describes the legacy manager's writes. Manager
+`put` on a model without a key is TypeQL `put` of the whole given
 pattern: every supplied field value and, for relations, every supplied role
 player.
 
@@ -578,7 +580,7 @@ player.
 - If the pattern matches more than one existing instance, for example
   duplicates left by earlier inserts, the put inserts nothing and answers
   every instance it matched, as TypeQL `put` does.
-- `put_many` answers as sequential single-row puts in row order, in one
+- The manager's `put_many` answers as sequential single-row puts in row order, in one
   transaction with one commit. Identical rows return the same instance. A
   row that matches several instances answers all of them in its place.
 - Rows of one shape (the same fields and player references) share one put

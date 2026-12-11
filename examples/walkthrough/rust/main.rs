@@ -375,7 +375,11 @@ let updated: Vec<Item> = db.write(item.set(Item::PRICE, 3).set(Item::STOCK, 8)).
     manager(
         capture,
         "insert_many",
-        "Rust steps have no bulk insert for relation rows with role players yet.",
+        r#"let lines: Vec<OrderLine> = db
+    .write(OrderLine::insert_many(["L1", "L2"].map(|key| {
+        OrderLine::insert().order_id(key).quantity(1).buyer(&Account::get("A1")).item(&Item::get("I1"))
+    })))
+    .await?;"#,
         Some(db.relations::<OrderLine>().explain().insert_many(lines.clone())?),
         async {
             Ok(db

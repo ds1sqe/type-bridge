@@ -27,9 +27,10 @@ Use `exact()` on a concrete parent to read only its own model.
 
 `Item::get(..)`, `Item::insert(..)` and `Item::put(..)` return `Vec<Item>`;
 `.one()` and `.first()` narrow it. Use `set(F, None)` to clear
-an optional field. Concrete entities with only scalar fields also provide
-`Item::insert_many([Item::insert(..), ..])` and
-`Item::put_many([Item::put(..), ..])`. Inspect the provider statements with
+an optional field. Concrete entities with only scalar fields, and relations,
+also provide `Item::insert_many([Item::insert(..), ..])` and
+`Item::put_many([Item::put(..), ..])`; a relation's rows name their players
+as its single insert does. Inspect the provider statements with
 `plan.explain()?.text()`. In migration callbacks, `tx.read(plan).await?` and
 `tx.write(plan).await?` use the migration's transaction. Bulk plans require a
 staged write transaction.
