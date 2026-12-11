@@ -1525,6 +1525,22 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
     }
 }
 
+/// Whether `value` calls a schema function, directly or through the values
+/// it is computed from.
+fn calls_function(value: &Value) -> bool {
+    match value.0.as_ref() {
+        ValueNode::Function { .. } => true,
+        ValueNode::Arith { lhs, rhs, .. } => calls_function(lhs) || calls_function(rhs),
+        ValueNode::Call { args, .. } => args.iter().any(calls_function),
+        ValueNode::Required(value) => calls_function(value),
+        ValueNode::Field { .. }
+        | ValueNode::Literal(_)
+        | ValueNode::Iid(_)
+        | ValueNode::Thing(_)
+        | ValueNode::Output => false,
+    }
+}
+
 /// Whether `value` reads `thing`, directly or through the values it is
 /// computed from.
 fn reads_thing(value: &Value, thing: usize) -> bool {
@@ -3320,13 +3336,19 @@ impl Flatten {
         }
         // Constants alone are bound where the answer joins: the window,
         // count or exists after them runs on the one row their `let` makes.
+        // A schema function's value may be absent there, as TypeDB answers
+        // an absent cell: it is read in a `try`, so its column is optional.
         if self.things.is_empty() && self.handles.is_empty() {
             for column in node.shape.columns() {
                 if let Column::Value(value) = column {
                     let mut read = Vec::new();
                     owners(value, &mut read);
                     if read.is_empty() {
-                        self.binding(value)?;
+                        if calls_function(value) {
+                            self.read_operand(value, FieldRead::Value)?;
+                        } else {
+                            self.binding(value)?;
+                        }
                     }
                 }
             }

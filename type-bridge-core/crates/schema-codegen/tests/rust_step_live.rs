@@ -392,9 +392,19 @@ async fn main() -> type_bridge::Result<()> {
                 assert_eq!(rows, [(DocumentFamily::Letter(letter), None)]);
             }
             Some("function-only") => {
-                // Nothing else makes rows: `match try { let $v =
-                // top_score(); }; select $v;` answers one row.
-                assert_eq!(db.read(select((top_score(),))).await?.len(), 1);
+                // Nothing else makes rows: `match try { let $top_score =
+                // top_score(); }; limit 100001; select $top_score;` answers
+                // one row, its cell absent with no score stored, and the
+                // stored maximum once there is one.
+                let read = select((top_score(),));
+                let typeql = read.explain()?.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(
+                    typeql.contains("match try { let $top_score = top-score(); }; limit 100001; select $top_score;"),
+                    "{typeql}"
+                );
+                assert_eq!(db.read(read.clone()).await?, [(None,)]);
+                db.write(Letter::insert("scored").score(10)).await?;
+                assert_eq!(db.read(read).await?, [(Some(10),)]);
             }
             Some("function-field") => {
                 db.write(Letter::insert("a").score(10)).await?;

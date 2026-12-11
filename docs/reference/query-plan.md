@@ -265,7 +265,10 @@ unsorted window. After a `reduce`, and over rows that hold no thing (no
 match names one and no write creates one: a schema function's value or
 constants alone), the rule does not apply: a window there keeps the rows
 TypeDB chooses, as TypeDB runs it. `select([Value(top_score())])` is
-`match try { let $v = top_score(); }; select $v; limit 100001;`, one row. A rows plan whose read stages after its last match or
+`match try { let $top_score = top_score(); }; limit 100001; select
+$top_score;`, one row: a schema function's value read alone is in a `try`
+and its column is optional, as TypeDB answers its cell absent when the
+function returns nothing. A rows plan whose read stages after its last match or
 write are exactly `select; limit 1` needs no sort: it asks for any one witness
 row. Neither does a window over one row: one input row (no given rows, or
 one) and matches that only `let` constants (`match let $value = 1; select

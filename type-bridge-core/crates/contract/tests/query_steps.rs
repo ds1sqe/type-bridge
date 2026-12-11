@@ -3138,9 +3138,10 @@ fn a_function_condition_beside_a_write_builds() {
 }
 
 /// A select of only a schema function's value holds no thing to order its
-/// rows by: its row cap is TypeDB's order, as `match try { let $v =
-/// top_score(); }; select $v; limit 100001;` answers its one row (10 with a
-/// score stored, absent with none, measured on TypeDB 3.16).
+/// rows by: its row cap is TypeDB's order. The value is read in a `try`
+/// and its column is optional, as `match try { let $top_score =
+/// top_score(); }; limit 100001; select $top_score;` answers its one row,
+/// 10 with a score stored and absent with none (TypeDB 3.16).
 #[test]
 fn a_select_of_only_a_function_is_capped_in_typedbs_order() {
     use type_bridge_contract::id::FunctionId;
@@ -3172,6 +3173,17 @@ fn a_select_of_only_a_function_is_capped_in_typedbs_order() {
         .build(&schema, semantics())
         .unwrap();
     assert_eq!(stage_kinds(&plan), ["match", "limit"]);
+    assert!(matches!(
+        patterns(&plan).as_slice(),
+        [
+            (0, QueryPattern::Try { .. }),
+            (1, QueryPattern::FunctionCall { .. })
+        ]
+    ));
+    let QueryOutput::Rows { columns } = plan.output() else {
+        panic!("rows")
+    };
+    assert!(plan.output_is_optional(columns[0]));
 }
 
 /// Writes that TypeDB accepts build, each running once per row of the
