@@ -3819,9 +3819,16 @@ def test_generated_step_bulk_writes_live(
     assert all(type(row) is m.Company and row.iid is not None for row in rows)
     assert all(row.iid is None for row in (a, b, c))
 
+    # Every row's put runs in order and answers its company: B twice, as
+    # the four raw puts in that order answer.
     put = m.Company.put([b, a, b, c])
     for _ in range(2):
-        assert sorted(db.write(put), key=lambda row: row.cid.value) == rows[::-1]
+        assert sorted(db.write(put), key=lambda row: row.cid.value) == [
+            rows[2],
+            rows[1],
+            rows[1],
+            rows[0],
+        ]
     assert db.write(m.Company.put([])) == []
     assert db.read(m.Company.all().count()) == 3
 
@@ -4000,7 +4007,8 @@ def test_step_bulk_limit_rolls_back_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
     m, db = inheritance_models, inheritance_connection
-    rows = [m.Product(code=str(i), n=i if i % 2 else None) for i in range(6)]
+    # Three products with an n, then three without: a statement each.
+    rows = [m.Product(code=str(i), n=i if i < 3 else None) for i in range(6)]
     insert = m.Product.insert(rows)
     assert [step["plan"]["given"]["row_count"] for step in insert.explain().steps] == [3, 3]
     with pytest.raises(TypeBridgeError) as caught:
