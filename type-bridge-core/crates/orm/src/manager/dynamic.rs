@@ -228,7 +228,10 @@ impl<'db> DynamicEntityManager<'db> {
         return self.write_many_by_plan(plans, items, WriteKind::Put).await;
     }
 
-    /// Update one dynamic entity's non-key attributes.
+    /// Update the given attributes of one dynamic entity, named by IID or,
+    /// without one, by its keys. Named by IID, a given key is written like any
+    /// other field, as TypeDB does; TypeDB refuses a write that leaves two
+    /// things with one key (`CNT9`).
     pub async fn update(
         &self,
         iid: Option<&str>,
@@ -238,8 +241,10 @@ impl<'db> DynamicEntityManager<'db> {
             .await
     }
 
-    /// Completely replace non-key ownership on one exact-type entity identified by a mandatory
-    /// canonical IID; omitted optional and multivalue values are removed.
+    /// Completely replace ownership on one exact-type entity identified by a mandatory
+    /// canonical IID; omitted optional and multivalue values are removed and an omitted
+    /// key is kept. A given key is written like any other field, as TypeDB does; TypeDB
+    /// refuses a write that leaves two things with one key (`CNT9`).
     pub async fn update_exact(
         &self,
         iid: &str,
@@ -1052,7 +1057,9 @@ impl<'db> DynamicRelationManager<'db> {
         self.write_many(items, DynamicWriteOperation::Put).await
     }
 
-    /// Update one dynamic relation's scalar non-key attributes.
+    /// Update the given scalar attributes of one dynamic relation. Named by IID,
+    /// a given key is written like any other field, as TypeDB does; TypeDB
+    /// refuses a write that leaves two things with one key (`CNT9`).
     pub async fn update(
         &self,
         iid: Option<&str>,

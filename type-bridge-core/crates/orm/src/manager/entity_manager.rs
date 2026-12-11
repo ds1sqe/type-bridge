@@ -302,10 +302,12 @@ impl<'db, T: TypeBridgeEntity> EntityManager<'db, T> {
         self.count_with_filters(&[]).await
     }
 
-    /// Update an entity's non-key attributes in the database.
+    /// Update the given attributes of an entity in the database.
     ///
-    /// Identifies the entity by IID or @key attributes, then updates
-    /// all other attribute values. Only non-key attributes are modified.
+    /// Identifies the entity by IID, or by its `@key` attributes when it has
+    /// no IID, then replaces the attributes it gives. With an IID a given key
+    /// is written like any other field, as TypeDB does; TypeDB refuses a
+    /// write that leaves two things with one key (`CNT9`).
     #[tracing::instrument(skip(self, entity), fields(entity_type = T::TYPE_NAME))]
     pub async fn update(&self, entity: &T) -> Result<WriteResult<T>> {
         if self.hooks.has_hooks() {

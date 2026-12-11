@@ -2429,10 +2429,10 @@ Program fingerprints cover the concrete ordered plan and dependency/control-flow
 layout. They exclude Given payload values and measured transport sizes, but
 retain embedded literals, the number and order of chunks, per-row ordinal and
 field/type layouts, reference locations, and the `target_iid_present` /
-`iid_present` flags in deferred reference builders. The key-guard template
-retains one entry per checked ordinal. Batch size, IID presence, key/reference
-shape and policy-dependent splitting can therefore change the fingerprint;
-payload sizes can also change it when they force a different split. It is a
+`iid_present` flags in deferred reference builders. Batch size, IID presence,
+key/reference shape and policy-dependent splitting can therefore change the
+fingerprint; payload sizes can also change it when they force a different
+split. It is a
 fingerprint of the prepared program layout, not a batch-size-independent query
 family identifier. This retains the distinctions needed to describe the actual
 builder and schedule rather than collapsing different programs. They use
@@ -2451,7 +2451,6 @@ The structured JSON values inside steps use these discriminators:
 | dependency: `target_identity` | `source_step` and `input` identify the source identity and receiving IID input. |
 | dependency: `candidate_intersection_iids` | `source_steps` and `input` identify candidate probes and the receiving input. |
 | template: `resolved_reference_write` | `operation`, type/field/key/role shape, per-row presence/type layout, `lookup_outputs` and `reference_locations` describe the builder after reference resolution. |
-| template: `update_key_guard` | `model`, checked `inputs` with ordinals and key types, `input_selection` and `on_mismatch` describe missing-output key checks. |
 
 Step identities are zero-based within their enclosing scope. A result template's
 read/write counts describe one valid instantiation. Binding an empty required
@@ -2485,6 +2484,16 @@ hits retain their IIDs and replace players; misses insert with their players.
 Entity Put and homogeneous relation hit/miss batches retain their statement
 counts. A mixed relation Put adds one mutation group, plus any additional first
 role/type miss groups, within the same client request and transaction.
+
+A manager or projected batch runs in one transaction but can take several
+statements. A batch whose rows name more than 64 IIDs (their own and their
+players') runs at most 64 rows to a statement; a row too wide for one
+statement runs in pieces; and rows of a replacement that give different keys
+run in separate statements. TypeDB checks `@key` and `@unique` at each statement, not at
+commit, and refuses a clash with `CNT9`. So a key swap succeeds when both
+rows land in one statement, and meets `CNT9` when they land in different
+ones, for example rows 0 and 129 of a 130-row batch; the whole batch then
+rolls back. The caller chooses the batch.
 
 Nonliteral IID predicates nested under negation additionally require
 `query.pattern.negated-given-iid`. TypeDB 3.12.3 can close the provider
