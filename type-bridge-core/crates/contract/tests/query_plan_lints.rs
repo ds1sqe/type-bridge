@@ -11,8 +11,8 @@ use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::query_plan::lint::{
     LINTS, LintLevel, LintLevels, plan_lints, snapshot_lints,
 };
-use type_bridge_contract::query_plan::{OrderDirection, Stage};
-use type_bridge_contract::query_steps::{Models, Step, Thing, Value, insert};
+use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer, Stage};
+use type_bridge_contract::query_steps::{Models, Step, Thing, Value, insert, plan, put};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 fn attribute(name: &str) -> AttributeId {
@@ -35,6 +35,9 @@ fn lints(step: &Step) -> Vec<(&'static str, &'static str)> {
             let stage = match plan.pipeline()[lint.stage()] {
                 Stage::Limit { .. } => "limit",
                 Stage::Offset { .. } => "offset",
+                Stage::Update { .. } => "update",
+                Stage::Insert { .. } => "insert",
+                Stage::Put { .. } => "put",
                 _ => "other",
             };
             (lint.code().as_str(), stage)
@@ -209,6 +212,130 @@ fn only_a_window_the_caller_wrote_is_judged_without_the_snapshot() {
     for whole in [by_price.delete(&item), by_price.delete(&item).one()] {
         assert!(!whole.record().unwrap().caller_window());
     }
+}
+
+const SET: &str = "lint_set_values";
+const PER_ROW: &str = "lint_write_per_row";
+
+/// Every purchase with its buyer and its item: one row per purchase, so a
+/// buyer of two items is in two rows.
+fn purchases() -> (Thing, Thing, Thing) {
+    let buyer = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let purchase = Thing::exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+    let purchase = purchase
+        .and(purchase.links(role_of("buyer"), &buyer))
+        .and(purchase.links(role_of("item"), &item));
+    (purchase, buyer, item)
+}
+
+fn lamp() -> Thing {
+    Thing::get(entity("item"), attribute("item-id"), item_id("lamp"))
+}
+
+#[test]
+fn a_balance_taken_from_one_purchase_of_many_keeps_the_last_row() {
+    let (purchase, buyer, item) = purchases();
+    let balance = |value: Value| vec![(field("balance"), value)];
+    let price = item.field(attribute("price"));
+    // Ada bought a lamp and a rug: each of her two rows sets her balance,
+    // and TypeDB keeps the last row's.
+    let each_price = purchase.step().set(&buyer, balance(price.clone()));
+    assert_eq!(lints(&each_price), [(SET, "update")]);
+    let score_and_price =
+        Value::arith(ArithOp::Add, buyer.field(attribute("score")), price.clone());
+    assert_eq!(
+        lints(&purchase.step().set(&buyer, balance(score_and_price))),
+        [(SET, "update")]
+    );
+    // Totals per buyer and item are still one row per item Ada bought.
+    let per_item = purchase.step().reduce(
+        vec![Value::thing(&buyer), Value::thing(&item)],
+        vec![(Reducer::Sum, Some(price))],
+    );
+    let total = per_item.outputs().remove(0);
+    assert_eq!(
+        lints(&per_item.set(&buyer, balance(total))),
+        [(SET, "update")]
+    );
+}
+
+#[test]
+fn a_balance_that_is_one_value_per_buyer_is_not_linted() {
+    let (purchase, buyer, item) = purchases();
+    let balance = |value: Value| vec![(field("balance"), value)];
+    // Ada's two rows carry her one score, the lamp's one price, one literal.
+    for one_value in [
+        buyer.field(attribute("score")),
+        lamp().field(attribute("price")),
+        Value::literal(CanonicalValue::Long(0)),
+    ] {
+        assert_eq!(lints(&purchase.step().set(&buyer, balance(one_value))), []);
+    }
+    // The total of her purchases is one row per buyer.
+    let per_buyer = purchase.step().reduce(
+        vec![Value::thing(&buyer)],
+        vec![(Reducer::Sum, Some(item.field(attribute("price"))))],
+    );
+    let total = per_buyer.outputs().remove(0);
+    assert_eq!(lints(&per_buyer.set(&buyer, balance(total))), []);
+}
+
+fn gift_card() -> Vec<(type_bridge_contract::schema::OwnsFactId, Value)> {
+    vec![(field_of("item", "item-id"), item_id("gift-card"))]
+}
+
+#[test]
+fn a_gift_card_written_after_the_purchases_is_written_once_per_purchase() {
+    let (purchase, _, _) = purchases();
+    // Nothing of a purchase is read: one gift card per purchase, and its
+    // key then fails the commit.
+    let (inserted, _) = insert(entity("item"), gift_card(), vec![]);
+    assert_eq!(
+        lints(&plan(&[purchase.step(), inserted])),
+        [(PER_ROW, "insert")]
+    );
+    let (put_card, _) = put(entity("item"), gift_card(), vec![]);
+    assert_eq!(
+        lints(&plan(&[purchase.step(), put_card])),
+        [(PER_ROW, "put")]
+    );
+    // The lamp's price is one value in every row.
+    let priced = vec![
+        (field_of("item", "item-id"), item_id("lamp-copy")),
+        (field_of("item", "price"), lamp().field(attribute("price"))),
+    ];
+    let (copied, _) = insert(entity("item"), priced, vec![]);
+    assert_eq!(
+        lints(&plan(&[purchase.step(), copied])),
+        [(PER_ROW, "insert")]
+    );
+}
+
+#[test]
+fn a_write_that_reads_its_rows_or_follows_one_row_is_not_linted() {
+    let (purchase, buyer, item) = purchases();
+    // A repeat purchase of each buyer and item reads its row's players.
+    let (repeat, _) = insert(
+        TypeId::new(TypeKind::Relation, "purchase").unwrap(),
+        vec![],
+        vec![(role_of("buyer"), buyer.clone()), (role_of("item"), item)],
+    );
+    assert_eq!(lints(&plan(&[purchase.step(), repeat])), []);
+    // A card per buyer, numbered by their count of purchases.
+    let per_buyer = purchase
+        .step()
+        .reduce(vec![Value::thing(&buyer)], vec![(Reducer::Count, None)]);
+    let counted = vec![
+        (field_of("item", "item-id"), item_id("loyalty-card")),
+        (field_of("item", "stock"), per_buyer.outputs().remove(0)),
+    ];
+    let (card, _) = insert(entity("item"), counted, vec![]);
+    assert_eq!(lints(&plan(&[per_buyer, card])), []);
+    // The lamp, found by its key, is one row; so is no match at all.
+    let (after_lamp, _) = insert(entity("item"), gift_card(), vec![]);
+    assert_eq!(lints(&plan(&[lamp().step(), after_lamp.clone()])), []);
+    assert_eq!(lints(&after_lamp), []);
 }
 
 #[test]

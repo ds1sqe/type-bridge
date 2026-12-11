@@ -112,10 +112,20 @@ impl LintEntry {
 }
 
 /// The lints, one entry each.
-pub const LINTS: &[LintEntry] = &[LintEntry {
-    code: ErrorCode::LINT_WINDOW_ORDER,
-    detect: window_order,
-}];
+pub const LINTS: &[LintEntry] = &[
+    LintEntry {
+        code: ErrorCode::LINT_WINDOW_ORDER,
+        detect: window_order,
+    },
+    LintEntry {
+        code: ErrorCode::LINT_SET_VALUES,
+        detect: set_values,
+    },
+    LintEntry {
+        code: ErrorCode::LINT_WRITE_PER_ROW,
+        detect: write_per_row,
+    },
+];
 
 /// What a detector reads: the plan, its schema, and which window the
 /// library wrote itself.
@@ -225,8 +235,39 @@ pub(super) struct Scope {
     pub(super) pinned: BTreeSet<BindingId>,
     /// A binding that names a thing's IID or key, by the thing.
     pub(super) identifies: BTreeMap<BindingId, BindingId>,
+    /// What a value is read from: the things of the row it differs by.
+    /// A value missing here, a thing or a field a thing can own several
+    /// of, is read from itself.
+    reads: BTreeMap<BindingId, BTreeSet<BindingId>>,
     /// Whether every stage so far keeps one row per input row.
     one_row: bool,
+}
+
+impl Scope {
+    /// What `binding` is read from.
+    fn read_from(&self, binding: BindingId) -> BTreeSet<BindingId> {
+        self.reads
+            .get(&binding)
+            .cloned()
+            .unwrap_or_else(|| BTreeSet::from([binding]))
+    }
+
+    /// Whether `binding` differs only with things pinned by a key or IID
+    /// and with `thing`.
+    fn read_only_from(&self, binding: BindingId, thing: Option<BindingId>) -> bool {
+        self.read_from(binding)
+            .iter()
+            .all(|from| Some(*from) == thing || self.pinned.contains(from))
+    }
+
+    fn assign(&mut self, binding: BindingId, expr: &Expr) {
+        if let Expr::Iid { binding: thing } = expr {
+            self.identifies.insert(binding, *thing);
+        }
+        let mut from = BTreeSet::new();
+        expr.visit_bindings(&mut |read| from.extend(self.read_from(read)));
+        self.reads.insert(binding, from);
+    }
 }
 
 impl Facts<'_> {
@@ -251,28 +292,24 @@ impl Facts<'_> {
         for stage in stages {
             match stage {
                 Stage::Match { patterns } => {
-                    let reads: Vec<&QueryPattern> = patterns
-                        .iter()
-                        .filter_map(|pattern| match pattern {
-                            Pattern::Read(pattern) => Some(pattern),
+                    let mut reads = Vec::new();
+                    let mut lets = Vec::new();
+                    for pattern in patterns {
+                        match pattern {
+                            Pattern::Read(pattern) => reads.push(pattern),
                             Pattern::Iid { binding, .. } => {
                                 scope.pinned.insert(*binding);
-                                None
                             }
-                            Pattern::Let {
-                                binding,
-                                expr: Expr::Iid { binding: thing },
-                            } => {
-                                scope.identifies.insert(*binding, *thing);
-                                None
-                            }
-                            Pattern::Let { .. } => None,
-                        })
-                        .collect();
+                            Pattern::Let { binding, expr } => lets.push((*binding, expr)),
+                        }
+                    }
                     if !reads.is_empty() {
                         scope.one_row = false;
                     }
                     self.read(&reads, &mut scope);
+                    for (binding, expr) in lets {
+                        scope.assign(binding, expr);
+                    }
                 }
                 Stage::Insert { things } | Stage::Put { things, .. } => {
                     for thing in things {
@@ -296,7 +333,15 @@ impl Facts<'_> {
                     scope.optional.retain(|thing| bindings.contains(thing));
                     scope.values.retain(|value| bindings.contains(value));
                 }
-                Stage::Reduce { groups, .. } => {
+                Stage::Reduce {
+                    assignments,
+                    groups,
+                } => {
+                    for assignment in assignments {
+                        scope
+                            .reads
+                            .insert(assignment.assigned(), groups.iter().copied().collect());
+                    }
                     scope.things.retain(|thing, _| groups.contains(thing));
                     scope.optional.retain(|thing| groups.contains(thing));
                     scope.values = groups
@@ -324,6 +369,7 @@ impl Facts<'_> {
             .copied()
             .collect();
         let mut nested = BTreeSet::new();
+        let mut lets = Vec::new();
         for pattern in patterns {
             let top = std::ptr::from_ref::<QueryPattern>(pattern);
             walk_positive(pattern, &mut |pattern| {
@@ -363,12 +409,7 @@ impl Facts<'_> {
                 QueryPattern::Iid { binding, .. } => {
                     scope.pinned.insert(*binding);
                 }
-                QueryPattern::Let {
-                    binding,
-                    expr: Expr::Iid { binding: thing },
-                } => {
-                    scope.identifies.insert(*binding, *thing);
-                }
+                QueryPattern::Let { binding, expr } => lets.push((*binding, expr)),
                 QueryPattern::Has {
                     attribute,
                     attribute_id,
@@ -408,16 +449,24 @@ impl Facts<'_> {
         }
         for (attribute, attribute_id, owner) in fields {
             let owner_type = scope.things.get(&owner).cloned().flatten();
-            if self.key(owner_type.as_ref(), attribute_id) {
+            let key = self.key(owner_type.as_ref(), attribute_id);
+            let several = !key && self.multi_valued(owner_type.as_ref(), attribute_id);
+            if !several {
+                scope.reads.insert(attribute, BTreeSet::from([owner]));
+            }
+            if key {
                 scope.identifies.insert(attribute, owner);
                 if equal.contains(&attribute) {
                     scope.pinned.insert(owner);
                 }
-            } else if self.multi_valued(owner_type.as_ref(), attribute_id)
+            } else if several
                 && self.index.attribute_domain(attribute_id) != Some(ValueTypeTag::Duration)
             {
                 scope.values.insert(attribute);
             }
+        }
+        for (binding, expr) in lets {
+            scope.assign(binding, expr);
         }
     }
 }
@@ -480,6 +529,74 @@ fn window_order(scan: &Scan<'_>) -> Vec<usize> {
             };
             !(scope.things.keys().all(ordered)
                 && scope.values.iter().all(|value| terms.contains(value)))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `lint_set_values`: an update of a thing whose value can differ between
+/// two rows of that thing. TypeDB writes it once per row, so the last
+/// row's value stays. A value read only from literals, plan inputs, the
+/// thing's single-valued fields, single-valued fields of things pinned by
+/// a key or IID, and a reduce grouped by the thing alone is one value.
+fn set_values(scan: &Scan<'_>) -> Vec<usize> {
+    let pipeline = scan.plan.pipeline();
+    pipeline
+        .iter()
+        .enumerate()
+        .filter(|(index, stage)| {
+            let Stage::Update { sets } = stage else {
+                return false;
+            };
+            let scope = scan.facts.scope(&pipeline[..*index]);
+            sets.iter().any(|set| match set {
+                Set::Field {
+                    owner,
+                    operand: QueryOperand::Binding { binding },
+                    ..
+                } => !scope.read_only_from(*binding, Some(*owner)),
+                _ => false,
+            })
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `lint_write_per_row`: an insert or put after a match whose values and
+/// players read nothing the match's rows differ by, so it writes the same
+/// once per row. Things pinned by a key or IID do not differ, and rows of
+/// pinned things alone are at most one. An update, delete or attach names
+/// a matched thing, so it always reads the rows.
+fn write_per_row(scan: &Scan<'_>) -> Vec<usize> {
+    let pipeline = scan.plan.pipeline();
+    pipeline
+        .iter()
+        .enumerate()
+        .filter(|(index, stage)| {
+            let (Stage::Insert { things } | Stage::Put { things, .. }) = stage else {
+                return false;
+            };
+            let scope = scan.facts.scope(&pipeline[..*index]);
+            let rows = !scope.one_row
+                && (!scope.values.is_empty()
+                    || scope
+                        .things
+                        .keys()
+                        .any(|thing| !scope.pinned.contains(thing)));
+            let created: BTreeSet<BindingId> = things.iter().map(|thing| thing.binding).collect();
+            let reads = things.iter().flat_map(|thing| {
+                let fields = thing
+                    .fields
+                    .iter()
+                    .filter_map(|(_, operand)| match operand {
+                        QueryOperand::Binding { binding } => Some(*binding),
+                        _ => None,
+                    });
+                fields.chain(thing.players.iter().map(|(_, player)| *player))
+            });
+            rows && reads
+                .filter(|binding| !created.contains(binding))
+                .all(|binding| scope.read_only_from(binding, None))
         })
         .map(|(index, _)| index)
         .collect()

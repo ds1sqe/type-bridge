@@ -685,7 +685,9 @@ codes! {
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
     LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
     LIFECYCLE_HOOK_REJECTED = "lifecycle_hook_rejected", InvalidInput, "A lifecycle hook rejected the operation";
+    LINT_SET_VALUES = "lint_set_values", InvalidPlan, "an update writes a value that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays";
     LINT_WINDOW_ORDER = "lint_window_order", InvalidPlan, "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie";
+    LINT_WRITE_PER_ROW = "lint_write_per_row", InvalidPlan, "an insert or put after a match reads nothing the matched rows differ by: it writes the same once per row";
     LITERAL_TYPE_MISMATCH = "literal_type_mismatch", InvalidPlan, "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics";
     MALFORMED_CANONICAL_JSON = "malformed_canonical_json", InvalidContract, "input is not valid canonical JSON";
     MALFORMED_CAPABILITY_ID = "malformed_capability_id", InvalidContract, "capability ID must be a bounded lowercase namespaced identifier";

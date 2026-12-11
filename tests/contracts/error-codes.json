@@ -3077,8 +3077,18 @@
     },
     {
       "category": "invalid_plan",
+      "code": "lint_set_values",
+      "message": "an update writes a value that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays"
+    },
+    {
+      "category": "invalid_plan",
       "code": "lint_window_order",
       "message": "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "lint_write_per_row",
+      "message": "an insert or put after a match reads nothing the matched rows differ by: it writes the same once per row"
     },
     {
       "category": "invalid_plan",
