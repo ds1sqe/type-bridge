@@ -83,6 +83,39 @@ static type_bridge_status_t print_listings(const type_bridge_rows_result_t *rows
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+/* Items read through Item: each row is the concrete Drink or Book. */
+static type_bridge_status_t print_items(const type_bridge_rows_result_t *rows,
+                                        type_bridge_execution_diagnostics_t **diagnostics) {
+  size_t count;
+  TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+  fputs("[\"models\",[", stdout);
+  for (size_t index = 0; index < count; ++index) {
+    const tb_writes_item_plan_view_t *item;
+    TRY(tb_writes_item_at(rows, index, 0, &item, diagnostics));
+    if (index)
+      putchar(',');
+    if (item->kind == tb_writes_drink_model.ordinal) {
+      const tb_writes_drink_plan_exact_view_t *drink = &item->value.drink;
+      printf("{\"type\":\"drink\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", drink->iid,
+             drink->deleted ? "true" : "false");
+      json_string(drink->sku);
+      printf(",\"price\":%" PRId64 ",\"volume\":%" PRId64 "},\"roles\":{}}", drink->price,
+             drink->volume);
+    } else {
+      const tb_writes_book_plan_exact_view_t *book = &item->value.book;
+      printf("{\"type\":\"book\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", book->iid,
+             book->deleted ? "true" : "false");
+      json_string(book->sku);
+      printf(",\"price\":%" PRId64 ",\"author\":", book->price);
+      json_string(book->author);
+      fputs("},\"roles\":{}}", stdout);
+    }
+  }
+  puts("]]");
+  fflush(stdout);
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t print_books(const type_bridge_rows_result_t *rows,
                                         type_bridge_execution_diagnostics_t **diagnostics) {
   size_t count;
@@ -251,6 +284,8 @@ static const struct {
     {"checks_out_a_coke", checks_out_a_coke, print_orders},
     {"cancels_an_order", cancels_an_order, print_orders},
     {"takes_the_oldest_open_order", takes_the_oldest_open_order, print_orders},
+    {"drops_unstocked_items", drops_unstocked_items, print_items},
+    {"clears_its_sold_out_shelf", clears_its_sold_out_shelf, print_listings},
     {"lists_each_drink_dearer_than_a_cheap_one", lists_each_drink_dearer_than_a_cheap_one,
      print_listings},
     {"puts_a_coke_listing", puts_a_coke_listing, print_listings},

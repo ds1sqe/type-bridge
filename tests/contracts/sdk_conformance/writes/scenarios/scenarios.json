@@ -187,8 +187,7 @@
         "orders": []
       },
       "waiting": {
-        "rust.statement": "Rust can sort listings only by fields on the listing itself.",
-        "c.statement": "C requires a concrete product type when matching a listing."
+        "rust.statement": "Rust can sort listings only by fields on the listing itself."
       }
     },
     "jack_cancels_his_order": {
@@ -336,8 +335,7 @@
         "orders": []
       },
       "waiting": {
-        "rust.statement": "Rust has no accessor for the product of a bound listing.",
-        "c.statement": "C requires a concrete product type when matching a listing."
+        "rust.statement": "Rust has no accessor for the product of a bound listing."
       }
     },
     "night_owl_lists_coke_once_for_each_cheaper_drink": {

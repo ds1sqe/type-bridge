@@ -136,6 +136,49 @@ static type_bridge_status_t takes_the_oldest_open_order(type_bridge_plan_builder
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+static type_bridge_status_t drops_unstocked_items(type_bridge_plan_builder_t *plan,
+                                                  const char *actor, statements_t *out) {
+  (void)actor;
+  tb_writes_item_handle_t item;
+  tb_writes_listing_handle_t listing;
+  TRY(tb_writes_item_all(plan, &item));
+  TRY(tb_writes_listing_all(plan, &listing));
+  tb_writes_listing_plan_product_player_t product = {.item = item};
+  TRY(tb_writes_item_where(
+      plan, &item,
+      type_bridge_plan_step_not(plan, tb_writes_listing_links_product(plan, listing, product))));
+  tb_step_t drop;
+  TRY(tb_writes_item_delete(plan, item, &drop));
+  out->statements[0] = MODEL_ROWS(drop);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t clears_its_sold_out_shelf(type_bridge_plan_builder_t *plan,
+                                                      const char *store_name, statements_t *out) {
+  tb_writes_item_handle_t item;
+  tb_writes_store_handle_t store;
+  tb_writes_listing_handle_t shelf;
+  TRY(tb_writes_item_all(plan, &item));
+  TRY(tb_writes_store_get(plan, store_name, &store));
+  TRY(tb_writes_listing_all(plan, &shelf));
+  tb_writes_listing_plan_product_player_t product = {.item = item};
+  TRY(tb_writes_listing_where(plan, &shelf, tb_writes_listing_links_seller(plan, shelf, store)));
+  TRY(tb_writes_listing_where(
+      plan, &shelf, tb_integer_64_eq(tb_writes_listing_plan_stock(plan, shelf), tb_integer_64(0))));
+  TRY(tb_writes_listing_where(plan, &shelf, tb_writes_listing_links_product(plan, shelf, product)));
+  tb_step_t cheapest, clear;
+  uint32_t price, ascending = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+  TRY(tb_writes_listing_rows(plan, shelf, &cheapest));
+  TRY(type_bridge_plan_integer_64_step_value(plan, tb_writes_item_plan_price(plan, item), &price));
+  TRY(type_bridge_plan_step_sort(plan, cheapest, &price, &ascending, 1, &cheapest));
+  TRY(type_bridge_plan_step_limit(plan, cheapest, 2, &cheapest));
+  TRY(tb_writes_listing_delete(plan, shelf, &clear));
+  out->statements[0] = MODEL_ROWS(cheapest, clear);
+  out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t lists_each_drink_dearer_than_a_cheap_one(
     type_bridge_plan_builder_t *plan, const char *store_name, statements_t *out) {
   /* One row per pair (dearer, cheap): the insert runs once per row. */
