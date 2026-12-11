@@ -10,6 +10,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- C: a role whose one concrete player has an abstract ancestor whose
+  concrete subtypes all play the role takes the role's union
+  `<rel>_plan_<role>_player_t` in `<rel>_link_t`, `<rel>_values_t` and
+  link calls, as a role with several players does: write
+  `.member = {.person = person}`, or `{.actor = actor}` for the
+  ancestor's binding. `<rel>_links_<role>` takes
+  `<rel>_plan_<role>_match_t` where a condition admits more models
+  than a write.
+
 - Every statement answers a list with one entry per answer row, as
   TypeDB answers rows. Only the caller's `.first()` (one or none) and
   `.one()` (exactly one, else `query_model_exactly_one`) narrow it. A
@@ -1880,6 +1889,17 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- C migration callbacks fire step statements on the callback's
+  transaction: `type_bridge_migration_transaction_read` runs a read
+  that sees the callback's earlier writes and refuses a write
+  (`query_plan_read_only`); `type_bridge_migration_transaction_write`
+  runs any statement, committed with the callback, and refuses
+  `insert_many` and `put_many` rows (`plan_batch_requires_staging`),
+  as Rust's `MigrationTransaction` does.
+- Rust `FieldToken::is_present()` tests in a step condition that a
+  thing owns a value of the field, and `!` that it owns none, as
+  Python `present()` and TypeScript `isPresent()` do.
+
 - A reduce's `min`, `max`, `mean`, `median` and `std` outputs may be
   absent. `value.required()` reads such a value where it is set (`let
   $v = $m;` in a later match, before any window, so a select's `first`
@@ -2305,6 +2325,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- A role player of an abstract type follows TypeDB in every SDK and
+  the core. A condition admits any abstract ancestor of a player, as
+  TypeDB narrows it to the concrete subtypes that play the role. A
+  write admits an abstract player when every concrete subtype under
+  it plays the role, even where the abstract type does not declare it;
+  otherwise TypeDB refuses it (`INF4`), and so do the generated types.
+- The complex-query live programs of the four SDKs read their answers
+  through step statements; the reads with no step spelling yet stay on
+  the legacy session.
+- A live writes conformance run checks each scenario's answers and
+  stored state; the plan bytes are checked by the offline run alone.
+
 - An answer column bound by a schema function call is optional, as
   TypeDB answers it: a `max`-style function that finds nothing gives
   an absent cell, and a `first`-style one gives no row (count 0, exists
@@ -2319,9 +2351,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   every other window keeps TypeDB's order. The query-plan reference
   says which.
 
-- The perf drivers (Python, Rust, C) and the races test fire step
-  statements of their generated packages; the Node driver's pipelines
-  and `staged_mixed` still send legacy plans. `batch_given_rows_1k`
+- The perf drivers (Python, Rust, C, Node) and the races test fire
+  step statements of their generated packages; `staged_mixed` still
+  sends legacy plans. `batch_given_rows_1k`
   now answers the inserted items, and `fetch_by_key` and
   `fetch_filtered` read optional fields in `try` blocks with an IID
   order, so their times are not comparable with earlier runs. The
@@ -2783,6 +2815,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `query_plan_answer_shape`.
 
 ### Fixed
+
+- A Python, Rust or TypeScript step insert writes its fields and role
+  players in schema order, whatever order the caller sets them in, so
+  one statement gives the same plan bytes in every SDK.
 
 - The perf drivers delete each pipeline's database and its migration
   journal through a connection bound to the package; since the
