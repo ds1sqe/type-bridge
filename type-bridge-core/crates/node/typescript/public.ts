@@ -27,6 +27,7 @@ export {
   openMigrationCatalog,
   type ExecutionProgramExplanation,
   type ExplainedJson,
+  type ExplainedLint,
   type ExplainedStep,
   type PlanExplanation,
   type StatementCountRange,

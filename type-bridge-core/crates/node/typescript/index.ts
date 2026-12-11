@@ -897,6 +897,7 @@ function validateConnectionTransport(
 export type {
   ExecutionProgramExplanation,
   ExplainedJson,
+  ExplainedLint,
   ExplainedStep,
   PlanExplanation,
   StatementCountRange,

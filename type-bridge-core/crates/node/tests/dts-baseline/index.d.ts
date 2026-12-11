@@ -355,7 +355,7 @@ export declare class MigrationTransaction {
     write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
     executeQuery(query: string): Promise<RawValue>;
 }
-export type { ExecutionProgramExplanation, ExplainedJson, ExplainedStep, PlanExplanation, StatementCountRange, } from "./explanation.js";
+export type { ExecutionProgramExplanation, ExplainedJson, ExplainedLint, ExplainedStep, PlanExplanation, StatementCountRange, } from "./explanation.js";
 /** Metadata from Rust plan execution; transported input values are omitted. */
 export interface DebugEvent {
     readonly name: string;

@@ -326,6 +326,7 @@ def test_explain_program_wraps_every_staged_plan_through_the_core_lowerer() -> N
     assert asdict(program) == {
         "provisional": None,
         "possible_statement_limit_refusal": None,
+        "lints": None,
         **json.loads(plan.explain_program_json()),
     }
     assert "PROGRAM_SECRET" not in plan.explain_program_json()

@@ -103,4 +103,12 @@ export interface ExecutionProgramExplanation {
     readonly steps: readonly ExplainedStep[];
     readonly read_statements: StatementCountRange;
     readonly write_statements: StatementCountRange;
+    /** The statement's lints, whatever their level; absent when it has none. */
+    readonly lints?: readonly ExplainedLint[];
+}
+/** A lint of an explained statement: its code, the plan stage it was found at, and what it reports. */
+export interface ExplainedLint {
+    readonly code: string;
+    readonly stage: number;
+    readonly message: string;
 }

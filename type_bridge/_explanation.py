@@ -178,6 +178,14 @@ type ExplainedStep = (
 )
 
 
+class ExplainedLint(TypedDict):
+    """A lint of the statement, listed whatever its level."""
+
+    code: str
+    stage: int
+    message: str
+
+
 @dataclass(frozen=True)
 class ExecutionProgramExplanation:
     """The ordered program one call sends (`typebridge.execution-program-explanation/v1`).
@@ -193,10 +201,12 @@ class ExecutionProgramExplanation:
     write_statements: ExplainedStatementCount
     provisional: ExplainedProvisional | None = None
     possible_statement_limit_refusal: int | None = None
+    lints: list[ExplainedLint] | None = None
 
     def __str__(self) -> str:
         """Render the provider statements and dependent templates in dispatch order."""
-        return _program_explanation_text(json.dumps(vars(self)))
+        present = {key: value for key, value in vars(self).items() if value is not None}
+        return _program_explanation_text(json.dumps(present))
 
     @classmethod
     def from_json(cls, text: str) -> ExecutionProgramExplanation:

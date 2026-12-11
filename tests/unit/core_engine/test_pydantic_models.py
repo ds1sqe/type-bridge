@@ -737,6 +737,7 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         assert asdict(explanation) == {
             "provisional": None,
             "possible_statement_limit_refusal": None,
+            "lints": None,
             **json.loads(program.explain_json()),
         }
 
