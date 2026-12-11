@@ -3513,11 +3513,13 @@ fn names_in_order(answer: &Json, column: usize) -> Vec<String> {
         .collect()
 }
 
-/// A window after a reduce sees the rows the steps after it make, as a
-/// window anywhere does: ordered by the IIDs of the things those rows hold
-/// (a group thing, or a thing a later match names, an optional one
-/// included) and never by a thing the reduce or a `select` dropped. Where
-/// the rows hold no thing, TypeDB keeps the rows it chooses. On the shop
+/// The first window after a reduce, in a statement with no window before
+/// the reduce, is where the library adds its IID tie-break after a
+/// reduce: by the IIDs of the things its rows hold (a group thing, or a
+/// thing a later match names, an optional one included), never by a thing
+/// the reduce or a `select` dropped. Every other window keeps the rows
+/// TypeDB chooses: rows that hold no thing, a second window, and rows
+/// that tie on those IIDs. On the shop
 /// (Pen red and blue, Mug red, Coke none; IIDs in that order):
 ///
 /// - the items after a count, limited to 2, are the plain read's two, as

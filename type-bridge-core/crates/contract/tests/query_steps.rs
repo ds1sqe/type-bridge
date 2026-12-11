@@ -1937,11 +1937,12 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         refusal(&account.set(vec![(balance, bought)])),
         "query_plan_reduce_dropped_binding"
     );
-    // A read after a reduce is capped as any read: ordered by the IIDs of
-    // the things its rows hold, a group thing or a thing a later match
-    // names (`reduce $c = count groupby $item; match let $i = iid($item);
-    // sort $i asc; limit 100001;`), and in TypeDB's order when they hold
-    // none (`reduce $n = count; limit 100001;`); the answer's `select` is
+    // A read after a reduce is capped as any read. Its first window, with
+    // none before the reduce, gets the library's IID tie-break by the
+    // things its rows hold, a group thing or a thing a later match names
+    // (`reduce $c = count groupby $item; match let $i = iid($item); sort
+    // $i asc; limit 100001;`); rows that hold no thing keep TypeDB's
+    // order (`reduce $n = count; limit 100001;`). The answer's `select` is
     // its returned columns.
     let items = item.step().count();
     let n = items.outputs()[0].clone();
@@ -1975,7 +1976,7 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
             vec!["match", "reduce", "match", "sort", "limit"],
         ),
         // A grouped reduce that ends the statement answers its groups as
-        // rows, a group thing as its model, ordered and capped as above.
+        // rows, a group thing as its model, capped and tie-broken as above.
         (
             per_item.clone(),
             vec!["match", "reduce", "match", "sort", "limit"],
@@ -1984,9 +1985,9 @@ fn a_reduce_stage_keeps_its_groups_and_outputs() {
         assert_eq!(stage_kinds(&build(&step)), stages, "{step:?}");
     }
     // `first` and `one` narrow a grouped reduce with a `limit` after it:
-    // grouped by a thing, its groups are ordered by the thing's IID, after
-    // a sort written there too; grouped by values alone, TypeDB keeps the
-    // groups it chooses (`reduce $n = count groupby $tag; limit 1;`).
+    // grouped by a thing, the tie-break is the thing's IID, after a sort
+    // written there too; grouped by values alone, TypeDB keeps the groups
+    // it chooses (`reduce $n = count groupby $tag; limit 1;`).
     for step in [per_item.first(), per_item.one()] {
         assert_eq!(
             stage_kinds(&build(&step)),

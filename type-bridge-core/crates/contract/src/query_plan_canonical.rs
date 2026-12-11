@@ -15,8 +15,10 @@
 //!   order after the caller's own input columns.
 //! - Names come from labels and are assigned last, so collision suffixes
 //!   cannot follow recording order.
-//! - A window without a sort is ordered by the IIDs of its selected
-//!   things, then by its visible ordered value columns.
+//! - A run's first window without a sort is ordered by the IIDs of its
+//!   selected things, then by its visible ordered value columns; after a
+//!   reduce only when no window ran before it. Every other window keeps
+//!   the rows TypeDB chooses.
 
 use super::*;
 use crate::error_code::ErrorCode;

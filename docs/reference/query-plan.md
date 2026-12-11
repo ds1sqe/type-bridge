@@ -702,7 +702,9 @@ order:
   then by the visible values of root ownerships with an ordered value type,
   so rows that differ only in one of a thing's several values keep one
   order. A step window after a write keeps the order of a sort before the
-  write.
+  write. After a reduce only the first window gets this order, and only
+  in a statement with no window before the reduce; every other window
+  keeps the rows TypeDB chooses ([Result shapes](#result-shapes)).
 
 A plan refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:
@@ -1387,8 +1389,8 @@ plan like any other:
   it counts 2.
 - `reduce(groups, reducers)` and `count()` as the last step answer the
   groups and outputs, or the number of rows; grouped by a thing, the
-  groups are rows with the thing as its model, ordered and capped as a
-  read after a reduce is ([Result shapes](#result-shapes)). Before another step each is
+  groups are rows with the thing as its model, capped and tie-broken as
+  a read after a reduce is ([Result shapes](#result-shapes)). Before another step each is
   TypeQL's `reduce` stage: the rows after it are its groups and its
   outputs. A group is a value, or a thing as `Value::thing(thing)`, which
   stays matched for later steps. `step.outputs()` gives the outputs, one
@@ -1537,18 +1539,31 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`).
 
-On a grouped `.reduce(..)` they are a `limit` after the reduce. A window
-after a reduce, a caller's or the row cap, is ordered as any window is,
-by the IIDs of the things its rows hold: a group thing, bound after the
-reduce (`reduce $c = count($t) groupby $item; match let $k = iid($item);
-sort $k asc; limit 1;`, an absent group's in a `try` of its own, first),
-or a thing a later match names, an optional column's in its `try`; never
-a thing the reduce or a `select` dropped. A sort written there keeps its
-keys and gains the same IIDs. Rows that hold no thing, a count or groups
-of values, are in TypeDB's order: `reduce $n = count groupby $t; limit 1;`
-keeps the one group TypeDB chooses. Without groups a reduce answers one
-row, which they leave as it is. On the shop
-(`a_window_after_a_reduce_orders_by_the_things_of_its_rows`):
+On a grouped `.reduce(..)` they are a `limit` after the reduce. Where
+the library adds its IID tie-break after a reduce today: to the first
+window after it, a caller's or the row cap, in a statement with no window
+before the reduce. That window sorts by the IIDs of the things its rows
+hold: a group thing, bound after the reduce (`reduce $c = count($t)
+groupby $item; match let $k = iid($item); sort $k asc; limit 1;`, an
+absent group's in a `try` of its own, first), or a thing a later match
+names, an optional column's in its `try`; never a thing the reduce or a
+`select` dropped. A sort written there keeps its keys and gains the same
+IIDs. Every other window keeps the rows TypeDB chooses, as TypeDB runs
+it:
+
+- rows that hold no thing, a count or groups of values: `reduce $n =
+  count groupby $t; limit 1;` keeps the one group TypeDB chooses;
+- a window after a reduce in a statement that has a window before it:
+  `sort $item_name asc, $item_iid asc; limit 2; reduce $n = count; match
+  $item_2 isa! item; limit 1;` gets no sort, and without a `limit` of
+  its own no row cap;
+- rows that tie on those IIDs: groups that differ only by a value or an
+  output (`groupby $item, $item_tag; match let $k = iid($item); sort $k
+  asc; limit 1;` keeps the tag TypeDB puts first), or a group thing the
+  rows no longer name.
+
+Without groups a reduce answers one row, which a window leaves as it is.
+On the shop (`a_window_after_a_reduce_orders_by_the_things_of_its_rows`):
 
 | Steps | TypeQL after the reduce | TypeDB answers |
 |---|---|---|
