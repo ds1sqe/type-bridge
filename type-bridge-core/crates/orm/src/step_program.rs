@@ -17,7 +17,9 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
-use type_bridge_contract::query_plan::lint::{Lint, LintLevel, LintLevels, plan_lints};
+use type_bridge_contract::query_plan::lint::{
+    Lint, LintLevel, LintLevels, plan_lints, snapshot_lints,
+};
 use type_bridge_contract::query_plan::{Operation, QueryOutput, QueryPlan, Stage, WriteReturns};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
@@ -188,10 +190,12 @@ impl StepProgram {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
-                // Before a delete of the thing, this is its snapshot.
+                // Before a delete of the thing, this is its snapshot,
+                // whose windows are linted as the caller wrote them.
+                let written = builder.build(authority.declared(), semantics.clone())?;
                 builder.fetch_held(thing, roles);
                 let plan = builder.build(authority.declared(), semantics)?;
-                found = lints(&plan)?;
+                found = snapshot_lints(&written, &plan, authority.declared(), utility_window)?;
                 let mut stack = crate::match_request::build_plan_fetch_stack(
                     &registry,
                     &plan,

@@ -439,7 +439,12 @@ capabilities. Its answer is validated against the environment before deletion;
 the deleted binding remains unavailable afterward. The delete must remove
 exactly the fetched thing (`query_plan_fetch_delete_target` otherwise).
 Only `sort`, `offset` and `limit` may follow this delete.
-An offset or limit requires a preceding sort (`query_plan_unordered_truncation`).
+The capture and the delete are two statements over one prefix, so each
+offset or limit before the fetch is ordered by IID after the caller's sort
+terms (a sort of its own where it has none): the two cut the same rows.
+That order fixes which rows they agree on, not which tied rows the caller
+meant, so such a window still reports `lint_window_order` unless the
+caller's sort orders it totally.
 A sort before the delete already orders the snapshots.
 These stages shape the snapshots returned. The delete still removes every
 thing matched by its prefix.
@@ -1690,7 +1695,10 @@ read-only prefix (`query_plan_fetch_delete_prefix`), the library's limit:
 TypeDB answers a count after a write and a delete, but not the deleted
 thing in the same pipeline, and a capture of its own would run the write
 again.
-A window before deletion limits which things are deleted. A limit alone
+A window before deletion limits which things are deleted; the capture and
+the delete cut the same rows because the snapshot orders that window by
+IID after the caller's sort, and it still lints unless the caller orders
+it totally (`sort(price).tie_break().limit(2).delete()`). A limit alone
 after deletion bounds the returned snapshots while all matched things are deleted.
 A delete drops its thing from the rows: a later step that names it matches
 the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and

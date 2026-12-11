@@ -171,6 +171,44 @@ pub fn plan_lints(
     Ok(lints)
 }
 
+/// The lints of `built`, a deletion snapshot's plan, judged on `written`,
+/// the same statement built without its snapshot. The snapshot orders each
+/// window before its capture by IID, so its capture and its delete cut the
+/// same rows; that fixes which rows the two agree on, not which tied rows
+/// the caller meant. Each lint keeps its stage: the snapshot adds only
+/// matches, sorts and its fetch, so the n-th stage of a lint's kind in
+/// `written` is the n-th of that kind in `built`.
+///
+/// # Errors
+///
+/// Returns a plan whose managed semantics name no profile.
+pub fn snapshot_lints(
+    written: &QueryPlan,
+    built: &QueryPlan,
+    schema: &DeclaredSchema,
+    utility_window: bool,
+) -> Result<Vec<Lint>, Diagnostic> {
+    Ok(plan_lints(written, schema, utility_window)?
+        .into_iter()
+        .map(|lint| {
+            let kind = std::mem::discriminant(&written.pipeline()[lint.stage]);
+            let of_kind = |plan: &QueryPlan| -> Vec<usize> {
+                (0..plan.pipeline().len())
+                    .filter(|stage| std::mem::discriminant(&plan.pipeline()[*stage]) == kind)
+                    .collect()
+            };
+            let nth = of_kind(written)
+                .iter()
+                .position(|stage| *stage == lint.stage)
+                .expect("a lint's stage is one of its kind");
+            Lint {
+                stage: of_kind(built)[nth],
+                ..lint
+            }
+        })
+        .collect())
+}
+
 /// The things and fields a window's rows differ by, and what pins them:
 /// what `lint_window_order` checks a sort against and what the tie-break
 /// step appends to one.

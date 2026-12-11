@@ -8,9 +8,11 @@ mod support;
 use support::*;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
-use type_bridge_contract::query_plan::lint::{LINTS, LintLevel, LintLevels, plan_lints};
+use type_bridge_contract::query_plan::lint::{
+    LINTS, LintLevel, LintLevels, plan_lints, snapshot_lints,
+};
 use type_bridge_contract::query_plan::{OrderDirection, Stage};
-use type_bridge_contract::query_steps::{Step, Thing, Value, insert};
+use type_bridge_contract::query_steps::{Models, Step, Thing, Value, insert};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 fn attribute(name: &str) -> AttributeId {
@@ -146,6 +148,46 @@ fn purchases_sorted_by_their_item_still_tie_between_buyers() {
         lints(&purchase.step().sort(vec![by_item]).tie_break().limit(2)),
         []
     );
+}
+
+/// The kinds of the stages `step`'s lints are found at, judged as the
+/// caller wrote them, in the plan that deletes through a snapshot.
+fn snapshot_lints_of(step: &Step) -> Vec<&'static str> {
+    let mut recorded = step.record().unwrap();
+    let utility_window = recorded.utility_window();
+    let Models::Written { thing, .. } = recorded.models else {
+        panic!("a delete answers what it deleted")
+    };
+    let written = recorded.builder.build(&schema(), semantics()).unwrap();
+    recorded.builder.fetch_held(thing, vec![]);
+    let built = recorded.builder.build(&schema(), semantics()).unwrap();
+    assert!(
+        built
+            .pipeline()
+            .iter()
+            .any(|stage| matches!(stage, Stage::Fetch(_))),
+        "the delete captures its rows first"
+    );
+    snapshot_lints(&written, &built, &schema(), utility_window)
+        .unwrap()
+        .into_iter()
+        .map(|lint| match built.pipeline()[lint.stage()] {
+            Stage::Limit { .. } => "limit",
+            _ => "other",
+        })
+        .collect()
+}
+
+#[test]
+fn clearing_the_two_cheapest_items_lints_though_the_snapshot_orders_them() {
+    let item = Thing::exact(entity("item"));
+    let price = vec![(item.field(attribute("price")), OrderDirection::Ascending)];
+    // The snapshot orders the tied items by IID so that its capture and its
+    // delete cut the same two; which two the caller meant is still open.
+    let cleared = item.step().sort(price.clone()).limit(2).delete(&item);
+    assert_eq!(snapshot_lints_of(&cleared), ["limit"]);
+    let cleared = item.step().sort(price).tie_break().limit(2).delete(&item);
+    assert_eq!(snapshot_lints_of(&cleared), Vec::<&str>::new());
 }
 
 #[test]
