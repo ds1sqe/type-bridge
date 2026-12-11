@@ -14,7 +14,9 @@
 //!
 //! Every pipeline gets a fresh database whose schema the in-process CLI
 //! migration applies, then runs warmup plus measured iterations one at a
-//! time. The report holds each measured iteration's wall time and the
+//! time. The pipelines fire typed step values (`type_bridge::step`) of the
+//! purchase package's step layer; `staged_mixed` and the `--binding` ops
+//! still build legacy plans (see `LEGACY_PIPELINE` and `binding`). The report holds each measured iteration's wall time and the
 //! exclusive time of every stage span inside it (see
 //! `type_bridge_perf::stages`); `python -m perf.harness.pipeline` derives
 //! the percentiles. Databases are deleted when their pipeline ends.
@@ -25,6 +27,8 @@
 
 #[path = "../../../rust/tests/support/purchase_models.rs"]
 mod purchase_models;
+#[path = "../../../rust/tests/support/step_models.rs"]
+mod step_models;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -36,8 +40,10 @@ use purchase_models::{
     Account, AccountType, Doctor, DoctorType, Item, ItemType, Purchase, PurchaseType, Shop,
 };
 use serde_json::{Value as Json, json};
+use step_models::{ItemFields, ItemInsert};
 use type_bridge::__legacy::plan::Plan;
 use type_bridge::__legacy::staged::{PlanAnswer, TransactionKind, TransactionOptions};
+use type_bridge::step::{self, RowStage, Selected, Write};
 use type_bridge::{ConnectionOptions, Database, SchemaPackage};
 use type_bridge_perf::stages::{self, StageTimes};
 
@@ -68,6 +74,10 @@ const PIPELINES: [(&str, usize); 8] = [
     ("staged_mixed", 1),
     ("migration_apply", 1),
 ];
+/// Its orders statement inserts given rows with role players, which have
+/// no step spelling yet, and its three statements share one transaction,
+/// so it stays on legacy plans until they have one.
+const LEGACY_PIPELINE: &str = "staged_mixed";
 
 #[derive(Debug)]
 enum Failure {
@@ -301,6 +311,52 @@ async fn drop_databases(config: &Config, database: &str) -> Result<()> {
     Ok(())
 }
 
+/// One new item, counted.
+fn insert_one(number: i64) -> step::Plan<u64, Write, Shop> {
+    step_models::Item::insert()
+        .item_id(format!("new-{number}"))
+        .price(5_i64)
+        .stock(number)
+        .count()
+}
+
+/// Items `{prefix}{n}` with stock `n`: one statement over given rows,
+/// answering the inserted items.
+fn insert_rows(
+    prefix: &str,
+    numbers: impl Iterator<Item = i64>,
+) -> step::Plan<Vec<step_models::Item>, Write, Shop> {
+    step_models::Item::insert_many(numbers.map(|number| {
+        step_models::Item::insert()
+            .item_id(format!("{prefix}{number}"))
+            .stock(number)
+            .price(5_i64)
+    }))
+}
+
+type Pair<A, B> = Selected<(A, B), step::Read, Shop>;
+
+fn fetch_key(key: String) -> Pair<Option<i64>, Option<i64>> {
+    let item = step_models::Item::where_(step_models::Item::ITEM_ID.eq(key));
+    step::select((item.stock(), item.price()))
+}
+
+fn fetch_stocked() -> Pair<String, Option<i64>> {
+    let item = step_models::Item::where_(step_models::Item::STOCK.ge(FILTER_STOCK));
+    step::select((item.item_id(), item.stock()))
+}
+
+fn restock_key(key: String) -> step::Plan<u64, Write, Shop> {
+    let item = step_models::Item::where_(step_models::Item::ITEM_ID.eq(key));
+    item.set(step_models::Item::STOCK, item.stock() + 1).count()
+}
+
+fn delete_key(key: String) -> step::Plan<u64, Write, Shop> {
+    step_models::Item::where_(step_models::Item::ITEM_ID.eq(key))
+        .delete()
+        .count()
+}
+
 /// The connected SDK database and the package plans build against.
 struct Target {
     db: Database<Shop>,
@@ -311,10 +367,6 @@ type Built = Plan<PlanAnswer, Shop>;
 
 fn write_kind() -> TransactionOptions {
     TransactionOptions::default().with_kind(TransactionKind::Write)
-}
-
-fn read_kind() -> TransactionOptions {
-    TransactionOptions::default().with_kind(TransactionKind::Read)
 }
 
 /// Stage `plans` in one transaction, commit, and return their answers.
@@ -335,14 +387,19 @@ async fn commit(
         .collect()
 }
 
-fn expect(answer: &PlanAnswer, rows: usize) -> Result<()> {
-    let actual = match answer {
-        PlanAnswer::Matched(count) | PlanAnswer::Count(count) => {
-            usize::try_from(*count).unwrap_or(usize::MAX)
-        }
-        PlanAnswer::Rows(found) => found.len(),
-        other => return Err(Failure::Answer(format!("{other:?}"))),
-    };
+fn counted(count: u64) -> usize {
+    usize::try_from(count).unwrap_or(usize::MAX)
+}
+
+fn expect_answer(answer: &PlanAnswer, rows: usize) -> Result<()> {
+    match answer {
+        PlanAnswer::Matched(count) | PlanAnswer::Count(count) => expect(counted(*count), rows),
+        PlanAnswer::Rows(found) => expect(found.len(), rows),
+        other => Err(Failure::Answer(format!("{other:?}"))),
+    }
+}
+
+fn expect(actual: usize, rows: usize) -> Result<()> {
     if actual == rows {
         Ok(())
     } else {
@@ -371,51 +428,6 @@ fn insert_items(
             price.value(5),
         ]);
     }
-    Ok(plan.build(package)?)
-}
-
-fn fetch_by_key(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    plan.where_(item_key.eq(id)).returning([stock, price]);
-    plan.row([id.value(key)]);
-    Ok(plan.build(package)?)
-}
-
-fn fetch_filtered(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    plan.where_(stock.ge(FILTER_STOCK))
-        .returning([item_key, stock]);
-    Ok(plan.build(package)?)
-}
-
-fn restock(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    plan.where_(item_key.eq(id));
-    let next = plan.let_("next_stock", stock + 1_i64);
-    plan.update(item, ItemType::stock, next);
-    plan.row([id.value(key)]);
-    Ok(plan.build(package)?)
-}
-
-fn delete_item(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    plan.where_(item_key.eq(id)).delete(item);
-    plan.row([id.value(key)]);
     Ok(plan.build(package)?)
 }
 
@@ -506,20 +518,20 @@ fn orders(package: &SchemaPackage<Shop>, prefix: &str, rows: usize) -> Result<Bu
 
 /// Seed what the pipeline's iterations read, change or delete.
 async fn seed(name: &str, target: &Target, iterations: usize) -> Result<()> {
-    let package = &target.package;
     match name {
         "fetch_by_key" | "fetch_filtered" | "update" => {
-            let items = insert_items(package, "item-", 0..SEEDED_ITEMS)?;
-            commit(target, write_kind(), &[&items]).await?;
+            target
+                .db
+                .write(insert_rows("item-", 0..SEEDED_ITEMS))
+                .await?;
         }
         "delete" => {
             let count = i64::try_from(iterations).unwrap_or(i64::MAX);
-            let items = insert_items(package, "doomed-", 0..count)?;
-            commit(target, write_kind(), &[&items]).await?;
+            target.db.write(insert_rows("doomed-", 0..count)).await?;
         }
-        "staged_mixed" => {
-            let owners = owners(package)?;
-            let doctors = doctors(package)?;
+        LEGACY_PIPELINE => {
+            let owners = owners(&target.package)?;
+            let doctors = doctors(&target.package)?;
             commit(target, write_kind(), &[&owners, &doctors]).await?;
         }
         _ => {}
@@ -527,53 +539,43 @@ async fn seed(name: &str, target: &Target, iterations: usize) -> Result<()> {
     Ok(())
 }
 
-/// One iteration of a data pipeline: build its plans, stage, commit and
+/// One iteration of a data pipeline: build its statements, fire them and
 /// check the answers. Iteration numbers are unique within a pipeline.
 async fn iteration(name: &str, target: &Target, number: usize) -> Result<()> {
-    let package = &target.package;
+    let db = &target.db;
     let key = |prefix: &str| {
         let seeded = usize::try_from(SEEDED_ITEMS).unwrap_or(usize::MAX);
         format!("{prefix}{}", number % seeded)
     };
+    let at = i64::try_from(number).unwrap_or(i64::MAX);
     match name {
-        "insert_one" => {
-            let at = i64::try_from(number).unwrap_or(i64::MAX);
-            let plan = insert_items(package, "new-", at..at + 1)?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
-        "fetch_by_key" => {
-            let plan = fetch_by_key(package, key("item-"))?;
-            expect(&commit(target, read_kind(), &[&plan]).await?[0], 1)
-        }
+        "insert_one" => expect(counted(db.write(insert_one(at)).await?), 1),
+        "fetch_by_key" => expect(db.read(fetch_key(key("item-"))).await?.len(), 1),
         "fetch_filtered" => {
-            let plan = fetch_filtered(package)?;
             let rows = usize::try_from(SEEDED_ITEMS - FILTER_STOCK).unwrap_or(0);
-            expect(&commit(target, read_kind(), &[&plan]).await?[0], rows)
+            expect(db.read(fetch_stocked()).await?.len(), rows)
         }
-        "update" => {
-            let plan = restock(package, key("item-"))?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
-        "delete" => {
-            let plan = delete_item(package, format!("doomed-{number}"))?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
+        "update" => expect(counted(db.write(restock_key(key("item-"))).await?), 1),
+        "delete" => expect(
+            counted(db.write(delete_key(format!("doomed-{number}"))).await?),
+            1,
+        ),
         "batch_given_rows_1k" => {
             let rows = i64::try_from(BATCH_ROWS).unwrap_or(i64::MAX);
-            let plan = insert_items(package, &format!("batch-{number}-"), 0..rows)?;
-            expect(
-                &commit(target, write_kind(), &[&plan]).await?[0],
-                BATCH_ROWS,
-            )
+            let items = db
+                .write(insert_rows(&format!("batch-{number}-"), 0..rows))
+                .await?;
+            expect(items.len(), BATCH_ROWS)
         }
-        "staged_mixed" => {
+        LEGACY_PIPELINE => {
+            let package = &target.package;
             let bought = purchase(package, format!("O{number}"))?;
             let touched = touch(package)?;
             let batch = orders(package, &format!("B{number}-"), MIXED_BATCH_ROWS)?;
             let answers = commit(target, write_kind(), &[&bought, &touched, &batch]).await?;
-            expect(&answers[0], 1)?;
-            expect(&answers[1], DOCTORS)?;
-            expect(&answers[2], MIXED_BATCH_ROWS)
+            expect_answer(&answers[0], 1)?;
+            expect_answer(&answers[1], DOCTORS)?;
+            expect_answer(&answers[2], MIXED_BATCH_ROWS)
         }
         other => Err(Failure::Usage(format!("{other} is not a data pipeline"))),
     }
@@ -730,6 +732,9 @@ fn run(config: &Config) -> Result<()> {
 }
 
 /// One offline op; `rows` is the prebuilt 1k-row plan `encode_rows_1k` encodes.
+/// The ops build and encode legacy plans: a step statement has no public
+/// plan bytes in any SDK yet, and each SDK's overhead is measured against
+/// this baseline, so the four drivers move these ops together.
 fn binding_op(name: &str, package: &SchemaPackage<Shop>, rows: &Built) -> Result<()> {
     match name {
         "build_purchase" => drop(std::hint::black_box(purchase(package, "O0".into())?)),

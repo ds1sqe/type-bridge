@@ -9,7 +9,9 @@ use type_bridge::__codegen::{
     NominalUpcast, RolePlayer, RoleToken, ThingKind, ThingModel, ValidationError, ValidationPath,
 };
 use type_bridge::schema::sealed;
-use type_bridge::step::{Arg, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Put, Verb};
+use type_bridge::step::{
+    Arg, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Plan, Put, Verb, Write,
+};
 use type_bridge::{ErrorCode, Iid};
 
 use super::purchase_models::Shop;
@@ -130,6 +132,13 @@ impl Item {
     }
     pub fn insert() -> Insert<Item> {
         Insert::__new()
+    }
+    /// Literal rows built with [`Self::insert`] as one standalone write,
+    /// answering the inserted items in input order.
+    pub fn insert_many(
+        rows: impl IntoIterator<Item = Insert<Item>>,
+    ) -> Plan<Vec<Item>, Write, Shop> {
+        Insert::__many(rows)
     }
     pub fn put() -> Insert<Item, One, Put> {
         Insert::__new()
