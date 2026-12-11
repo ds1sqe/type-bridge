@@ -3975,6 +3975,99 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
     .await;
 }
 
+/// Every account closes its orders. Each account is a row with its order
+/// in a `try`: Alice has none, Danial one, Jack two and Mina one, five rows.
+/// A plain delete of the order is refused, as TypeDB refuses `delete $o;`
+/// of an optional `$o` (`REP252`; `WCP14` on 3.14). Under `optional(..)`
+/// the delete runs only in the rows where the order is present, as the
+/// raw `delete try { $o; };` does on 3.16 and 3.14 alike: the four orders
+/// are gone, the four accounts stay, and both count five rows.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn every_account_closes_its_orders_as_an_optional_delete_does() {
+    use type_bridge_contract::query_steps::optional;
+    use type_bridge_orm::session::backend::QueryResult;
+    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let account = Thing::exact(ty("account"));
+            let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
+            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let closing = select(vec![
+                Column::Model(account.clone()),
+                Column::Optional(order.clone()),
+            ]);
+            let close = closing.delete(&order);
+            let rows = "match $a isa account; try { $o isa order, links (buyer: $a); };";
+            let reset = async || {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+            let stored = async || {
+                (
+                    super::row_count(r.db, "match $o isa order; select $o;").await,
+                    super::row_count(r.db, "match $a isa account; select $a;").await,
+                )
+            };
+
+            let refused =
+                r.db.execute_raw(&format!("{rows} delete $o;"), TxType::Write)
+                    .await
+                    .unwrap_err()
+                    .to_string();
+            let code = if before_315 { "WCP14" } else { "REP252" };
+            assert!(refused.contains(code), "{refused}");
+            assert_eq!(
+                r.run(close.count(), TransactionKind::Write)
+                    .await
+                    .unwrap_err(),
+                "query_plan_write_unbound_target"
+            );
+            assert_eq!(stored().await, (4, 4));
+
+            let QueryResult::Rows(raw) =
+                r.db.execute_raw(
+                    &format!("{rows} delete try {{ $o; }}; reduce $n = count;"),
+                    TxType::Write,
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("a count")
+            };
+            assert_eq!(raw[0]["n"]["value"], 5);
+            assert_eq!(stored().await, (0, 4));
+            reset().await;
+
+            let closed = optional(&close);
+            // Explained in the 3.15 form; the ORM sends `delete try { $order; };`
+            // to 3.14.
+            let typeql = r.typeql(&closed.count());
+            assert!(
+                typeql.contains(
+                    "select $account, $order; delete if { isset $order; } then { $order; };"
+                ),
+                "{typeql}"
+            );
+            // Its rows would answer each deleted order's snapshot, fetched
+            // before the delete; an order that may be absent has none.
+            assert_eq!(
+                r.run(closed.clone(), TransactionKind::Write)
+                    .await
+                    .unwrap_err(),
+                "query_plan_fetch_untyped_thing"
+            );
+            assert_eq!(stored().await, (4, 4));
+            let library = r.run(closed.count(), TransactionKind::Write).await.unwrap();
+            assert_eq!(library["value"], 5);
+            assert_eq!(stored().await, (0, 4));
+        },
+    )
+    .await;
+}
+
 /// A grouped count counts the rows that reach it. Per account, its order
 /// lines joined with their items' tags are Jack's Pen (red, blue), Mug
 /// (red) and Pen again: five rows; Danial's Coke has no tag and no row.

@@ -1318,7 +1318,10 @@ impl PlanBuilder {
 
     /// Delete `thing`.
     pub fn delete(&mut self, thing: BindingId) -> &mut Self {
-        self.push_delete(DeleteItem::Thing { binding: thing })
+        self.push_delete(DeleteItem::Thing {
+            optional: false,
+            binding: thing,
+        })
     }
 
     /// Delete `owner`'s `field` ownership, keeping the owner.
@@ -1604,7 +1607,7 @@ impl PlanBuilder {
             if let Some((after, document)) = fetch {
                 let deletion = self.stages[after..].iter().position(|stage| {
                     matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
-                        matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
+                        matches!(item, DeleteItem::Thing { binding, .. } if *binding == document.thing)
                     }))
                 });
                 let position = deletion.map_or(pipeline.len(), |offset| {
@@ -1630,7 +1633,7 @@ impl PlanBuilder {
                 if let Some((after, document)) = fetch {
                     let deletion = self.stages[after..].iter().position(|stage| {
                         matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
-                            matches!(item, DeleteItem::Thing { binding } if *binding == document.thing)
+                            matches!(item, DeleteItem::Thing { binding, .. } if *binding == document.thing)
                         }))
                     });
                     let position = deletion.map_or(stages.len(), |offset| after + offset);

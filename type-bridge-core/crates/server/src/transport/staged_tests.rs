@@ -884,7 +884,7 @@ fn delete_plan(declared: &DeclaredSchema) -> QueryPlan {
             patterns: vec![pattern.into()],
         },
         Stage::Delete {
-            items: vec![DeleteItem::Thing { binding }],
+            items: vec![DeleteItem::Thing { optional: false, binding }],
         },
     ];
     let operation = Operation::Write {
@@ -2003,7 +2003,7 @@ fn iid_reference_request(fixture: &StagedFixture) -> StagedRequest {
             QueryPattern::Isa { binding: root, type_id: person(), include_subtypes: false }.into(),
             QueryPattern::Iid { binding: root, iid: QueryOperand::Input { column: InputColumnId::new(0) } }.into(),
         ] },
-        Stage::Delete { items: vec![DeleteItem::Thing { binding: root }] },
+        Stage::Delete { items: vec![DeleteItem::Thing { optional: false, binding: root }] },
     ], vec![]);
     target.inputs = vec![InputColumn::new(InputColumnId::new(0), QueryVariable::new("target").unwrap(), type_bridge_contract::value::ValueTypeTag::String, false)];
     let target = QueryPlan::new(target, &fixture.declared).unwrap();

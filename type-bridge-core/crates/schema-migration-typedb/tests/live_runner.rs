@@ -1228,7 +1228,10 @@ fn entity_data_programs(
             ],
         },
         Stage::Delete {
-            items: vec![DeleteItem::Thing { binding }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding,
+            }],
         },
     ]);
     (

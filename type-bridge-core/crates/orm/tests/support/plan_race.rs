@@ -815,7 +815,10 @@ fn delete_doctors_plan(returning: bool) -> QueryPlan {
         pipeline.push(Stage::Fetch(ThingDocument::new(id(0), vec![])));
     }
     pipeline.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: id(0) }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: id(0),
+        }],
     });
     QueryPlan::new(
         spec(
@@ -852,7 +855,10 @@ pub fn delete_purchases_returning(require_buyer: bool) -> QueryPlan {
                     ],
                 )),
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
             ],
             Operation::Write {
@@ -879,7 +885,10 @@ pub fn delete_named_doctors_returning(names: &[&str]) -> QueryPlan {
             },
             Stage::Fetch(ThingDocument::new(id(0), vec![])),
             Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: id(0) }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: id(0),
+                }],
             },
         ],
         Operation::Write {
@@ -957,7 +966,10 @@ pub fn delete_doctor_subtypes_returning() -> QueryPlan {
                 },
                 Stage::Fetch(ThingDocument::new(id(0), vec![])),
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
             ],
             Operation::Write {

@@ -1027,7 +1027,10 @@ impl ManagerPlans {
                 vec![
                     Stage::Match { patterns },
                     Stage::Delete {
-                        items: vec![DeleteItem::Thing { binding: root }],
+                        items: vec![DeleteItem::Thing {
+                            optional: false,
+                            binding: root,
+                        }],
                     },
                 ],
                 Operation::Write {
@@ -1394,7 +1397,10 @@ impl ManagerPlans {
             )));
         }
         pipeline.push(Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: root }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: root,
+            }],
         });
         draft
             .finish(
@@ -1850,7 +1856,10 @@ impl ManagerPlans {
         }
         if delete {
             pipeline.push(Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: root }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: root,
+                }],
             });
         }
         draft

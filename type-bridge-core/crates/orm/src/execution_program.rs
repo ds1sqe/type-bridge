@@ -979,7 +979,10 @@ mod tests {
             let mut pipeline = base.pipeline().to_vec();
             pipeline.push(Stage::Fetch(ThingDocument::new(root, vec![])));
             pipeline.push(Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: root }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: root,
+                }],
             });
             let plan = QueryPlan::new(
                 PlanSpec {

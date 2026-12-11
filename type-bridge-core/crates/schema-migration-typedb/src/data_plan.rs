@@ -301,7 +301,10 @@ pub(crate) fn delete_kinds(
         .into(),
     );
     builder.stages.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: root }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: root,
+        }],
     });
     builder.finish(
         Operation::Write {
@@ -323,7 +326,10 @@ pub(crate) fn replace_and_insert(
     };
     let (root, _) = builder.matched(kind, expected, &[], false)?;
     builder.stages.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: root }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: root,
+        }],
     });
     builder.insert(kind, replacement)?;
     builder.insert(inserted_kind, inserted)?;
@@ -408,7 +414,10 @@ pub(crate) fn replace(
     };
     let (root, _) = builder.matched(kind, expected, &[], false)?;
     builder.stages.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: root }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: root,
+        }],
     });
     builder.insert(kind, replacement)?;
     builder.finish(
@@ -509,7 +518,10 @@ pub(crate) fn write_data_marker(
     } else {
         let (root, _) = builder.matched(DATA_STEP_ENTITY, fields, &[], false)?;
         builder.stages.push(Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: root }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: root,
+            }],
         });
     }
     finish_managed(
@@ -530,7 +542,10 @@ pub(crate) fn claim_data_fence(fields: &[(&str, &str)]) -> Result<QueryPlan, Dia
     };
     let (root, _) = builder.matched(MANAGED_CONTROL_ENTITY, fields, &[], false)?;
     builder.stages.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: root }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: root,
+        }],
     });
     builder.insert(MANAGED_CONTROL_ENTITY, fields)?;
     finish_managed(

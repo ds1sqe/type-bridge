@@ -82,7 +82,10 @@ fn delete_filter_refuses_attribute_self_comparison() {
             returns: WriteReturns::Matched,
         },
         vec![Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: id(0) }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: id(0),
+            }],
         }],
     );
 }

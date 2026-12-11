@@ -207,7 +207,10 @@ fn delete_plan(
         }
     };
     pipeline.push(Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: thing }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: thing,
+        }],
     });
     draft.finish(authority, pipeline, operation, no_columns())
 }

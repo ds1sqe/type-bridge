@@ -2232,6 +2232,7 @@ mod tests {
         if deleted {
             pipeline.push(Stage::Delete {
                 items: vec![DeleteItem::Thing {
+                    optional: false,
                     binding: PlanBinding::new(0).unwrap(),
                 }],
             });

@@ -785,7 +785,9 @@ impl Step {
     /// Delete `thing` once per row. As the last step it answers, with a
     /// read-only prefix, the deleted snapshots; its count counts the rows it
     /// ran on. A later step that names `thing` again matches it afresh, as
-    /// TypeQL does, for rows, a count or a reduce alike.
+    /// TypeQL does, for rows, a count or a reduce alike. An optional
+    /// column's thing is deleted as it is bound: only under [`optional`],
+    /// as TypeDB refuses `delete $o;` of an optional `$o` (`REP252`).
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
         self.staged().replaced(
@@ -1091,8 +1093,9 @@ pub fn plan(steps: &[Step]) -> Step {
 /// built (`query_plan_write_optional_operand`), as TypeDB refuses it
 /// (`REP252`, `WCP14` before 3.15). A `set`, `unset`, `link` and unlink is
 /// each such an item; an `insert` attaches its fields after it, each in
-/// one (`insert $n isa memo; try { $n has low == $m; };`). A `put` and the
-/// delete of a thing have no optional item and stay as they are.
+/// one (`insert $n isa memo; try { $n has low == $m; };`). The delete of an
+/// optional column's thing deletes it where it is present (`delete try {
+/// $o; };`). A `put` has no optional item and stays as it is.
 #[must_use]
 pub fn optional(write: &Step) -> Step {
     let mut node = write.0.as_ref().clone();
@@ -1101,6 +1104,7 @@ pub fn optional(write: &Step) -> Step {
             stage,
             Stage::Set(..)
                 | Stage::Unset(..)
+                | Stage::Delete(..)
                 | Stage::Link { .. }
                 | Stage::Create { put: false, .. }
         ) {
@@ -2837,6 +2841,13 @@ impl StepNode {
                         .retain(|thing| !flatten.in_try.contains(&identity(thing)));
                     things.splice(0..0, reads.things);
                 }
+                // A delete reads an optional column's thing as it is bound,
+                // as TypeQL's `delete $o;` reads `$o`: plain, it is refused
+                // as TypeDB refuses it (`REP252`); under `optional(..)` it
+                // deletes the thing where it is present.
+                Stage::Delete(_) => {
+                    things.retain(|thing| !flatten.in_try.contains(&identity(thing)));
+                }
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
                         let mut read = Vec::new();
@@ -2916,7 +2927,9 @@ impl StepNode {
                 }
                 Stage::Delete(thing) => {
                     let binding = flatten.thing(thing)?;
-                    flatten.builder.delete(binding);
+                    flatten
+                        .builder
+                        .push_delete(DeleteItem::Thing { optional, binding });
                     flatten.deleted.push((identity(thing), binding));
                     flatten.drop_things(|kept| kept != binding);
                 }

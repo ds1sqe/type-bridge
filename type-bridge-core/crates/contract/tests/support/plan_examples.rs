@@ -457,7 +457,10 @@ pub fn delete_returning(relation_players: bool) -> QueryPlan {
             },
             Stage::Fetch(ThingDocument::new(id(0), roles)),
             Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: id(0) }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: id(0),
+                }],
             },
         ],
         vec![],

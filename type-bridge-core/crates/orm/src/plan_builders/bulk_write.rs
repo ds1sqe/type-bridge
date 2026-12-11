@@ -932,7 +932,10 @@ fn build_many_shape(
     }
     if kind == WriteKind::Delete {
         pipeline.push(Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: root }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: root,
+            }],
         });
     }
     if !attached.is_empty() {
@@ -991,7 +994,10 @@ fn build_many_shape(
     }
     if kind == WriteKind::DeleteReturning {
         pipeline.push(Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: root }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: root,
+            }],
         });
     }
     let mut inputs = Vec::with_capacity(rows.len());

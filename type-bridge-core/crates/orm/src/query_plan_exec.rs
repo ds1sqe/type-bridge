@@ -954,7 +954,7 @@ impl<'a> DeleteIidMembership<'a> {
             || column.get() != 0
             || input.optional()
             || input.value_type() != ValueTypeTag::String
-            || !matches!(items.as_slice(), [DeleteItem::Thing {binding}] if binding == root)
+            || !matches!(items.as_slice(), [DeleteItem::Thing { optional: false, binding }] if binding == root)
             || fetch.is_some_and(|f| f.thing != *root || !f.scalars.is_empty())
             || !matches!(plan.output(), QueryOutput::Rows { columns } if columns.is_empty())
         {
@@ -2800,7 +2800,15 @@ impl Scope<'_> {
         for (index, item) in items.iter().enumerate() {
             let before = cleared.len();
             let deletion = match item {
-                DeleteItem::Thing { binding } => ast(tql::delete_thing(self.name(*binding)?))?,
+                DeleteItem::Thing { optional, binding } => {
+                    let deletion = ast(tql::delete_thing(self.name(*binding)?))?;
+                    if *optional {
+                        let guarded = self.guarded(&[*binding], None)?;
+                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
+                    } else {
+                        deletion
+                    }
+                }
                 DeleteItem::Links {
                     optional,
                     relation,
@@ -2899,7 +2907,7 @@ impl Scope<'_> {
             stages.push(tql::delete(deletables));
         }
         for item in items {
-            if let DeleteItem::Thing { binding } = item {
+            if let DeleteItem::Thing { binding, .. } = item {
                 self.visible.remove(binding);
             }
         }

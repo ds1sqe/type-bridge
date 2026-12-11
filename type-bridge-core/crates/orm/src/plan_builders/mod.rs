@@ -1556,7 +1556,10 @@ mod tests {
                     },
                     Stage::Fetch(ThingDocument::new(thing, vec![])),
                     Stage::Delete {
-                        items: vec![DeleteItem::Thing { binding: thing }],
+                        items: vec![DeleteItem::Thing {
+                            optional: false,
+                            binding: thing,
+                        }],
                     },
                 ],
                 Operation::Write {

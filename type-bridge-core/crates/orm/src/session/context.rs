@@ -1692,6 +1692,7 @@ mod tests {
                         1,
                         Stage::Delete {
                             items: vec![type_bridge_contract::query_plan::DeleteItem::Thing {
+                                optional: false,
                                 binding: id(3),
                             }],
                         },

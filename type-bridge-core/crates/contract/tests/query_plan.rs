@@ -251,7 +251,10 @@ fn deferred_optional_seed_players_require_nonnull_rows_and_matching_existence_gu
         deleted_alias.pipeline.insert(
             1,
             Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: id(3) }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: id(3),
+                }],
             },
         );
         let mut no_rows = request.clone();
@@ -371,7 +374,10 @@ fn stage_plans() -> BTreeMap<&'static str, QueryPlan> {
         (
             "delete_thing",
             Stage::Delete {
-                items: vec![DeleteItem::Thing { binding: id(0) }],
+                items: vec![DeleteItem::Thing {
+                    optional: false,
+                    binding: id(0),
+                }],
             },
         ),
     ] {
@@ -564,7 +570,10 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_and_deleted_targets() 
             vec![
                 matched(),
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
                 Stage::Update {
                     sets: vec![Set::Field {
@@ -642,7 +651,10 @@ fn decode_rejects_unknown_fields_unknown_stages_and_forged_capabilities() {
 #[test]
 fn deletion_ends_lifetime_for_projection_and_read_tail() {
     let delete = Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: id(0) }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: id(0),
+        }],
     };
     assert_eq!(
         QueryPlan::new(spec(vec![matched(), delete.clone()], vec![0]), &schema())
@@ -1362,7 +1374,10 @@ fn delete_thing_rejects_let_and_function_scalar_bindings() {
                     patterns: vec![pat(0, entity("account")), pattern],
                 },
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(1) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(1),
+                    }],
                 },
             ],
             vec![],
@@ -1395,7 +1410,10 @@ fn iid_patterns_identify_typed_things_and_round_trip() {
             vec![
                 Stage::Match { patterns },
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
             ],
             vec![],
@@ -1430,7 +1448,10 @@ fn iid_patterns_identify_typed_things_and_round_trip() {
     ] {
         let mut plan = delete(patterns);
         plan.pipeline[1] = Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: id(1) }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: id(1),
+            }],
         };
         assert_eq!(
             QueryPlan::new(plan, &schema()).unwrap_err().code().as_str(),
@@ -1468,7 +1489,10 @@ fn iid_patterns_refuse_attribute_and_optional_or_negated_bindings() {
                     patterns: vec![pat(0, entity("account")), typed.into(), iid.clone()],
                 },
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
             ],
             vec![],
@@ -1528,7 +1552,10 @@ fn thing_fetch_is_terminal_typed_and_lists_declared_roles_once() {
             vec![
                 matched(),
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
                 fetch(0, vec![]),
             ],
@@ -1756,7 +1783,10 @@ fn deletion_snapshot_keeps_pre_delete_authority_and_requires_write_rows() {
         matched(),
         Stage::Fetch(ThingDocument::new(id(0), vec![])),
         Stage::Delete {
-            items: vec![DeleteItem::Thing { binding: id(0) }],
+            items: vec![DeleteItem::Thing {
+                optional: false,
+                binding: id(0),
+            }],
         },
     ];
     let mut candidate = spec(pipeline.clone(), vec![]);
@@ -1817,7 +1847,10 @@ fn deletion_snapshot_refuses_replayed_mutations_and_nonterminal_fetches() {
     use type_bridge_contract::query_plan::{Operation, ThingDocument, WriteReturns};
     let fetch = Stage::Fetch(ThingDocument::new(id(0), vec![]));
     let delete = Stage::Delete {
-        items: vec![DeleteItem::Thing { binding: id(0) }],
+        items: vec![DeleteItem::Thing {
+            optional: false,
+            binding: id(0),
+        }],
     };
     for (pipeline, code) in [
         (
@@ -1856,7 +1889,10 @@ fn deletion_snapshot_refuses_replayed_mutations_and_nonterminal_fetches() {
             vec![
                 matched(),
                 Stage::Delete {
-                    items: vec![DeleteItem::Thing { binding: id(0) }],
+                    items: vec![DeleteItem::Thing {
+                        optional: false,
+                        binding: id(0),
+                    }],
                 },
             ],
             vec![],

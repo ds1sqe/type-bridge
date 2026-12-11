@@ -1926,6 +1926,42 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
     );
 }
 
+/// Every account closes its orders: the order is matched in a `try`, so an
+/// account without one is still a row. A plain delete of it is refused, as
+/// TypeDB refuses `delete $o;` of an optional `$o` (`REP252`, `WCP14`
+/// before 3.15). Under `optional(..)` the delete reads the column's own
+/// binding and runs only in the rows where the order is present, as
+/// TypeQL's `delete try { $o; };` does.
+#[test]
+fn closing_orders_deletes_an_optional_order_only_in_an_optional_delete() {
+    use type_bridge_contract::query_plan::{DeleteItem, decode_query_plan};
+    use type_bridge_contract::query_steps::optional;
+    let account = Thing::exact(entity("account"));
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &account));
+    let closing = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(order.clone()),
+    ]);
+    let close = closing.delete(&order).count();
+    assert_eq!(refusal(&close), "query_plan_write_unbound_target");
+
+    let closed = build(&optional(&close));
+    assert_eq!(stage_kinds(&closed), ["match", "select", "delete"]);
+    let Some(Stage::Delete { items }) = closed.pipeline().last() else {
+        panic!("a delete")
+    };
+    assert!(matches!(
+        items.as_slice(),
+        [DeleteItem::Thing { optional: true, .. }]
+    ));
+    // The flag is on the wire and comes back from it.
+    let bytes = closed.canonical_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r#""optional":true"#));
+    let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+}
+
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's
 /// `reduce $n = count, $most = max($stock) groupby $account;` it keeps the
 /// buyer and the two outputs, and every other handle ends there.

@@ -310,8 +310,8 @@ maximum cardinality is one (`query_plan_update_cardinality`). Descendants are en
 `{"kind":"has","owner":B,"field":ownership}`,
 `{"kind":"has_value","owner":B,"field":ownership,"value":B}` (one bound
 value), `{"kind":"links","relation":B,"role":R,"player":B}`, or
-`{"kind":"players","relation":B,"role":R}`; `has`, `has_value` and `links`
-may carry `optional:true` (optional items below). A players deletion removes every
+`{"kind":"players","relation":B,"role":R}`; `thing`, `has`, `has_value`
+and `links` may carry `optional:true` (optional items below). A players deletion removes every
 player of one declared role, as an ownership deletion removes every value;
 every possible type of the relation binding must descend from the role's
 declaring relation. Followed by an attach, it replaces a multi-player role.
@@ -1488,9 +1488,12 @@ refuses it, `REP44`, and so does the plan, with
 optional: each runs only in the rows where the values and things it
 reads are set, and the other rows go on unwritten. A `set` is an
 optional update, an `unset` and an unlink optional deletions, a `link` an
-optional attach, and an `insert` attaches its fields after it, each in
-an optional item; a `put` and the delete of a thing have none and stay
-as they are. The ORM spells the item for the server: `if { isset $m; }
+optional attach, an `insert` attaches its fields after it, each in
+an optional item, and the delete of an optional column's thing deletes
+it where it is present (`delete try { $o; };`; plain, it is refused, as
+TypeDB refuses `delete $o;` with `REP252`, and its rows answer is too,
+since a deletion snapshot needs a present thing: count it); a `put` has
+none and stays as it is. The ORM spells the item for the server: `if { isset $m; }
 then { .. }` on TypeDB 3.15 and newer, `try { .. }` before. On the shop,
 each account's smallest order total (Danial 30, Jack 12; Mina's order
 has no total, so her `min` is absent), kept as its `smallest-total`, with

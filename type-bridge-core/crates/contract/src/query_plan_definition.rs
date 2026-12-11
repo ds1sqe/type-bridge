@@ -253,6 +253,9 @@ pub enum Set {
 pub enum DeleteItem {
     /// Delete a thing and end its binding's lifetime.
     Thing {
+        /// Run only in the rows where the thing is present.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         /// Thing to delete.
         binding: BindingId,
     },
@@ -1153,7 +1156,7 @@ impl QueryPlan {
     pub fn fetched_thing_is_deleted(&self) -> bool {
         self.pipeline.windows(2).any(|pair| matches!(pair,
             [Stage::Fetch(document), Stage::Delete { items }]
-                if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding } if *binding == document.thing))
+                if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding, .. } if *binding == document.thing))
         ))
     }
 
@@ -1967,8 +1970,11 @@ fn validate_stages(
                 // together at this stage's boundary, not by item list order.
                 for item in items {
                     match item {
-                        DeleteItem::Thing { binding } => {
-                            bound(*binding, &mandatory)?;
+                        DeleteItem::Thing {
+                            optional: allow_absent,
+                            binding,
+                        } => {
+                            bound_item(*binding, *allow_absent, &mandatory, &optional)?;
                             if !types.contains_key(binding) {
                                 return Err(invalid(
                                     ErrorCode::QUERY_PLAN_DELETE_UNTYPED_THING,
@@ -2005,7 +2011,7 @@ fn validate_stages(
                                     })
                                     .count()
                                     as u64;
-                                let deleting_owner = spec.pipeline[stage_index + 1..].iter().any(|stage| matches!(stage, Stage::Delete { items } if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding } if binding == owner))));
+                                let deleting_owner = spec.pipeline[stage_index + 1..].iter().any(|stage| matches!(stage, Stage::Delete { items } if items.iter().any(|item| matches!(item, DeleteItem::Thing { binding, .. } if binding == owner))));
                                 if replacement_values < minimum && !deleting_owner {
                                     return Err(invalid(
                                         ErrorCode::QUERY_PLAN_REQUIRED_FIELD_DELETE,
@@ -2063,8 +2069,9 @@ fn validate_stages(
                     }
                 }
                 for item in items {
-                    if let DeleteItem::Thing { binding } = item {
+                    if let DeleteItem::Thing { binding, .. } = item {
                         mandatory.remove(binding);
+                        optional.remove(binding);
                     }
                 }
             }
@@ -2097,7 +2104,7 @@ fn validate_stages(
                     let Some(Stage::Delete { items }) = spec.pipeline.get(stage_index + 1) else {
                         unreachable!()
                     };
-                    if !matches!(items.as_slice(), [DeleteItem::Thing { binding }] if *binding == document.thing)
+                    if !matches!(items.as_slice(), [DeleteItem::Thing { binding, .. }] if *binding == document.thing)
                     {
                         return Err(invalid(
                             ErrorCode::QUERY_PLAN_FETCH_DELETE_TARGET,
@@ -3425,6 +3432,8 @@ impl SetWire {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DeleteWire {
     Thing {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
         binding: u16,
     },
     Has {
@@ -3455,7 +3464,8 @@ enum DeleteWire {
 impl DeleteWire {
     fn rebuild(self) -> Result<DeleteItem, Diagnostic> {
         Ok(match self {
-            Self::Thing { binding } => DeleteItem::Thing {
+            Self::Thing { optional, binding } => DeleteItem::Thing {
+                optional,
                 binding: BindingId::new(binding)?,
             },
             Self::Has {

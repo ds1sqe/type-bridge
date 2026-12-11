@@ -238,7 +238,7 @@ fn stage_bindings(stage: &mut Stage, f: &mut dyn FnMut(&mut BindingId)) {
         Stage::Delete { items } => {
             for item in items {
                 match item {
-                    DeleteItem::Thing { binding } => f(binding),
+                    DeleteItem::Thing { binding, .. } => f(binding),
                     DeleteItem::Has { owner, .. }
                     | DeleteItem::Players {
                         relation: owner, ..
@@ -874,7 +874,7 @@ impl ReadPlan {
                 }
                 Stage::Delete { items } => {
                     for item in items {
-                        if let DeleteItem::Thing { binding } = item {
+                        if let DeleteItem::Thing { binding, .. } = item {
                             things.remove(binding);
                             optional.remove(binding);
                         }
