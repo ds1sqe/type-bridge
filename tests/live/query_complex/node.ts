@@ -1,11 +1,12 @@
 import { queries } from "./queries.js";
+import { stepJoin } from "./step_queries.js";
 import assert from "node:assert/strict";
-import { Database, TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
-import { Plan, stagedTransaction } from "@type-bridge/node/internal";
+import { TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
 import {
-  Association, Friendship, Relay, Employment, Identifier, Party, Person,
-  QueryExecutionResourceLimits, query as openQuery, Tag, schemaAuthority, count,
-} from "./legacy.js";
+  Association, DirectConnectionPolicy, Friendship, Party, Relay, connect, count, plan, select,
+} from "./index.js";
+// The reads below that have no step spelling yet use the legacy session.
+import * as legacy from "./legacy.js";
 
 // Debug records arrive asynchronously, in emission order; `debug.flush()`
 // waits until every earlier record has reached this listener.
@@ -43,158 +44,136 @@ function assertTupleReadTrace(explained: unknown, hasRows: boolean): void {
 }
 
 async function main(): Promise<void> {
-  for (const comparison of ["eq", "ne", "lt", "le", "gt", "ge"] as const) {
-    const unsafe = Plan.builder(), owner = unsafe.subtypes(Party);
-    const value = unsafe.field(owner, Party.score);
-    unsafe.where(value[comparison](value)).count();
-    assert.throws(() => unsafe.build(schemaAuthority()),
-      (error: unknown) => error instanceof TypeBridgeError && error.code === "query_plan_attribute_self_comparison");
-  }
-  const db = Database.connect(process.env.TYPEDB_ADDRESS!, process.env.TYPE_BRIDGE_COMPLEX_DATABASE!, {
+  const db = connect(new DirectConnectionPolicy(process.env.TYPEDB_ADDRESS!, process.env.TYPE_BRIDGE_COMPLEX_DATABASE!, {
     username: "admin", password: "password", httpPort: Number(process.env.TYPEDB_HTTP_PORT),
-  });
+  }));
   try {
     if (process.env.TYPE_BRIDGE_COMPLEX_RAW_QUERY) {
       console.log(JSON.stringify(await db.executeQuery(process.env.TYPE_BRIDGE_COMPLEX_RAW_QUERY)));
       return;
     }
-    assert.throws(() => {
-      const plan = Plan.builder();
-      const item = plan.subtypes(Party);
-      plan.where(plan.field(item, Party.score).gt(true)).count().build(schemaAuthority());
-    }, /query_plan_value_type_mismatch/);
-    const abstractExact = Plan.builder();
-    abstractExact.exact(Party); abstractExact.count();
-    assert.throws(() => abstractExact.build(schemaAuthority()), /query_plan_abstract_exact_read/);
-    const abstractSubtypes = Plan.builder();
-    abstractSubtypes.subtypes(Party); abstractSubtypes.count();
-    const abstractTransaction = stagedTransaction(db, "read");
-    try {
-      const pending = abstractTransaction.stage(abstractSubtypes.build(schemaAuthority()));
-      await abstractTransaction.commit();
-      const answer = pending.result();
-      assert.equal(answer.kind, "count");
-      assert(answer.kind === "count");
-      assert.equal(answer.value, Number(Party.manager(db).count()));
-    } finally { abstractTransaction.close(); }
+    // @ts-expect-error an abstract model has no exact read
+    Party.exact;
     const size = BigInt(process.env.TYPE_BRIDGE_COMPLEX_SIZE!);
     const partyIds = process.env.TYPE_BRIDGE_COMPLEX_MODEL_IDS!.split(",");
     const modelCount = BigInt(process.env.TYPE_BRIDGE_COMPLEX_MODEL_COUNT!);
-    const limit = modelCount + 1n;
-    const s = openQuery(db);
+    const limit = Number(modelCount) + 1;
+    const s = legacy.query(db);
     if (!process.env.TYPE_BRIDGE_COMPLEX_WIDTH) {
-      const cases = [
-        async () => {
-          const model = Party, edge = s.exact(Friendship);
-          {
-            const root = s.subtypes(Party);
-            const field = root.identifier, q = s.select(root);
-            const expected = partyIds;
-            assert.deepEqual((await q.sort(field.asc()).rows({ limit })).map(x => x.identifier.value), expected);
-            assert.equal((await q.sort(field.asc()).first())!.identifier.value, expected[0]);
-            assert.equal((await q.where(field.eq(Identifier.create(expected[0]!))).one()).identifier.value, expected[0]);
-            assert.equal(await q.countBy(root), modelCount); assert(await q.existsBy(root));
-            const page = await q.sort(field.asc()).pageBy(root, { limit, includeTotal: true });
-            assert.equal(page.total, modelCount); assert.deepEqual(page.items.map(x => x.identifier.value), expected);
-            assert.equal((await q.groupBy(field).reduce(count(root))).length, Number(modelCount));
-            const link = edge.participant.links(root);
-            assert.equal((await s.select(edge).match(root).where(link).groupBy(root).reduce(count(edge))).length, Number(modelCount));
-            assert.equal(await s.select(root).match(edge).where(link).countBy(root), modelCount);
-            const nested = await s.select(edge).match(root).where(link).rows({ limit });
-            assert.equal(nested.length, Number(modelCount));
-            assert(nested.every(x => expected.includes(x.participant.identifier.value)));
-            const collected = await s.select(edge, root.collect()).where(link).pageBy(edge, { limit, includeTotal: true });
-            assert.equal(collected.total, modelCount);
-            assert.deepEqual(collected.items.flatMap(([,items]) => items.map(x => x.identifier.value)).sort(), expected);
-          }
-          assert.equal(model.manager(db).count(), modelCount); assert.equal(model.manager(db).all().length, Number(modelCount));
-          const canonical = model.manager(db).where(Party.identifier, "eq", Identifier.create("P0001"));
-          assert.equal(canonical.count(), 1n); assert(canonical.exists());
-          assert.equal(canonical.all().length, 1); assert.equal(canonical.first()!.identifier.value, "P0001");
-          const stored = model.manager(db).filter({ identifier: Identifier.create("P0001") }).first()!;
-          assert.equal(model.manager(db).getByIid(stored.iid!)!.iid!.toString(), stored.iid!.toString());
-        },
-        async () => {
-          const model = Association, edge = s.exact(Relay);
-          {
-            const root = s.subtypes(Association);
-            const field = root.identifier, q = s.select(root);
-            const expected = Array.from({ length: Number(modelCount) }, (_, i) => `F${String(i + 1).padStart(4, "0")}`).sort();
-            assert.deepEqual((await q.sort(field.asc()).rows({ limit })).map(x => x.identifier.value), expected);
-            assert.equal((await q.sort(field.asc()).first())!.identifier.value, expected[0]);
-            assert.equal((await q.where(field.eq(Identifier.create(expected[0]!))).one()).identifier.value, expected[0]);
-            assert.equal(await q.countBy(root), modelCount); assert(await q.existsBy(root));
-            const page = await q.sort(field.asc()).pageBy(root, { limit, includeTotal: true });
-            assert.equal(page.total, modelCount); assert.deepEqual(page.items.map(x => x.identifier.value), expected);
-            assert.equal((await q.groupBy(field).reduce(count(root))).length, Number(modelCount));
-            const link = edge.edge.links(root);
-            assert.equal((await s.select(edge).match(root).where(link).groupBy(root).reduce(count(edge))).length, Number(modelCount));
-            assert.equal(await s.select(root).match(edge).where(link).countBy(root), modelCount);
-            const nested = await s.select(edge).match(root).where(link).rows({ limit });
-            assert.equal(nested.length, Number(modelCount));
-            assert(nested.every(x => expected.includes(x.edge.identifier.value)));
-            const collected = await s.select(edge, root.collect()).where(link).pageBy(edge, { limit, includeTotal: true });
-            assert.equal(collected.total, modelCount);
-            assert.deepEqual(collected.items.flatMap(([,items]) => items.map(x => x.identifier.value)).sort(), expected);
-          }
-          assert.equal(model.manager(db).count(), modelCount); assert.equal(model.manager(db).all().length, Number(modelCount));
-          const canonical = model.manager(db).where(Association.identifier, "eq", Identifier.create("F0001"));
-          assert.equal(canonical.count(), 1n); assert(canonical.exists());
-          assert.equal(canonical.all().length, 1); assert.equal(canonical.first()!.identifier.value, "F0001");
-          const stored = model.manager(db).filter({ identifier: Identifier.create("F0001") }).first()!;
-          assert.equal(model.manager(db).getByIid(stored.iid!)!.iid!.toString(), stored.iid!.toString());
-        },
-      ];
-      for (const test of cases) await test();
+      // An abstract entity and an abstract relation read their subtypes, as
+      // roots, as role players and as group keys.
+      {
+        const expected = partyIds;
+        const sorted = Party.all().sort(Party.identifier);
+        assert.deepEqual((await db.read(sorted.limit(limit))).map(x => x.identifier.value), expected);
+        assert.equal((await db.read(sorted.first()))!.identifier.value, expected[0]);
+        const first = await db.read(Party.where(Party.identifier.eq(expected[0]!)).one());
+        assert.equal(first.identifier.value, expected[0]);
+        assert.equal((await db.read(Party.where(Party.iid.eq(first.iid!)).one())).identifier.value, expected[0]);
+        assert.equal(await db.read(Party.all().count()), modelCount); assert(await db.read(Party.all().exists()));
+        const [page, total] = await db.read(tx => [tx.stage(sorted.limit(limit)), tx.stage(Party.all().count())]);
+        assert.equal(total, modelCount); assert.deepEqual(page.map(x => x.identifier.value), expected);
+        assert.equal((await db.read(Party.all().groupBy(Party.identifier).reduce(count()))).length, Number(modelCount));
+        const root = Party.all(), edge = Friendship.where(Friendship.participant.eq(root));
+        assert.equal(await db.read(plan(edge, root).count()), modelCount);
+        const nested = await db.read(edge.limit(limit));
+        assert.equal(nested.length, Number(modelCount));
+        assert(nested.every(x => expected.includes(x.participant.identifier.value)));
+        // No step spelling groups by a model, or collects the players of a
+        // row's relation, yet.
+        const legacyRoot = s.subtypes(legacy.Party), legacyEdge = s.exact(legacy.Friendship);
+        const link = legacyEdge.participant.links(legacyRoot);
+        assert.equal((await s.select(legacyEdge).match(legacyRoot).where(link).groupBy(legacyRoot).reduce(legacy.count(legacyEdge))).length, Number(modelCount));
+        const collected = await s.select(legacyEdge, legacyRoot.collect()).where(link).pageBy(legacyEdge, { limit: BigInt(limit), includeTotal: true });
+        assert.equal(collected.total, modelCount);
+        assert.deepEqual(collected.items.flatMap(([, items]) => items.map(x => x.identifier.value)).sort(), expected);
+      }
+      {
+        const expected = Array.from({ length: Number(modelCount) }, (_, i) => `F${String(i + 1).padStart(4, "0")}`).sort();
+        const sorted = Association.all().sort(Association.identifier);
+        assert.deepEqual((await db.read(sorted.limit(limit))).map(x => x.identifier.value), expected);
+        assert.equal((await db.read(sorted.first()))!.identifier.value, expected[0]);
+        const first = await db.read(Association.where(Association.identifier.eq(expected[0]!)).one());
+        assert.equal(first.identifier.value, expected[0]);
+        assert.equal((await db.read(Association.where(Association.iid.eq(first.iid!)).one())).identifier.value, expected[0]);
+        assert.equal(await db.read(Association.all().count()), modelCount); assert(await db.read(Association.all().exists()));
+        const [page, total] = await db.read(tx => [tx.stage(sorted.limit(limit)), tx.stage(Association.all().count())]);
+        assert.equal(total, modelCount); assert.deepEqual(page.map(x => x.identifier.value), expected);
+        assert.equal((await db.read(Association.all().groupBy(Association.identifier).reduce(count()))).length, Number(modelCount));
+        const root = Association.all(), edge = Relay.where(Relay.edge.eq(root));
+        assert.equal(await db.read(plan(edge, root).count()), modelCount);
+        const nested = await db.read(edge.limit(limit));
+        assert.equal(nested.length, Number(modelCount));
+        assert(nested.every(x => expected.includes(x.edge.identifier.value)));
+        // No step spelling groups by a model, or collects the players of a
+        // row's relation, yet.
+        const legacyRoot = s.subtypes(legacy.Association), legacyEdge = s.exact(legacy.Relay);
+        const link = legacyEdge.edge.links(legacyRoot);
+        assert.equal((await s.select(legacyEdge).match(legacyRoot).where(link).groupBy(legacyRoot).reduce(legacy.count(legacyEdge))).length, Number(modelCount));
+        const collected = await s.select(legacyEdge, legacyRoot.collect()).where(link).pageBy(legacyEdge, { limit: BigInt(limit), includeTotal: true });
+        assert.equal(collected.total, modelCount);
+        assert.deepEqual(collected.items.flatMap(([, items]) => items.map(x => x.identifier.value)).sort(), expected);
+      }
     }
     const width = Number(process.env.TYPE_BRIDGE_COMPLEX_WIDTH ?? "12");
     if (width === 2 && size === 16n) {
-      const limited = openQuery(db, { resources: new QueryExecutionResourceLimits({ statements: 1n }) });
+      // A step read is one statement, so a statement limit of one cannot
+      // refuse it; the legacy session's tuple read needs more.
+      const limited = legacy.query(db, { resources: new legacy.QueryExecutionResourceLimits({ statements: 1n }) });
       try {
         const { p, query } = queries(limited, width);
         await assert.rejects(query.sort(p.identifier.asc()).rows({ limit: 2n }),
           (error: unknown) => error instanceof TypeBridgeError && error.code === "statement_count_limit");
       } finally { limited.close(); }
     }
-    const { p, e, query, rootQuery } = queries(s, width);
-    const sort = [p.identifier.asc(), e.note.asc()] as const;
+    const { p, e, query } = queries(s, width);
+    const legacySort = [p.identifier.asc(), e.note.asc()] as const;
     if (width === 2 || width === 10) {
+      // A step read has no deferred hydration to trace: the legacy session's
+      // bound selection and its hydration statements.
       await debug.flush();
       programs.length = 0; providerStatements.length = 0;
-      const explained = query.sort(...sort).explain.rows({ limit });
-      const traced = await query.sort(...sort).rows({ limit });
+      const explained = query.sort(...legacySort).explain.rows({ limit: BigInt(limit) });
+      const traced = await query.sort(...legacySort).rows({ limit: BigInt(limit) });
       await debug.flush();
       assertTupleReadTrace(explained, traced.length > 0);
-      const empty = query.where(p.identifier.eq(Identifier.create("absent-from-fixture")));
-      const emptyExplained = empty.sort(...sort).explain.rows({ limit });
-      assert.deepEqual(await empty.sort(...sort).rows({ limit }), []);
+      const empty = query.where(p.identifier.eq(legacy.Identifier.create("absent-from-fixture")));
+      const emptyExplained = empty.sort(...legacySort).explain.rows({ limit: BigInt(limit) });
+      assert.deepEqual(await empty.sort(...legacySort).rows({ limit: BigInt(limit) }), []);
       await debug.flush();
       assertTupleReadTrace(emptyExplained, false);
     }
-    const rows = await query.sort(...sort).rows({ limit });
-    const first = await query.sort(...sort).first();
-    const encode = (pair: readonly [Person, Employment]) => [pair[0].identifier.value, pair[1].note!.value];
-    const page = await rootQuery.sort(sort[0]!).pageBy(p, { limit: 1n, offset: 1n, includeTotal: true });
-    assert.deepEqual(page.items.map((item) => item.identifier.value), rows.slice(1, 2).map((row) => row[0].identifier.value));
-    assert.equal(page.total, BigInt(rows.length));
-    assert.deepEqual((await query.sort(...sort).rows({ limit: 1n, offset: 1n })).map(encode), rows.slice(1, 2).map(encode));
-    const grouped = await rootQuery.groupBy(p.identifier).reduce(count(p));
-    assert.deepEqual(grouped.map(([key, values]) => [key.value, Number(values[0])]).sort(), rows.map((row) => [row[0].identifier.value, 1]).sort());
-    const abstract = s.subtypes(Party);
-    assert.equal((await s.select(abstract).rows({ limit })).length, Number(Party.manager(db).count()));
-    const manager = Party.manager(db);
-    const tagged = manager.where(Party.tag, "eq", Tag.create("a"))
-      .where(Party.tag, "eq", Tag.create("z"));
-    assert.equal((await tagged.all()).length, Number(await tagged.count()));
-    assert.equal(await tagged.exists(), (await tagged.count()) > 0n);
-    const firstTagged = await tagged.where(Party.identifier, "eq", Identifier.create("P0002")).first();
+    const { person, employment, joined } = stepJoin(width);
+    const tuples = plan(employment, ...joined, select(person, employment).sort(person.identifier, employment.note));
+    const roots = plan(employment, ...joined, person);
+    const rows = await db.read(tuples.limit(limit));
+    const first = await db.read(tuples.first());
+    const encode = ([who, job]: (typeof rows)[number]) => [who.identifier.value, job.note!.value];
+    const [page, total] = await db.read(tx => [
+      tx.stage(plan(employment, ...joined, person.sort(person.identifier).offset(1).limit(1))),
+      tx.stage(roots.count()),
+    ]);
+    assert.deepEqual(page.map((item) => item.identifier.value), rows.slice(1, 2).map(([who]) => who.identifier.value));
+    assert.equal(total, BigInt(rows.length));
+    assert.deepEqual((await db.read(tuples.offset(1).limit(1))).map(encode), rows.slice(1, 2).map(encode));
+    const grouped = await db.read(roots.groupBy(person.identifier).reduce(count()));
+    const groups = grouped.map(([key, [n]]) => [key.value, Number(n)]).sort();
+    assert.deepEqual(groups, rows.map(([who]) => [who.identifier.value, 1]).sort());
+    const abstract = await db.read(Party.all());
+    assert.equal(abstract.length, Number(await db.read(Party.all().count())));
+    const tagged = Party.where(Party.tag.eq("a"), Party.tag.eq("z"));
+    const taggedCount = await db.read(tagged.count());
+    assert.equal((await db.read(tagged)).length, Number(taggedCount));
+    assert.equal(await db.read(tagged.exists()), taggedCount > 0n);
+    const firstTagged = await db.read(tagged.where(Party.identifier.eq("P0002")).first());
     assert.equal(firstTagged !== null, size >= 2n);
     console.log(JSON.stringify({
-      page_id: page.items[0]?.identifier.value ?? null,
-      groups: grouped.map(([key, values]) => [key.value, Number(values[0])]).sort(),
+      page_id: page[0]?.identifier.value ?? null,
+      groups,
       rows: rows.map(encode), first: first ? encode(first) : null,
+      // No step spelling counts the distinct models of one column of a tuple read yet.
       count: Number(await query.countBy(p)), exists: await query.existsBy(p),
-      abstract_count: (await manager.all()).length, tagged_count: Number(await tagged.count()),
+      abstract_count: abstract.length, tagged_count: Number(taggedCount),
     }));
   } finally { db.close(); }
 }

@@ -1,11 +1,11 @@
 import {
   Assignment, Company, CompanyOffice, Department, Employment, Located, Membership,
-  Office, Person, Project, plan,
+  Office, Person, Project, ProjectTask, Task, plan,
 } from "./steps.js";
 
-// The scaling read of `queries.ts` (root rows) written as step values: the
-// same persons, joined through the same relations at each width.
-export function stepRead(width: number, limit: number) {
+// The read of `queries.ts` written as step values: the same persons and
+// employments, joined through the same relations at each width.
+export function stepJoin(width: number) {
   let person = Person.where(
     Person.tag.eq("a"), Person.tag.eq("z"), Person.score.ge(20n),
     Person.identifier.startsWith("P").or(Person.identifier.startsWith("W")),
@@ -37,6 +37,16 @@ export function stepRead(width: number, limit: number) {
     const project = Project.where(Project.priority.ge(1n));
     joined.push(Assignment.where(Assignment.worker.eq(person), Assignment.project.eq(project)));
     person = person.where(Person.score.ge(project.priority));
+    if (width >= 12) {
+      const task = Task.where(Task.done.eq(false).or(Task.identifier.startsWith("T0008")));
+      joined.push(ProjectTask.where(ProjectTask.project.eq(project), ProjectTask.task.eq(task)));
+    }
   }
+  return { person, employment, joined };
+}
+
+// The scaling read (root rows), for the perf harness.
+export function stepRead(width: number, limit: number) {
+  const { person, employment, joined } = stepJoin(width);
   return plan(employment, ...joined, person.sort(Person.identifier).limit(limit));
 }
