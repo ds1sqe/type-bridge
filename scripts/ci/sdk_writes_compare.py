@@ -486,9 +486,9 @@ def race_problems(
 
 def check_shop_plans(built: Any, recorded: list[str], actor: str) -> None:
     if isinstance(built, dict) and "error" in built:
-        raise ValueError(f"plan capture failed: {built['error']}")
+        raise ValueError(f"no plan bytes: {built['error']}")
     if not isinstance(built, list) or not built:
-        raise ValueError("plan capture failed: empty or missing capture")
+        raise ValueError("no plan bytes: empty or missing")
     if built == recorded:
         return
     if len(built) != len(recorded):
@@ -601,8 +601,8 @@ def scenario_cell(
         return f"FAIL (state {state!r}, expected {story['state']!r})"
     actor = story["cast"][0]
     try:
-        captures = actual.get("plans")
-        built = captures.get(route) if isinstance(captures, dict) else None
+        printed = actual.get("plans")
+        built = printed.get(route) if isinstance(printed, dict) else None
         check_shop_plans(built, plans[name][actor], actor)
     except ValueError as error:
         return f"FAIL ({error})"

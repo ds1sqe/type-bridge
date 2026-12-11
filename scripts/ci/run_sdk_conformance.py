@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -1087,15 +1087,10 @@ def writes_rust_manifest(generated: Path) -> str:
 
 
 def writes_programs(
-    directory: Path, suite: str, generated: Path, environment: dict[str, str], *, live: bool
+    directory: Path, suite: str, generated: Path, environment: dict[str, str]
 ) -> WritesPrograms:
     """Build each binding's program; return its command, directory and environment."""
 
-    capture_flags = {}
-    if live and suite == "scenarios":
-        capture_flags = plan_capture_flags(environment)
-        environment = environment | capture_flags
-        run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
     programs, package = WRITES_PROGRAMS[suite]
     python_path = directory / "python"
     python_path.mkdir()
@@ -1103,7 +1098,7 @@ def writes_programs(
     python = (
         ["uv", "run", "python", str(programs / "python/program.py")],
         ROOT,
-        {"PYTHONPATH": str(python_path)} | capture_flags,
+        {"PYTHONPATH": str(python_path)},
     )
 
     run(["npm", "run", "build"], cwd=NODE, env=environment)
@@ -1146,7 +1141,7 @@ def writes_programs(
     if suite == "constraints":
         manifest.extend(["--features", "constraints"])
     run(["cargo", "build", *manifest], env=environment)
-    rust = (["cargo", "run", *manifest], consumer, capture_flags)
+    rust = (["cargo", "run", *manifest], consumer, {})
 
     run(
         [
@@ -1300,42 +1295,23 @@ def writes_run(
     return outputs
 
 
-@contextmanager
-def shop_plan_capture(
-    case: Path, label: str, result: dict[str, Any], key: str, *, plans_per_attempt: int = 0
-) -> Iterator[dict[str, str]]:
-    trace = case / f"{label}-native.jsonl"
-    trace.write_text("")
-    label_file = case / f"{label}-label"
-    label_file.write_text(label)
-    yield {
-        "RUST_LOG": "type_bridge.plan=debug",
-        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label_file),
-        "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(trace),
-    }
-    try:
-        frames = [json.loads(line) for line in trace.read_text().splitlines()]
-        if any(frame["call"] != label for frame in frames):
-            raise RunnerError(f"mislabeled capture for {label}")
-        plans = [
-            writes_contract.canonical_json_bytes(plan).rstrip(b"\n").hex()
-            for frame in frames
-            for plan in frame["plans"]
-        ]
-        if plans_per_attempt:
-            if not plans:
-                raise RunnerError(f"empty capture for {label}")
-            attempt = plans[:plans_per_attempt]
-            if len(plans) % plans_per_attempt or any(
-                plans[i : i + plans_per_attempt] != attempt
-                for i in range(0, len(plans), plans_per_attempt)
-            ):
-                raise RunnerError(f"{label} repeated a different plan")
-            result["staged"] = len(plans) // plans_per_attempt
-            plans = attempt
-        result[key] = plans
-    except (OSError, ValueError, KeyError, TypeError, RunnerError) as error:
-        result[key] = {"error": str(error)}
+def is_plans(reply: Any) -> bool:
+    return isinstance(reply, list) and len(reply) == 2 and reply[0] == "plans"
+
+
+def take_plans(replies: list[Any]) -> tuple[list[str] | dict[str, str], int, list[Any]]:
+    """Split a scenario program's output into its plans, its attempts and its answers.
+
+    A program prints the plan bytes of its statements before each attempt, so
+    the plans lines also count the attempts it staged.
+    """
+    staged = [reply[1] for reply in replies if is_plans(reply)]
+    answers = [reply for reply in replies if not is_plans(reply)]
+    if not staged:
+        return {"error": "no plans line"}, 0, answers
+    if any(plans != staged[0] for plans in staged):
+        return {"error": "an attempt printed other plans"}, len(staged), answers
+    return staged[0], len(staged), answers
 
 
 def shop_target(target: dict[str, Any]) -> dict[str, str]:
@@ -1383,8 +1359,6 @@ async def race_buyers(
     story: dict[str, Any],
     route: str,
     environment: dict[str, str],
-    directory: Path,
-    recorded: dict[str, list[str]],
 ) -> list[dict[str, Any]]:
     repeats = story.get("repeat_until_empty", False)
     mode = ["race-until-empty" if repeats else "race"]
@@ -1395,17 +1369,8 @@ async def race_buyers(
     async def buy(sdk: str, buyer: str) -> dict[str, Any]:
         command, cwd, extra = programs[sdk]
         result: dict[str, Any] = {"sdk": sdk, "packer" if repeats else "buyer": buyer}
-        with (
-            tempfile.TemporaryFile() as errors,
-            shop_plan_capture(
-                directory,
-                f"{route}.{sdk}.{buyer}",
-                result,
-                "plans",
-                plans_per_attempt=len(recorded[buyer]),
-            ) as capture,
-        ):
-            settings = environment | extra | capture
+        with tempfile.TemporaryFile() as errors:
+            settings = environment | extra
             if route == "direct":
                 settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
             process = None
@@ -1425,23 +1390,28 @@ async def race_buyers(
                         start_new_session=True,
                     )
                     assert process.stdout is not None
-                    if await process.stdout.readline() != b"ready\n":
-                        raise RunnerError("racer stopped before release")
+                    # The first attempt's plans come before the racer is ready.
+                    output = []
+                    while (line := await process.stdout.readline()) != b"ready\n":
+                        if not line:
+                            raise RunnerError("racer stopped before release")
+                        output.append(json.loads(line))
                     await ready.wait()
                     assert process.stdin is not None
                     process.stdin.write(b"\n")
                     result["release_ns"] = time.monotonic_ns()
                     process.stdin.close()
-                    replies = []
                     async for line in process.stdout:
-                        if not replies:
-                            result["first_answer_ns"] = time.monotonic_ns()
+                        now = time.monotonic_ns()
                         if not line.endswith(b"\n"):
                             raise RunnerError("incomplete racer answer")
-                        replies.append(json.loads(line))
+                        output.append(reply := json.loads(line))
+                        if "first_answer_ns" not in result and not is_plans(reply):
+                            result["first_answer_ns"] = now
                     await process.wait()
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
+                    result["plans"], result["staged"], replies = take_plans(output)
                     if repeats:
                         claims = replies
                         if not claims:
@@ -1502,7 +1472,6 @@ def run_shop_race(
     programs: WritesPrograms,
     environment: dict[str, str],
     outputs: dict[str, Any],
-    recorded: dict[str, list[str]],
 ) -> str:
     peaks = dict.fromkeys(writes_contract.TRANSPORTS, 0)
     for number in range(1, writes_contract.RACE_ROUNDS + 1):
@@ -1520,8 +1489,6 @@ def run_shop_race(
                         story,
                         route,
                         environment | shop_target(target),
-                        directory,
-                        recorded,
                     )
                 )
                 results[route] = {
@@ -1608,9 +1575,7 @@ def run_shop_scenarios(
         statement, buyer = story["statement"], story["cast"][0]
         settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
         if story.get("race"):
-            server_version = run_shop_race(
-                case, name, story, programs, settings, outputs, recorded[name]
-            )
+            server_version = run_shop_race(case, name, story, programs, settings, outputs)
             continue
         runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story.get("waiting", {})]
         if not runnable:
@@ -1621,22 +1586,20 @@ def run_shop_scenarios(
                 entry = outputs[sdk][name]
                 target = fixture["bindings"][sdk]
                 entry["keys"] = target["keys"]
+                plans = entry.setdefault("plans", {})
                 for route in writes_contract.TRANSPORTS:
-                    with shop_plan_capture(
-                        case, f"{route}.{sdk}.{buyer}", entry.setdefault("plans", {}), route
-                    ) as trace:
-                        try:
-                            entry[route] = json.loads(
-                                run(
-                                    [*command, statement, buyer, route],
-                                    cwd=cwd,
-                                    env=settings | extra | shop_target(target) | trace,
-                                    capture=True,
-                                    capture_stderr=True,
-                                )
-                            )
-                        except (RunnerError, ValueError, OSError, KeyError) as error:
-                            entry[route] = {"error": str(error)}
+                    try:
+                        output = run(
+                            [*command, statement, buyer, route],
+                            cwd=cwd,
+                            env=settings | extra | shop_target(target),
+                            capture=True,
+                            capture_stderr=True,
+                        )
+                        replies = [json.loads(line) for line in output.splitlines()]
+                        plans[route], _, (entry[route],) = take_plans(replies)
+                    except (RunnerError, ValueError, OSError, KeyError) as error:
+                        entry[route] = {"error": str(error)}
         server_version = fixture["server_version"]
         for sdk in runnable:
             observed = fixture["observed"][sdk]
@@ -1696,20 +1659,16 @@ def writes_suite(
     generated = writes_packages(directory, suite, environment)
     observed = None
     server_version = None
-    # Live scenarios run on capture builds (see writes_programs).
-    with plain_builds_after(environment) if live and suite == "scenarios" else nullcontext():
-        programs = writes_programs(directory, suite, generated, environment, live=live)
-        if suite == "scenarios":
-            outputs, server_version = run_shop_scenarios(
-                directory, programs, environment, live=live
-            )
-        elif live:
-            with writes_fixture(directory, suite, environment) as fixture:
-                server_version = fixture["server_version"]
-                outputs = writes_run(programs, suite, environment, fixture["bindings"])
-            observed = fixture["observed"]
-        else:
-            outputs = writes_run(programs, suite, environment, {})
+    programs = writes_programs(directory, suite, generated, environment)
+    if suite == "scenarios":
+        outputs, server_version = run_shop_scenarios(directory, programs, environment, live=live)
+    elif live:
+        with writes_fixture(directory, suite, environment) as fixture:
+            server_version = fixture["server_version"]
+            outputs = writes_run(programs, suite, environment, fixture["bindings"])
+        observed = fixture["observed"]
+    else:
+        outputs = writes_run(programs, suite, environment, {})
     paths = writes_reports(directory, suite, outputs, profile, server_version, observed)
     summary = directory / "comparison.json"
     summary.write_text(

@@ -89,19 +89,16 @@ C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
 `scenarios/expected.json` holds the core’s canonical plans for each actor
-in each recorded story. On both live routes, the process that fires the
-statement has its own label and capture file. The comparer checks every
-actor’s captured bytes, including input values, against that actor’s recording.
-Repeated attempts and packer claims must have the same plan stack.
-Direct and proxy answers are checked independently. Offline, each program
-prints the plan bytes of every recorded actor's statements without a
-connection (`<statement> <actor> plans`, through each SDK's plan bytes
-accessor), and the comparer checks them against that actor's recording.
-Live runs compare the bytes captured from the process that fires the
-statement. Model
-answers carry the type, IID, fields, deleted flag and role-player IIDs.
-A live run leaves the test-capture builds of the Python extension and Node
-addon in the environment, as the models suite does.
+in each recorded story. Each program prints the plan bytes of its statements
+through its SDK's plan bytes accessor, one `["plans", [...]]` line. On both
+live routes, the process that fires the statement prints that line before each
+attempt, so a racer's lines also count the attempts it staged. Every attempt
+and packer claim must print the same plans. Offline, each program prints only
+that line, without a connection (`<statement> <actor> plans`), for every
+recorded actor. The comparer checks every actor’s bytes, including input
+values, against that actor’s recording. Direct and proxy answers are checked
+independently. Model answers carry the type, IID, fields, deleted flag and
+role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, the same eight buyers pay first, take the last

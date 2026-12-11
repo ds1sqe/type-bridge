@@ -27,11 +27,16 @@ const [name, buyer, route, mode, refusal] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
 const action = statements[name as keyof typeof statements](buyer!);
 const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
-if (route === "plans") {
-  // Every plan the statements stage, in order, without a connection.
+// Every plan the statements stage, in order, from the plan bytes accessor.
+// A live run prints them before each attempt, so the lines count the attempts.
+function printPlans() {
   const plans = [...before, statement].flatMap((step) => step.planBytes())
     .map((bytes) => Buffer.from(bytes).toString("hex"));
   writeSync(1, JSON.stringify(["plans", plans]) + "\n");
+}
+if (route === "plans") {
+  // Offline: the plans alone, without a connection.
+  printPlans();
   process.exit(0);
 }
 const repeats = mode === "race-until-empty";
@@ -47,6 +52,7 @@ const racing = mode === "race" || repeats;
 try {
   async function race(wait: boolean) {
     for (let attempt = 1; ; attempt++) {
+      printPlans();
       try {
         const [models] = await database.write(tx => {
           for (const step of before) tx.stage<unknown>(step);
@@ -67,6 +73,7 @@ try {
   }
   let wait = racing;
   for (;;) {
+    if (!racing && !before.length) printPlans();
     const models = racing || before.length ? await race(wait) : await database.write<CompleteFacet<string>[]>(statement);
     console.log(JSON.stringify(["models", models.map(modelSnapshot)]));
     if (!repeats || !models.length) break;

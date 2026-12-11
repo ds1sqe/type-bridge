@@ -106,6 +106,37 @@ static type_bridge_status_t print_accounts(const type_bridge_rows_result_t *rows
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+/* Every plan the statements stage, in order, as hex, from the plan bytes accessor.
+ * A live run prints them before each attempt, so the lines count the attempts.
+ * plan_bytes gives each plan's canonical JSON on a line of its own. */
+static type_bridge_status_t print_plans(type_bridge_plan_builder_t *plan,
+                                        const statements_t *action,
+                                        type_bridge_execution_diagnostics_t **diagnostics) {
+  fputs("[\"plans\",[", stdout);
+  int first = 1;
+  for (size_t i = 0; i < action->count; ++i) {
+    const statement_t *statement = &action->statements[i];
+    type_bridge_canonical_bytes_t *bytes = NULL;
+    type_bridge_byte_view_t lines;
+    TRY(type_bridge_plan_step_plan_bytes(plan, statement->steps, statement->count,
+                                         statement->shape, &bytes, diagnostics));
+    TRY(type_bridge_canonical_bytes_view(bytes, &lines));
+    for (size_t at = 0; at < lines.length; ++at) {
+      if (at == 0 || lines.data[at - 1] == '\n') {
+        fputs(first ? "\"" : ",\"", stdout);
+        first = 0;
+      }
+      if (lines.data[at] == '\n')
+        putchar('"');
+      else
+        printf("%02x", lines.data[at]);
+    }
+    type_bridge_canonical_bytes_close(&bytes);
+  }
+  puts("]]");
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy,
                                  type_bridge_plan_builder_t *plan, const statements_t *action,
                                  int racing, int wait, type_bridge_rows_result_t **rows,
@@ -113,6 +144,7 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
   for (unsigned attempt = 1;; ++attempt) {
     type_bridge_staged_transaction_t *tx = NULL;
     type_bridge_staged_step_t *bought = NULL;
+    TRY(print_plans(plan, action, diagnostics));
     type_bridge_status_t status =
         db ? type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, diagnostics)
            : type_bridge_proxy_connection_transaction(proxy, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
@@ -165,12 +197,13 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
     type_bridge_status_t status;
     if (racing || action->count > 1)
       status = race(db, proxy, plan, action, racing, wait, &rows, diagnostics);
-    else if (db)
-      status = type_bridge_database_write(db, plan, first->steps, first->count, first->shape, &rows,
-                                          diagnostics);
-    else
-      status = type_bridge_proxy_connection_write(proxy, plan, first->steps, first->count,
-                                                  first->shape, &rows, diagnostics);
+    else {
+      TRY(print_plans(plan, action, diagnostics));
+      status = db ? type_bridge_database_write(db, plan, first->steps, first->count, first->shape,
+                                               &rows, diagnostics)
+                  : type_bridge_proxy_connection_write(proxy, plan, first->steps, first->count,
+                                                       first->shape, &rows, diagnostics);
+    }
     if (status != TYPE_BRIDGE_STATUS_OK) {
       type_bridge_execution_diagnostic_view_v1_t error;
       if (!refusal || !*diagnostics ||
@@ -188,36 +221,6 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
     type_bridge_rows_result_free(&rows);
     wait = 0;
   } while (repeats && count);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-/* Every plan the statements stage, in order, as hex, without a connection.
- * plan_bytes gives each plan's canonical JSON on a line of its own. */
-static type_bridge_status_t print_plans(type_bridge_plan_builder_t *plan,
-                                        const statements_t *action,
-                                        type_bridge_execution_diagnostics_t **diagnostics) {
-  fputs("[\"plans\",[", stdout);
-  int first = 1;
-  for (size_t i = 0; i < action->count; ++i) {
-    const statement_t *statement = &action->statements[i];
-    type_bridge_canonical_bytes_t *bytes = NULL;
-    type_bridge_byte_view_t lines;
-    TRY(type_bridge_plan_step_plan_bytes(plan, statement->steps, statement->count,
-                                         statement->shape, &bytes, diagnostics));
-    TRY(type_bridge_canonical_bytes_view(bytes, &lines));
-    for (size_t at = 0; at < lines.length; ++at) {
-      if (at == 0 || lines.data[at - 1] == '\n') {
-        fputs(first ? "\"" : ",\"", stdout);
-        first = 0;
-      }
-      if (lines.data[at] == '\n')
-        putchar('"');
-      else
-        printf("%02x", lines.data[at]);
-    }
-    type_bridge_canonical_bytes_close(&bytes);
-  }
-  puts("]]");
   return TYPE_BRIDGE_STATUS_OK;
 }
 

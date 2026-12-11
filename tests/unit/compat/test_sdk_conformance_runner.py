@@ -675,14 +675,13 @@ def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("suite", "programs_dir", "package", "live"),
+    ("suite", "programs_dir", "package"),
     [
-        ("purchase", "purchase", "purchase_models", True),
-        ("constraints", "purchase", "purchase_models", True),
-        ("shop", "shop", "shop_models", True),
-        ("subtypes", "purchase", "purchase_models", True),
-        ("scenarios", "shop/scenarios", "shop_models", True),
-        ("scenarios", "shop/scenarios", "shop_models", False),
+        ("purchase", "purchase", "purchase_models"),
+        ("constraints", "purchase", "purchase_models"),
+        ("shop", "shop", "shop_models"),
+        ("subtypes", "purchase", "purchase_models"),
+        ("scenarios", "shop/scenarios", "shop_models"),
     ],
 )
 def test_writes_builds_every_binding_program_from_the_generated_packages(
@@ -691,7 +690,6 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
     suite: str,
     programs_dir: str,
     package: str,
-    live: bool,
 ) -> None:
     generated = tmp_path / "generated"
     for binding in ("python", "typescript/src", "rust", "c"):
@@ -703,25 +701,13 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
         builds.append((command, env))
 
     monkeypatch.setattr(RUNNER, "run", record_build)
-    programs = RUNNER.writes_programs(tmp_path / "run", suite, generated, {}, live=live)
+    programs = RUNNER.writes_programs(tmp_path / "run", suite, generated, {})
     commands = [command for command, _ in builds]
-    flag = "--cfg type_bridge_test_plan_capture"
-    needs_capture = live and suite == "scenarios"
-    for command, env in builds:
-        if (
-            command[:2] == ["cargo", "build"]
-            or command == ["npm", "run", "build"]
-            or "develop" in command
-        ):
-            assert (flag in env.get("RUSTFLAGS", "")) == needs_capture
-            # Capture builds keep out of the ordinary Cargo target.
-            capture_target = env.get("CARGO_TARGET_DIR", "").endswith("plan-capture")
-            assert capture_target == needs_capture
-    assert (flag in programs["rust"][2].get("RUSTFLAGS", "")) == needs_capture
-    rust_target = programs["rust"][2].get("CARGO_TARGET_DIR", "")
-    assert rust_target.endswith("plan-capture") == needs_capture
-    assert (programs["python"][2].get("UV_NO_SYNC") == "1") == needs_capture
-    assert any("develop" in command for command in commands) == needs_capture
+    # The programs print their own plan bytes, so every build is the plain library's.
+    for _, env in builds:
+        assert "type_bridge_test_plan_capture" not in env.get("RUSTFLAGS", "")
+    assert all(extra.keys() <= {"PYTHONPATH"} for _, _, extra in programs.values())
+    assert not any("develop" in command for command in commands)
     assert set(programs) == set(RUNNER.BINDINGS)
     assert programs["python"][0][-1].endswith(f"examples/{programs_dir}/python/program.py")
     assert (tmp_path / "run/python" / package).is_dir()
@@ -738,28 +724,17 @@ def test_writes_builds_every_binding_program_from_the_generated_packages(
     assert any(item.endswith(f"examples/{programs_dir}/c/program.c") for item in compile_c)
 
 
-def test_shop_plan_capture_checks_each_attempt_and_keeps_racers_separate(tmp_path: Path) -> None:
-    def capture(label: str, steps: list[str], *, wrong_label: bool = False) -> dict:
-        entry = {}
-        with RUNNER.shop_plan_capture(tmp_path, label, entry, "plans", plans_per_attempt=3) as env:
-            assert Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL"]).read_text() == label
-            frames = [{"call": "wrong" if wrong_label else label, "plans": [s]} for s in steps]
-            Path(env["TYPE_BRIDGE_TEST_PLAN_CAPTURE"]).write_text(
-                "".join(json.dumps(frame) + "\n" for frame in frames)
-            )
-        return entry
-
+def test_a_racer_prints_its_plans_before_each_attempt() -> None:
     steps = ["pay", "take", "order"]
-    twice = capture("direct.python.danial", steps * 2)
-    assert len(twice["plans"]) == 3
-    assert twice["staged"] == 2
-    error = capture("direct.python.iris", steps + ["take", "pay", "order"])["plans"]["error"]
-    assert "repeated a different plan" in error
-    assert (tmp_path / "direct.python.danial-native.jsonl").read_bytes() != (
-        tmp_path / "direct.python.iris-native.jsonl"
-    ).read_bytes()
-    assert "empty capture" in capture("direct.rust.jack", [])["plans"]["error"]
-    assert "mislabeled" in capture("proxy.c.noor", steps, wrong_label=True)["plans"]["error"]
+    bought = ["models", [{"type": "order-line"}]]
+    # Danial lost one conflict: two attempts, one answer.
+    output = [["plans", steps], ["plans", steps], bought]
+    assert RUNNER.take_plans(output) == (steps, 2, [bought])
+    # A retry that stages other plans is not the recorded statement.
+    plans, staged, _ = RUNNER.take_plans([["plans", steps], ["plans", steps[::-1]], bought])
+    assert (plans, staged) == ({"error": "an attempt printed other plans"}, 2)
+    # A program that answers without its plans has nothing to compare.
+    assert RUNNER.take_plans([bought]) == ({"error": "no plans line"}, 0, [bought])
 
 
 def test_race_trace_counts_conflicts_across_packer_claims() -> None:

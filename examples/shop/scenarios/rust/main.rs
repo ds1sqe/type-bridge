@@ -89,6 +89,27 @@ impl<P: IntoPlan<Schema = AppSchema> + Clone> BeforeAnswer for P {
     }
 }
 
+impl<M> Statements<M>
+where
+    Vec<M>: Decode,
+{
+    /// Every plan the statements stage, in order, from the plan bytes accessor.
+    /// A live run prints them before each attempt, so the lines count the attempts.
+    fn plans(&self) -> type_bridge::Result<Value> {
+        let mut plans = Vec::new();
+        for step in &self.before {
+            plans.extend(step.plans()?);
+        }
+        plans.extend(self.answer.plan_bytes()?);
+        let hex = plans.iter().map(|plan| {
+            plan.iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+        Ok(json!(["plans", hex.collect::<Vec<_>>()]))
+    }
+}
+
 impl<M> From<ModelRows<M>> for Statements<M> {
     fn from(answer: ModelRows<M>) -> Self {
         Self {
@@ -108,6 +129,7 @@ where
     Vec<M>: Decode,
 {
     for attempt in 1..=MAX_ATTEMPTS {
+        println!("{}", statements.plans()?);
         let mut tx = db.write_transaction().await?;
         for step in &statements.before {
             step.stage(&mut tx)?;
@@ -157,20 +179,8 @@ where
     Vec<M>: Decode,
 {
     let db = match arguments.next().as_deref() {
-        Some("plans") => {
-            // Every plan the statements stage, in order, without a connection.
-            let mut plans = Vec::new();
-            for step in &statements.before {
-                plans.extend(step.plans()?);
-            }
-            plans.extend(statements.answer.plan_bytes()?);
-            let hex = plans.iter().map(|plan| {
-                plan.iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
-            });
-            return Ok(json!(["plans", hex.collect::<Vec<_>>()]));
-        }
+        // Offline: the plans alone, without a connection.
+        Some("plans") => return Ok(statements.plans()?),
         Some("direct") => Connection::Direct(
             Database::connect(
                 ConnectionOptions::new(
@@ -217,6 +227,7 @@ where
             wait = false;
         }
     } else {
+        println!("{}", statements.plans()?);
         model_answer(db.write(statements.answer).await?, is_deleted)?
     };
     Ok(output)

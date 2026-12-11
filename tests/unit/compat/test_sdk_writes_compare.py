@@ -480,11 +480,11 @@ def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
 
 
 @pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
-def test_an_ordinary_story_with_empty_plan_capture_fails(route: str) -> None:
+def test_an_ordinary_story_without_plan_bytes_fails(route: str) -> None:
     report = shop_report("python")
     report["scenarios"][ALICE]["plans"][route] = []
     assert COMPARE.scenario_cell(ALICE, STORIES[ALICE], SHOP_PLANS, report, route).startswith(
-        "FAIL (plan capture failed: empty or missing capture"
+        "FAIL (no plan bytes: empty or missing"
     )
 
 
@@ -605,9 +605,9 @@ def change_c_order_time(report: dict[str, Any]) -> None:
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
         (
             ALICE,
-            _set(("scenarios", ALICE, "plans", "direct"), {"error": "missing capture label"}),
+            _set(("scenarios", ALICE, "plans", "direct"), {"error": "no plans line"}),
             "direct",
-            "plan capture failed: missing capture label",
+            "no plan bytes: no plans line",
         ),
         (
             PACKERS,
@@ -751,8 +751,8 @@ def test_shop_scenario_names_the_failing_cell(
         ("store", "plan 1 differs from iris's recording in given_rows"),
         ("buyer", "plan 1 differs from iris's recording in given_rows"),
         ("statement", "plan 1 differs from iris's recording in bindings"),
-        ("empty", "plan capture failed: empty or missing capture"),
-        ("error", "plan capture failed: missing capture label"),
+        ("empty", "no plan bytes: empty or missing"),
+        ("error", "no plan bytes: no plans line"),
     ],
 )
 def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str) -> None:
@@ -769,7 +769,7 @@ def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str)
     elif fault == "statement":
         racer["plans"] = SHOP_PLANS[JACK]["jack"]
     else:
-        racer["plans"] = [] if fault == "empty" else {"error": "missing capture label"}
+        racer["plans"] = [] if fault == "empty" else {"error": "no plans line"}
     problems = COMPARE.race_problems(
         LAST_COKE, STORIES[LAST_COKE], SHOP_PLANS[LAST_COKE], reports, route
     )

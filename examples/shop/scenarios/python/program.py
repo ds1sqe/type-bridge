@@ -31,6 +31,15 @@ def model_snapshot(model: Model) -> dict[str, object]:
     }
 
 
+def print_plans(steps: tuple[Plan[object], ...]) -> None:
+    """Every plan the statements stage, in order, from the plan bytes accessor.
+
+    A live run prints them before each attempt, so the lines count the attempts.
+    """
+    plans = [plan.hex() for step in steps for plan in step.plan_bytes()]
+    print(json.dumps(["plans", plans]), flush=True)
+
+
 def race[T](
     database: StepConnection,
     first: tuple[Plan[object], ...],
@@ -41,6 +50,7 @@ def race[T](
     attempt = 0
     while True:
         attempt += 1
+        print_plans((*first, statement))
         try:
             with database.write() as tx:
                 for step in first:
@@ -68,9 +78,8 @@ def main() -> None:
     action = getattr(statements, name)(buyer)
     first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
     if route == "plans":
-        # Every plan the statements stage, in order, without a connection.
-        plans = [plan.hex() for step in (*first, statement) for plan in step.plan_bytes()]
-        print(json.dumps(["plans", plans]))
+        # Offline: the plans alone, without a connection.
+        print_plans((*first, statement))
         return
     if route not in ("direct", "proxy"):
         raise ValueError("Expected direct, proxy or plans")
@@ -92,11 +101,11 @@ def main() -> None:
     wait = racing
     try:
         while True:
-            models = (
-                race(database, first, statement, racing, wait)
-                if racing or first
-                else database.write(statement)
-            )
+            if racing or first:
+                models = race(database, first, statement, racing, wait)
+            else:
+                print_plans((*first, statement))
+                models = database.write(statement)
             print(json.dumps(["models", [model_snapshot(model) for model in models]]), flush=True)
             if not (repeats and models):
                 return
