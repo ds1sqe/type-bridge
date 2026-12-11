@@ -308,7 +308,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         .map(|program| limits.annotate(program))
     }
 
-    /// Inspect filtered replacement and its native conditional or proxy key check.
+    /// Inspect filtered replacement.
     /// No transaction, binding hook or capability fetch is performed.
     pub fn explain_update_on_target(
         &self,

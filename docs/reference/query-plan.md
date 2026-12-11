@@ -2318,11 +2318,9 @@ and returning delete through the same native/proxy preparation owners.
 `ProjectedCrudExecutor::explain_single_write_on_target` retains the single-write
 inline compiler and its normal batch fallback. Filtered replacement/deletion
 use `explain_update_on_target` / `explain_delete_on_target` on the filter
-executor. Native single and filtered updates describe an empty-result key check
-as conditional; proxy programs retain their unconditional key-check statement.
-When conditional key reads could exceed a native update's statement ceiling,
-the explanation records that ceiling in `possible_statement_limit_refusal`
-and execution charges the reads only when the mutation result requires them.
+executor. When an explicit statement ceiling lies inside the range of
+statements a program can take, so that only some executions exceed it, the
+explanation records that ceiling in `possible_statement_limit_refusal`.
 A ceiling below the minimum refuses inspection immediately. At or above the
 maximum, or with an unset ceiling, the field is absent.
 These entry points use already captured target policy without fetching capabilities
@@ -2486,14 +2484,36 @@ counts. A mixed relation Put adds one mutation group, plus any additional first
 role/type miss groups, within the same client request and transaction.
 
 A manager or projected batch runs in one transaction but can take several
-statements. A batch whose rows name more than 64 IIDs (their own and their
-players') runs at most 64 rows to a statement; a row too wide for one
-statement runs in pieces; and rows of a replacement that give different keys
-run in separate statements. TypeDB checks `@key` and `@unique` at each statement, not at
-commit, and refuses a clash with `CNT9`. So a key swap succeeds when both
-rows land in one statement, and meets `CNT9` when they land in different
-ones, for example rows 0 and 129 of a 130-row batch; the whole batch then
-rolls back. The caller chooses the batch.
+statements:
+
+- A batch whose rows name more than 64 IIDs (their own and their players')
+  runs at most 64 rows to a statement, and a batch past another limit of one
+  statement is cut into several. A row too wide for one statement runs in
+  pieces.
+- A replacement batch of a Rust dynamic manager (`update_many_and_get_exact`)
+  runs one statement per row when a row changes an `@unique` value, two rows
+  name one IID, or a row refers to a thing of its own type.
+- In the same replacement batches, rows that give different keys run in
+  separate statements. Rows are grouped only into consecutive runs: rows
+  that give, omit, then give a key are three statements; ordered give, give,
+  omit they are two.
+- A partial update batch of a Rust manager (`EntityManager::update_many`)
+  that mixes rows named by IID and by key, changes an `@unique` value, or
+  names one IID twice runs its rows one after another, as stages of one
+  statement while they fit.
+
+None of the key splitting applies to SDK (projected) batches: their update
+keys are empty, so only the size limits of the first item split them.
+
+TypeDB checks `@key` and `@unique` after each write stage, not at commit,
+and refuses a clash with `CNT9`; the whole batch then rolls back. Two rows
+that swap values in one stage succeed. Across stages or statements a row can
+take a value only after the row holding it has given it up, so a swap meets
+`CNT9`: rows 0 and 129 of a 130-row batch, an `@unique` swap in a Rust
+manager batch, or a key swap with a row that omits its key between the two
+rows. Moving b to a fresh value and then a to b's old one succeeds only in
+that order. So a swap's outcome can depend on row order. The caller chooses
+the batch.
 
 Nonliteral IID predicates nested under negation additionally require
 `query.pattern.negated-given-iid`. TypeDB 3.12.3 can close the provider

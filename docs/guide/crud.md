@@ -61,9 +61,11 @@ written. Batch results also associate each returned root with its original
 input index. Missing inputs contribute no items. A returning delete captures
 the stored fields and IID before removing the model.
 
-An update writes a key like any other field, as TypeDB does, and a
-replacement that leaves the key out keeps it. TypeDB refuses a write that
-leaves two things with one key (`CNT9`). Pass the existing transaction to
+An update of a row named by its IID writes a key like any other field, as
+TypeDB does; a row named by its key uses that key to find the thing. Only
+the Rust dynamic managers can leave the key out of a replacement, which then
+keeps the stored key; the TypeScript and C managers require it. TypeDB
+refuses a write that leaves two things with one key (`CNT9`). Pass the existing transaction to
 its manager to group writes. TypeScript rows are immutable. Change stored data with a
 write plan such as `Item.get(key).set({ .. })`. The [TypeScript](typescript.md), [Rust](rust.md) and [C](c.md)
 guides give the language-specific signatures.
