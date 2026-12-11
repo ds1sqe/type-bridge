@@ -2473,6 +2473,13 @@ every SDK. They are the bytes a plan capture build (the test-only
 dispatches. The writes suite compares each SDK's bytes for the shop
 scenarios against the core's recordings.
 
+The number of plans a statement runs and their shapes are not a stable
+contract between releases: a later release may split a read into other
+plans, change a fetch or its row cap, or record other digests and
+capabilities. Use the bytes to compare two builds of the same library, for
+example one SDK against another or a statement against its recording, not
+to pin a statement's plans across an upgrade.
+
 
 ## Registry-backed ORM managers
 
