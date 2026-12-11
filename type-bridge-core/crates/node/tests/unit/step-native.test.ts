@@ -42,7 +42,7 @@ interface StepNative {
     arith(op: string, lhs: StepValue, rhs: StepValue): StepValue;
     thing(thing: StepThing): StepValue;
   };
-  stepInsertMany(type: string, owns: string[][], values: StepValue[][]): Step;
+  stepInsertMany(type: string, owns: string[][], values: StepValue[][], roles: string[][], players: StepThing[][]): Step;
   NodeStepProgram: { withAuthority(authority: unknown, step: Step): StepProgram };
   stepInsert(
     type: string,
@@ -188,9 +188,9 @@ test("a native step program explains as text its statements in order", () => {
 
 test("native rows hold literals alone and a thing is only a function argument", () => {
   const item = native.NodeStepThing.get(ITEM, "item-id", text("I1"));
-  const read = native.stepInsertMany(ITEM, [[owns(ITEM, "stock")]], [[item.field("stock")]]);
+  const read = native.stepInsertMany(ITEM, [[owns(ITEM, "stock")]], [[item.field("stock")]], [[]], [[]]);
   assert.throws(() => native.NodeStepProgram.withAuthority(authority, read), /query_plan_step_rows_literal/);
-  const rows = native.stepInsertMany(ITEM, [[owns(ITEM, "item-id")]], [[text("N1")]]);
+  const rows = native.stepInsertMany(ITEM, [[owns(ITEM, "item-id")]], [[text("N1")]], [[]], [[]]);
   assert.throws(() => native.NodeStepProgram.withAuthority(authority, rows.limit(1)), /query_plan_step_rows_alone/);
   // Counted, the rows' statement ends in TypeDB's count of its rows.
   assert.match(native.NodeStepProgram.withAuthority(authority, rows.count()).explainText(), /reduce \$PlanCount = count;/);
