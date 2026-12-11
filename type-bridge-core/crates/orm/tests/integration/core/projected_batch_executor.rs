@@ -2563,27 +2563,12 @@ impl type_bridge_orm::_entity::TypeBridgeEntity for PartialUpdateEntity {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires a live TypeDB server"]
-async fn conditional_partial_update_matches_looped_answers_live() {
-    use type_bridge_orm::_dynamic::DynamicAttributeMap;
-    use type_bridge_orm::_manager::DynamicEntityManager;
-    use type_bridge_orm::AttributeValue;
-    let _guard = crate::common::integration_test_guard().await;
-    let database = setup_db().await;
-    database.delete_database().await.unwrap();
-    database.create_database().await.unwrap();
-    let key = String::from("partial-key");
-    let name = String::from("partial-name");
-    let tag = String::from("partial-tag");
-    let person = String::from("partial-person");
-    let email = String::from("partial-email");
-    let yaml = format!(
-        "format: typebridge.schema/v2\nattributes:\n  {key}: {{ value: string }}\n  {name}: {{ value: string }}\n  {tag}: {{ value: string }}\n  {email}: {{ value: string }}\nentities:\n  {person}:\n    owns:\n      {key}: {{ key: true }}\n      {name}: {{ card: {{ min: 0, max: 1 }} }}\n      {tag}: {{ card: {{ min: 0 }} }}\n      {email}: {{ unique: true, card: {{ min: 0, max: 1 }} }}\n"
-    );
+/// Defines `partial-person` (an `@key`, an optional name, many tags and an
+/// `@unique` email) and returns its installed projection.
+async fn partial_person_schema(database: &Database) -> InstalledRuntimeProjection {
+    let yaml = "format: typebridge.schema/v2\nattributes:\n  partial-key: { value: string }\n  partial-name: { value: string }\n  partial-tag: { value: string }\n  partial-email: { value: string }\nentities:\n  partial-person:\n    owns:\n      partial-key: { key: true }\n      partial-name: { card: { min: 0, max: 1 } }\n      partial-tag: { card: { min: 0 } }\n      partial-email: { unique: true, card: { min: 0, max: 1 } }\n";
     let documents =
-        SchemaDocumentSet::parse([(DocumentId::new("partial.yaml").unwrap(), yaml.as_str())])
-            .unwrap();
+        SchemaDocumentSet::parse([(DocumentId::new("partial.yaml").unwrap(), yaml)]).unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
         &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
@@ -2600,7 +2585,26 @@ async fn conditional_partial_update_matches_looped_answers_live() {
         .unwrap(),
     )
     .unwrap();
-    database.execute_raw(&format!("define attribute {key}, value string; attribute {name}, value string; attribute {tag}, value string; attribute {email}, value string; entity {person}, owns {key} @key, owns {name} @card(0..1), owns {tag} @card(0..), owns {email} @unique @card(0..1);"), TxType::Schema).await.unwrap();
+    database.execute_raw("define attribute partial-key, value string; attribute partial-name, value string; attribute partial-tag, value string; attribute partial-email, value string; entity partial-person, owns partial-key @key, owns partial-name @card(0..1), owns partial-tag @card(0..), owns partial-email @unique @card(0..1);", TxType::Schema).await.unwrap();
+    installed
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn conditional_partial_update_matches_looped_answers_live() {
+    use type_bridge_orm::_dynamic::DynamicAttributeMap;
+    use type_bridge_orm::_manager::DynamicEntityManager;
+    use type_bridge_orm::AttributeValue;
+    let _guard = crate::common::integration_test_guard().await;
+    let database = setup_db().await;
+    database.delete_database().await.unwrap();
+    database.create_database().await.unwrap();
+    let key = String::from("partial-key");
+    let name = String::from("partial-name");
+    let tag = String::from("partial-tag");
+    let person = String::from("partial-person");
+    let email = String::from("partial-email");
+    let installed = partial_person_schema(&database).await;
     let registry = installed.manager_registry().unwrap();
     let manager = DynamicEntityManager::from_registry(
         &database,
@@ -3084,6 +3088,163 @@ select $root; distinct;
     }
     eprintln!(
         "generic returning deletion: mixed key/IID selectors, missing omitted, requested order, capture+delete only, final-delete rollback"
+    );
+    database.delete_database().await.unwrap();
+}
+
+/// A row named by IID holds its key as a field, as TypeDB does: the key it
+/// gives is written and the key it leaves out is kept, whether the update
+/// is narrow or wide, alone or in a batch, and next to rows named by key.
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn rows_named_by_iid_write_the_key_they_give_and_keep_the_one_they_omit_live() {
+    use type_bridge_orm::_dynamic::DynamicAttributeMap;
+    use type_bridge_orm::_manager::{DynamicEntityManager, EntityManager};
+    use type_bridge_orm::AttributeValue;
+    let _guard = crate::common::integration_test_guard().await;
+    let database = setup_db().await;
+    database.delete_database().await.unwrap();
+    database.create_database().await.unwrap();
+    let installed = partial_person_schema(&database).await;
+    let registry = installed.manager_registry().unwrap();
+    let people = DynamicEntityManager::from_registry(
+        &database,
+        registry.clone(),
+        registry.entity("partial-person").unwrap(),
+    );
+    let text = |value: &str| AttributeValue::String(value.into());
+    let named = |name: &str| -> DynamicAttributeMap { vec![("partial-name".into(), text(name))] };
+    let keyed = |key: &str, name: &str| -> DynamicAttributeMap {
+        vec![
+            ("partial-key".into(), text(key)),
+            ("partial-name".into(), text(name)),
+        ]
+    };
+    let tagged = |mut fields: DynamicAttributeMap| {
+        fields.extend((0..300).map(|index| ("partial-tag".into(), text(&format!("t-{index:03}")))));
+        fields
+    };
+    let stored = |iid: String| {
+        let people = &people;
+        async move {
+            let row = people.get_by_iid_exact(&iid).await.unwrap().unwrap();
+            let one = |name: &str| {
+                row.attributes
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value.clone())
+            };
+            let tags = row
+                .attributes
+                .iter()
+                .filter(|(field, _)| field == "partial-tag")
+                .count();
+            (one("partial-key"), one("partial-name"), tags)
+        }
+    };
+    let iids = people
+        .insert_many(&[keyed("ann", "Ann"), keyed("bob", "Bob"), keyed("cy", "Cy")])
+        .await
+        .unwrap();
+    let (ann, bob, cy) = (iids[0].clone(), iids[1].clone(), iids[2].clone());
+
+    people.update_exact(&ann, &named("Ann 2")).await.unwrap();
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("ann")), Some(text("Ann 2")), 0)
+    );
+
+    // Ann's row leaves her key out and Bob's row changes his: two shapes in
+    // one call, each answered as its narrow update would be.
+    people
+        .update_many_and_get_exact(&[
+            (ann.clone(), named("Ann 3")),
+            (bob.clone(), keyed("bobby", "Bob 3")),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("ann")), Some(text("Ann 3")), 0)
+    );
+    assert_eq!(
+        stored(bob.clone()).await,
+        (Some(text("bobby")), Some(text("Bob 3")), 0)
+    );
+
+    // 300 tags do not fit one statement, so the update runs in pieces.
+    people
+        .update_exact(&ann, &tagged(named("Ann 4")))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("ann")), Some(text("Ann 4")), 300)
+    );
+    people
+        .update_exact(&ann, &tagged(keyed("anna", "Ann 5")))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("anna")), Some(text("Ann 5")), 300)
+    );
+
+    // Cy is named by IID and changes his key; Ann is named by her key.
+    let typed =
+        EntityManager::<PartialUpdateEntity>::from_registry(&database, registry.clone()).unwrap();
+    typed
+        .update_many(&[
+            PartialUpdateEntity {
+                iid: Some(cy.clone()),
+                fields: vec![("partial-key", text("cyd")), ("partial-name", text("Cy 6"))],
+            },
+            PartialUpdateEntity {
+                iid: None,
+                fields: vec![
+                    ("partial-key", text("anna")),
+                    ("partial-name", text("Ann 6")),
+                ],
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(cy.clone()).await,
+        (Some(text("cyd")), Some(text("Cy 6")), 0)
+    );
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("anna")), Some(text("Ann 6")), 300)
+    );
+    // Cy's row is too wide for one statement, so it runs in pieces.
+    let wide: Vec<_> = [("partial-key", text("cy7")), ("partial-name", text("Cy 7"))]
+        .into_iter()
+        .chain((0..300).map(|index| ("partial-tag", text(&format!("t-{index:03}")))))
+        .collect();
+    typed
+        .update_many(&[
+            PartialUpdateEntity {
+                iid: Some(cy.clone()),
+                fields: wide,
+            },
+            PartialUpdateEntity {
+                iid: None,
+                fields: vec![
+                    ("partial-key", text("anna")),
+                    ("partial-name", text("Ann 7")),
+                ],
+            },
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        stored(cy.clone()).await,
+        (Some(text("cy7")), Some(text("Cy 7")), 300)
+    );
+    assert_eq!(
+        stored(ann.clone()).await,
+        (Some(text("anna")), Some(text("Ann 7")), 300)
     );
     database.delete_database().await.unwrap();
 }

@@ -51,10 +51,13 @@ pub(super) fn requires_sequence(
         return Ok(false);
     }
     if kind == WriteKind::PartialUpdate {
+        // A row without an IID that gives only keys writes nothing.
         if rows.iter().all(|row| {
-            row.fields
-                .iter()
-                .all(|(field, _)| shape.keys.contains(field))
+            row.iid.is_none()
+                && row
+                    .fields
+                    .iter()
+                    .all(|(field, _)| shape.keys.contains(field))
         }) {
             return Ok(false);
         }
@@ -358,7 +361,7 @@ fn one(
             }
             patterns.push(QueryPattern::Try { patterns: lookup }.into());
         }
-        prepared.push((root, fields, players, patterns));
+        prepared.push((root, fields, players, patterns, row.iid.is_some()));
     }
     let mut pipeline = if initial.is_empty() {
         Vec::new()
@@ -366,7 +369,7 @@ fn one(
         vec![Stage::Match { patterns: initial }]
     };
     let mut outputs = Vec::new();
-    for (root, fields, players, patterns) in prepared {
+    for (root, fields, players, patterns, named_by_iid) in prepared {
         if !patterns.is_empty() {
             if outputs.is_empty() {
                 if let [Stage::Match { patterns: first }] = pipeline.as_mut_slice() {
@@ -447,8 +450,11 @@ fn one(
         } else {
             let keyed_partial = kind == WriteKind::PartialPut
                 && fields.iter().any(|(field, _)| shape.keys.contains(field));
+            // A row named by IID writes its keys, as in a batch named only by IID.
             let (seed, attached): (Vec<_>, Vec<_>) = fields.into_iter().partition(|(field, _)| {
-                !(keyed_partial || kind == WriteKind::PartialUpdate) || shape.keys.contains(field)
+                !(keyed_partial || kind == WriteKind::PartialUpdate)
+                    || (shape.keys.contains(field)
+                        && !(kind == WriteKind::PartialUpdate && named_by_iid))
             });
             if kind != WriteKind::PartialUpdate {
                 pipeline.push(Stage::Put {
@@ -578,6 +584,9 @@ pub(super) fn build(
             let mut piece_shape = shape.clone();
             if !piece_shape.single_input {
                 piece_shape.return_documents = false;
+            }
+            if kind == WriteKind::PartialUpdate && rows[offset].iid.is_some() {
+                piece_shape.keys = &[];
             }
             programs.push_back(
                 if kind == WriteKind::MatchPut

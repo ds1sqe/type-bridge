@@ -1683,12 +1683,12 @@ impl ManagerPlans {
             .filter(|field| field.is_key())
             .map(|field| self.ownership(&type_id, &field.attr_name))
             .collect::<Result<Vec<_>>>()?;
-        // Updates of things named by IID treat a key like any other field: a
-        // changed key is written, as TypeDB does.
-        let by_iid = matches!(
-            kind,
-            super::bulk_write::WriteKind::Update | super::bulk_write::WriteKind::PartialUpdate
-        ) && rows.iter().all(|row| row.iid.is_some());
+        // A row named by IID holds its key as a field, as TypeDB does: a
+        // replacement writes the keys it gives and keeps the ones it leaves
+        // out (the shape's keys), and a partial update writes the keys given.
+        let replacement = kind == super::bulk_write::WriteKind::Update;
+        let by_iid = kind == super::bulk_write::WriteKind::PartialUpdate
+            && rows.iter().all(|row| row.iid.is_some());
         let keys = if by_iid {
             Vec::new()
         } else if kind == super::bulk_write::WriteKind::PartialPut
@@ -1701,7 +1701,7 @@ impl ManagerPlans {
         let cleared_fields = descriptor
             .owned_attributes()
             .iter()
-            .filter(|field| (by_iid || !field.is_key()) && !field.is_ordered)
+            .filter(|field| (replacement || by_iid || !field.is_key()) && !field.is_ordered)
             .map(|field| self.ownership(&type_id, &field.attr_name))
             .collect::<Result<Vec<_>>>()?;
         let document_roles = if single || kind == super::bulk_write::WriteKind::DeleteReturning {

@@ -234,6 +234,46 @@ pub(crate) fn build_many(
     complete: bool,
     ordinal_offset: usize,
 ) -> Result<Vec<BuiltPlan>, Diagnostic> {
+    if kind == WriteKind::Update && !shape.keys.is_empty() {
+        // A replacement writes the keys its row gives and keeps the ones it
+        // leaves out, so rows that give different keys are separate statements.
+        let given = |row: &WriteRow<'_>| {
+            shape
+                .keys
+                .iter()
+                .filter(|key| row.fields.iter().any(|(field, _)| field == *key))
+                .collect::<Vec<_>>()
+        };
+        let mut plans = Vec::new();
+        let mut start = 0;
+        while start < rows.len() {
+            let keys = given(&rows[start]);
+            let end = start
+                + rows[start..]
+                    .iter()
+                    .take_while(|row| given(row) == keys)
+                    .count();
+            let kept = shape
+                .keys
+                .iter()
+                .filter(|key| !keys.contains(key))
+                .cloned()
+                .collect::<Vec<_>>();
+            plans.extend(build_many_shape(
+                authority,
+                kind,
+                WriteShape {
+                    keys: &kept,
+                    ..shape.clone()
+                },
+                &rows[start..end],
+                complete,
+                ordinal_offset + start,
+            )?);
+            start = end;
+        }
+        return Ok(plans);
+    }
     match build_many_shape(
         authority,
         kind,
