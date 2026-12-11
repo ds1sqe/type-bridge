@@ -191,6 +191,27 @@ fn clearing_the_two_cheapest_items_lints_though_the_snapshot_orders_them() {
 }
 
 #[test]
+fn only_a_window_the_caller_wrote_is_judged_without_the_snapshot() {
+    let item = Thing::exact(entity("item"));
+    let price = vec![(item.field(attribute("price")), OrderDirection::Ascending)];
+    let by_price = item.step().sort(price);
+    // The caller cut the items: the delete is built once more without its
+    // snapshot, to lint the cut as written.
+    for cut in [
+        by_price.limit(2).delete(&item),
+        by_price.delete(&item).first(),
+        by_price.offset(1).delete(&item).one(),
+    ] {
+        assert!(cut.record().unwrap().caller_window());
+    }
+    // Every item, or `one()`'s own `limit 2`: nothing the caller cut, so
+    // nothing to lint and one build.
+    for whole in [by_price.delete(&item), by_price.delete(&item).one()] {
+        assert!(!whole.record().unwrap().caller_window());
+    }
+}
+
+#[test]
 fn a_level_is_set_for_every_lint_or_for_one_code() {
     let levels = LintLevels::new(LintLevel::Allow)
         .with(WINDOW, LintLevel::Deny)

@@ -407,22 +407,26 @@ fn cancels_an_order(buyer: &str) -> Step {
     .delete()
 }
 
-fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> [Step; N]) {
-    use type_bridge_orm::{InstalledRuntimeProjection, step_program::StepProgram};
+/// The writes suite's shop, as the Rust SDK installs it.
+fn shop_registry() -> std::sync::Arc<type_bridge_orm::_registry::DescriptorRegistry> {
+    use type_bridge_orm::InstalledRuntimeProjection;
 
     let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
     let source = fs::read_to_string(suite.join("schema/fragments/shelf.yaml")).unwrap();
     let profile = purchase_plan::PROFILE;
     let authority = support::authority_with(&source, "sdk-writes-scenarios", profile);
-    let registry = InstalledRuntimeProjection::try_new(support::rust_projection_on(
-        &source,
-        "shelf.yaml",
-        profile,
-    ))
-    .unwrap()
-    .with_schema_authority(&authority)
-    .shared_match_registry()
-    .unwrap();
+    InstalledRuntimeProjection::try_new(support::rust_projection_on(&source, "shelf.yaml", profile))
+        .unwrap()
+        .with_schema_authority(&authority)
+        .shared_match_registry()
+        .unwrap()
+}
+
+fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> [Step; N]) {
+    use type_bridge_orm::step_program::StepProgram;
+
+    let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
+    let registry = shop_registry();
     let stories: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(suite.join("scenarios.json")).unwrap()).unwrap();
     let story = &stories["scenarios"][scenario];
@@ -692,6 +696,53 @@ fn shop_plans_match_each_actors_recording() {
     check_shop_plan("noor_adds_her_paperback_to_the_catalog", |_| {
         [adds_a_paperback()]
     });
+}
+
+/// Noor stocks two more books in one `insert_many`.
+fn stocks_two_books() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, TypeId, TypeKind},
+        query_steps::{Row, Value, insert_many},
+        schema::OwnsFactId,
+        value::{CanonicalString, CanonicalValue},
+    };
+    let book = TypeId::new(TypeKind::Entity, "book").unwrap();
+    let sku = OwnsFactId::new(
+        TypeId::new(TypeKind::Entity, "item").unwrap(),
+        AttributeId::new("sku").unwrap(),
+    )
+    .unwrap();
+    let row = |word: &str| {
+        let value = CanonicalValue::String(CanonicalString::new(word).unwrap());
+        Row::from(vec![(sku.clone(), Value::literal(value))])
+    };
+    insert_many(book, vec![row("atlas"), row("almanac")])
+}
+
+/// Each shop statement explains its lints, whatever its models come back
+/// through: the shelf B-bay clears and the order the packers take are cut
+/// by a price and a time that can tie; a cancel and a bulk insert cut
+/// nothing.
+#[test]
+fn every_shop_statement_explains_its_lints() {
+    use type_bridge_orm::step_program::StepProgram;
+
+    let registry = shop_registry();
+    let lints = |statement: Step| -> Vec<String> {
+        StepProgram::new(registry.clone(), statement.record().unwrap())
+            .unwrap()
+            .explain()
+            .unwrap()
+            .lints
+            .into_iter()
+            .map(|lint| lint.code)
+            .collect()
+    };
+    let window = vec!["lint_window_order".to_owned()];
+    assert_eq!(lints(clears_its_sold_out_shelf("B-bay")), window);
+    assert_eq!(lints(takes_the_oldest_open_order()), window);
+    assert_eq!(lints(cancels_an_order("jack")), Vec::<String>::new());
+    assert_eq!(lints(stocks_two_books()), Vec::<String>::new());
 }
 
 #[test]

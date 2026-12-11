@@ -1230,6 +1230,13 @@ impl Recorded {
     pub fn utility_window(&self) -> bool {
         self.default_window || matches!(self.result, StepResult::One(_))
     }
+
+    /// Whether the caller wrote a window: an `offset`, or a `limit` or
+    /// `first` the library did not write. Only such a window can lint.
+    #[must_use]
+    pub fn caller_window(&self) -> bool {
+        self.builder.windows() > usize::from(self.utility_window())
+    }
 }
 
 /// The rows a read returns without a limit of its own: the default window,

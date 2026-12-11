@@ -856,6 +856,14 @@ impl PlanBuilder {
         }
     }
 
+    /// The `offset` and `limit` stages recorded so far.
+    pub(crate) fn windows(&self) -> usize {
+        self.stages
+            .iter()
+            .filter(|stage| matches!(stage, Stage::Offset { .. } | Stage::Limit { .. }))
+            .count()
+    }
+
     /// Intersect a result window with an immediately preceding authored limit.
     pub(crate) fn step_limit(&mut self, maximum: u64) {
         if let Some(Stage::Limit { rows }) = self.stages.last_mut() {

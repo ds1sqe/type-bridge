@@ -110,6 +110,7 @@ impl StepProgram {
     pub fn new(registry: Arc<DescriptorRegistry>, recorded: Recorded) -> Result<Self, Diagnostic> {
         let authority = MatchRequestAdapterAuthority::from_registry(&registry)?;
         let utility_window = recorded.utility_window();
+        let caller_window = recorded.caller_window();
         let semantics = authority
             .context()
             .managed_state()
@@ -124,22 +125,20 @@ impl StepProgram {
         } = recorded;
         let rows = answer_rows(&result);
         let lints = |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window);
-        let mut found = Vec::new();
-        let body = match models {
+        let (body, found) = match models {
             Models::None => {
-                let plans;
-                (plans, found) = built(
+                let (plans, found) = built(
                     &builder,
                     authority.declared(),
                     semantics,
                     utility_window,
                     &mut result,
                 )?;
-                Body::Plans(plans)
+                (Body::Plans(plans), found)
             }
             Models::Columns => {
                 let plan = builder.build(authority.declared(), semantics)?;
-                found = lints(&plan)?;
+                let found = lints(&plan)?;
                 let QueryOutput::Rows { columns } = plan.output() else {
                     return Err(Diagnostic::new(
                         ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
@@ -184,25 +183,40 @@ impl StepProgram {
                     })
                     .map(|(binding, _)| *binding)
                     .collect();
-                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+                (
+                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
+                    found,
+                )
             }
             Models::Written { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
                 // Before a delete of the thing, this is its snapshot,
-                // whose windows are linted as the caller wrote them.
-                let written = builder.build(authority.declared(), semantics.clone())?;
+                // whose windows are linted as the caller wrote them: the
+                // statement is built a second time without it only when
+                // the caller wrote a window.
+                let written = caller_window
+                    .then(|| builder.build(authority.declared(), semantics.clone()))
+                    .transpose()?;
                 builder.fetch_held(thing, roles);
                 let plan = builder.build(authority.declared(), semantics)?;
-                found = snapshot_lints(&written, &plan, authority.declared(), utility_window)?;
+                let found = match &written {
+                    Some(written) => {
+                        snapshot_lints(written, &plan, authority.declared(), utility_window)?
+                    }
+                    None => lints(&plan)?,
+                };
                 let mut stack = crate::match_request::build_plan_fetch_stack(
                     &registry,
                     &plan,
                     &[(thing, descriptor(&type_id))],
                 )?;
                 stack.rows = rows;
-                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+                (
+                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
+                    found,
+                )
             }
             Models::Rows { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
@@ -212,12 +226,17 @@ impl StepProgram {
                     builder.build_step_row_models(authority.declared(), semantics, thing, roles)?;
                 // Rows recorded one by one fetch the thing each creates.
                 let thing = plans.projection_plan().fetched_thing().unwrap_or(thing);
+                // Every split statement has the projection plan's stages.
+                let found = lints(plans.projection_plan())?;
                 let stack = crate::match_request::build_bulk_plan_fetch_stack(
                     &registry,
                     plans,
                     (thing, descriptor(&type_id)),
                 )?;
-                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
+                (
+                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
+                    found,
+                )
             }
         };
         Ok(Self {
