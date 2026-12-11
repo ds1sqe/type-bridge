@@ -3384,7 +3384,6 @@ dependencies = [
  "type-bridge",
  "type-bridge-cli",
  "type-bridge-contract",
- "type-bridge-orm",
  "type-bridge-perf-stages",
  "type-bridge-schema",
  "type-bridge-schema-codegen",

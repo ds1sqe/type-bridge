@@ -73,7 +73,6 @@ const PIPELINES: [(&str, usize); 8] = [
 enum Failure {
     Usage(String),
     Sdk(type_bridge::Error),
-    Orm(type_bridge_orm::OrmError),
     Migration(String),
     Answer(String),
     Io(std::io::Error),
@@ -84,7 +83,6 @@ impl fmt::Display for Failure {
         match self {
             Self::Usage(message) => write!(formatter, "usage: {message}"),
             Self::Sdk(error) => write!(formatter, "sdk: {error}"),
-            Self::Orm(error) => write!(formatter, "database admin: {error}"),
             Self::Migration(message) => write!(formatter, "migration: {message}"),
             Self::Answer(message) => write!(formatter, "unexpected answer: {message}"),
             Self::Io(error) => write!(formatter, "io: {error}"),
@@ -95,12 +93,6 @@ impl fmt::Display for Failure {
 impl From<type_bridge::Error> for Failure {
     fn from(error: type_bridge::Error) -> Self {
         Self::Sdk(error)
-    }
-}
-
-impl From<type_bridge_orm::OrmError> for Failure {
-    fn from(error: type_bridge_orm::OrmError) -> Self {
-        Self::Orm(error)
     }
 }
 
@@ -292,31 +284,20 @@ environments:
     }
 }
 
-/// Delete a managed database and its migration journal.
+fn connect_options(config: &Config, database: &str) -> ConnectionOptions {
+    ConnectionOptions::new(config.address.clone(), database.to_owned())
+        .credentials(config.username.clone(), config.password.clone())
+        .http_port(config.http_port)
+}
+
+/// Delete a managed database and its migration journal, if they exist:
+/// only a connection bound to the package deletes the pair.
 async fn drop_databases(config: &Config, database: &str) -> Result<()> {
-    for name in [
-        database.to_owned(),
-        format!(
-            "{database}{}",
-            type_bridge_contract::reserved::TYPEBRIDGE_JOURNAL_DATABASE_SUFFIX
-        ),
-    ] {
-        let admin = type_bridge_orm::Database::connect_with_options(
-            &config.address,
-            &name,
-            &config.username,
-            &config.password,
-            {
-                let mut options = type_bridge_orm::ConnectOptions::default();
-                options.http_port = config.http_port;
-                options
-            },
-        )
+    Database::connect(connect_options(config, database))
+        .await?
+        .with_schema(purchase_models::package())?
+        .delete_database()
         .await?;
-        if admin.database_exists().await? {
-            admin.delete_database().await?;
-        }
-    }
     Ok(())
 }
 
@@ -643,11 +624,8 @@ fn data_pipeline(
 ) -> Result<Vec<Sample>> {
     let database = database_name(name);
     let measured = async {
-        let options = ConnectionOptions::new(config.address.clone(), database.clone())
-            .credentials(config.username.clone(), config.password.clone())
-            .http_port(config.http_port);
         let target = Target {
-            db: Database::connect(options)
+            db: Database::connect(connect_options(config, &database))
                 .await?
                 .with_schema(purchase_models::package())?,
             package: purchase_models::package(),

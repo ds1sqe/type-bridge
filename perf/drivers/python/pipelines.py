@@ -45,8 +45,7 @@ from type_bridge_core import (
     plan_authority,
 )
 
-from perf.drivers.workspace import PROFILE, SCOPE, Workspace, drop
-from perf.released.python import load_module
+from perf.drivers.workspace import PROFILE, SCOPE, Workspace
 
 if TYPE_CHECKING:
     from type_bridge.plan import Plan, PlanBuilder
@@ -348,7 +347,7 @@ def run_pipeline(
         finally:
             db.close()
     finally:
-        drop(config.address, config.http_port, config.username, config.password, database)
+        workspace.drop(database, config.username, config.password)
 
 
 def parse(argv: Sequence[str] | None, env: dict[str, str]) -> Config:
@@ -407,11 +406,9 @@ def binding(config: Config, declared: bytes) -> dict[str, object]:
 def main(argv: Sequence[str] | None = None) -> int:
     config = parse(argv, dict(os.environ))
     stages = _stage_reader()
-    workspace = Workspace.create(
-        config.work_dir, config.cli, config.address, config.http_port, python_models=True
-    )
+    workspace = Workspace.create(config.work_dir, config.cli, config.address, config.http_port)
     global _builder
-    package = load_module(workspace.root / "generated/perf_models")
+    package = workspace.models()
     _builder = importlib.import_module("._legacy", package.__name__)._adapters.Plan.builder
     declared = workspace.declared()
     if config.binding:

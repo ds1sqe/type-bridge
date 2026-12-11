@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import inspect
 import re
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -28,22 +27,27 @@ NODE_DRIVER = ROOT / "perf/drivers/node/pipelines.cjs"
 C_DRIVER = ROOT / "perf/drivers/c/pipelines.c"
 
 
-def test_drop_removes_current_journal_and_closes_both_handles(
-    monkeypatch: pytest.MonkeyPatch,
+def test_drop_deletes_the_pair_through_the_generated_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    managed = Mock()
-    journal = Mock()
-    connect = Mock(side_effect=[managed, journal])
-    monkeypatch.setitem(
-        sys.modules, "type_bridge_core", SimpleNamespace(PyDatabase=Mock(connect=connect))
+    # A bare connection refuses to delete a database with a journal; the
+    # generated package's connection deletes both.
+    db = Mock()
+    models = SimpleNamespace(DirectConnectionPolicy=lambda *policy: policy, connect=Mock())
+    models.connect.return_value = db
+    loaded: list[Path] = []
+    monkeypatch.setattr(workspace, "load_module", lambda path: loaded.append(path) or models)
+
+    workspace.Workspace(tmp_path, Path("cli"), "localhost:1729", 8000).drop(
+        "purchase", "admin", "password"
     )
 
-    workspace.drop("localhost:1729", 8000, "admin", "password", "purchase")
-
-    assert [call.args[1] for call in connect.call_args_list] == ["purchase", "purchase__tb_journal"]
-    for handle in (managed, journal):
-        handle.delete_database.assert_called_once_with()
-        handle.close.assert_called_once_with()
+    assert loaded == [tmp_path / "generated/perf_models"]
+    models.connect.assert_called_once_with(
+        ("localhost:1729", "purchase", "admin", "password", 8000)
+    )
+    db.delete_database.assert_called_once_with()
+    db.close.assert_called_once_with()
 
 
 def test_the_python_driver_calls_only_current_plan_builder_methods() -> None:
