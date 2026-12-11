@@ -1189,6 +1189,9 @@ pub struct Recorded {
     /// The read had no limit of its own and got the default window: an
     /// answer of more than [`DEFAULT_ROWS`] rows is refused.
     pub default_window: bool,
+    /// The leading match holds a condition no row satisfies, such as an
+    /// empty set of IIDs: the statement answers no rows without being sent.
+    pub matches_nothing: bool,
 }
 
 /// The rows a read returns without a limit of its own: the default window,
@@ -1397,6 +1400,8 @@ struct Flatten {
     owner: usize,
     /// Cross pairs recorded, by binding.
     crossed: BTreeSet<(BindingId, BindingId)>,
+    /// The leading match holds a condition no row satisfies.
+    nothing: bool,
 }
 
 impl StepNode {
@@ -1483,6 +1488,7 @@ impl StepNode {
                 result,
                 models: Models::None,
                 default_window: false,
+                matches_nothing: false,
             }));
         }
         Ok(Some(Recorded {
@@ -1496,6 +1502,7 @@ impl StepNode {
                 type_id,
             },
             default_window: false,
+            matches_nothing: false,
         }))
     }
 }
@@ -1537,6 +1544,16 @@ fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&
                 visit_owners(arg, visit);
             }
         }
+    }
+}
+
+/// Whether no row satisfies `condition`: an `any` of no condition, or
+/// one that needs such an `any`.
+fn matches_nothing(condition: &Condition) -> bool {
+    match condition.0.as_ref() {
+        ConditionNode::Any(conditions) => conditions.iter().all(matches_nothing),
+        ConditionNode::All(conditions) => conditions.iter().any(matches_nothing),
+        _ => false,
     }
 }
 
@@ -1646,6 +1663,7 @@ impl Flatten {
             conditions_ended: false,
             owner: 0,
             crossed: BTreeSet::new(),
+            nothing: false,
         }
     }
 
@@ -2431,9 +2449,17 @@ impl Flatten {
                 }
             }
             ConditionNode::Any(conditions) => {
+                // A branch that matches nothing adds no rows to the `or`.
+                let conditions: Vec<_> = conditions
+                    .iter()
+                    .filter(|condition| !matches_nothing(condition))
+                    .collect();
+                if conditions.is_empty() {
+                    return self.nothing();
+                }
                 let id = condition_identity(condition);
                 self.block(PlanBuilder::or, true, Block::Branch(id, 0))?;
-                for (index, condition) in conditions.iter().enumerate() {
+                for (index, condition) in conditions.into_iter().enumerate() {
                     if index > 0 {
                         self.builder.or_branch();
                         self.clear_scope();
@@ -2444,6 +2470,8 @@ impl Flatten {
                 }
                 self.end();
             }
+            // Not matching nothing holds for every row.
+            ConditionNode::Not(inner) if matches_nothing(inner) => {}
             ConditionNode::Not(inner) => {
                 let block = Block::Not(condition_identity(condition));
                 self.block(PlanBuilder::not, true, block)?;
@@ -2451,6 +2479,19 @@ impl Flatten {
                 self.end();
             }
         }
+        Ok(())
+    }
+
+    /// A condition no row satisfies, such as an empty set of IIDs: TypeQL
+    /// has no empty `or`, so a statement whose leading match holds it
+    /// answers no rows and is not sent. Elsewhere its rows would still
+    /// reach TypeDB, which cannot spell it.
+    fn nothing(&mut self) -> Result<(), Diagnostic> {
+        if self.scopes.len() > 1 || self.stage > 0 {
+            let code = ErrorCode::QUERY_PLAN_STEP_EMPTY_SET;
+            return Err(Diagnostic::new(code, code.message()));
+        }
+        self.nothing = true;
         Ok(())
     }
 
@@ -3091,6 +3132,12 @@ impl Flatten {
             Shape::Reduce { reduce, .. } => {
                 self.read_answer(&node.shape)?;
                 let (groups, outputs) = self.reduce(reduce)?;
+                // A reduce without groups answers one row over no rows,
+                // which only TypeDB computes.
+                if groups.is_empty() && self.nothing {
+                    let code = ErrorCode::QUERY_PLAN_STEP_EMPTY_SET;
+                    return Err(Diagnostic::new(code, code.message()));
+                }
                 // One row per group: `first` and `one` narrow them as a
                 // `limit` after the reduce, which the window rules then
                 // read as any other. Without groups there is one row.
@@ -3121,6 +3168,7 @@ impl Flatten {
                 result,
                 models,
                 default_window,
+                matches_nothing: self.nothing,
             },
             self.reads,
         ))

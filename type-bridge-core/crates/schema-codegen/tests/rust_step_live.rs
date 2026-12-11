@@ -242,6 +242,14 @@ async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resu
     assert!(db.read(Memo::exact().where_iid(iid)).await?.is_empty());
     assert!(db.read(Document::all().where_iid(company.iid())).await?.is_empty());
     assert!(db.read(Memo::get("target").where_iid(iid)).await?.is_empty());
+    // The letter and the memo by IID, the letter twice: TypeQL's `{ $d iid
+    // LETTER; } or { $d iid MEMO; } or { $d iid LETTER; }`, two documents.
+    let both = Document::all().where_iids([iid, memo.iid(), iid]);
+    assert_eq!(db.read(both.count()).await?, 2);
+    // An empty set has no TypeQL spelling: it matches nothing and is not sent.
+    let none = Document::all().where_iids(Vec::<&type_bridge::Iid>::new());
+    assert!(none.clone().explain()?.steps.is_empty());
+    assert!(db.read(none).await?.is_empty());
 
     // The set reads another binding's field. Its IID pins the source for both writes.
     let owner = Company::get("owner");

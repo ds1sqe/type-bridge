@@ -801,6 +801,23 @@ impl<M: Model> Binding<M> {
         Self::from_thing(self.thing.and(condition), self.fault.and(&fault))
     }
 
+    /// Keep the things with these provider IIDs among the binding's
+    /// matches, as TypeQL's `{ $x iid A; } or { $x iid B; }`. An empty set
+    /// matches nothing: the statement answers no rows and is not sent.
+    #[must_use]
+    pub fn where_iids<'a>(self, iids: impl IntoIterator<Item = &'a crate::Iid>) -> Self {
+        let mut fault = self.fault.clone();
+        let pins = iids
+            .into_iter()
+            .map(|iid| {
+                let (value, value_fault) = literal(iid.to_string().into_plan_scalar());
+                fault = fault.clone().and(&value_fault);
+                self.thing.iid().compare(ValueComparator::Equal, &value)
+            })
+            .collect();
+        Self::from_thing(self.thing.and(Condition::any(pins)), fault)
+    }
+
     /// This binding as a generated schema function's thing argument.
     #[doc(hidden)]
     pub fn __function_argument(&self) -> (Value, Fault) {

@@ -3538,3 +3538,94 @@ fn an_answer_after_a_sorted_step_is_ordered_by_that_sort() {
     ]);
     assert_eq!(stage_kinds(&build(&answer)), ["match", "sort", "limit"]);
 }
+
+/// The accounts whose IIDs are in `iids`, as `where_iids` spells it.
+fn accounts_in(iids: &[&str]) -> Thing {
+    let account = Thing::exact(entity("account"));
+    let pins = iids
+        .iter()
+        .map(|iid| {
+            account
+                .iid()
+                .compare(ValueComparator::Equal, &Value::literal(text(iid)))
+        })
+        .collect();
+    account.and(Condition::any(pins))
+}
+
+#[test]
+fn a_set_of_iids_is_an_or_of_iid_lookups() {
+    use type_bridge_contract::query_plan::Pattern;
+    // match $a isa account; { $a iid 0x..01; } or { $a iid 0x..02; };
+    let chosen = accounts_in(&["0x1e00000000000000000001", "0x1e00000000000000000002"]);
+    let built = build(&select(vec![Column::Model(chosen)]));
+    let Some(Stage::Match { patterns }) = built.pipeline().first() else {
+        panic!("a leading match");
+    };
+    let branches = patterns
+        .iter()
+        .find_map(|pattern| match pattern {
+            Pattern::Read(QueryPattern::Or { branches }) => Some(branches),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("an or of lookups: {patterns:#?}"));
+    let looked_up: Vec<&CanonicalValue> = branches
+        .iter()
+        .map(|branch| match branch.as_slice() {
+            [
+                QueryPattern::Iid {
+                    iid: QueryOperand::Literal { value },
+                    ..
+                },
+            ] => value,
+            other => panic!("one lookup per branch: {other:#?}"),
+        })
+        .collect();
+    assert_eq!(
+        looked_up,
+        [
+            &text("0x1e00000000000000000001"),
+            &text("0x1e00000000000000000002")
+        ]
+    );
+}
+
+#[test]
+fn an_empty_set_of_iids_matches_nothing_and_is_not_sent() {
+    // TypeQL has no empty `or`: in the leading match the statement
+    // answers no rows without TypeDB, whatever it then does.
+    let nobody = accounts_in(&[]);
+    for step in [
+        select(vec![Column::Model(nobody.clone())]),
+        nobody.step().count(),
+        nobody.delete(),
+    ] {
+        assert!(step.record().unwrap().matches_nothing);
+    }
+    // A branch that matches nothing leaves the others; a `not` of it holds.
+    let one = accounts_in(&["0x1e00000000000000000001"]);
+    let either = one.and(Condition::any(vec![
+        Condition::any(vec![]),
+        one.has(attribute("score")),
+    ]));
+    let recorded = select(vec![Column::Model(either)]).record().unwrap();
+    assert!(!recorded.matches_nothing);
+    let anyone = Thing::exact(entity("account"));
+    let unexcluded = anyone.and(Condition::any(vec![]).not());
+    assert_eq!(
+        bytes(&select(vec![Column::Model(unexcluded)])),
+        bytes(&select(vec![Column::Model(anyone.clone())]))
+    );
+    // Where TypeDB would still run the statement on other rows, the
+    // library cannot answer for it: in a `try`, and a reduce without
+    // groups, which answers one row over none.
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &nobody));
+    let maybe = select(vec![Column::Model(anyone), Column::Optional(order)]);
+    assert_eq!(refusal(&maybe), "query_plan_step_empty_set");
+    let total = nobody.step().reduce(
+        vec![],
+        vec![(Reducer::Sum, Some(nobody.field(attribute("score"))))],
+    );
+    assert_eq!(refusal(&total), "query_plan_step_empty_set");
+}

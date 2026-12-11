@@ -8242,6 +8242,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "query_plan_step_empty_set",
+      "message": "a condition that matches nothing, such as an empty set of IIDs, is answered without TypeDB only in a statement's leading match and not by a reduce without groups: TypeQL has no empty or"
+    },
+    {
+      "category": "invalid_plan",
       "code": "query_plan_step_get_non_key",
       "message": "get requires a key attribute of the matched type"
     },

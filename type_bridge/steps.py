@@ -7,7 +7,7 @@ also provide `exact()` to restrict a scan to the named type.
 # pyright: strict, reportPrivateUsage=false
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from inspect import getattr_static
@@ -513,6 +513,10 @@ def _receiver(owner: type[object], context: _Context, bound: _Bound | None) -> _
 class _IidField(_Sortable):
     _domain = "string"
     _attribute_type = Iid
+
+    def in_(self, iids: Iterable[Iid], /) -> Condition:
+        pins = [self == iid for iid in iids]
+        return Condition(lambda b: _StepCondition.any_([pin._resolve(b) for pin in pins]))
 
 
 class _IidDescriptor:  # pyright: ignore[reportUnusedClass]

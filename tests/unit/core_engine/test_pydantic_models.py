@@ -76,6 +76,31 @@ def test_step_iid_literal_uses_core_pin(generated: ModuleType) -> None:
         item.where(item.iid == Iid("0xab")).explain()
 
 
+def test_step_iid_set_is_an_or_of_pins_and_an_empty_set_sends_nothing(
+    generated: ModuleType,
+) -> None:
+    item = generated.Item
+    pen, coke = Iid("0x1e00000000000000000001"), Iid("0x1e00000000000000000002")
+    # TypeQL: match $item isa item; { $item iid PEN; } or { $item iid COKE; };
+    step = item.where(item.iid.in_([pen, coke])).explain().steps[0]
+    statement = step["plan"]["statements"][0]
+    assert f"{{ $item iid {pen}; }} or {{ $item iid {coke}; }}" in statement
+    # TypeQL has no empty `or`: an empty set matches nothing and is not sent.
+    assert item.where(item.iid.in_([])).explain().steps == []
+
+
+def test_step_stock_equal_to_itself_reads_the_stock_twice(generated: ModuleType) -> None:
+    item = generated.Item
+    # Each side is its own read of the stock, so the library never sends a
+    # variable compared with itself (`$s == $s`, which crashes TypeDB 3.13
+    # and 3.14; 3.16.0-rc0 answers every item with a stock). Nothing is
+    # refused.
+    step = item.where(item.stock == item.stock).explain().steps[0]
+    statement = step["plan"]["statements"][0]
+    assert "$item has stock $item_stock; $item has stock $item_stock_2;" in statement
+    assert "$item_stock_2 == $item_stock;" in statement
+
+
 def test_step_scalar_function_operands(generated: ModuleType) -> None:
     item = generated.Item.all()
     increment = generated.functions.increment

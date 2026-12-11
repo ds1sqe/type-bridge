@@ -17,7 +17,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
-use type_bridge_contract::query_plan::{QueryOutput, QueryPlan};
+use type_bridge_contract::query_plan::{Operation, QueryOutput, QueryPlan, Stage, WriteReturns};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
 
@@ -68,6 +68,9 @@ enum Body {
 pub struct StepProgram {
     result: StepResult,
     default_window: bool,
+    /// The leading match holds a condition no row satisfies: the
+    /// statement answers no rows and sends nothing.
+    matches_nothing: bool,
     body: Body,
 }
 
@@ -112,6 +115,7 @@ impl StepProgram {
             mut result,
             models,
             default_window,
+            matches_nothing,
         } = recorded;
         let rows = answer_rows(&result);
         let body = match models {
@@ -203,6 +207,7 @@ impl StepProgram {
         Ok(Self {
             result,
             default_window,
+            matches_nothing,
             body,
         })
     }
@@ -224,6 +229,7 @@ impl StepProgram {
             mut result,
             models,
             default_window,
+            matches_nothing,
         } = recorded;
         if models != Models::None {
             return Err(Diagnostic::new(
@@ -245,6 +251,7 @@ impl StepProgram {
             )?),
             result,
             default_window,
+            matches_nothing,
         })
     }
 
@@ -257,6 +264,9 @@ impl StepProgram {
     /// The program's plans, in execution order.
     #[must_use]
     pub fn plans(&self) -> &[QueryPlan] {
+        if self.matches_nothing {
+            return &[];
+        }
         match &self.body {
             Body::Plans(plans) => plans,
             Body::Models(models, _) => models.0.plans(),
@@ -276,6 +286,7 @@ impl StepProgram {
     /// Returns a lowering failure.
     pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
         match &self.body {
+            _ if self.matches_nothing => ExecutionProgram::Bound(&[]),
             Body::Plans(plans) => ExecutionProgram::Bound(plans),
             Body::Models(models, _) => models.0.execution_program(),
         }
@@ -307,6 +318,7 @@ impl StepProgram {
         // the caller's context rollback-only before it can commit.
         let resolve = |answers| self.resolved(answers, limits);
         match &self.body {
+            _ if self.matches_nothing => self.resolved(self.empty_answers(), limits),
             // An empty `insert_many` counts zero without provider work.
             Body::Plans(plans) if plans.is_empty() => self.resolved(vec![], limits),
             Body::Plans(plans) => {
@@ -347,8 +359,50 @@ impl StepProgram {
         answers: Vec<PlanAnswer>,
         limits: QueryExecutionResourceLimits,
     ) -> Result<StepOutcome, crate::OrmError> {
+        let outcome = self.proved(answers, limits)?;
+        checked(&self.result, self.default_window, outcome)
+            .map_err(crate::execution_diagnostic::plan_answer_error)
+    }
+
+    /// What TypeDB answers when the statement's match has no rows: each
+    /// plan's empty answer, as a count of zero or no rows.
+    fn empty_answers(&self) -> Vec<PlanAnswer> {
+        let plans = match &self.body {
+            Body::Plans(plans) => plans,
+            Body::Models(models, _) => models.0.plans(),
+        };
+        plans
+            .iter()
+            .map(|plan| match plan.operation() {
+                // A fetch answers documents, a thing fetch under an empty
+                // row output too.
+                _ if plan.fetch_document_shape().is_some()
+                    || matches!(plan.pipeline().last(), Some(Stage::Fetch(_)))
+                    || matches!(plan.output(), QueryOutput::Documents { .. }) =>
+                {
+                    PlanAnswer::Documents(vec![])
+                }
+                Operation::Count => PlanAnswer::Count(0),
+                Operation::Exists => PlanAnswer::Exists(false),
+                Operation::Write {
+                    returns: WriteReturns::Matched,
+                } => PlanAnswer::Matched(0),
+                Operation::Rows
+                | Operation::Write {
+                    returns: WriteReturns::Rows,
+                } => PlanAnswer::Rows(vec![]),
+            })
+            .collect()
+    }
+
+    /// The outcome of `answers`, before its rows are checked.
+    fn proved(
+        &self,
+        answers: Vec<PlanAnswer>,
+        limits: QueryExecutionResourceLimits,
+    ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
-        let outcome = match &self.body {
+        Ok(match &self.body {
             Body::Plans(_) => {
                 plan_outcome(answers.into_iter().map(Arc::new).collect()).map_err(failure)?
             }
@@ -372,8 +426,7 @@ impl StepProgram {
                 )?;
                 StepOutcome::Models(Arc::new(proof))
             }
-        };
-        checked(&self.result, self.default_window, outcome).map_err(failure)
+        })
     }
 
     /// Queue the statement in `transaction`; its outcome resolves after
@@ -393,6 +446,7 @@ impl StepProgram {
         // The trace is the program this transaction runs: a proxy without
         // hydration runs the stack's own plans.
         let program = match &self.body {
+            _ if self.matches_nothing => ExecutionProgram::Bound(&[]),
             Body::Models(models, _) if !transaction.stages_hydration() => {
                 ExecutionProgram::Bound(models.0.plans())
             }
@@ -405,6 +459,14 @@ impl StepProgram {
                 .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
+            _ if self.matches_nothing => StagedPending::Answered(
+                self.proved(self.empty_answers(), limits).map_err(|error| {
+                    PendingError::InvalidPlan(Box::new(Diagnostic::new(
+                        ErrorCode::QUERY_REMOTE_ANSWER_KIND,
+                        error.to_string(),
+                    )))
+                })?,
+            ),
             Body::Plans(plans) => StagedPending::Plans(
                 plans
                     .iter()
@@ -482,6 +544,8 @@ impl Database {
 enum StagedPending {
     Plans(Vec<Pending<PlanAnswer>>),
     Models(Pending<OwnedPlanFetchResult>),
+    /// Answered without TypeDB: the statement's match has no rows.
+    Answered(StepOutcome),
 }
 
 /// A queued statement; its outcome resolves after commit.
@@ -492,6 +556,7 @@ pub struct StagedStep {
 }
 
 /// A committed statement's answer, checked against its [`StepResult`].
+#[derive(Clone)]
 pub enum StepOutcome {
     /// A count: of a read's rows, or of the rows a write wrote.
     Count(u64),
@@ -570,6 +635,7 @@ impl StagedStep {
             StagedPending::Models(pending) => {
                 StepOutcome::Models(pending.get().map_err(StepError::Pending)?)
             }
+            StagedPending::Answered(outcome) => outcome.clone(),
         };
         checked(&self.result, self.default_window, outcome).map_err(StepError::Answer)
     }

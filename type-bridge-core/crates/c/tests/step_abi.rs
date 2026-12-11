@@ -523,6 +523,14 @@ unsafe extern "C" {
         conditions: *const TypeBridgePlanCondition,
         count: usize,
     ) -> TypeBridgePlanCondition;
+    fn type_bridge_plan_step_iid_in(
+        b: *mut Builder,
+        thing: u32,
+        iids: *const *const Iid,
+        count: usize,
+    ) -> TypeBridgePlanCondition;
+    fn type_bridge_iid_open(text: TypeBridgeByteView, out: *mut *mut Iid) -> TypeBridgeStatus;
+    fn type_bridge_iid_close(iid: *mut *mut Iid) -> TypeBridgeStatus;
     fn type_bridge_plan_step_all(
         b: *mut Builder,
         conditions: *const TypeBridgePlanCondition,
@@ -2172,4 +2180,62 @@ relation purchase, relates buyer, relates item, owns order-id;",
     let (collected, optional) = fired.expect("the reads fire");
     assert_eq!(collected, [vec![3, 2], vec![3, 2, 0]]);
     assert_eq!(optional, [true, true, true, true, true, false]);
+}
+
+/// An opaque `type_bridge_iid_t`.
+#[repr(C)]
+struct Iid {
+    _opaque: [u8; 0],
+}
+
+/// The Pen and the Coke by IID, the Pen named twice, are TypeQL's `{ $item
+/// iid PEN; } or { $item iid COKE; } or { $item iid PEN; }`; an empty set
+/// has no TypeQL spelling (no empty `or`), matches nothing and sends no
+/// statement.
+#[test]
+fn an_iid_set_is_an_or_of_lookups_and_an_empty_set_sends_nothing() {
+    let fixture = purchase_package();
+    let package = OpenPackage::new(&fixture);
+    let (pen, coke) = ("0x1e00000000000000000001", "0x1e00000000000000000002");
+    // SAFETY (every call below): a live builder, live IID handles, readable
+    // arrays and one writable output slot per id.
+    unsafe {
+        let open = |text: &str| {
+            let mut iid = ptr::null_mut();
+            assert_eq!(
+                type_bridge_iid_open(view(text.as_bytes()), &mut iid),
+                TypeBridgeStatus::Ok
+            );
+            iid
+        };
+        let mut iids = [open(pen), open(coke)];
+        let explained = |set: &[*const Iid]| {
+            let p = step_plan(&package);
+            let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+            let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
+            let chosen = p.id(|b, out| {
+                let set = type_bridge_plan_step_iid_in(b, item, set.as_ptr(), set.len());
+                type_bridge_plan_step_thing_and(b, item, set, out)
+            });
+            let rows = p.step(|b, out| type_bridge_plan_step_of(b, chosen, out));
+            explain_steps(&p, &[rows], STEP_ROWS)
+        };
+        let listed = explained(&[iids[0], iids[1], iids[0]]);
+        let statement = listed.split("\n\n").next().unwrap();
+        assert_eq!(statement.matches("} or {").count(), 2, "{statement}");
+        assert_eq!(
+            statement.matches(&format!("$item iid {pen};")).count(),
+            2,
+            "{statement}"
+        );
+        assert_eq!(
+            statement.matches(&format!("$item iid {coke};")).count(),
+            1,
+            "{statement}"
+        );
+        assert_eq!(explained(&[]), "");
+        for iid in &mut iids {
+            assert_eq!(type_bridge_iid_close(iid), TypeBridgeStatus::Ok);
+        }
+    }
 }

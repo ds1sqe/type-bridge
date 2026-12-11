@@ -531,6 +531,40 @@ pub unsafe extern "C" fn type_bridge_plan_step_any(
     unsafe { combine(builder, conditions, count, Condition::any) }
 }
 
+/// The thing's IID is one of `count` IIDs, as TypeQL's
+/// `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing: a
+/// statement whose leading match holds it answers no rows and is not sent.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_iid_in(
+    builder: *mut TypeBridgePlanBuilder,
+    thing: u32,
+    iids: *const *const crate::iid::TypeBridgeIid,
+    count: usize,
+) -> TypeBridgePlanCondition {
+    let Some(length) = count.checked_mul(size_of::<*const crate::iid::TypeBridgeIid>()) else {
+        return TypeBridgePlanCondition::poisoned();
+    };
+    // SAFETY: the array is read only after the pointer contract holds; each
+    // IID handle is live by contract.
+    unsafe {
+        condition(builder, &[(iids.cast(), length)], |b| {
+            let thing = b.step_thing(thing)?;
+            let pins = (0..count)
+                .map(|index| {
+                    let iid = iids.add(index).read_unaligned();
+                    let iid = b.constant((!iid.is_null()).then(|| (*iid).as_str().to_owned()))?;
+                    let text = type_bridge_contract::value::CanonicalString::new(iid).ok()?;
+                    Some(thing.iid().compare(
+                        type_bridge_contract::migration_assertion::ValueComparator::Equal,
+                        &Value::literal(type_bridge_contract::value::CanonicalValue::String(text)),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Condition::any(pins))
+        })
+    }
+}
+
 /// The thing as a statement: rows of its model.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_of(

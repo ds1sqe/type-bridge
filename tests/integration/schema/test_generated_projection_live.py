@@ -3862,6 +3862,26 @@ def test_generated_step_bulk_writes_live(
         m.Deal.insert([m.Deal.put(n=1, seller=m.Company.get("A"))])
 
 
+def test_generated_step_iid_set_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    acme, globex = db.write(m.Company.insert([m.Company(cid="acme"), m.Company(cid="globex")]))
+    db.write(m.Company.insert([m.Company(cid="initech")]))
+    # Acme and Globex by IID, Acme named twice: raw `{ $c iid ACME; } or
+    # { $c iid GLOBEX; } or { $c iid ACME; }` answers the two companies.
+    chosen = m.Company.where(m.Company.iid.in_([acme.iid, globex.iid, acme.iid]))
+    assert sorted(company.cid.value for company in db.read(chosen)) == ["acme", "globex"]
+    assert db.read(chosen.count()) == 2
+    # TypeQL has no empty `or`: an empty set matches nothing, is not sent,
+    # and deletes nothing.
+    nobody = m.Company.where(m.Company.iid.in_([]))
+    assert nobody.explain().steps == []
+    assert db.read(nobody) == []
+    assert db.write(nobody.delete().count()) == 0
+    assert db.read(m.Company.all().count()) == 3
+
+
 def test_generated_step_bulk_put_zones_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

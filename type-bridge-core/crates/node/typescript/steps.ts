@@ -247,7 +247,15 @@ export type Binding<M, F, S> = {
 /** A generated model's value: field references and the ways to bind it. */
 export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> = { readonly [N in keyof F]: FieldOn<S, F[N]> } & {
   /** Match a stored thing by its provider IID. */
-  readonly iid: { eq(iid: Iid): Pred<S> };
+  readonly iid: {
+    eq(iid: Iid): Pred<S>;
+    /**
+     * Match the things whose IID is one of `iids`, as TypeQL's
+     * `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing: the
+     * statement answers no rows and is not sent.
+     */
+    in(iids: readonly Iid[]): Pred<S>;
+  };
   /** Things of this model (or a subtype) satisfying every condition. */
   where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
   /** Every thing of this model (or a subtype). */
@@ -915,15 +923,21 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
 ): Model<M, F, K, S, Concrete> {
   const model = new StepModel(pkg, spec);
   const iidReceiver = model.receiver("iid");
+  const pin = (self: Self, value: Iid) => {
+    if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
+    const literal = native().NodeStepValue.literal("string", value.toString());
+    return iidReceiver(self).iid().compare("equal", literal);
+  };
   const value: Record<string, unknown> = {
     ...members,
     iid: Object.freeze({
       eq(value: Iid): StepPred {
         if (!(value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
-        return new StepPred(pkg, (self) => call(() => {
-          const literal = native().NodeStepValue.literal("string", value.toString());
-          return iidReceiver(self).iid().compare("equal", literal);
-        }));
+        return new StepPred(pkg, (self) => call(() => pin(self, value)));
+      },
+      in(values: readonly Iid[]): StepPred {
+        if (!values.every((value) => value instanceof Iid)) throw new TypeError("IID arguments require Iid values");
+        return new StepPred(pkg, (self) => call(() => native().NodeStepCondition.any(values.map((value) => pin(self, value)))));
       },
     }),
     where: (...conditions: StepPred[]) => model.matching(conditions),

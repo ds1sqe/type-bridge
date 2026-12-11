@@ -4322,3 +4322,103 @@ async fn orders_by_buyer_code_write_what_the_raw_rows_write() {
     )
     .await;
 }
+
+/// Jack's wish list holds the IIDs of the Pen and the Coke, the Pen saved
+/// twice. TypeDB refuses a variable IID (`$item iid $given` is `TQL0`), so
+/// the set is raw `match $item isa item; { $item iid PEN; } or { $item iid
+/// COKE; } or { $item iid PEN; };`: two items, the Pen once, on 3.16 and
+/// 3.14.0. An empty list has no TypeQL spelling (there is no empty `or`):
+/// it matches nothing, so nothing is sent, the read answers no items and
+/// the delete deletes none.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_wish_list_of_iids_reads_what_the_raw_or_reads() {
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_steps::{Condition, Value};
+    use type_bridge_orm::session::backend::QueryResult;
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let item = Thing::exact(ty("item"));
+            let by_name = item
+                .step()
+                .sort(vec![(item.field(attr("name")), OrderDirection::Ascending)]);
+            let stock = r.run(by_name, TransactionKind::Read).await.unwrap();
+            let iid = |row: usize| stock["rows"][row][0][1].as_str().unwrap().to_owned();
+            // Coke, Mug, Pen by name.
+            let (coke, pen) = (iid(0), iid(2));
+            let wished = |iids: &[&str]| {
+                let item = Thing::exact(ty("item"));
+                let pins = iids
+                    .iter()
+                    .map(|iid| {
+                        item.iid().compare(
+                            ValueComparator::Equal,
+                            &Value::literal(super::text(iid).unwrap()),
+                        )
+                    })
+                    .collect();
+                item.and(Condition::any(pins))
+            };
+            let names = |answer: &Json| {
+                let mut names = answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row[0].to_string())
+                    .map(|cell| {
+                        ["Coke", "Mug", "Pen"]
+                            .into_iter()
+                            .find(|name| cell.contains(&format!("\"{name}\"")))
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                names.sort_unstable();
+                names
+            };
+
+            let list = wished(&[&pen, &coke, &pen]);
+            let read = select(vec![Column::Model(list.clone())]);
+            let typeql = r.typeql(&read);
+            assert_eq!(typeql.matches("} or {").count(), 2, "{typeql}");
+            let answer = r.run(read, TransactionKind::Read).await.unwrap();
+            assert_eq!(names(&answer), ["Coke", "Pen"]);
+            let counted = r.run(list.step().count(), TransactionKind::Read).await;
+            assert_eq!(counted.unwrap()["value"], 2);
+
+            let raw_or = format!(
+                "match $item isa item; {{ $item iid {pen}; }} or {{ $item iid {coke}; }} \
+                 or {{ $item iid {pen}; }}; $item has name $name;"
+            );
+            let QueryResult::Rows(rows) =
+                r.db.execute_raw(&format!("{raw_or} select $name;"), TxType::Read)
+                    .await
+                    .unwrap()
+            else {
+                panic!("rows")
+            };
+            let mut raw_names = rows
+                .iter()
+                .map(|row| row["name"]["value"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            raw_names.sort_unstable();
+            assert_eq!(raw_names, ["Coke", "Pen"]);
+
+            // An empty list: nothing is sent, as an empty insert_many.
+            let none = wished(&[]);
+            let read = select(vec![Column::Model(none.clone())]);
+            assert_eq!(r.typeql(&read), "");
+            let answer = r.run(read, TransactionKind::Read).await.unwrap();
+            assert_eq!(answer["rows"], json!([]));
+            let counted = r.run(none.step().count(), TransactionKind::Read).await;
+            assert_eq!(counted.unwrap()["value"], 0);
+            assert_eq!(r.typeql(&none.delete().count()), "");
+            let deleted = r.run(none.delete().count(), TransactionKind::Write).await;
+            assert_eq!(deleted.unwrap()["value"], 0);
+            let left = r.run(item.step().count(), TransactionKind::Read).await;
+            assert_eq!(left.unwrap()["value"], 3);
+        },
+    )
+    .await;
+}

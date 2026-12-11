@@ -2667,6 +2667,12 @@ type_bridge_plan_step_not(type_bridge_plan_builder_t *builder, tb_cond_t conditi
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_any(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
                           size_t count);
+/* The thing's IID is one of `count` IIDs, as TypeQL's
+   `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing: a
+   statement whose leading match holds it answers no rows and is not sent. */
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_iid_in(type_bridge_plan_builder_t *builder, uint32_t thing,
+                             const type_bridge_iid_t *const *iids, size_t count);
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_all(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
                           size_t count);

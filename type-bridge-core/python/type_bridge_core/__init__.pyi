@@ -11,7 +11,7 @@ truth for the extension.
 ``schema.attributes[...]`` and ``"x" in schema.attributes``.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from os import PathLike
 from types import ModuleType as _ModuleType
 from types import TracebackType
@@ -1743,6 +1743,10 @@ class Iid:
     def _nullable_attribute_type(self) -> type[Iid | None]: ...
     def __eq__(self, other: object) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __ne__(self, other: object) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def in_(self, iids: Iterable[Iid], /) -> Condition:
+        """The things whose IID is one of `iids`, as TypeQL's
+        `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing:
+        the statement answers no rows and is not sent."""
     def desc(self) -> SortKey: ...
     def __hash__(self) -> int: ...
 

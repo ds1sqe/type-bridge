@@ -251,6 +251,12 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
     /** Match a stored thing by its provider IID. */
     readonly iid: {
         eq(iid: Iid): Pred<S>;
+        /**
+         * Match the things whose IID is one of `iids`, as TypeQL's
+         * `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing: the
+         * statement answers no rows and is not sent.
+         */
+        in(iids: readonly Iid[]): Pred<S>;
     };
     /** Things of this model (or a subtype) satisfying every condition. */
     where: (...conditions: Pred<S>[]) => Binding<M, F, S>;

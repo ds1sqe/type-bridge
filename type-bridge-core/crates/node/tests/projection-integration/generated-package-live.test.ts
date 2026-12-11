@@ -2771,6 +2771,17 @@ test("generated step models hydrate concrete subtypes and role players directly 
         assert.ok(hits[0].iid.equals(chief.iid));
       }
       assert.equal(await target.read(Staff.exact().where(Staff.iid.eq(chief.iid)).first()), null);
+      // The chief and the vendor by IID, the chief named twice: raw
+      // `{ $p iid CHIEF; } or { $p iid VENDOR; } or { $p iid CHIEF; }` answers
+      // two parties. An empty set matches nothing and is not sent.
+      const chosen = Party.where(Party.iid.in([chief.iid, vendor.iid, chief.iid]));
+      assert.equal(String(chosen.explain()).split("} or {").length - 1, 2);
+      assert.equal((await target.read(chosen)).length, 2);
+      assert.equal(await target.read(chosen.count()), 2n);
+      const nobody = Party.where(Party.iid.in([]));
+      assert.deepEqual(nobody.explain().steps, []);
+      assert.deepEqual(await target.read(nobody), []);
+      assert.equal(await target.read(nobody.count()), 0n);
       const binding = Chief.get(code);
       await t.test(`${route} schema function accepts a subtype binding`, async () => {
         assert.deepEqual(await target.read(select(staffWeight(binding))), [[42n]]);
