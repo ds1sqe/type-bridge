@@ -259,23 +259,18 @@ These refusals hold in every order, each for TypeDB's reason:
 | `query_plan_write_binding_not_fresh` | insert or put names a bound binding (`WCP1`) |
 | `query_plan_fetch_not_last` | `fetch` ends a TypeQL pipeline; a deletion snapshot (below) is the one exception |
 
-One order rule is the format's own: `offset` and `limit` need a `sort` since
-the last match (`query_plan_unordered_truncation`). TypeDB accepts an
-unsorted window. After a `reduce`, and over rows that hold no thing (no
-match names one and no write creates one: a schema function's value or
-constants alone), the rule does not apply: a window there keeps the rows
-TypeDB chooses, as TypeDB runs it. `select([Value(top_score())])` is
+An `offset` or `limit` keeps the rows TypeDB chooses, as TypeDB runs it:
+the format adds no sort term and refuses no unsorted window. A window
+whose cut rows are not fixed is reported as `lint_window_order` (see
+[Statements as steps](#statements-as-steps) for the tie-break step).
+`select([Value(top_score())])` is
 `match let $top_score = top_score(); limit 100001; select $top_score;`,
 and its column is optional. With nothing to return, TypeDB answers a
 `max`-style function (`return max($s);`) as one row with the cell
 absent, so its count is 1, and a `first`-style one (`return first $s;`)
 as no row, so its count is 0 and its exists false; both servers, 3.14.0
 and 3.16, answer alike. Any top-level function result in an answer is an
-optional column for that reason. A rows plan whose read stages after its last match or
-write are exactly `select; limit 1` needs no sort: it asks for any one witness
-row. Neither does a window over one row: one input row (no given rows, or
-one) and matches that only `let` constants (`match let $value = 1; select
-$value; limit 1;`).
+optional column for that reason.
 
 A match after the first stage requires `query.pipeline.rematch`. A `select`,
 `require`, `distinct`, `sort`, `offset` or `limit` directly before a write
@@ -705,14 +700,10 @@ order:
   `query_invocation_input_byte_limit` sooner than when the literal appeared
   once.
 - Names are assigned last, from labels, created bindings first.
-- An `offset` or `limit` without a `sort` is ordered by the IIDs of the
-  selected created bindings (`let $item_iid = iid($item); sort $item_iid`),
-  then by the visible values of root ownerships with an ordered value type,
-  so rows that differ only in one of a thing's several values keep one
-  order. A step window after a write keeps the order of a sort before the
-  write. After a reduce only the first window gets this order, and only
-  in a statement with no window before the reduce; every other window
-  keeps the rows TypeDB chooses ([Result shapes](#result-shapes)).
+- An `offset` or `limit` keeps the order its sort gives, or TypeDB's
+  order without one: the canonical form adds no sort term. The tie-break
+  step ([Statements as steps](#statements-as-steps)) and a deletion
+  snapshot's windows are the IID terms it writes.
 
 A plan refuses bindings created in its leading match (outside `not`,
 `optional` and `or`) that no positive pattern connects:
@@ -1154,13 +1145,12 @@ given $price: integer;
 match $item isa! item; $item_2 isa! item; $item has price $item_price;
   $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
   $item_price > $item_2_price; $item_2_price_2 < $price;
-let $item_iid = iid($item);
-sort $item_iid asc;
 limit 100001;
 select $item;
 ```
 
-`first()` is `limit 1` and answers the first row. `one()` is `limit 2`
+`first()` is `limit 1` and answers the first row, in TypeDB's order
+unless a sort fixes it. `one()` is `limit 2`
 and fails with `query_model_exactly_one` when two rows arrive, also when
 one thing fills both: clearing a person's two tags and then `one()` fails
 and rolls the clear back, while `first()` answers the person once. Write
@@ -1301,8 +1291,7 @@ select(vec![Column::Value(persons.field(score))])
 ```
 
 ```typeql
-match $person isa person; let $person_iid = iid($person);
-sort $person_iid asc;
+match $person isa person;
 limit 100001;
 match try { $person has score $person_score; };
 select $person_score;
@@ -1315,8 +1304,7 @@ select(vec![Column::Value(persons.field(score))]).sort(score asc)
 
 ```typeql
 match $person isa person; $person has score $person_score;
-  let $person_iid = iid($person);
-sort $person_score asc, $person_iid asc;
+sort $person_score asc;
 limit 100001;
 match try { $person has score $person_score_2; };
 select $person_score_2;
@@ -1338,8 +1326,6 @@ select(vec![Column::Model(persons), Column::Value(company("NOPE").field(score))]
 given $cid: string;
 match $person isa person; $company isa company;
   $company has cid $company_cid; $company_cid == $cid;
-  let $person_iid = iid($person);
-sort $person_iid asc;
 limit 100001;
 match try { $company has score $company_score; };
 select $person, $company_score;
@@ -1379,9 +1365,21 @@ plan like any other:
   `offset`, `limit`, `set`, `unset` (field deletes that keep the thing;
   the SDKs spell it `set(field=None)`), `delete`, `link` (or unlink),
   `insert`, `put`, `select`, `cross`, `first`, `one`, `count`, `exists`,
-  `distinct` and `reduce`. `plan(steps)` joins steps: their stages run in
-  order and the last step is the result. `optional(step)` is the step
-  with its write items optional (below).
+  `distinct`, `reduce` and `tie_break`. `plan(steps)` joins steps: their
+  stages run in order and the last step is the result. `optional(step)`
+  is the step with its write items optional (below).
+- A window keeps TypeDB's order of the rows it cuts. Where a sort leaves
+  ties, `sort(..).tie_break()` appends the IID of every thing in scope
+  that no sort term identifies and no key or IID condition pins, then
+  every value a row can hold several of (a duration has no order in
+  TypeDB and is left out), as the sort's last ascending terms; the IIDs
+  are bound by one match right before the sort, an optional thing's in a
+  `try`, where an absent one sorts first. `items.sort(price).tie_break()
+  .limit(2)` ends in `match let $item_iid = iid($item); sort $item_price
+  asc, $item_iid asc; limit 2;`. The step is written right after a
+  `sort` (`query_plan_step_tie_break_without_sort` otherwise). A window
+  whose cut rows are not fixed by its sort reports `lint_window_order`;
+  sorting by a key or by `thing.iid()` fixes them as well.
 - `select(columns)` with nothing but a window after it is the answer's
   columns, and a `count`, `exists` or `reduce` of it is over the rows it
   answers. As the answer it leaves the match's handles in place, so a sort
@@ -1399,8 +1397,8 @@ plan like any other:
   it counts 2.
 - `reduce(groups, reducers)` and `count()` as the last step answer the
   groups and outputs, or the number of rows; grouped by a thing, the
-  groups are rows with the thing as its model, capped and tie-broken as
-  a read after a reduce is ([Result shapes](#result-shapes)). Before another step each is
+  groups are rows with the thing as its model, capped as a read after a
+  reduce is ([Result shapes](#result-shapes)). Before another step each is
   TypeQL's `reduce` stage: the rows after it are its groups and its
   outputs. A group is a value, or a thing as `Value::thing(thing)`, which
   stays matched for later steps. `step.outputs()` gives the outputs, one
@@ -1651,42 +1649,13 @@ number of rows is rolled back (`query_model_exactly_one`): with the
 models on a direct or borrowed target, and by the server over a proxy,
 whose staged entry carries the row range (`answer_rows`).
 
-On a grouped `.reduce(..)` they are a `limit` after the reduce. Where
-the library adds its IID tie-break after a reduce today: to the first
-window after it, a caller's or the row cap, in a statement with no window
-before the reduce. That window sorts by the IIDs of the things its rows
-hold: a group thing, bound after the reduce (`reduce $c = count($t)
-groupby $item; match let $k = iid($item); sort $k asc; limit 1;`, an
-absent group's in a `try` of its own, first), or a thing a later match
-names, an optional column's in its `try`; never a thing the reduce or a
-`select` dropped. A sort written there keeps its keys and gains the same
-IIDs. Every other window keeps the rows TypeDB chooses, as TypeDB runs
-it:
-
-- rows that hold no thing, a count or groups of values: `reduce $n =
-  count groupby $t; limit 1;` keeps the one group TypeDB chooses;
-- a window after a reduce in a statement that has a window before it:
-  `sort $item_name asc, $item_iid asc; limit 2; reduce $n = count; match
-  $item_2 isa! item; limit 1;` gets no sort, and without a `limit` of
-  its own no row cap;
-- rows that tie on those IIDs: groups that differ only by a value or an
-  output (`groupby $item, $item_tag; match let $k = iid($item); sort $k
-  asc; limit 1;` keeps the tag TypeDB puts first), or a group thing the
-  rows no longer name.
-
-Without groups a reduce answers one row, which a window leaves as it is.
-On the shop (`a_window_after_a_reduce_orders_by_the_things_of_its_rows`):
-
-| Steps | TypeQL after the reduce | TypeDB answers |
-|---|---|---|
-| `plan([items.count(), item.step()]).limit(2)` | `match $item_2 isa! item; let $k = iid($item_2); sort $k asc; limit 2;` | Pen, Mug: the plain read's two |
-| `plan([count, item.step(), select([Value(price)]), other.step(), select([Value(other.price)])]).limit(1)` | `... select $item_2_price; match $item_3 isa! item; let $k = iid($item_3); sort $k asc, $item_2_price asc; limit 1;` | 2 (of 9 rows); the dropped `$item_2` orders nothing |
-| `plan([count, select([Model(item), Optional(alike)])]).limit(2)` | `try { $item_3 isa! item; ...; let $k3 = iid($item_3); }; let $k2 = iid($item_2); sort $k2 asc, $k3 asc; limit 2;` | Pen with Pen, twice (red and blue), as without the count |
-| `plan([per_item, dear.step()]).limit(1)`, grouped by the required item | `match $item has price $p; $p > 3; let $k = iid($item); sort $k asc; limit 1;` | Mug |
-| `plan([count, dear.set(stock = 0), other.step()]).limit(1)` | `update ...; match $item_3 isa! item; let $k2 = iid($item_2); let $k3 = iid($item_3); sort $k2 asc, $k3 asc; limit 1;` | Pen; Mug and Coke written 0 |
-| `per_item`, a terminal reduce grouped by the item | `match let $k = iid($item); sort $k asc; limit 100001; select $item, $c;` | Pen 2, Mug 1, Coke 0, as model rows |
-| grouped by the optional alike item | `match try { isset $o; let $k = iid($o); }; sort $k asc; ...` | the absent group 1, Pen 3, Mug 2 |
-| `item.step().reduce([tag], count).first()` | `reduce $n = count groupby $item_tag; limit 1;` | one group, TypeDB's choice |
+On a grouped `.reduce(..)` they are a `limit` after the reduce, and keep
+the groups TypeDB chooses, as every window does: `reduce $n = count
+groupby $item_tag; limit 1;` answers one group, TypeDB's choice. A sort
+written there orders the groups by its keys, and the tie-break step after
+it orders tied groups by the IIDs of the things they hold, a group thing
+included. Without groups a reduce answers one row, which a window leaves
+as it is.
 
 A deleting statement answers its count or, when it ends on the delete, its
 deleted models: `p.delete()` answers a snapshot of each, including its IID,
@@ -1855,7 +1824,7 @@ collected column adds a `distinct`.
 
 | Utility | Expansion |
 |---|---|
-| a model answer | an IID tie-break and the answer's `select`, which keeps every row (`let $item_iid = iid($item); sort $item_iid asc; ... select $item;`), then the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
+| a model answer | the answer's `select`, which keeps every row (`... limit 100001; select $item;`), then the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
 | a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
 | `thing.optional_field(attribute)` | `try { $p has score $s; };` where the handle rule binds it |
@@ -1957,7 +1926,7 @@ values. The forms below describe the shared Rust lowering.
 | fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };`; an optional role adds `let $P0Iid = iid($P0); let $P0Label = label($P0T);` to its `try` and is read as `"_role_0_iid": $P0Iid?, "_role_0_type": $P0Label?, "_role_0_attributes": { $P0?.* }` (the required form on TypeDB 3.14) |
 | optional read | A match block that reads an optional binding or input column starts with `isset $a, $b;`, and a presence check is `isset $in;`; on TypeDB 3.14 the block as is and `$in == $in;` |
 | reduce | `reduce $n = count($x) groupby $group;` |
-| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; step sorts end in row IID tie-breakers. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
+| sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a step sort ends in IID terms only where the tie-break step is written. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |
 
 The exact-ownership and tie-break rows trust the declared schema; see

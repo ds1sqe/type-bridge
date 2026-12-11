@@ -1605,6 +1605,15 @@ take a `number`. `FirstOptions` is removed. In Python sort the
 source binding before selecting its fields or collecting children. C applies
 `type_bridge_plan_step_sort` to the selection step.
 
+A `limit` or `offset` keeps TypeDB's order. 2.x ordered an unsorted window,
+and rows that tie on every sort key, by IID, and refused a window without a
+sort (`query_plan_unordered_truncation`). Now the window cuts the rows as
+TypeDB returns them, and `lint_window_order` warns when the cut rows are not
+fixed. To fix them, write the tie-break step right after the sort
+(`Step::tie_break()`), or sort by a key or by the IID. A delete
+that answers what it deleted still orders its window by IID, so that the
+rows it answers are the rows it deleted.
+
 ## Matching and role edges
 
 In Python, replace `role.connects(player)` with `role == player`. A TypeScript role matches its
