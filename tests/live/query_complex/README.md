@@ -168,7 +168,14 @@ job runs its size16 case through all four SDKs alongside generated projection
 acceptance. See the testing guide for the pytest command. Larger size values
 remain available to the scaling plan through the standalone runner/data generator.
 
-`queries.py` and `queries.ts` own the shared typed construction used by the
-correctness programs and perf scaling. Both Python files require a staged
-generated package; the runner explicitly invokes Pyright on `python.py` in its
-staged project. The Node runner copies its helper alongside `program.ts`.
+The correctness programs read through step values: `step_queries.ts` and
+`step_queries.py` build the same join, and the scaling runner reads
+`step_queries.ts` too. `queries.py` and `queries.ts` keep the legacy session
+for perf scaling (and its 2.3.3 comparison) and for the reads with no step
+spelling yet, each named where the program uses it: sorted tuple rows in
+Python, counting the distinct models of one tuple column, grouping by a model,
+collecting the players of a row's relation, a statement limit (a step read is
+one statement) and the hydration trace (a step read has no deferred
+hydration). The Python files require a staged generated package; the runner
+explicitly invokes Pyright on `python.py` in its staged project. The Node
+runner copies its helpers alongside `program.ts`.
