@@ -112,6 +112,7 @@ def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE)
         consumer = stage / "rust-consumer"
         (consumer / "src").mkdir(parents=True)
         shutil.copy2(source / "rust.rs", consumer / "src/main.rs")
+        shutil.copy2(source / "step_queries.rs", consumer / "src/step_queries.rs")
         ir_manifest = ""
         if (source / "ir.rs").exists():
             shutil.copy2(source / "ir.rs", consumer / "src/ir.rs")
