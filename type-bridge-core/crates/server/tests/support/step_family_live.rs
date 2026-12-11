@@ -4054,7 +4054,7 @@ async fn a_step_set_writes_a_key_and_typedb_refuses_a_shared_one() {
     .await;
 }
 
-/// The shop opens accounts for Ella (smallest total 5), Gus (8) and
+/// The shop opens accounts for Ella (smallest total 5), Gus (8), then
 /// Finn, who has no smallest total yet. `insert_many(..).count()` counts
 /// the three accounts it writes, as TypeDB counts each statement's rows
 /// (`given ...; insert ...; reduce $n = count;`): Ella and Gus share one
@@ -4089,7 +4089,7 @@ async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
             };
             let opened = insert_many(
                 account.clone(),
-                vec![row("ella", Some(5)), row("finn", None), row("gus", Some(8))],
+                vec![row("ella", Some(5)), row("gus", Some(8)), row("finn", None)],
             );
             let newcomers = r#"match $a isa account, has code $c;
                 { $c == "ella"; } or { $c == "finn"; } or { $c == "gus"; };

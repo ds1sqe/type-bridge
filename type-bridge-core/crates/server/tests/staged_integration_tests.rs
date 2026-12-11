@@ -4564,8 +4564,8 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
         }
         type_bridge_contract::query_steps::Row::from(row)
     };
-    // Two field shapes: the second row has no price.
-    let rows = vec![row("N1", Some(5)), row("N2", None), row("N3", Some(7))];
+    // Two field shapes, a statement each: the last row has no price.
+    let rows = vec![row("N1", Some(5)), row("N2", Some(7)), row("N3", None)];
     let program = |step: type_bridge_contract::query_steps::Step| {
         StepProgram::new(Arc::clone(&registry), step.record().unwrap()).unwrap()
     };
