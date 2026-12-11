@@ -245,8 +245,6 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         for name, value in values.items():
             attr, owns = _ownership(self._model, name)
             info = self._model.model_fields[name]
-            if mv.Key in info.metadata:
-                raise _error("query_plan_key_update")
             if any(isinstance(marker, mv.Card) for marker in info.metadata):
                 raise _error("query_plan_update_cardinality")
             if value is None:

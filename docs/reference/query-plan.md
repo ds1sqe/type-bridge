@@ -300,9 +300,9 @@ must be declared, including inherited declarations.
 
 A Set is `{"kind":"field","owner":B,"field":ownership,"operand":O}` (with an
 optional `optional:true`, see optional items below) or
-`{"kind":"link","relation":B,"role":R,"player":B}`. Key ownerships cannot
-be updated, including keys declared on any descendant of a subtype-inclusive
-match (`query_plan_key_update`). Field updates require an ownership whose
+`{"kind":"link","relation":B,"role":R,"player":B}`. A key ownership is
+updated like any other field, as TypeDB updates it; TypeDB refuses a key
+value two things share (`CNT9`). Field updates require an ownership whose
 maximum cardinality is one (`query_plan_update_cardinality`). Descendants are enumerated from the declared subtype facts. A Delete is `{"kind":"thing","binding":B}`,
 `{"kind":"has","owner":B,"field":ownership}`,
 `{"kind":"has_value","owner":B,"field":ownership,"value":B}` (one bound

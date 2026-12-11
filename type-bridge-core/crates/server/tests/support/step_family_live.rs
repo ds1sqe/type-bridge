@@ -3981,3 +3981,30 @@ $l isa line, links (order: $o, product: $i); $i has tag $t; select $a, $l, $t; s
     )
     .await;
 }
+
+/// A step `set` writes a key as it writes any field, as TypeDB does
+/// (`match $p isa person, has code "A"; update $p has code "A2";`): A
+/// becomes A2. Set to C, which the employee C holds, B's key would be
+/// shared, and TypeDB refuses the write at commit (`CNT9`).
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_step_set_writes_a_key_and_typedb_refuses_a_shared_one() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
+    each_route(async |r| {
+        let key = |text: &str| Value::literal(super::text(text).unwrap());
+        let code = OwnsFactId::new(ty("person"), attr("code")).unwrap();
+        let person = |text: &str| Thing::get(ty("person"), attr("code"), key(text));
+        let renamed = person("A").set(vec![(code.clone(), key("A2"))]).count();
+        assert_eq!(
+            r.run(renamed, TransactionKind::Write).await.unwrap()["value"],
+            1
+        );
+        for (text, stored) in [("A", 0), ("A2", 1)] {
+            let query = format!(r#"match $p isa person, has code "{text}"; select $p;"#);
+            assert_eq!(super::row_count(r.db, &query).await, stored, "{text}");
+        }
+        r.assert_duplicate_key(person("B").set(vec![(code, key("C"))]))
+            .await;
+    })
+    .await;
+}

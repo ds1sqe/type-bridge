@@ -409,6 +409,8 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
     check(m.Purchase.insert(product=i), created, "rows")
     update = _StepValue.arith("sub", i._thing.field("stock"), _StepValue.literal("integer", 1))
     check(i.set(stock=i.stock - 1), i._thing.set([(owns("stock"), update)]), "rows")
+    # A key is written like any field, as TypeDB writes it.
+    check(i.set(sku="other"), i._thing.set([(owns("sku"), text("other"))]), "rows")
     check(
         i.set(get_=None, field_model_dump=None),
         i._thing.unset([owns("get"), owns("model-dump")]),
@@ -434,7 +436,6 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
         with pytest.raises(TypeError):
             operation()
     for operation, code in [
-        (lambda: i.set(sku="other"), "query_plan_key_update"),
         (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
         (lambda: i.set(), "query_plan_write_empty"),
         (lambda: i.set(stock=None).explain(), "query_plan_required_field_delete"),

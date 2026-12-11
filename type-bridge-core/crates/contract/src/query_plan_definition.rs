@@ -230,7 +230,7 @@ pub enum Set {
         optional: bool,
         /// Bound owner.
         owner: BindingId,
-        /// Declared ownership; key fields cannot be replaced.
+        /// Declared ownership.
         field: OwnsFactId,
         /// New scalar value.
         operand: QueryOperand,
@@ -1841,7 +1841,7 @@ fn validate_stages(
                 }
                 for thing in things {
                     for (field, operand) in &thing.fields {
-                        index.ownership(thing.binding, field, &types, false)?;
+                        index.ownership(thing.binding, field, &types)?;
                         validate_operand(operand, &mandatory, &optional, spec.inputs.len())?;
                         index.field_value(field, operand, &scalar_types, &spec.inputs)?;
                     }
@@ -1863,7 +1863,7 @@ fn validate_stages(
                             operand,
                         } => {
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
-                            index.ownership(*owner, field, &types, true)?;
+                            index.ownership(*owner, field, &types)?;
                             if index
                                 .ownership_bounds(*owner, field, &types, &profile)
                                 .1
@@ -1907,7 +1907,7 @@ fn validate_stages(
                             optional: allow_absent,
                         } => {
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
-                            index.ownership(*owner, field, &types, false)?;
+                            index.ownership(*owner, field, &types)?;
                             if let QueryOperand::Input { column } = operand
                                 && *allow_absent
                             {
@@ -1971,7 +1971,7 @@ fn validate_stages(
                             field,
                         } => {
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
-                            index.ownership(*owner, field, &types, false)?;
+                            index.ownership(*owner, field, &types)?;
                             let minimum = index.ownership_bounds(*owner, field, &types, &profile).0;
                             if minimum > 0 {
                                 let replacement_values = spec.pipeline[stage_index + 1..]
@@ -2011,7 +2011,7 @@ fn validate_stages(
                         } => {
                             bound_item(*owner, *allow_absent, &mandatory, &optional)?;
                             bound_item(*value, *allow_absent, &mandatory, &optional)?;
-                            index.ownership(*owner, field, &types, false)?;
+                            index.ownership(*owner, field, &types)?;
 
                             let attribute = TypeId::new(
                                 TypeKind::Attribute,
@@ -3129,7 +3129,6 @@ impl<'a> SchemaIndex<'a> {
         owner: BindingId,
         field: &OwnsFactId,
         types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
-        update: bool,
     ) -> Result<(), Diagnostic> {
         let ownership = self.ancestors(field.owner()).into_iter().find_map(|owner| {
             let id = OwnsFactId::new(owner, field.attribute().clone()).ok()?;
@@ -3156,20 +3155,6 @@ impl<'a> SchemaIndex<'a> {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_WRONG_OWNS_OWNER,
                     "ownership does not belong to the bound owner type",
-                ));
-            }
-            if update
-                && ancestors.iter().any(|owner| {
-                    OwnsFactId::new(owner.clone(), field.attribute().clone())
-                        .ok()
-                        .is_some_and(|id| {
-                            self.annotation(AnnotationSubjectId::Owns(id), AnnotationKindId::Key)
-                        })
-                })
-            {
-                return Err(invalid(
-                    ErrorCode::QUERY_PLAN_KEY_UPDATE,
-                    "key ownerships cannot be updated",
                 ));
             }
         }

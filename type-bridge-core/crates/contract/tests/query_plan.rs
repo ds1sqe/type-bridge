@@ -512,7 +512,7 @@ fn native_plan_refuses_removed_compatibility_evidence() {
 }
 
 #[test]
-fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_targets() {
+fn write_validation_rejects_unbound_abstract_wrong_schema_and_deleted_targets() {
     let schema = schema();
     let mut abstract_thing = thing(1);
     abstract_thing.type_id = entity("abstract_account");
@@ -559,20 +559,6 @@ fn write_validation_rejects_unbound_abstract_wrong_schema_key_and_deleted_target
                 },
             ],
             "query_plan_undeclared_owns",
-        ),
-        (
-            vec![
-                matched(),
-                Stage::Update {
-                    sets: vec![Set::Field {
-                        optional: false,
-                        owner: id(0),
-                        field: field("id"),
-                        operand: string("private-key"),
-                    }],
-                },
-            ],
-            "query_plan_key_update",
         ),
         (
             vec![
@@ -709,7 +695,7 @@ fn write_and_read_stages_share_caller_selected_limits() {
 }
 
 #[test]
-fn inherited_owns_and_plays_are_valid_but_inherited_keys_are_immutable() {
+fn inherited_owns_plays_and_keys_are_writable() {
     let matched = Stage::Match {
         patterns: vec![pat(0, entity("child_account")), pat(1, relation())],
     };
@@ -737,13 +723,9 @@ fn inherited_owns_and_plays_are_valid_but_inherited_keys_are_immutable() {
             operand: string("private-key"),
         }],
     };
-    assert_eq!(
-        QueryPlan::new(spec(vec![matched, update_key], vec![0]), &schema())
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "query_plan_key_update"
-    );
+    // A key is written like any field, as TypeDB writes it (`update $a
+    // has id "private-key";`); TypeDB refuses a key two things share.
+    QueryPlan::new(spec(vec![matched, update_key], vec![0]), &schema()).unwrap();
 }
 
 #[test]

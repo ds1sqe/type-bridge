@@ -213,8 +213,8 @@ assert.deepEqual(scorePlan().canonicalBytes(), scorePlan().canonicalBytes());
   const plan = Plan.builder();
   const robot = plan.exact(Robot);
   plan.update(robot, Robot.robotId, 1n);
-  // A key field is immutable; build reports it.
-  assert.throws(() => plan.build(schemaAuthority()), TypeBridgeError);
+  // A key is written like any field, as TypeDB writes it.
+  assert.equal(plan.build(schemaAuthority()).writes(), true);
 }
 
 const event = Event.create({ subject: person });
