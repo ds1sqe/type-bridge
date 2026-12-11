@@ -1880,6 +1880,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- A reduce's `min`, `max`, `mean`, `median` and `std` outputs may be
+  absent. `value.required()` reads such a value where it is set (`let
+  $v = $m;` in a later match, before any window, so a select's `first`
+  and `count` are over the rows it answers), and `optional(write)`
+  makes every write item of a step optional (`if { isset .. } then` on
+  TypeDB 3.15+, `try` before). A plain write of an absent output stays
+  `query_plan_write_optional_operand`; arithmetic over one drops the
+  rows where it is absent, as TypeDB does.
+
 - Each SDK gives a built step statement's canonical plan bytes, one
   entry per plan in execution order, without a connection: Python
   `plan.plan_bytes()`, TypeScript `plan.planBytes()`, Rust
@@ -2295,6 +2304,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   recorded read of the same query produce identical plans.
 
 ### Changed
+
+- An answer column bound by a schema function call is optional, as
+  TypeDB answers it: a `max`-style function that finds nothing gives
+  an absent cell, and a `first`-style one gives no row (count 0, exists
+  false). A select of only a function's value binds it with a
+  top-level `let`.
+- The plan core and the Python step runtime build a step `set` of a
+  key, as TypeDB writes it; TypeDB refuses a key two things share
+  (`CNT9`). The typed key setters in each SDK come with that SDK's step
+  surface. `query_plan_key_update` is raised only by the managers.
+- The library adds its IID order only to the first window after a
+  reduce, and only when the statement has no window before the reduce;
+  every other window keeps TypeDB's order. The query-plan reference
+  says which.
 
 - The perf drivers (Python, Rust, C) and the races test fire step
   statements of their generated packages; the Node driver's pipelines
