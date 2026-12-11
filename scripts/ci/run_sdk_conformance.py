@@ -1577,9 +1577,13 @@ def run_shop_scenarios(
         server_version = fixture["server_version"]
         for sdk in runnable:
             observed = fixture["observed"][sdk]
-            outputs[sdk][name]["state"] = {
+            entry = outputs[sdk][name]
+            entry["state"] = {
                 route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
             }
+            # Keys read after the statement also name the things it inserted.
+            for route in writes_contract.TRANSPORTS:
+                entry["keys"][route] = entry["keys"][route] | observed[f"{route}_keys"]
     return outputs, server_version
 
 

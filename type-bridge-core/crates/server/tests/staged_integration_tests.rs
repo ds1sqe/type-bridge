@@ -965,6 +965,18 @@ async fn shop_documents(
     documents
 }
 
+/// Each shop thing's key by its IID, as the scenarios read them.
+async fn shop_keys(
+    db: &type_bridge_orm::session::database::Database,
+    query: &str,
+) -> serde_json::Value {
+    let mut names = serde_json::Map::new();
+    for row in shop_documents(db, query).await {
+        names.insert(row["iid"].as_str().unwrap().to_owned(), row["key"].clone());
+    }
+    names.into()
+}
+
 async fn writes_state(
     suite: &WritesSuite,
     scenario_reads: Option<&serde_json::Value>,
@@ -992,8 +1004,8 @@ async fn writes_state(
 /// and seed and nothing else; the proxy serves the suite's declared schema under its
 /// managed scope, so plans built from the generated packages verify there.
 /// It writes `fixture.json`, serves until a `stop` file appears, then
-/// writes `observed.json` (proxy commits and the state of every database)
-/// and drops the databases.
+/// writes `observed.json` (proxy commits, the state of every database and,
+/// for a shop story, its keys again) and drops the databases.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "SDK writes fixture; requires TB_SDK_WRITES_FIXTURE_DIR and a live TypeDB"]
 async fn sdk_writes_fixture_serves_until_stopped() {
@@ -1076,11 +1088,8 @@ async fn sdk_writes_fixture_serves_until_stopped() {
             }
             server_version.get_or_insert_with(|| db.server_version().expect("server version"));
             if scenario_reads.is_some() {
-                let mut names = serde_json::Map::new();
-                for row in shop_documents(&db, stories["read_keys"].as_str().unwrap()).await {
-                    names.insert(row["iid"].as_str().unwrap().to_owned(), row["key"].clone());
-                }
-                keys.insert(transport.to_owned(), names.into());
+                let names = shop_keys(&db, stories["read_keys"].as_str().unwrap()).await;
+                keys.insert(transport.to_owned(), names);
             }
             if race {
                 before.insert(
@@ -1144,14 +1153,18 @@ async fn sdk_writes_fixture_serves_until_stopped() {
                 }
             })
             .collect();
-        observed.insert(
-            (*binding).to_owned(),
-            serde_json::json!({
-                "proxy_commits": commits,
-                "direct_state": writes_state(suite, scenario_reads, &databases[0].1).await,
-                "proxy_state": writes_state(suite, scenario_reads, &databases[1].1).await,
-            }),
-        );
+        let mut seen = serde_json::json!({
+            "proxy_commits": commits,
+            "direct_state": writes_state(suite, scenario_reads, &databases[0].1).await,
+            "proxy_state": writes_state(suite, scenario_reads, &databases[1].1).await,
+        });
+        // A story's statement may insert a keyed thing: name it afterwards.
+        if scenario_reads.is_some() {
+            let query = stories["read_keys"].as_str().unwrap();
+            seen["direct_keys"] = shop_keys(&databases[0].1, query).await;
+            seen["proxy_keys"] = shop_keys(&databases[1].1, query).await;
+        }
+        observed.insert((*binding).to_owned(), seen);
     }
     std::fs::write(
         dir.join("observed.json"),

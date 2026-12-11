@@ -82,9 +82,9 @@ databases on exit.
 statement, cast, extra givens, expected answer and state. The four statements
 files in `examples/shop/scenarios/` use generated model steps. The runner builds
 each package once and starts the fixture afresh for each executable story.
-Before each statement the fixture reads the model IIDs and their shop keys in raw
-TypeQL for each database. The comparer uses these keys to check returned models
-and role players. The fixture reads the resulting state in raw TypeQL after the write.
+Before and after each statement the fixture reads the model IIDs and their shop
+keys in raw TypeQL for each database. The comparer uses these keys to check
+returned models, including the ones a statement inserts, and role players. The fixture reads the resulting state in raw TypeQL after the write.
 C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
