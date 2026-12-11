@@ -84,12 +84,36 @@ runners sit above the comparison noise threshold.
 | `fetch_filtered` | read the 100 of 1,000 items with stock of at least 900 |
 | `update` | add one to one item's stock |
 | `delete` | delete one item by key |
-| `batch_given_rows_1k` | insert 1,000 items as given rows of one plan |
+| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, answering the items (Node: a count) |
 | `staged_mixed` | the purchase, a touch of 10 doctors and 50 orders in one transaction |
 | `migration_apply` | apply the one-migration chain to a fresh database (in-process CLI) |
 
-Each iteration builds its plans with the SDK plan builder, stages them on a
-`Transaction`, commits and checks the answers. `type-bridge-perf` (a private
+Each iteration builds its statements, sends them and checks the answers.
+The Rust, Python and C drivers send step statements (the Rust purchase
+package's step layer, and the Python and C packages the perf workspace
+generates), each fired on its own with the database's `read` or `write`.
+Their `staged_mixed` still builds legacy plans with the plan builder and
+stages its three on one transaction: its orders insert given rows with role
+players, which have no step spelling yet. The Node driver still sends every
+pipeline as legacy plans staged on a `Transaction`, until a later change
+moves it to step statements, so `pipeline.node.*` is not like for like with
+the other three SDKs.
+
+The move to step statements changed what three pipelines send, so their
+results are not comparable with runs before it:
+
+- `fetch_by_key` and `fetch_filtered` read the same columns, but the step
+  read adds an iid sort and a row cap (`limit 100001`) and reads the
+  optional stock and price in `try` blocks or a second match.
+- `batch_given_rows_1k` inserts the same rows but answers the 1,000 inserted
+  items instead of a count, so its time includes fetching and decoding them.
+
+`insert_one`, `update` and `delete` send the same statements as before, with
+`isa item` for `isa! item` (`item` has no subtypes). The `perf-result/v1`
+format has no field that marks a break in a series, so the metric ids stay
+and this note is the marker.
+
+`type-bridge-perf` (a private
 crate, never a dependency of a shipped crate) installs the `tracing` layer of
 `type-bridge-perf-stages`, which sums the [stage spans](#stage-spans): each
 span counts its wall time minus that of its stage children, so nested stages
@@ -132,10 +156,12 @@ pipeline ends.
 ### Through Python, Node and C
 
 `perf/drivers/python`, `perf/drivers/node` and `perf/drivers/c` run the same
-data pipelines, seeds and plans through the Python, Node and C SDKs, on the same schema
-(`perf/drivers/workspace`, applied with the `type-bridge` CLI), and write the
-same report format. `migration_apply` is a CLI operation with no SDK entry,
-so only the Rust report has it. Each iteration is timed in the host language;
+data pipelines and seeds through the Python, Node and C SDKs, on the same
+schema (`perf/drivers/workspace`, applied with the `type-bridge` CLI), and
+write the same report format. The Python and C drivers send the same
+statement text as the Rust driver; the Node driver still sends legacy plans
+(see above). `migration_apply` is a CLI operation with no SDK entry, so only
+the Rust report has it. Each iteration is timed in the host language;
 stage times come from a private recorder in the native module, which exists
 only when the binding is built with its `perf-stages` feature
 (`type_bridge_core._perf_stages()`, Node `_perfStages()`, C
@@ -164,8 +190,9 @@ header of `perf/drivers/node/pipelines.cjs`.
 
 The C driver compiles against the C schema package that `create` generates
 into `DIR/workspace/generated/c`, links a `type-bridge-c` built with
-`--features perf-stages`, and stages each iteration's plans on one ABI 3.0
-staged transaction:
+`--features perf-stages`, builds each statement with the package's
+generated step functions on one plan per pipeline, and fires it with
+`type_bridge_database_read` or `type_bridge_database_write`:
 
 ```bash
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \
@@ -197,7 +224,8 @@ an answer exists only after a commit, so both belong to the live pipelines.
 Each driver keeps the `perf-stages` build and the stage layer installed, so
 every SDK pays the same tracing cost. A TypeScript statement keeps its
 built program, so its `encode_rows_1k` only encodes, where the other SDKs
-build the plans again.
+build the plans again. Earlier runs timed legacy plans for these ops, so
+their results are not comparable with the step statements'.
 
 ```bash
 type-bridge-core/target/release/type-bridge-perf-pipelines --binding \

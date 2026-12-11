@@ -5,9 +5,12 @@
  *   node perf/drivers/node/pipelines.cjs --out FILE --workspace DIR
  *       [--iterations N] [--warmup N] [--pipeline NAME]... [--binding]
  *
- * The same data pipelines, seeds and plans as the Rust driver
+ * The same data pipelines and seeds as the Rust driver
  * (type-bridge-core/crates/perf/src/bin/pipelines.rs), written as the
- * `type-bridge-perf-pipelines/v1` report. `migration_apply` is a CLI
+ * `type-bridge-perf-pipelines/v1` report. The pipelines still send legacy
+ * plans staged on a `Transaction`, where the Rust, Python and C drivers
+ * send step statements, so their results are not like for like with
+ * theirs until this driver moves too. `migration_apply` is a CLI
  * operation with no Node SDK entry, so only the Rust report has it.
  *
  * The package is the built `@type-bridge/node` at TYPE_BRIDGE_NODE_PACKAGE_ROOT;

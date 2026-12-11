@@ -8,7 +8,7 @@
  * `--binding` times the offline ops of perf/harness/binding.py with no
  * TypeDB and writes a `type-bridge-perf-binding/v1` report.
  *
- * The same data pipelines, seeds and plans as the Rust driver
+ * The same data pipelines, seeds and statements as the Rust driver
  * (type-bridge-core/crates/perf/src/bin/pipelines.rs), written as the
  * `type-bridge-perf-pipelines/v1` report. `migration_apply` is a CLI
  * operation with no C SDK entry, so only the Rust report has it.
