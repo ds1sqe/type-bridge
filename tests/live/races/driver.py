@@ -483,28 +483,51 @@ def next_pause(
 
 
 def timed_commit(target: Target) -> tuple[Outcome, float]:
-    """Commit the bulk statements unpaused; return the outcome and its seconds."""
-    started = time.perf_counter()
-    outcome = commit_alone(target, _bulk)
-    return outcome, time.perf_counter() - started
+    """Commit the bulk statements unpaused; return the outcome and the
+    seconds of the commit alone, timed as `commit_while_paused` times it."""
+    statements = _bulk()
+    committing: list[float] = []
+    db = connect_steps(target)
+    try:
+        outcome = _commit(db, statements, lambda: committing.append(time.perf_counter()))
+    finally:
+        db.close()
+    if not committing:  # staging failed: nothing was committed or timed
+        return outcome, 0.0
+    return outcome, time.perf_counter() - committing[0]
 
 
 def commit_while_paused(target: Target, container: str, delay: float) -> tuple[Outcome, float]:
     """Start the bulk commit, `docker pause` the container after `delay`
     seconds, and unpause it once the commit has returned. Returns the
-    outcome and the seconds the commit took."""
+    outcome and the seconds the commit took.
+
+    The statements are built here and staged by the commit thread before
+    the clock starts, so the delay counts the commit alone, as the
+    baseline does."""
+    statements = _bulk()
+    staged = threading.Barrier(2)
     box: dict[str, Outcome] = {}
     finished: list[float] = []
     db = connect_steps(target)
 
     def commit() -> None:
-        box["outcome"] = _commit(db, _bulk())
-        finished.append(time.perf_counter())
+        try:
+            box["outcome"] = _commit(db, statements, lambda: staged.wait(BARRIER_SECONDS))
+            finished.append(time.perf_counter())
+        finally:
+            # Staging failed before the barrier: release the waiting caller.
+            staged.abort()
 
     try:
-        started = time.perf_counter()
         thread = threading.Thread(target=commit, daemon=True)
         thread.start()
+        try:
+            staged.wait(BARRIER_SECONDS)
+        except threading.BrokenBarrierError:
+            thread.join(COMMIT_SECONDS)
+            raise AssertionError(f"the bulk statements did not stage: {box}") from None
+        started = time.perf_counter()
         time.sleep(delay)
         subprocess.run(["docker", "pause", container], check=True, capture_output=True)
         try:
