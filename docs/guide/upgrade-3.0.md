@@ -433,6 +433,9 @@ their manager and typed-query connection types accept `MigrationTransaction`.
 See [user data steps](migrations.md#registered-user-data-steps) for each SDK's
 callback signature and transaction ownership.
 
+C callbacks fire step statements on their borrowed transaction with
+`type_bridge_migration_transaction_read` and `_write`, in place of the
+generated managers and typed queries on that handle.
 C callback transactions become unusable when the callback ends, but their
 handle allocations remain retained until the catalog and every derived plan
 close. Close those owners before closing the database; database close is

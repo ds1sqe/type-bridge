@@ -204,6 +204,7 @@ and read column 0 with `shop_item_at` and column 1 with `shop_account_at`.
 | --- | --- | --- |
 | `type_bridge_database_t` | `type_bridge_database_read` | `type_bridge_database_write` |
 | `type_bridge_proxy_connection_t` | `type_bridge_proxy_connection_read` | `type_bridge_proxy_connection_write` |
+| a migration callback's `type_bridge_write_transaction_t` | `type_bridge_migration_transaction_read` | `type_bridge_migration_transaction_write` |
 
 Each call runs the statement in its own transaction: `(db, p, steps, count,
 result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`
@@ -213,6 +214,10 @@ result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`
 unchanged against TypeDB directly or through a TypeBridge server; only the
 target differs. Firing neither consumes nor freezes the
 plan, and one plan can hold a page and its count.
+
+In a migration callback the statement runs at once in the migration's
+transaction instead, which commits when the callback succeeds; see
+[user data steps](migrations.md#registered-user-data-steps).
 
 Fire `<m>_insert_many` or `<m>_put_many` as a single step with
 `TYPE_BRIDGE_PLAN_STEP_ROWS`. An empty batch returns zero rows.

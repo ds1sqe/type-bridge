@@ -1,5 +1,4 @@
-/* The legacy authoring layers until this producer moves to steps (12.7). */
-#define TYPE_BRIDGE_C_LEGACY_V2 1
+/* The callback fires step statements on the migration's transaction. */
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -18,12 +17,22 @@
   } while (0)
 static type_bridge_migration_cancellation_t *cancellation = NULL;
 static atomic_bool callback_returned = false;
+static const char *const ssns[2] = {"1231", "1232"};
 static type_bridge_byte_view_t view(const char *s) {
   return (type_bridge_byte_view_t){(const uint8_t *)s, strlen(s)};
 }
+/* The refusal's code is `code`; the diagnostics are closed. */
+static void refused_with(type_bridge_status_t status, const char *code,
+                         type_bridge_execution_diagnostics_t **errors) {
+  type_bridge_execution_diagnostic_view_v1_t error;
+  assert(status != TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_execution_diagnostics_get_v1(*errors, 0, &error));
+  assert(error.code.length == strlen(code) &&
+         memcmp(error.code.data, code, error.code.length) == 0);
+  CHECK(type_bridge_execution_diagnostics_close(errors));
+}
 typedef struct context {
   type_bridge_schema_package_t *package;
-  type_bridge_iid_t *ids[2];
   int fail;
   type_bridge_write_transaction_t *escaped;
 } context;
@@ -32,39 +41,58 @@ derive(type_bridge_write_transaction_t *tx, void *data,
        type_bridge_execution_diagnostics_t **errors) {
   context *ctx = data;
   ctx->escaped = tx;
-  type_bridge_write_transaction_t *borrowed = tx;
-  assert(type_bridge_write_transaction_commit(&borrowed, NULL, NULL, errors) !=
-         TYPE_BRIDGE_STATUS_OK);
-  assert(borrowed == tx);
-  CHECK(type_bridge_execution_diagnostics_close(errors));
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  tb_users_person_handle_t people;
+  tb_step_t all, step;
+  size_t count = 0;
+  int64_t number = 0;
+  CHECK(tb_users_plan_open(NULL, &p, errors));
+  CHECK(tb_users_person_all(p, &people));
+  CHECK(tb_users_person_rows(p, people, &all));
+  CHECK(type_bridge_migration_transaction_read(tx, p, &all, 1, TYPE_BRIDGE_PLAN_STEP_COUNT,
+                                               &rows, errors));
+  CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &number, errors));
+  assert(number == 2);
+  type_bridge_rows_result_free(&rows);
+  /* A read runs no write; rows of insert_many need a staged transaction. */
+  CHECK(tb_users_person_set(p, people,
+                            &(tb_users_person_set_t){.gender = tb_string(view("other"))},
+                            &step));
+  refused_with(type_bridge_migration_transaction_read(tx, p, &step, 1,
+                                                      TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors),
+               "query_plan_read_only", errors);
+  CHECK(tb_users_person_insert_many(p, &(tb_users_person_values_t){.ssn = "bulk"}, 1, &step));
+  refused_with(type_bridge_migration_transaction_write(tx, p, &step, 1,
+                                                       TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors),
+               "plan_batch_requires_staging", errors);
   for (size_t i = 0; i < 2; i++) {
-    tb_users_person *person = NULL;
-    tb_users_ssn *ssn = NULL;
-    tb_users_gender *gender = NULL;
-    tb_users_person_create *create = NULL;
-    tb_users_person_update_batch_result *result = NULL;
-    type_bridge_byte_view_t text = {0};
-    CHECK(tb_users_person_write_transaction_get_by_iid(tx, ctx->ids[i], NULL,
-                                                       NULL, &person, errors));
-    CHECK(tb_users_person_ssn(person, &ssn, errors));
-    CHECK(tb_users_ssn_value(ssn, &text, errors));
-    CHECK(tb_users_gender_open(
-        ctx->package, view(text.data[text.length - 1] % 2 ? "male" : "female"),
-        &gender, errors));
-    tb_users_person_create_args_v1_t args = {0};
-    args.struct_size = sizeof(args);
-    args.version = 1;
-    args.field_ssn = ssn;
-    args.field_gender = gender;
-    CHECK(tb_users_person_create_open(ctx->package, &args, &create, errors));
-    CHECK(tb_users_person_write_transaction_update(
-        tx, ctx->ids[i], create, NULL, NULL, &result, errors));
-    CHECK(tb_users_person_update_batch_result_close(&result));
-    CHECK(tb_users_person_create_close(&create));
-    CHECK(tb_users_gender_close(&gender));
-    CHECK(tb_users_ssn_close(&ssn));
-    CHECK(tb_users_person_close(&person));
+    tb_users_person_handle_t person;
+    const tb_users_person_plan_view_t *updated = NULL;
+    const char *gender = ssns[i][3] % 2 ? "male" : "female";
+    CHECK(tb_users_person_get(p, ssns[i], &person));
+    CHECK(tb_users_person_set(p, person,
+                              &(tb_users_person_set_t){.gender = tb_string(view(gender))},
+                              &step));
+    CHECK(type_bridge_migration_transaction_write(tx, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ONE,
+                                                  &rows, errors));
+    CHECK(tb_users_person_at(rows, 0, 0, &updated, errors));
+    assert(strcmp(updated->ssn, ssns[i]) == 0 && updated->has_gender &&
+           strcmp(updated->gender, gender) == 0);
+    type_bridge_rows_result_free(&rows);
   }
+  /* A read sees the callback's earlier writes. */
+  CHECK(type_bridge_migration_transaction_read(tx, p, &all, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                               &rows, errors));
+  CHECK(type_bridge_rows_result_count(rows, &count, errors));
+  assert(count == 2);
+  for (size_t i = 0; i < count; i++) {
+    const tb_users_person_plan_view_t *person = NULL;
+    CHECK(tb_users_person_at(rows, i, 0, &person, errors));
+    assert(person->has_gender);
+  }
+  type_bridge_rows_result_free(&rows);
+  type_bridge_plan_builder_free(&p);
   if (ctx->fail) {
     type_bridge_raw_result_t *failed_result = NULL;
     return type_bridge_migration_transaction_execute_query(
@@ -98,17 +126,26 @@ reverse(type_bridge_write_transaction_t *tx, void *data,
   CHECK(type_bridge_raw_result_close(&raw));
   return TYPE_BRIDGE_STATUS_OK;
 }
-static void assert_no_gender(type_bridge_database_t *db, context *ctx,
+static void assert_no_gender(type_bridge_database_t *db,
                              type_bridge_execution_diagnostics_t **errors) {
-  for (size_t i = 0; i < 2; i++) {
-    tb_users_person *person = NULL;
-    tb_users_gender *gender = NULL;
-    CHECK(tb_users_person_database_get_by_iid(db, ctx->ids[i], NULL, NULL,
-                                              &person, errors));
-    CHECK(tb_users_person_gender(person, &gender, errors));
-    assert(gender == NULL);
-    CHECK(tb_users_person_close(&person));
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  tb_users_person_handle_t people;
+  tb_step_t step;
+  size_t count = 0;
+  CHECK(tb_users_plan_open(NULL, &p, errors));
+  CHECK(tb_users_person_all(p, &people));
+  CHECK(tb_users_person_rows(p, people, &step));
+  CHECK(type_bridge_database_read(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors));
+  CHECK(type_bridge_rows_result_count(rows, &count, errors));
+  assert(count == 2);
+  for (size_t i = 0; i < count; i++) {
+    const tb_users_person_plan_view_t *person = NULL;
+    CHECK(tb_users_person_at(rows, i, 0, &person, errors));
+    assert(!person->has_gender);
   }
+  type_bridge_rows_result_free(&rows);
+  type_bridge_plan_builder_free(&p);
 }
 static type_bridge_migration_plan_t *
 plan(type_bridge_migration_catalog_t *catalog,
@@ -226,39 +263,30 @@ int main(int argc, char **argv) {
   type_bridge_migration_plan_t *p = plan(catalog, ids, 0, 0);
   CHECK(execute(p, db));
   CHECK(type_bridge_migration_plan_close(&p));
-  for (size_t i = 0; i < 2; i++) {
-    tb_users_ssn *ssn = NULL;
-    tb_users_person_create *create = NULL;
-    tb_users_person_insert_batch_result *inserted = NULL;
-    tb_users_person *person = NULL;
-    type_bridge_byte_view_t iid = {0};
-    CHECK(tb_users_ssn_open(ctx.package, view(i ? "1232" : "1231"), &ssn,
-                            &errors));
-    tb_users_person_create_args_v1_t args = {0};
-    args.struct_size = sizeof(args);
-    args.version = 1;
-    args.field_ssn = ssn;
-    CHECK(tb_users_person_create_open(ctx.package, &args, &create, &errors));
-    CHECK(tb_users_person_database_insert(db, create, NULL, NULL, &inserted,
-                                          &errors));
-    CHECK(tb_users_person_insert_batch_result_item(inserted, &person, &errors));
-    CHECK(tb_users_person_iid(person, &iid, &errors));
-    CHECK(type_bridge_iid_open(iid, &ctx.ids[i]));
-    CHECK(tb_users_person_close(&person));
-    CHECK(tb_users_person_insert_batch_result_close(&inserted));
-    CHECK(tb_users_person_create_close(&create));
-    CHECK(tb_users_ssn_close(&ssn));
+  {
+    type_bridge_plan_builder_t *p = NULL;
+    type_bridge_rows_result_t *rows = NULL;
+    tb_step_t step;
+    CHECK(tb_users_plan_open(NULL, &p, &errors));
+    for (size_t i = 0; i < 2; i++) {
+      CHECK(tb_users_person_insert(p, &(tb_users_person_values_t){.ssn = ssns[i]}, &step,
+                                   NULL));
+      CHECK(type_bridge_database_write(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ONE, &rows,
+                                       &errors));
+      type_bridge_rows_result_free(&rows);
+    }
+    type_bridge_plan_builder_free(&p);
   }
   CHECK(type_bridge_migration_catalog_register(catalog, view("derive-gender"),
                                                derive, reverse, &ctx, &errors));
   p = plan(catalog, ids, 1, 0);
   assert(execute(p, db) != TYPE_BRIDGE_STATUS_OK);
-  assert_no_gender(db, &ctx, &errors);
+  assert_no_gender(db, &errors);
   ctx.fail = 0;
   CHECK(type_bridge_migration_cancellation_new(&cancellation));
   assert(execute(p, db) != TYPE_BRIDGE_STATUS_OK);
   assert(atomic_load(&callback_returned));
-  assert_no_gender(db, &ctx, &errors);
+  assert_no_gender(db, &errors);
   CHECK(type_bridge_migration_cancellation_close(&cancellation));
   CHECK(execute(p, db));
   CHECK(type_bridge_migration_plan_close(&p));
@@ -267,22 +295,36 @@ int main(int argc, char **argv) {
              ctx.escaped, view("match $p isa person; fetch {\"ssn\":$p.ssn};"),
              &raw, &errors) != TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_execution_diagnostics_close(&errors));
+  {
+    /* Steps on an escaped callback transaction are refused too. */
+    type_bridge_plan_builder_t *p = NULL;
+    type_bridge_rows_result_t *rows = NULL;
+    tb_users_person_handle_t people;
+    tb_step_t step;
+    CHECK(tb_users_plan_open(NULL, &p, &errors));
+    CHECK(tb_users_person_all(p, &people));
+    CHECK(tb_users_person_rows(p, people, &step));
+    assert(type_bridge_migration_transaction_read(ctx.escaped, p, &step, 1,
+                                                  TYPE_BRIDGE_PLAN_STEP_ROWS, &rows,
+                                                  &errors) != TYPE_BRIDGE_STATUS_OK);
+    assert(rows == NULL);
+    CHECK(type_bridge_execution_diagnostics_close(&errors));
+    type_bridge_plan_builder_free(&p);
+  }
   p = plan(catalog, ids, 1, 1);
   CHECK(execute(p, db));
   CHECK(type_bridge_migration_plan_close(&p));
   p = plan(catalog, ids, 1, 0);
   CHECK(execute(p, db));
   CHECK(type_bridge_migration_plan_close(&p));
-  for (size_t i = 0; i < 2; i++) {
-    CHECK(type_bridge_iid_close(&ctx.ids[i]));
+  for (size_t i = 0; i < 2; i++)
     CHECK(type_bridge_migration_identity_close(&ids[i]));
-  }
   CHECK(type_bridge_migration_catalog_close(&catalog));
   CHECK(type_bridge_database_administration_close(&admin));
   CHECK(type_bridge_database_close(&db, &errors));
   CHECK(type_bridge_schema_package_close(&ctx.package));
   CHECK(type_bridge_runtime_close(&runtime, &errors));
-  puts("PASS C generated managers + raw + lifecycle refusal + failure retry + "
+  puts("PASS C callback steps + raw + failure retry + "
        "reverse + escaped handle + owner cleanup");
   return 0;
 }

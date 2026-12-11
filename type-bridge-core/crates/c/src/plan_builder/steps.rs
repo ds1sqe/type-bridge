@@ -1023,6 +1023,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_reduce(
 enum Target {
     Database(*const TypeBridgeDatabase),
     Proxy(*const TypeBridgeProxyConnection),
+    Migration(*const crate::runtime::TypeBridgeWriteTransaction),
 }
 
 /// Report the plan's first build error before checking which plan owns the steps.
@@ -1087,6 +1088,16 @@ unsafe fn prepare_fire<T>(
                 // SAFETY: the complete connection handle was fenced above.
                 unsafe { &*proxy }.check_borrowed_ranges(outputs)
             }
+            Some(Target::Migration(transaction)) if !transaction.is_null() => {
+                outputs.check_bytes(
+                    transaction.cast(),
+                    size_of::<crate::runtime::TypeBridgeWriteTransaction>(),
+                )?;
+                // SAFETY: the complete transaction handle was fenced above.
+                crate::runtime::check_write_transaction_borrowed_ranges(outputs, unsafe {
+                    &*transaction
+                })
+            }
             _ => Ok(()),
         }
     };
@@ -1095,6 +1106,7 @@ unsafe fn prepare_fire<T>(
     let target_null = match target {
         Some(Target::Database(database)) => database.is_null(),
         Some(Target::Proxy(proxy)) => proxy.is_null(),
+        Some(Target::Migration(transaction)) => transaction.is_null(),
         None => false,
     };
     if builder.is_null() || target_null || (steps.is_null() && count != 0) {
@@ -1175,6 +1187,7 @@ unsafe fn fire(
                     TypeBridgeStagedTransaction::open_database(&*database, options)
                 }
                 Target::Proxy(proxy) => TypeBridgeStagedTransaction::open_proxy(&*proxy, options),
+                Target::Migration(_) => unreachable!("a migration statement fires in place"),
             }
         };
         let mut transaction = match opened {
@@ -1255,6 +1268,133 @@ pub unsafe extern "C" fn type_bridge_database_write(
         fire(
             Target::Database(database),
             TransactionKind::Write,
+            builder,
+            steps,
+            count,
+            result,
+            out_rows,
+            out_diagnostics,
+        )
+    }
+}
+
+/// Run one statement on a migration callback's transaction: no transaction
+/// of its own and no commit, as the engine commits the callback's
+/// transaction when the callback succeeds.
+///
+/// # Safety
+/// As the exported migration fire calls.
+#[allow(clippy::too_many_arguments)]
+unsafe fn fire_in_migration(
+    transaction: *const crate::runtime::TypeBridgeWriteTransaction,
+    read_only: bool,
+    builder: *mut TypeBridgePlanBuilder,
+    steps: *const TypeBridgePlanStep,
+    count: usize,
+    result: u32,
+    out_rows: *mut *mut TypeBridgeRowsResult,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    // SAFETY: forwarded caller contract.
+    let steps = match unsafe {
+        prepare_fire(
+            builder,
+            steps,
+            count,
+            Some(Target::Migration(transaction)),
+            out_rows,
+            out_diagnostics,
+        )
+    } {
+        Ok(steps) => steps,
+        Err(status) => return status,
+    };
+    guarded(|| {
+        // SAFETY: live, fenced handles; the plan is exclusively borrowed.
+        let (transaction, recorder) = unsafe { (&*transaction, &*builder) };
+        if !transaction.is_engine_owned() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        let rows = (|| {
+            let context = transaction
+                .context()
+                .ok_or_else(type_bridge_orm::query_resource_closed_diagnostic)?;
+            let built = recorder.build_statement(&steps, result, transaction.package_state())?;
+            let operation = if built.program.writes() {
+                if read_only {
+                    return Err(invalid(
+                        ErrorCode::QUERY_PLAN_READ_ONLY,
+                        "A migration read runs no statement that writes",
+                    ));
+                }
+                SdkProviderOperation::Write
+            } else {
+                SdkProviderOperation::Read
+            };
+            let lower = |error| type_bridge_orm::lower_execution_error(error, operation);
+            let (limits, signal, deadline) = context.step_execution_budget().map_err(lower)?;
+            let origin = type_bridge_orm::ProjectedQueryOrigin::for_transaction(context)?;
+            let outcome = transaction
+                .block_on(built.program.execute(context, limits, &signal, deadline))
+                .map_err(lower)?;
+            built.rows(origin, limits, outcome)
+        })()
+        .map_err(|error| (crate::execution_diagnostic::status_for(&error), error));
+        // SAFETY: both output slots were fenced and initialized above.
+        unsafe { publish_rows(rows, out_rows, out_diagnostics) }
+    })
+}
+
+/// Read in a migration callback: run the statement of `count` steps on the
+/// callback's transaction, answering as `result`. It sees the callback's
+/// earlier writes. A statement that writes is refused
+/// (`query_plan_read_only`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_migration_transaction_read(
+    transaction: *const crate::runtime::TypeBridgeWriteTransaction,
+    builder: *mut TypeBridgePlanBuilder,
+    steps: *const TypeBridgePlanStep,
+    count: usize,
+    result: u32,
+    out_rows: *mut *mut TypeBridgeRowsResult,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        fire_in_migration(
+            transaction,
+            true,
+            builder,
+            steps,
+            count,
+            result,
+            out_rows,
+            out_diagnostics,
+        )
+    }
+}
+
+/// Write in a migration callback: as
+/// [`type_bridge_migration_transaction_read`], and the statement may
+/// write. Its writes commit with the callback's transaction. Rows of
+/// `insert_rows` need a staged transaction and are refused
+/// (`plan_batch_requires_staging`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_migration_transaction_write(
+    transaction: *const crate::runtime::TypeBridgeWriteTransaction,
+    builder: *mut TypeBridgePlanBuilder,
+    steps: *const TypeBridgePlanStep,
+    count: usize,
+    result: u32,
+    out_rows: *mut *mut TypeBridgeRowsResult,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        fire_in_migration(
+            transaction,
+            false,
             builder,
             steps,
             count,

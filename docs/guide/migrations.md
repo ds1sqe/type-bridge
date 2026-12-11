@@ -624,9 +624,39 @@ type_bridge_status_t forward(type_bridge_write_transaction_t *tx,
     void *context, type_bridge_execution_diagnostics_t **diagnostics);
 ```
 
-The borrowed write handle supports generated managers and typed queries.
+Fire step statements on the borrowed handle with
+`type_bridge_migration_transaction_read` and
+`type_bridge_migration_transaction_write`. They take a plan, its steps and an
+answer kind as `type_bridge_database_read` and `_write` do, and run at once in
+the migration's transaction. A read sees the callback's earlier writes and
+refuses a statement that writes (`query_plan_read_only`). As in the other SDKs,
+`insert_many` and `put_many` rows need a staged transaction and are refused
+(`plan_batch_requires_staging`): write rows one statement at a time.
 `type_bridge_migration_transaction_execute_query` returns the ordinary raw JSON
-result handle. Return an error status, optionally transferring owned execution
+result handle.
+
+```c
+static type_bridge_status_t derive_gender(type_bridge_write_transaction_t *tx,
+    void *context, type_bridge_execution_diagnostics_t **diagnostics) {
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  users_person_handle_t person;
+  tb_step_t step;
+  type_bridge_status_t status = users_plan_open(NULL, &p, diagnostics);
+  (void)context;
+  if (status == TYPE_BRIDGE_STATUS_OK) status = users_person_get(p, "1231", &person);
+  if (status == TYPE_BRIDGE_STATUS_OK)
+    status = users_person_set(p, person,
+        &(users_person_set_t){.gender = tb_string((type_bridge_byte_view_t){(const uint8_t *)"male", 4})},
+        &step);
+  if (status == TYPE_BRIDGE_STATUS_OK)
+    status = type_bridge_migration_transaction_write(tx, p, &step, 1,
+        TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, diagnostics);
+  type_bridge_rows_result_free(&rows);
+  type_bridge_plan_builder_free(&p);
+  return status;
+}
+``` Return an error status, optionally transferring owned execution
 diagnostics, to fail the callback. The context must be callable from a worker
 thread and remain live until the catalog and all derived plans close. Close
 those owners before closing the database; they retain borrowed handle storage.

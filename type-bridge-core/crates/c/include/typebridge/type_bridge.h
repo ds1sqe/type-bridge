@@ -2011,7 +2011,9 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *type_bridge_migration_callback_t
     type_bridge_write_transaction_t *, void *, type_bridge_execution_diagnostics_t **);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_migration_catalog_register(const type_bridge_migration_catalog_t *, type_bridge_byte_view_t step_id, type_bridge_migration_callback_t forward, type_bridge_migration_callback_t reverse, void *context, type_bridge_execution_diagnostics_t **);
-/* Raw TypeQL on the callback's transaction; ordinary raw-result ownership. */
+/* Raw TypeQL on the callback's transaction; ordinary raw-result ownership.
+ * Statements of steps fire on it with type_bridge_migration_transaction_read
+ * and _write (below). */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_migration_transaction_execute_query(const type_bridge_write_transaction_t *, type_bridge_byte_view_t, type_bridge_raw_result_t **, type_bridge_execution_diagnostics_t **);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -2774,6 +2776,24 @@ type_bridge_proxy_connection_write(const type_bridge_proxy_connection_t *proxy,
                                    size_t count, uint32_t result,
                                    type_bridge_rows_result_t **out_rows,
                                    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* In a migration callback, fire on the callback's transaction: it sees the
+ * callback's earlier writes, and the engine commits it when the callback
+ * succeeds. migration_transaction_read refuses a statement that writes
+ * (query_plan_read_only); migration_transaction_write runs any statement
+ * except insert_rows rows, which need a staged transaction
+ * (plan_batch_requires_staging). */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_transaction_read(const type_bridge_write_transaction_t *transaction,
+                                       type_bridge_plan_builder_t *plan,
+                                       const tb_step_t *steps, size_t count, uint32_t result,
+                                       type_bridge_rows_result_t **out_rows,
+                                       type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_transaction_write(const type_bridge_write_transaction_t *transaction,
+                                        type_bridge_plan_builder_t *plan,
+                                        const tb_step_t *steps, size_t count, uint32_t result,
+                                        type_bridge_rows_result_t **out_rows,
+                                        type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_explain(type_bridge_plan_builder_t *plan, const tb_step_t *steps,
                               size_t count, uint32_t result,

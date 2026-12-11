@@ -157,7 +157,6 @@ fn four_generated_sdks_share_atomic_user_callback_transactions() {
         let generated = workspace.join("generated/c");
         let executable = workspace.join("c-consumer");
         run(Command::new("cc")
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-I"])
             .arg(root.join("type-bridge-core/crates/c/include"))
             .arg("-I")
