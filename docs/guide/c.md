@@ -229,7 +229,9 @@ transaction instead, which commits when the callback succeeds; see
 
 Fire `<m>_insert_many` or `<m>_put_many` as a single step with
 `TYPE_BRIDGE_PLAN_STEP_ROWS`. An empty batch returns zero rows.
-`_FIRST`, `_ONE`, `_COUNT` and `_EXISTS` return
+`TYPE_BRIDGE_PLAN_STEP_COUNT` returns the number of rows written (each
+statement ends in `reduce $n = count;` and the counts add up) and
+`_EXISTS` whether it is above zero. `_FIRST` and `_ONE` return
 `TYPE_BRIDGE_STATUS_INVALID_ARGUMENT` with `query_plan_step_rows_alone`.
 
 `type_bridge_plan_step_explain(p, steps, count, result, &bytes,

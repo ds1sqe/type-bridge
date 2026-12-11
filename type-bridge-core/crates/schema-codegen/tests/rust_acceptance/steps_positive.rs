@@ -145,6 +145,9 @@ fn main() {
     let hires = Employee::insert_many([employee.clone()]);
     let _: PhantomData<Vec<Employee>> = out(&hires);
     explained(&hires);
+    let hired_count = hires.count();
+    let _: PhantomData<u64> = out(&hired_count);
+    explained(&hired_count);
     let invalid = Employee::insert().rank(4).identifier("E2").party_name("x".repeat(2 * 1024 * 1024));
     let refused = Employee::insert_many([employee.clone(), invalid]).explain().unwrap_err();
     assert_eq!(refused.code().as_str(), "canonical_string_limit_exceeded");

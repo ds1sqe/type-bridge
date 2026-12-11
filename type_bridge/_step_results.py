@@ -172,6 +172,15 @@ class ReadPlan[R](Plan[R]):
     """A statement accepted by a read transaction."""
 
 
+class WriteMany[M](Plan[list[M]]):
+    """The models an `insert` or `put` of a list writes."""
+
+    def count(self) -> Plan[int]:
+        """The number of rows written instead: each statement ends in
+        `reduce $n = count;`, and their counts add up."""
+        return Plan(self._scope(), self._step.count(), self._prefix)
+
+
 def _scalar(context: s._Context, field: object) -> _StepValue:
     if not isinstance(field, _Scalar) or field._reference is None:
         raise _error("query_plan_step_value_unbound")

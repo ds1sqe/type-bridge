@@ -46,7 +46,8 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     # A literal insert answers its rows, as TypeDB does; one() narrows.
     assert_type(Item.insert(sku="A", stock=1), steps.WriteRows[Item])
     assert_type(Item.insert(sku="A", stock=1).one(), steps.Plan[Item])
-    assert_type(KeyedMeter.insert([KeyedMeter(stock=2)]), steps.Plan[list[KeyedMeter]])
+    assert_type(KeyedMeter.insert([KeyedMeter(stock=2)]), steps.WriteMany[KeyedMeter])
+    assert_type(KeyedMeter.insert([KeyedMeter(stock=2)]).count(), steps.Plan[int])
     assert_type(KeyedMeter.put([]), steps.Plan[list[KeyedMeter]])
     loaded = Item(sku="L", stock=1)
     # A loaded or read entity is written whole.

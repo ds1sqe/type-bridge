@@ -4895,11 +4895,6 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "cannot end a plan",
         ),
         (
-            "bulk-count",
-            "let _ = Counter::insert_many([Counter::insert(1)]).count();",
-            "error[E0599]",
-        ),
-        (
             "bulk-incomplete-named-row",
             "let _ = Employee::insert_many([Employee::insert().identifier(\"E2\").rank(3)]);",
             "E0271",

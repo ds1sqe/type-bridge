@@ -223,6 +223,7 @@ A group key is the field's attribute wrapper (`Price`).
 const insertedPen = await db.write(Item.insert({ sku: "pen", price: 3n, stock: 10n })); // Item[]
 const lamps = await db.write(Item.put({ sku: "lamp", price: 10n, stock: 1n })); // Item[]
 const mugs = await db.write(Item.insert([{ sku: "mug", price: 4n, stock: 2n }])); // Item[]
+const written = await db.write(Item.insert([{ sku: "cup", price: 2n, stock: 5n }]).count()); // bigint
 
 const mug = Item.get("mug").where(Item.stock.gt(0n));
 await db.write(mug.set({ stock: mug.stock.sub(1n) })); // Item[], as written

@@ -3833,6 +3833,14 @@ def test_generated_step_bulk_writes_live(
     assert db.read(m.Company.get("pending")) == []
     assert db.read(m.Company.get("A")) == [rows[2]]
 
+    # Counted, D (named) and E (unnamed) are two statements, each ending in
+    # `reduce $n = count;`; their counts add up to the rows written.
+    counted = m.Company.insert([m.Company(cid="D", name="delta"), m.Company(cid="E")]).count()
+    assert len(counted.plan_bytes()) == 2
+    assert db.write(counted) == 2
+    assert db.write(m.Company.insert([]).count()) == 0
+    assert db.read(m.Company.all().count()) == 5
+
 
 def test_generated_step_bulk_put_zones_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection

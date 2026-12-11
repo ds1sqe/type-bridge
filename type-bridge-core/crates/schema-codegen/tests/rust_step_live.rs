@@ -288,6 +288,14 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     assert!(db.write(empty).await?.is_empty());
     let stored = db.read(Document::all().sort(Document::TITLE)).await?;
     assert_eq!(stored, [DocumentFamily::Letter(a.clone()), DocumentFamily::Letter(b.clone())]);
+
+    // Counted, rows of two field shapes are two statements, each ending in
+    // `reduce $n = count;`; their counts add up to the rows written.
+    let counted = Letter::insert_many([Letter::insert("c").nickname("memo"), Letter::insert("d")]).count();
+    assert_eq!(counted.explain()?.steps.len(), 2);
+    assert_eq!(db.write(counted).await?, 2);
+    assert_eq!(db.write(Letter::insert_many([]).count()).await?, 0);
+    assert_eq!(db.read(Letter::all().count()).await?, 4);
     Ok(())
 }
 

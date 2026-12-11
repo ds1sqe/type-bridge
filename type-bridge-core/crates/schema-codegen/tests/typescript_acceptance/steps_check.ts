@@ -165,6 +165,8 @@ export async function steps(): Promise<void> {
   const put = await db.write(Employee.put(input));
   is<typeof inserted, Models.Employee[]>(true);
   is<typeof put, Models.Employee[]>(true);
+  const hired = await db.write(Employee.insert(input).count());
+  is<typeof hired, bigint>(true);
   // @ts-expect-error Person owns the multi-valued aliases field
   Person.insert([]);
   Many.put({});

@@ -1427,9 +1427,14 @@ plan like any other:
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
   fields. Inserts answer one model per input row in order. Puts answer each
   distinct matched or inserted model once. Both run one statement per field
-  shape and chunk of at most 4096 rows, listed by `explain()`. Joining
-  either with another step, narrowing it or counting it raises
-  `query_plan_step_rows_alone`. A nonliteral field raises
+  shape and chunk of at most 4096 rows, listed by `explain()`. `count()`
+  answers the rows written instead of their models: each statement ends
+  in `reduce $PlanCount = count;`, as TypeDB counts the rows of `given
+  ..; insert ..;`, and the counts of the statements add up (Ink and Pad
+  with a price and Cup without one are two statements counting 2 and 1,
+  3 in all; no rows count 0 and send nothing). `exists()` is that sum
+  above zero. Joining either with another step, narrowing it or reading
+  its count in a later step raises `query_plan_step_rows_alone`. A nonliteral field raises
   `query_plan_step_rows_literal`. The legacy typed bulk put runs equal
   rows once and answers every thing TypeDB answers, in its order. TypeDB stores IANA zone names in their canonical
   spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same

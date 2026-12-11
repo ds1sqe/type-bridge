@@ -2911,6 +2911,15 @@ test("generated step models hydrate concrete subtypes and role players directly 
         { recordedAt: `${date}T10:00:00Z`, exact_: "a" },
       ]));
       assert.deepEqual(inserted.map((row: typeof observed) => row.exact_?.value ?? null), ["z", null, "a"]);
+      // Counted, rows of two field shapes are two statements, each ending in
+      // `reduce $n = count;`; their counts add up to the rows written.
+      const counted = Observation.insert([
+        { recordedAt: `${date}T13:00:00Z`, exact_: "c" },
+        { recordedAt: `${date}T14:00:00Z` },
+      ]).count();
+      assert.equal(counted.planBytes().length, 2);
+      assert.equal(await target.write(counted), 2n);
+      assert.equal(await target.write(Observation.insert([]).count()), 0n);
       // A write runs once per row of its match. Behind a match of the one
       // observation recorded at `recordedAt` the literal insert runs once:
       // a list of one, and one stored.

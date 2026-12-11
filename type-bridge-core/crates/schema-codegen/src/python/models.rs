@@ -750,7 +750,7 @@ impl Module<'_> {
                     }
                 };
                 if bulk {
-                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.Plan[list[_Self]]: ...\n");
+                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.WriteMany[_Self]: ...\n");
                 }
                 if whole {
                     // A loaded or read entity writes every field it holds.

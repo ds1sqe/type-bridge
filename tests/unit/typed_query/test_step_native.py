@@ -154,8 +154,10 @@ def test_rows_hold_literals_alone_and_a_thing_is_only_a_function_argument() -> N
     assert getattr(raised.value, "code", None) == "query_plan_step_rows_literal"
     rows = _step_insert_many(ITEM, [[(_owns(ITEM, "item-id"), _text("N1"))]])
     with pytest.raises(TypeBridgeError) as raised:
-        _StepProgram(rows.count(), _authority())
+        _StepProgram(rows.first(), _authority())
     assert getattr(raised.value, "code", None) == "query_plan_step_rows_alone"
+    # Counted, the rows' statement ends in TypeDB's count of its rows.
+    assert "reduce $PlanCount = count;" in _StepProgram(rows.count(), _authority()).explain_text()
     with pytest.raises(TypeBridgeError) as raised:
         _StepProgram(_step_select([("value", _StepValue.thing(item))]), _authority())
     assert getattr(raised.value, "code", None) == "query_plan_step_thing_value"

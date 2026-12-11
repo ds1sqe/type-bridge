@@ -917,7 +917,9 @@ pub fn put(
 /// their models in row order. A statement of its own: joined with another
 /// step it is refused (`query_plan_step_rows_alone`), as is a field that
 /// is not a literal (`query_plan_step_rows_literal`). Rows of one field
-/// shape share a statement, at most 4096 rows a statement.
+/// shape share a statement, at most 4096 rows a statement. Its
+/// [`Step::count`] is the rows written, `reduce $n = count;` after each
+/// statement, summed; its [`Step::exists`] whether that sum is above zero.
 #[must_use]
 pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
     create_rows(type_id, false, rows)
@@ -1383,18 +1385,25 @@ impl StepNode {
         let Stage::CreateRows { thing, put, rows } = &self.stages[index] else {
             unreachable!("found above")
         };
-        if self.stages.len() != 1
-            || !self.crosses.is_empty()
-            || self.narrow != Narrow::All
-            || self.narrowed_early
-            || self.result_early
-            || !matches!(&self.shape, Shape::Created(created) if created.same(thing))
-        {
+        // Its rows as models, or their number: TypeQL's `reduce $n =
+        // count;` after the write, whether any row was written from it.
+        let counted = match &self.shape {
+            Shape::Created(created) if created.same(thing) => Some(None),
+            Shape::Count(columns, _) if columns.is_empty() => Some(Some(StepResult::Count)),
+            Shape::Exists(columns) if columns.is_empty() => Some(Some(StepResult::Exists)),
+            _ => None,
+        };
+        let alone = self.stages.len() == 1
+            && self.crosses.is_empty()
+            && self.narrow == Narrow::All
+            && !self.narrowed_early
+            && !self.result_early;
+        let (Some(counted), true) = (counted, alone) else {
             return Err(Diagnostic::new(
                 ErrorCode::QUERY_PLAN_STEP_ROWS_ALONE,
                 "insert_many and put_many are a statement of their own",
             ));
-        }
+        };
         let rows = rows
             .iter()
             .map(|row| {
@@ -1417,6 +1426,15 @@ impl StepNode {
             builder.insert(type_id.clone())
         };
         builder.bind_model_rows(binding, rows);
+        if let Some(result) = counted {
+            builder.count();
+            return Ok(Some(Recorded {
+                builder,
+                result,
+                models: Models::None,
+                default_window: false,
+            }));
+        }
         Ok(Some(Recorded {
             builder,
             result: StepResult::Rows(vec![ResultColumn::Model {

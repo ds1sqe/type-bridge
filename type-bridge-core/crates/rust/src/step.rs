@@ -15,7 +15,8 @@
 //! A standalone `put` answers every matching model as a vector. On concrete
 //! entities with only scalar fields, `insert_many` and `put_many` take literal
 //! rows of the same verb. Inserts answer in input order. Puts return each
-//! distinct matched or inserted model once.
+//! distinct matched or inserted model once. `.count()` on either answers
+//! the number of rows written instead.
 //! [`IntoPlan::explain`] shows the program without a connection. Call
 //! [`ExecutionProgramExplanation::text`] for its provider statements in
 //! dispatch order.
@@ -1049,6 +1050,16 @@ impl<T, K, S> Plan<T, K, S> {
             fault,
             marker: PhantomData,
         }
+    }
+}
+
+impl<M: ThingModel, S> Plan<Vec<M>, Write, S> {
+    /// The number of rows an `insert_many` or `put_many` writes, read
+    /// back as nothing else: each of its statements ends in `reduce $n =
+    /// count;`, and their counts add up.
+    #[must_use]
+    pub fn count(self) -> Plan<u64, Write, S> {
+        Plan::new(self.step.count(), self.fault)
     }
 }
 

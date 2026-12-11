@@ -38,6 +38,7 @@ from ._step_results import (
     Reduction,
     Rows,
     SortKey,
+    WriteMany,
     _ReadOps,
     _RowOps,
     _scalar,
@@ -69,6 +70,7 @@ __all__ = [
     "Staged",
     "StagedTransaction",
     "StepConnection",
+    "WriteMany",
     "WriteRows",
     "collect",
     "count",
@@ -347,7 +349,7 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 raise TypeError(
                     f"{model.__name__} has a many-valued field: write its rows one by one"
                 )
-            return Plan[list[M]](scope, model.__tb_registry__.bulk_step(model, row, put))
+            return WriteMany[M](scope, model.__tb_registry__.bulk_step(model, row, put))
         if type(row) is not model:
             raise TypeError(f"{model.__name__} writes a whole model of its own type only")
         # A loaded or read model writes the fields it holds, as if they were named.

@@ -191,7 +191,9 @@ test("native rows hold literals alone and a thing is only a function argument", 
   const read = native.stepInsertMany(ITEM, [[owns(ITEM, "stock")]], [[item.field("stock")]]);
   assert.throws(() => native.NodeStepProgram.withAuthority(authority, read), /query_plan_step_rows_literal/);
   const rows = native.stepInsertMany(ITEM, [[owns(ITEM, "item-id")]], [[text("N1")]]);
-  assert.throws(() => native.NodeStepProgram.withAuthority(authority, rows.count()), /query_plan_step_rows_alone/);
+  assert.throws(() => native.NodeStepProgram.withAuthority(authority, rows.limit(1)), /query_plan_step_rows_alone/);
+  // Counted, the rows' statement ends in TypeDB's count of its rows.
+  assert.match(native.NodeStepProgram.withAuthority(authority, rows.count()).explainText(), /reduce \$PlanCount = count;/);
   const thing = native.stepSelect(["value"], [null], [native.NodeStepValue.thing(item)]);
   assert.throws(() => native.NodeStepProgram.withAuthority(authority, thing), /query_plan_step_thing_value/);
 });

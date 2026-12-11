@@ -57,7 +57,9 @@ impl AsRef<PlanFetchStack> for StepModels {
 }
 
 enum Body {
-    Plan(Box<QueryPlan>),
+    /// One plan, or the statements of a counted `insert_many` or
+    /// `put_many`, whose counts add up.
+    Plans(Box<[QueryPlan]>),
     Models(Arc<StepModels>, Arc<DescriptorRegistry>),
 }
 
@@ -113,11 +115,12 @@ impl StepProgram {
         } = recorded;
         let rows = answer_rows(&result);
         let body = match models {
-            Models::None => {
-                let plan = builder.build(authority.declared(), semantics)?;
-                value_columns(&mut result, &plan);
-                Body::Plan(Box::new(plan))
-            }
+            Models::None => Body::Plans(built(
+                &builder,
+                authority.declared(),
+                semantics,
+                &mut result,
+            )?),
             Models::Columns => {
                 let plan = builder.build(authority.declared(), semantics)?;
                 let QueryOutput::Rows { columns } = plan.output() else {
@@ -231,12 +234,15 @@ impl StepProgram {
             .managed_state()
             .managed_semantic_schema()
             .clone();
-        let plan = builder.build(authority.declared(), semantics)?;
-        value_columns(&mut result, &plan);
         Ok(Self {
+            body: Body::Plans(built(
+                &builder,
+                authority.declared(),
+                semantics,
+                &mut result,
+            )?),
             result,
             default_window,
-            body: Body::Plan(Box::new(plan)),
         })
     }
 
@@ -250,7 +256,7 @@ impl StepProgram {
     #[must_use]
     pub fn plans(&self) -> &[QueryPlan] {
         match &self.body {
-            Body::Plan(plan) => std::slice::from_ref(plan.as_ref()),
+            Body::Plans(plans) => plans,
             Body::Models(models, _) => models.0.plans(),
         }
     }
@@ -268,7 +274,7 @@ impl StepProgram {
     /// Returns a lowering failure.
     pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
         match &self.body {
-            Body::Plan(plan) => ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+            Body::Plans(plans) => ExecutionProgram::Bound(plans),
             Body::Models(models, _) => models.0.execution_program(),
         }
         .explain()
@@ -299,10 +305,12 @@ impl StepProgram {
         // the caller's context rollback-only before it can commit.
         let resolve = |answers| self.resolved(answers, limits);
         match &self.body {
-            Body::Plan(plan) => {
+            // An empty `insert_many` counts zero without provider work.
+            Body::Plans(plans) if plans.is_empty() => self.resolved(vec![], limits),
+            Body::Plans(plans) => {
                 transaction
                     .execute_plan_stack_checked(
-                        ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+                        ExecutionProgram::Bound(plans),
                         &limits,
                         cancellation,
                         deadline,
@@ -339,14 +347,8 @@ impl StepProgram {
     ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
         let outcome = match &self.body {
-            Body::Plan(_) => {
-                let answer = answers.into_iter().next().ok_or_else(|| {
-                    failure(Diagnostic::new(
-                        ErrorCode::QUERY_REMOTE_ANSWER_KIND,
-                        "a statement answers once",
-                    ))
-                })?;
-                plan_outcome(Arc::new(answer))
+            Body::Plans(_) => {
+                plan_outcome(answers.into_iter().map(Arc::new).collect()).map_err(failure)?
             }
             Body::Models(models, registry) => {
                 let stack = &models.0;
@@ -393,7 +395,7 @@ impl StepProgram {
                 ExecutionProgram::Bound(models.0.plans())
             }
             Body::Models(models, _) => models.0.execution_program(),
-            Body::Plan(plan) => ExecutionProgram::Bound(std::slice::from_ref(plan.as_ref())),
+            Body::Plans(plans) => ExecutionProgram::Bound(plans),
         };
         crate::execution_program::trace_program(|| {
             program
@@ -401,11 +403,14 @@ impl StepProgram {
                 .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
-            Body::Plan(plan) => StagedPending::Plan(transaction.stage_plan_rows(
-                plan,
-                answer_rows(&self.result),
-                limits,
-            )?),
+            Body::Plans(plans) => StagedPending::Plans(
+                plans
+                    .iter()
+                    .map(|plan| {
+                        transaction.stage_plan_rows(plan, answer_rows(&self.result), limits)
+                    })
+                    .collect::<Result<_, _>>()?,
+            ),
             Body::Models(models, registry) => StagedPending::Models(transaction.stage_plan_fetch(
                 Arc::clone(models),
                 Arc::clone(registry),
@@ -473,7 +478,7 @@ impl Database {
 }
 
 enum StagedPending {
-    Plan(Pending<PlanAnswer>),
+    Plans(Vec<Pending<PlanAnswer>>),
     Models(Pending<OwnedPlanFetchResult>),
 }
 
@@ -552,9 +557,14 @@ impl StagedStep {
     /// a limit of its own matched more than [`DEFAULT_ROWS`] rows.
     pub fn outcome(&self) -> Result<StepOutcome, StepError> {
         let outcome = match &self.pending {
-            StagedPending::Plan(pending) => {
-                plan_outcome(pending.get().map_err(StepError::Pending)?)
-            }
+            StagedPending::Plans(pending) => plan_outcome(
+                pending
+                    .iter()
+                    .map(Pending::get)
+                    .collect::<Result<_, _>>()
+                    .map_err(StepError::Pending)?,
+            )
+            .map_err(StepError::Answer)?,
             StagedPending::Models(pending) => {
                 StepOutcome::Models(pending.get().map_err(StepError::Pending)?)
             }
@@ -563,12 +573,53 @@ impl StagedStep {
     }
 }
 
-fn plan_outcome(answer: Arc<PlanAnswer>) -> StepOutcome {
-    match answer.as_ref() {
-        PlanAnswer::Count(count) | PlanAnswer::Matched(count) => StepOutcome::Count(*count),
-        PlanAnswer::Exists(exists) => StepOutcome::Exists(*exists),
-        _ => StepOutcome::Values(answer),
+/// The outcome of a statement's plans: one plan's answer as it is, or the
+/// counts of several (none for an empty `insert_many`) added up.
+fn plan_outcome(mut answers: Vec<Arc<PlanAnswer>>) -> Result<StepOutcome, Diagnostic> {
+    if answers.len() == 1 {
+        let answer = answers.pop().expect("one answer");
+        return Ok(match answer.as_ref() {
+            PlanAnswer::Count(count) | PlanAnswer::Matched(count) => StepOutcome::Count(*count),
+            PlanAnswer::Exists(exists) => StepOutcome::Exists(*exists),
+            _ => StepOutcome::Values(answer),
+        });
     }
+    answers
+        .iter()
+        .try_fold(0u64, |total, answer| match answer.as_ref() {
+            PlanAnswer::Count(count) | PlanAnswer::Matched(count) => Some(total + count),
+            _ => None,
+        })
+        .map(StepOutcome::Count)
+        .ok_or_else(|| {
+            Diagnostic::new(
+                ErrorCode::QUERY_REMOTE_ANSWER_KIND,
+                "a statement of several plans answers their counts",
+            )
+        })
+}
+
+/// The plans of a statement that answers no models, its value columns'
+/// optionality read from its one plan.
+fn built(
+    builder: &type_bridge_contract::query_plan::PlanBuilder,
+    declared: &type_bridge_contract::schema::DeclaredSchema,
+    semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
+    result: &mut StepResult,
+) -> Result<Box<[QueryPlan]>, Diagnostic> {
+    let plans = builder
+        .build_plans(
+            declared,
+            semantics,
+            false,
+            type_bridge_contract::split::SplitLimits::CANONICAL,
+        )?
+        .plans()
+        .to_vec();
+    if let [plan] = plans.as_slice() {
+        value_columns(result, plan);
+    }
+    Ok(plans.into_boxed_slice())
 }
 
 /// `outcome`, refused when its rows break `result`: a one-row result with

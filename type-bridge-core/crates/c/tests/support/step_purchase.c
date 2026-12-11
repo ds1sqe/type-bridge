@@ -70,6 +70,8 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
   tb_step_t steps[3];
   size_t count = 0;
   enum { batch = 10000 };
+  int64_t total = 0;
+  tb_step_t counted;
   shop_item_values_t *values = NULL;
   char (*keys)[16] = NULL;
   CHECK(shop_plan_open(NULL, &p, &diagnostics));
@@ -137,8 +139,19 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
                                     .stock = 10, .has_stock = true};
   }
   CHECK(shop_item_insert_many(p, values, batch, steps));
+  /* Counted, the first half of the batch again under new keys runs as two
+   * statements (4096 and 904 rows), each ending in `reduce $n = count;`;
+   * their counts add up to the rows written. */
+  for (size_t i = 0; i < batch / 2; ++i) snprintf(keys[i], sizeof(*keys), "C%zu", i);
+  CHECK(shop_item_insert_many(p, values, batch / 2, &counted));
   free(keys); keys = NULL;
   free(values); values = NULL;
+  CHECK(db ? type_bridge_database_write(db, p, &counted, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics)
+           : type_bridge_proxy_connection_write(proxy, p, &counted, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows,
+                                                &diagnostics));
+  CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &total, &diagnostics));
+  EXPECT(total == batch / 2);
+  type_bridge_rows_result_free(&rows);
   CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
   CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
   EXPECT(count == batch);
@@ -165,13 +178,12 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     EXPECT(found_b0 && found_new);
     type_bridge_rows_result_free(&rows);
   }
-  int64_t total = 0;
   CHECK(shop_item_all(p, &h));
   CHECK(shop_item_rows(p, h, steps));
   CHECK(db ? type_bridge_database_read(db, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics)
            : type_bridge_proxy_connection_read(proxy, p, steps, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics));
   CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &total, &diagnostics));
-  EXPECT(total == batch + 2); /* I1 and new */
+  EXPECT(total == batch + batch / 2 + 2); /* the counted half, I1 and new */
   type_bridge_rows_result_free(&rows);
 
   CHECK(shop_item_get(p, "B0", &h));

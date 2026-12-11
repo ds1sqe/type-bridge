@@ -187,8 +187,10 @@ For an entity with only scalar ownerships, pass a positional list of its
 exact generated model to `insert` or `put`. For example,
 `db.write(Item.insert([Item(sku="A"), Item(sku="B")]))` returns the stored
 models in input order. A list `put` returns each distinct matched or
-inserted model once. An empty list returns `[]`. Each
-list is a standalone statement that can be staged in a write block.
+inserted model once. An empty list returns `[]`. `.count()` on either
+returns the number of rows written instead, as each statement's `reduce
+$n = count;` added up. Each list is a standalone statement that can be
+staged in a write block.
 
 ```python
 item = Item.get("ABC")

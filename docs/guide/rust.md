@@ -350,11 +350,14 @@ at that field before any I/O.
 For concrete entities with only scalar fields (including inherited fields),
 pass literal rows to a standalone write. `insert_many` returns models in input
 order. `put_many` returns each distinct matched or inserted model once. An
-empty input returns an empty vector.
+empty input returns an empty vector. `.count()` returns the number of rows
+written instead (each statement ends in `reduce $n = count;` and the counts
+add up).
 
 ```rust
 let items = db.write(Item::insert_many([Item::insert("I1"), Item::insert("I2")])).await?;
 let items = db.write(Item::put_many([Item::put("I1"), Item::put("I1")])).await?;
+let written: u64 = db.write(Item::insert_many([Item::insert("I3")]).count()).await?;
 ```
 
 Fire a bulk plan with `db.write` or stage it in a write transaction.

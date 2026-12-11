@@ -4042,3 +4042,124 @@ async fn a_step_set_writes_a_key_and_typedb_refuses_a_shared_one() {
     })
     .await;
 }
+
+/// The shop opens accounts for Ella (smallest total 5), Gus (8) and
+/// Finn, who has no smallest total yet. `insert_many(..).count()` counts
+/// the three accounts it writes, as TypeDB counts each statement's rows
+/// (`given ...; insert ...; reduce $n = count;`): Ella and Gus share one
+/// statement, Finn's row, without a smallest total, is a statement of its
+/// own, and their counts, 2 and 1, add up to 3. The raw statements over
+/// the same rows count the same and store the same accounts. With no rows
+/// the count is 0 and `exists` false, and nothing is sent.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
+    use type_bridge_contract::{
+        query_steps::{Value, insert_many},
+        schema::OwnsFactId,
+    };
+    use type_bridge_orm::session::backend::QueryResult;
+    use type_bridge_orm::{GivenRowsSpec, GivenValue};
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let account = ty("account");
+            let owns = |name| OwnsFactId::new(account.clone(), attr(name)).unwrap();
+            let row = |code: &str, smallest: Option<i64>| {
+                let mut row = vec![(owns("code"), Value::literal(super::text(code).unwrap()))];
+                row.extend(smallest.map(|total| {
+                    (
+                        owns("smallest-total"),
+                        Value::literal(type_bridge_contract::value::CanonicalValue::Long(total)),
+                    )
+                }));
+                row
+            };
+            let opened = insert_many(
+                account.clone(),
+                vec![row("ella", Some(5)), row("finn", None), row("gus", Some(8))],
+            );
+            let newcomers = r#"match $a isa account, has code $c;
+                { $c == "ella"; } or { $c == "finn"; } or { $c == "gus"; };
+                try { $a has smallest-total $t; }; select $c, $t;"#;
+            let stored = async || {
+                let QueryResult::Rows(rows) =
+                    r.db.execute_raw(newcomers, TxType::Read).await.unwrap()
+                else {
+                    panic!("rows")
+                };
+                let mut rows = rows
+                    .iter()
+                    .map(|row| format!("{} {}", row["c"]["value"], row["t"]["value"]))
+                    .collect::<Vec<_>>();
+                rows.sort();
+                rows
+            };
+            let typeql = r.typeql(&opened.count());
+            assert_eq!(
+                typeql.matches("reduce $PlanCount = count;").count(),
+                2,
+                "{typeql}"
+            );
+            let counted = r.run(opened.count(), TransactionKind::Write).await.unwrap();
+            assert_eq!(counted["value"], 3);
+            let library = stored().await;
+            assert_eq!(library, [r#""ella" 5"#, r#""finn" null"#, r#""gus" 8"#]);
+
+            // The same rows as raw TypeQL, after the library's accounts are gone.
+            r.db.execute_raw(
+                &newcomers.replace("select $c, $t;", "delete $a;"),
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+            let raw = async |query: &str, variables: &[&str], rows| {
+                let spec = GivenRowsSpec {
+                    variables: variables.iter().map(|v| (*v).to_owned()).collect(),
+                    rows,
+                };
+                let QueryResult::Rows(rows) =
+                    r.db.execute_with_rows(query, TxType::Write, spec)
+                        .await
+                        .unwrap()
+                else {
+                    panic!("a count")
+                };
+                rows[0]["n"]["value"].as_u64().unwrap()
+            };
+            let code = |s: &str| GivenValue::String(s.to_owned());
+            let with_total = raw(
+                "given $code: string, $total: integer;
+                 insert $account isa account, has code == $code,
+                 has smallest-total == $total; reduce $n = count;",
+                &["code", "total"],
+                vec![
+                    vec![code("ella"), GivenValue::Integer(5)],
+                    vec![code("gus"), GivenValue::Integer(8)],
+                ],
+            )
+            .await;
+            let without = raw(
+                "given $code: string; insert $account isa account, has code == $code;
+                 reduce $n = count;",
+                &["code"],
+                vec![vec![code("finn")]],
+            )
+            .await;
+            assert_eq!((with_total, without), (2, 1));
+            assert_eq!(stored().await, library);
+
+            let nothing = insert_many(account.clone(), vec![]);
+            assert_eq!(r.typeql(&nothing.count()), "");
+            for (step, answer) in [
+                (nothing.count(), json!(0)),
+                (nothing.exists(), json!(false)),
+            ] {
+                let outcome = r.run(step, TransactionKind::Write).await.unwrap();
+                assert_eq!(outcome["value"], answer);
+            }
+        },
+    )
+    .await;
+}

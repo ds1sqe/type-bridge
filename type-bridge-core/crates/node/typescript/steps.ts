@@ -215,9 +215,15 @@ type AnyInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never
 type SetInput<M, F> = { readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> | (F[N] extends Opt<unknown, unknown> ? null : never) };
 type PlayerInput<F> = { readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never };
 
+/** The models an insert or put of rows writes. */
+export interface WrittenMany<M> extends Plan<M[], "write"> {
+  /** The number of rows written instead: each statement ends in `reduce $n = count;`, and their counts add up. */
+  count(): Plan<bigint, "write">;
+}
+
 type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
-  insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
-  put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+  insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
+  put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
 } : {};
 
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
@@ -749,6 +755,16 @@ for (const prototype of [StepBinding.prototype, StepField.prototype]) {
   });
 }
 
+/** An insert or put of rows: their models, or with `count` their number. */
+class StepWrittenMany extends StepPlan {
+  constructor(pkg: StepPackage, step: NativeStep) {
+    super(pkg, () => step, rows([modelCell], false), "rows");
+  }
+  count(): StepPlan {
+    return new StepPlan(this.pkg, () => call(() => this.build().count()), counted, "count");
+  }
+}
+
 /** An insert or put keeps its thing as a column and answers rows. */
 class StepInsertedRows extends StepRows {
   constructor(pkg: StepPackage, step: NativeStep, readonly thing: NativeStepThing) {
@@ -878,7 +894,7 @@ class StepModel {
         literals.push(input.fieldValues);
       }
       const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals));
-      return new StepPlan(this.pkg, () => step, rows([modelCell], false), "rows");
+      return new StepWrittenMany(this.pkg, step);
     }
     const { owns, fieldValues, roles, things } = this.input(values);
     const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));

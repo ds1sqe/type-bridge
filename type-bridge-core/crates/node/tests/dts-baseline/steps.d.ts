@@ -216,9 +216,14 @@ type SetInput<M, F> = {
 type PlayerInput<F> = {
     readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never;
 };
+/** The models an insert or put of rows writes. */
+export interface WrittenMany<M> extends Plan<M[], "write"> {
+    /** The number of rows written instead: each statement ends in `reduce $n = count;`, and their counts add up. */
+    count(): Plan<bigint, "write">;
+}
 type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
-    insert(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
-    put(rows: readonly LiteralInput<F>[]): Plan<M[], "write">;
+    insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
+    put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
 } : {};
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
 export type Binding<M, F, S> = {

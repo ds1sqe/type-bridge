@@ -3066,7 +3066,17 @@ fn rows_of_literals_are_a_statement_of_their_own() {
             .models,
         Models::Rows { .. }
     ));
-    // Joined with another step, narrowed or counted, it is refused.
+    // Its count and exists answer the rows written, read nothing back and
+    // keep the rows as given.
+    for (counted, result) in [
+        (rows.count(), StepResult::Count),
+        (rows.exists(), StepResult::Exists),
+    ] {
+        let recorded = counted.record().unwrap();
+        assert_eq!((recorded.result, recorded.models), (result, Models::None));
+    }
+    // Joined with another step, narrowed, or read by a later step after its
+    // count, it is refused.
     let (item, _) = purchase_things();
     for joined in [
         plan(&[
@@ -3074,7 +3084,8 @@ fn rows_of_literals_are_a_statement_of_their_own() {
             item.set(vec![(owns(entity("item"), "stock"), long(1))]),
         ]),
         rows.first(),
-        rows.count(),
+        rows.count().count(),
+        plan(&[rows.count(), item.step()]),
     ] {
         assert_eq!(refusal(&joined), "query_plan_step_rows_alone");
     }
