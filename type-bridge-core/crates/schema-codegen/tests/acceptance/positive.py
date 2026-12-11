@@ -604,6 +604,11 @@ def model_bindings(iid: Iid) -> None:
     assert_type(lookup.first(), steps.ReadPlan[inputs.Party | None])
     person.where(person.is_(inputs.Person), inputs.Person.aliases.absent())
     inputs.Employment.where(inputs.Employment.employee == person)
+    # Every concrete actor (person, robot) is a member, so an abstract actor
+    # binding plays the role, in a match and in an insert, as in TypeDB.
+    actors = inputs.Actor.all()
+    inputs.Membership.where(inputs.Membership.member == actors)
+    inputs.Membership.insert(member=actors)
     incoming = inputs.Person.all()
     path = inputs.reachable(
         person,

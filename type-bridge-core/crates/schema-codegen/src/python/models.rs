@@ -465,7 +465,7 @@ impl Module<'_> {
                             .transpose()?
                             .unwrap_or_else(|| player.clone());
                         let input = if input == "Never" { "_Never" } else { &input };
-                        let players = self.query_players(token.accepted_players().iter());
+                        let players = self.role_players(token.accepted_players())?;
                         writeln!(
                             body,
                             "    {escaped}: _StepDescriptor[{}, {}, _tb.Role[{players}], _tb.Role[{players}]]{}",
@@ -532,18 +532,22 @@ impl Module<'_> {
         self.seen.insert(name.to_owned());
         Ok(())
     }
-    fn query_players<'b>(&mut self, players: impl Iterator<Item = &'b TypeId>) -> String {
+    /// A role's player bindings: its concrete players and the abstract
+    /// models whose bindings match players only.
+    fn role_players(&mut self, accepted_players: &BTreeSet<TypeId>) -> Result<String, Diagnostic> {
+        let mut players = abstract_role_players(self.projection, accepted_players)?;
+        players.extend(accepted_players.iter().cloned());
         let mut queries = Vec::new();
-        for player in players {
+        for player in &players {
             let name = query_name(self.projection, &self.projection.models()[player]);
             self.use_name(&name);
             queries.push(format!("{name}[object]"));
         }
-        if queries.is_empty() {
+        Ok(if queries.is_empty() {
             "_Never".into()
         } else {
             queries.join(" | ")
-        }
+        })
     }
 
     fn emit_binding(
@@ -619,7 +623,7 @@ impl Module<'_> {
             let raw = token.target_name().as_str();
             let role = member_name(raw, self.occupied);
             if self.stub {
-                let player = self.query_players(token.accepted_players().iter());
+                let player = self.role_players(token.accepted_players())?;
                 edges.push(format!("{role}: {player}"));
                 let mult = token.multiplicity();
                 let operand = if mult.container() == ProjectedContainer::Sequence {

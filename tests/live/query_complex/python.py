@@ -141,11 +141,7 @@ async def main() -> None:
             groups = steps.read(Party.all().group_by(Party.identifier).reduce(count()))
             assert sorted((key.value, n) for key, (n,) in groups) == [(k, 1) for k in expected_ids]
             party = Party.all()
-            # The generated stubs type a role's players as its concrete
-            # players only, so an abstract binding needs the ignore.
-            friendship = Friendship.where(
-                Friendship.participant == party  # pyright: ignore[reportArgumentType]
-            )
+            friendship = Friendship.where(Friendship.participant == party)
             assert steps.read(plan(friendship, party).count()) == model_count
             nested = steps.read(friendship.limit(limit))
             assert len(nested) == model_count
@@ -185,7 +181,7 @@ async def main() -> None:
                 (k, 1) for k in expected_ids
             ]
             linked = Association.all()
-            relay = Relay.where(Relay.edge == linked)  # pyright: ignore[reportArgumentType]
+            relay = Relay.where(Relay.edge == linked)
             assert steps.read(plan(relay, linked).count()) == model_count
             relays = steps.read(relay.limit(limit))
             assert len(relays) == model_count
