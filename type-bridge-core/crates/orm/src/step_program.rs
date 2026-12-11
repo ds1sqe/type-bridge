@@ -533,10 +533,13 @@ impl StepProgram {
             Body::Models(models, _) => models.0.execution_program(),
             Body::Plans(plans) => ExecutionProgram::Bound(plans),
         };
+        // The fired program is the explained one, its lints included.
         crate::execution_program::trace_program(|| {
-            program
+            let mut explanation = program
                 .explain()
-                .map_err(|error| error.code().as_str().to_owned())
+                .map_err(|error| error.code().as_str().to_owned())?;
+            explanation.lints = self.lints.iter().map(Into::into).collect();
+            Ok(explanation)
         });
         let pending = match &self.body {
             _ if self.matches_nothing => StagedPending::Answered(
