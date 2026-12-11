@@ -21,9 +21,11 @@ mod connection;
 mod create;
 /// Plan and IO tracing for an application without a subscriber of its own.
 pub mod debug {
-    /// When `RUST_LOG` is set, install a stderr subscriber for the
-    /// `type_bridge` targets, filtered by `RUST_LOG`. An installed
-    /// subscriber keeps ownership; calling this again does nothing.
+    /// When `RUST_LOG` is set, install a stderr subscriber that prints each
+    /// event as one JSON line. `RUST_LOG` is the whole filter: name the
+    /// `type_bridge` targets in it (`RUST_LOG=type_bridge=debug`) to see only
+    /// this library's events. An installed subscriber keeps ownership;
+    /// calling this again does nothing.
     pub fn init() {
         type_bridge_orm::debug::init();
     }
