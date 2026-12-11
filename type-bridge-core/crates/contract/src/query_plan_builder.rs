@@ -1175,16 +1175,21 @@ impl PlanBuilder {
 
     /// Add a role player, preserving the relation's existing players.
     pub fn link(&mut self, relation: BindingId, role: RoleId, player: BindingId) -> &mut Self {
+        self.push_attach(AttachItem::Links {
+            optional: false,
+            relation,
+            role,
+            player,
+        })
+    }
+
+    /// Add `item` to an already bound thing, in an attach stage.
+    pub(crate) fn push_attach(&mut self, item: AttachItem) -> &mut Self {
         if let Stage::Attach { items } = self.write_stage(
             |stage| matches!(stage, Stage::Attach { .. }),
             Stage::Attach { items: vec![] },
         ) {
-            items.push(AttachItem::Links {
-                optional: false,
-                relation,
-                role,
-                player,
-            });
+            items.push(item);
         }
         self
     }
@@ -1283,7 +1288,8 @@ impl PlanBuilder {
         self
     }
 
-    fn push_delete(&mut self, item: DeleteItem) -> &mut Self {
+    /// Add `item` to a delete stage.
+    pub(crate) fn push_delete(&mut self, item: DeleteItem) -> &mut Self {
         if let Stage::Delete { items } = self.write_stage(
             |stage| matches!(stage, Stage::Delete { .. }),
             Stage::Delete { items: vec![] },

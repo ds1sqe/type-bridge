@@ -1610,8 +1610,12 @@ fn validate_stages(
                         &carried,
                     )?;
                 }
+                // A top-level `let` reads an earlier stage's optional binding
+                // as present: TypeDB keeps only the rows where it is set.
+                let mut present = BTreeSet::new();
                 if let Some((retained_mandatory, retained_optional)) = retained {
                     mandatory.extend(retained_mandatory);
+                    present.extend(retained_optional.iter().copied());
                     optional.extend(retained_optional);
                     optional.retain(|binding| !mandatory.contains(binding));
                 }
@@ -1639,9 +1643,10 @@ fn validate_stages(
                                 "let requires a fresh value binding",
                             ));
                         }
+                        present.extend(mandatory.iter().copied());
                         let domain = index.expression_type(
                             expr,
-                            &mandatory,
+                            &present,
                             &types,
                             &scalar_types,
                             spec,

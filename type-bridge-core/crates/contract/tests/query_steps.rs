@@ -1755,6 +1755,110 @@ fn only_an_exists_before_another_step_is_refused() {
     );
 }
 
+/// Each buyer's least stock: a `min` is absent for a buyer whose items
+/// have no stock, so its output is optional (TypeDB types it so). Written
+/// as it is, TypeDB refuses the statement (`REP252` from 3.15, `WCP14`
+/// before) and so does the plan. Two spellings write it: `optional(..)`,
+/// whose update runs only in the rows where the output is set (`update try
+/// { $account has balance == $least; };`), and `least.required()`, a `let`
+/// in a match after the reduce that keeps only those rows (`match let
+/// $least_required = $least; update ...;`).
+#[test]
+fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_wcp14() {
+    use type_bridge_contract::query_plan::{AttachItem, DeleteItem, Pattern, Set};
+    use type_bridge_contract::query_steps::optional;
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let purchase = Thing::exact(purchase_type());
+    let purchase = purchase
+        .and(purchase.links(buyer_role(), &account))
+        .and(purchase.links(item_role(), &item));
+    let per_buyer = purchase.step().reduce(
+        vec![Value::thing(&account)],
+        vec![(Reducer::Min, Some(item.field(attribute("stock"))))],
+    );
+    let least = per_buyer.outputs()[0].clone();
+    let balance = owns(entity("account"), "balance");
+    let write = |value: &Value| per_buyer.set(&account, vec![(balance.clone(), value.clone())]);
+    assert_eq!(refusal(&write(&least)), "query_plan_write_optional_operand");
+
+    let guarded = build(&optional(&write(&least)));
+    assert_eq!(stage_kinds(&guarded), ["match", "reduce", "update"]);
+    let Some(Stage::Update { sets }) = guarded.pipeline().last() else {
+        panic!("an update")
+    };
+    assert!(matches!(
+        sets.as_slice(),
+        [Set::Field { optional: true, .. }]
+    ));
+
+    let required = build(&write(&least.required()));
+    assert_eq!(
+        stage_kinds(&required),
+        ["match", "reduce", "match", "update"]
+    );
+    let Stage::Match { patterns } = &required.pipeline()[2] else {
+        panic!("a match after the reduce")
+    };
+    let Some(Stage::Reduce { assignments, .. }) = required.pipeline().get(1) else {
+        panic!("a reduce")
+    };
+    let Pattern::Let { binding, expr } = &patterns[0] else {
+        panic!("a let")
+    };
+    assert_eq!(
+        expr,
+        &Expr::Operand(QueryOperand::Binding {
+            binding: assignments[0].assigned()
+        })
+    );
+    let Some(Stage::Update { sets }) = required.pipeline().last() else {
+        panic!("an update")
+    };
+    assert!(matches!(sets.as_slice(),
+        [Set::Field { optional: false, operand: QueryOperand::Binding { binding: written }, .. }]
+        if written == binding));
+
+    // Every write item of the step is optional: an insert's fields are
+    // attached after it, an unset and an unlink are optional deletions.
+    let (memo, _) = insert(
+        entity("account"),
+        vec![
+            (owns(entity("account"), "id"), Value::literal(text("memo"))),
+            (balance.clone(), least.clone()),
+        ],
+        vec![],
+    );
+    let noted = build(&optional(&plan(&[per_buyer.clone(), memo])));
+    assert_eq!(stage_kinds(&noted), ["match", "reduce", "insert", "attach"]);
+    let Some(Stage::Attach { items }) = noted.pipeline().last() else {
+        panic!("an attach")
+    };
+    assert!(matches!(
+        items.as_slice(),
+        [
+            AttachItem::Has { optional: true, .. },
+            AttachItem::Has { optional: true, .. }
+        ]
+    ));
+    let cleared = build(&optional(&account.unset(vec![balance.clone()])));
+    let unlinked = build(&optional(&purchase.step().link(
+        &purchase,
+        item_role(),
+        &item,
+        true,
+    )));
+    for plan in [cleared, unlinked] {
+        let Some(Stage::Delete { items }) = plan.pipeline().last() else {
+            panic!("a delete")
+        };
+        assert!(matches!(
+            items.as_slice(),
+            [DeleteItem::Has { optional: true, .. } | DeleteItem::Links { optional: true, .. }]
+        ));
+    }
+}
+
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's
 /// `reduce $n = count, $most = max($stock) groupby $account;` it keeps the
 /// buyer and the two outputs, and every other handle ends there.
@@ -2048,6 +2152,7 @@ fn stage_kinds(plan: &QueryPlan) -> Vec<&'static str> {
             Stage::Select { .. } => "select",
             Stage::Distinct => "distinct",
             Stage::Insert { .. } => "insert",
+            Stage::Attach { .. } => "attach",
             Stage::Update { .. } => "update",
             Stage::Delete { .. } => "delete",
             Stage::Sort { .. } => "sort",

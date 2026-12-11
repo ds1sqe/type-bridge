@@ -1963,7 +1963,9 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
 /// The shop cast: Pen 2, Mug 5, Coke 19, with 3, 4 and 9 in stock. Items dearer than some cheap item
 /// (under 10) are the rows (Mug, Pen), (Coke, Pen), (Coke, Mug): three
 /// rows, two items. Danial and Mina have an order each, Jack two, and
-/// Alice none.
+/// Alice none. Danial's order totals 30 and has a line of Coke; Jack's
+/// total 12, with lines of Pen and Mug, and 40, with a line of Pen; Mina's
+/// has no total and no line yet.
 const SHOP_YAML: &str = "format: typebridge.schema/v2
 attributes:
   name: {value: string}
@@ -1971,32 +1973,41 @@ attributes:
   stock: {value: integer}
   code: {value: string}
   tag: {value: string}
+  total: {value: integer}
+  smallest-total: {value: integer}
 entities:
   item: {owns: {name: {key: true}, price: {}, stock: {}, tag: {card: {min: 0, max: 3}}}}
-  account: {owns: {code: {key: true}}}
+  account: {owns: {code: {key: true}, smallest-total: {}}}
 relations:
   restock-note: {relates: {noted: {}}}
-  order: {relates: {buyer: {}}}
+  order: {relates: {buyer: {}}, owns: {total: {}}}
   holding: {relates: {held: {}}}
+  line: {relates: {order: {}, product: {}}}
 plays:
-  item: {restock-note: [noted]}
+  item: {restock-note: [noted], line: [product]}
   account: {order: [buyer], holding: [held]}
+  order: {line: [order]}
 ";
 const SHOP_DEFINE: &str = "define attribute name, value string; attribute price, value integer;
 attribute stock, value integer; attribute code, value string; attribute tag, value string;
-entity item, owns name @key, owns price, owns stock, owns tag @card(0..3), plays restock-note:noted;
-entity account, owns code @key, plays order:buyer, plays holding:held;
-relation restock-note, relates noted; relation order, relates buyer; relation holding, relates held;";
+attribute total, value integer; attribute smallest-total, value integer;
+entity item, owns name @key, owns price, owns stock, owns tag @card(0..3), plays restock-note:noted,
+plays line:product;
+entity account, owns code @key, owns smallest-total, plays order:buyer, plays holding:held;
+relation restock-note, relates noted; relation order, relates buyer, owns total, plays line:order;
+relation holding, relates held; relation line, relates order, relates product;";
 const SHOP_RESET: &str = "match { $x isa item; } or { $x isa account; } or { $x isa restock-note; }
-or { $x isa order; } or { $x isa holding; }; delete $x;";
+or { $x isa order; } or { $x isa holding; } or { $x isa line; }; delete $x;";
 const SHOP_SEED: &str = r#"insert $pen isa item, has name "Pen", has price 2, has stock 3,
 has tag "red", has tag "blue";
 $mug isa item, has name "Mug", has price 5, has stock 4, has tag "red";
 $coke isa item, has name "Coke", has price 19, has stock 9;
 $alice isa account, has code "alice"; $danial isa account, has code "danial";
 $jack isa account, has code "jack"; $mina isa account, has code "mina";
-$o1 isa order, links (buyer: $danial); $o2 isa order, links (buyer: $jack);
-$o3 isa order, links (buyer: $jack); $o4 isa order, links (buyer: $mina);"#;
+$o1 isa order, links (buyer: $danial), has total 30; $o2 isa order, links (buyer: $jack), has total 12;
+$o3 isa order, links (buyer: $jack), has total 40; $o4 isa order, links (buyer: $mina);
+$l1 isa line, links (order: $o1, product: $coke); $l2 isa line, links (order: $o2, product: $pen);
+$l3 isa line, links (order: $o2, product: $mug); $l4 isa line, links (order: $o3, product: $pen);"#;
 
 impl Route<'_> {
     /// The statement's TypeQL, as `explain` renders it.
@@ -3786,6 +3797,162 @@ async fn a_purchase_that_charges_after_taking_the_stock_keeps_the_stock_taken() 
             assert_eq!(r.run(buyer_first, write).await.unwrap()["value"], 0);
             // Coke keeps 30.
             assert_eq!(state().await, (1, 0, 1, 0));
+        },
+    )
+    .await;
+}
+
+/// Each account's smallest order total, kept as its `smallest-total`. Per
+/// account with an order the smallest is Danial's 30, Jack's 12, and none
+/// for Mina, whose order has no total: a `min` output may be absent.
+/// Written as it is, the plan is refused, as TypeDB refuses `update
+/// $account has smallest-total == $m;` (`REP252`; `WCP14` on 3.14). In an
+/// optional write the update runs only where the output is set (`update if
+/// { isset $m; } then { .. };`, `update try { .. };` before 3.15): Danial
+/// and Jack are written and Mina's row goes on unwritten, three rows.
+/// Through `required()` Mina's row is dropped (`match let $r = $m; update
+/// ...;`, TypeDB 3.15's `isset` guard written out): the same two are
+/// written, two rows. An optional insert of a
+/// new order per account attaches its total, the smallest, only where it
+/// is set: three new orders, two with a total. Each stores what the raw
+/// TypeQL stores on 3.16 and on 3.14.0.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn an_absent_output_is_written_only_where_it_is_set() {
+    use type_bridge_contract::{
+        query_plan::Reducer,
+        query_steps::{Value, insert, optional, plan},
+        schema::OwnsFactId,
+    };
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let account = Thing::exact(ty("account"));
+            let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
+            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let per_account = order.step().reduce(
+                vec![Value::thing(&account)],
+                vec![(Reducer::Min, Some(order.field(attr("total"))))],
+            );
+            let smallest = per_account.outputs()[0].clone();
+            let kept = OwnsFactId::new(ty("account"), attr("smallest-total")).unwrap();
+            let keep = |value: &Value| per_account.set(&account, vec![(kept.clone(), value.clone())]);
+            let write = TransactionKind::Write;
+            // Danial keeps 30, Jack 12, and no one else keeps a total.
+            let stored = async || {
+                (
+                    super::row_count(r.db, r#"match $a isa account, has code "danial", has smallest-total 30; select $a;"#).await,
+                    super::row_count(r.db, r#"match $a isa account, has code "jack", has smallest-total 12; select $a;"#).await,
+                    super::row_count(r.db, "match $a isa account, has smallest-total $s; select $a;").await,
+                )
+            };
+            let reset = async || {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+
+            assert_eq!(
+                r.run(keep(&smallest), write).await.unwrap_err(),
+                "query_plan_write_optional_operand"
+            );
+            let guarded = optional(&keep(&smallest));
+            assert!(
+                r.typeql(&guarded).contains(
+                    "update if { isset $min_order_total; } then { $account has smallest-total == $min_order_total; };"
+                ),
+                "{}",
+                r.typeql(&guarded)
+            );
+            assert_eq!(r.run(guarded.count(), write).await.unwrap()["value"], 3);
+            assert_eq!(stored().await, (1, 1, 2));
+
+            reset().await;
+            let required = keep(&smallest.required());
+            assert!(
+                r.typeql(&required).contains(
+                    "match isset $min_order_total; let $min_order_total_required = $min_order_total; update $account has smallest-total == $min_order_total_required;"
+                ),
+                "{}",
+                r.typeql(&required)
+            );
+            assert_eq!(r.run(required.count(), write).await.unwrap()["value"], 2);
+            assert_eq!(stored().await, (1, 1, 2));
+
+            reset().await;
+            let (note, _) = insert(
+                TypeId::new(TypeKind::Relation, "order").unwrap(),
+                vec![(
+                    OwnsFactId::new(TypeId::new(TypeKind::Relation, "order").unwrap(), attr("total"))
+                        .unwrap(),
+                    smallest.clone(),
+                )],
+                vec![(RoleId::new("order", "buyer").unwrap(), account.clone())],
+            );
+            let noted = optional(&plan(&[per_account.clone(), note]));
+            assert_eq!(r.run(noted.count(), write).await.unwrap()["value"], 3);
+            // Seven orders, the three new ones totalling 30, 12 and none.
+            assert_eq!(super::row_count(r.db, "match $o isa order; select $o;").await, 7);
+            assert_eq!(
+                super::row_count(r.db, "match $o isa order, has total 30; select $o;").await,
+                2
+            );
+            assert_eq!(
+                super::row_count(r.db, "match $o isa order, has total 12; select $o;").await,
+                2
+            );
+        },
+    )
+    .await;
+}
+
+/// A grouped count counts the rows that reach it. Per account, its order
+/// lines joined with their items' tags are Jack's Pen (red, blue), Mug
+/// (red) and Pen again: five rows; Danial's Coke has no tag and no row.
+/// Kept as account and line, they are still five rows; with `distinct`
+/// after that `select` the count is Jack's three lines. Each equals the
+/// rows of the same raw TypeQL.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_grouped_count_counts_the_joined_rows_and_each_line_after_distinct() {
+    use type_bridge_contract::{query_plan::Reducer, query_steps::plan};
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let account = Thing::exact(ty("account"));
+            let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
+            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let item = Thing::exact(ty("item"));
+            let line = Thing::exact(TypeId::new(TypeKind::Relation, "line").unwrap());
+            let line = line
+                .and(line.links(RoleId::new("line", "order").unwrap(), &order))
+                .and(line.links(RoleId::new("line", "product").unwrap(), &item));
+            let tagged = select(vec![
+                Column::Model(account.clone()),
+                Column::Model(line.clone()),
+                Column::Value(item.field(attr("tag"))),
+            ]);
+            let lines = select(vec![Column::Model(account.clone()), Column::Model(line)]);
+            let per_account = |rows: Step| {
+                plan(&[tagged.clone(), rows]).reduce(
+                    vec![account.field(attr("code"))],
+                    vec![(Reducer::Count, None)],
+                )
+            };
+            let read = TransactionKind::Read;
+            let raw = r#"match $a isa account, has code "jack"; $o isa order, links (buyer: $a);
+$l isa line, links (order: $o, product: $i); $i has tag $t; select $a, $l, $t; select $a, $l;"#;
+            assert_eq!(super::row_count(r.db, raw).await, 5);
+            assert_eq!(super::row_count(r.db, &format!("{raw} distinct;")).await, 3);
+            assert_eq!(
+                r.run(per_account(lines.clone()), read).await.unwrap()["rows"],
+                json!([["jack", "5"]])
+            );
+            assert_eq!(
+                r.run(per_account(lines.distinct()), read).await.unwrap()["rows"],
+                json!([["jack", "3"]])
+            );
         },
     )
     .await;

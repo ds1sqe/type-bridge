@@ -51,7 +51,8 @@ use crate::error_code::ErrorCode;
 use crate::id::{AttributeId, FunctionId, RoleId, TypeId};
 use crate::migration_assertion::{BindingId, ValueComparator};
 use crate::query_plan::{
-    ArithOp, Builtin, Expr, OrderDirection, OrderTerm, PlanBuilder, QueryOperand, Reducer, Site,
+    ArithOp, AttachItem, Builtin, DeleteItem, Expr, OrderDirection, OrderTerm, PlanBuilder,
+    QueryOperand, Reducer, Site,
 };
 use crate::schema::OwnsFactId;
 use crate::value::CanonicalValue;
@@ -270,6 +271,9 @@ enum ValueNode {
     /// An output of a reduce: the variable its reducer assigns, read only
     /// by the steps after the reduce.
     Output,
+    /// A value read as present: `let $v = <value>;` at the top level of a
+    /// match, which keeps only the rows where it is.
+    Required(Value),
 }
 
 /// An expression over things: a field, a literal, arithmetic, a builtin or
@@ -309,6 +313,17 @@ impl Value {
     #[must_use]
     pub fn function(function: FunctionId, args: Vec<Value>) -> Self {
         Self(Arc::new(ValueNode::Function { function, args }))
+    }
+
+    /// This value where it is present: `let $v = $value;` at the top level
+    /// of a later match, which TypeDB runs only on the rows where `$value`
+    /// is set. A reduce's `min`, `max`, `mean`, `median` or `std` output is
+    /// absent for a group with no input; read through `required()`, it is
+    /// present, so a plain write takes it. Read in the match that binds the
+    /// value in a `try`, TypeDB refuses it (`REP44`).
+    #[must_use]
+    pub fn required(&self) -> Self {
+        Self(Arc::new(ValueNode::Required(self.clone())))
     }
 
     /// `self comparator other`.
@@ -450,6 +465,8 @@ enum Stage {
     /// TypeQL's `reduce` before another step: one row per group, keeping
     /// only the groups and the outputs.
     Reduce(Reduce),
+    /// A write whose items are optional ([`optional`]).
+    Optional(Box<Stage>),
     /// A standalone insert or put over literal rows.
     CreateRows {
         thing: Thing,
@@ -537,7 +554,7 @@ enum Narrow {
     One,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct StepNode {
     stages: Vec<Stage>,
     shape: Shape,
@@ -1030,6 +1047,34 @@ pub fn plan(steps: &[Step]) -> Step {
     }))
 }
 
+/// `write` with every write item optional: each runs only in the rows
+/// where the optional values and things it reads are present, and the
+/// other rows go on unwritten, as TypeQL's write block does (`try { .. }`,
+/// and `if { isset .. } then { .. }` from TypeDB 3.15, which the ORM
+/// spells for the server it runs on). Without it a write that reads an
+/// optional value, a reduce's `min` output say, is refused when it is
+/// built (`query_plan_write_optional_operand`), as TypeDB refuses it
+/// (`REP252`, `WCP14` before 3.15). A `set`, `unset`, `link` and unlink is
+/// each such an item; an `insert` attaches its fields after it, each in
+/// one (`insert $n isa memo; try { $n has low == $m; };`). A `put` and the
+/// delete of a thing have no optional item and stay as they are.
+#[must_use]
+pub fn optional(write: &Step) -> Step {
+    let mut node = write.0.as_ref().clone();
+    for stage in &mut node.stages {
+        if matches!(
+            stage,
+            Stage::Set(..)
+                | Stage::Unset(..)
+                | Stage::Link { .. }
+                | Stage::Create { put: false, .. }
+        ) {
+            *stage = Stage::Optional(Box::new(stage.clone()));
+        }
+    }
+    Step(Arc::new(node))
+}
+
 /// What a recorded statement answers, for the SDKs to decode and type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepResult {
@@ -1411,6 +1456,7 @@ fn visit_owners<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Thing, Option<&
         } => visit(thing, Some(attribute)),
         ValueNode::Iid(thing) | ValueNode::Thing(thing) => visit(thing, None),
         ValueNode::Literal(_) | ValueNode::Output => {}
+        ValueNode::Required(value) => visit_owners(value, visit),
         ValueNode::Arith { lhs, rhs, .. } => {
             visit_owners(lhs, visit);
             visit_owners(rhs, visit);
@@ -1448,6 +1494,7 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
                 values(lhs, visit);
                 values(rhs, visit);
             }
+            ValueNode::Required(value) => values(value, visit),
             ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
                 for arg in args {
                     values(arg, visit);
@@ -1626,6 +1673,7 @@ impl Flatten {
                 out.push(thing.clone())
             }
             ValueNode::Literal(_) | ValueNode::Output => {}
+            ValueNode::Required(value) => self.unread_owners(value, out),
             ValueNode::Arith { lhs, rhs, .. } => {
                 self.unread_owners(lhs, out);
                 self.unread_owners(rhs, out);
@@ -1679,6 +1727,7 @@ impl Flatten {
     fn write_inputs(&self, stage: &Stage) -> Vec<Thing> {
         let mut things = Vec::new();
         match stage {
+            Stage::Optional(write) => return self.write_inputs(write),
             Stage::Set(thing, fields) => {
                 things.push(thing.clone());
                 for (_, value) in fields {
@@ -1996,6 +2045,20 @@ impl Flatten {
                     "a reduce's output is read only by the steps after its reduce",
                 ));
             }
+            // TypeDB keeps the rows where a top-level `let` reads a
+            // present value: `let $v = $m;` in a later match.
+            ValueNode::Required(inner) => {
+                let operand = self.operand(inner)?;
+                let QueryOperand::Binding { binding } = operand else {
+                    return Ok(operand);
+                };
+                self.open();
+                QueryOperand::Binding {
+                    binding: self
+                        .builder
+                        .let_value(Site::new(binding, "required"), Expr::Operand(operand)),
+                }
+            }
             ValueNode::Iid(_) | ValueNode::Arith { .. } | ValueNode::Call { .. } => {
                 let site = self.site(value)?;
                 let expr = self.expr(value)?;
@@ -2099,6 +2162,7 @@ impl Flatten {
                 ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
                     args.iter().find_map(first)
                 }
+                ValueNode::Required(value) => first(value),
                 ValueNode::Literal(_) | ValueNode::Output => None,
             }
         }
@@ -2569,6 +2633,10 @@ impl StepNode {
         }
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
+            let (stage, optional) = match stage {
+                Stage::Optional(write) => (write.as_ref(), true),
+                stage => (stage, false),
+            };
             if index == answer {
                 // The mentions between the sorts join with the answer.
                 let ahead: Vec<Thing> = node.stages[index..node.answer_select.unwrap_or(index)]
@@ -2681,13 +2749,23 @@ impl StepNode {
                     let owner = flatten.thing(thing)?;
                     let operands = flatten.bind_values(Some(thing), fields, &anchors)?;
                     for ((field, _), operand) in fields.iter().zip(operands) {
-                        flatten.builder.update(owner, field.clone(), operand);
+                        if optional {
+                            flatten
+                                .builder
+                                .update_optional(owner, field.clone(), operand);
+                        } else {
+                            flatten.builder.update(owner, field.clone(), operand);
+                        }
                     }
                 }
                 Stage::Unset(thing, fields) => {
                     let owner = flatten.thing(thing)?;
                     for field in fields {
-                        flatten.builder.delete_field(owner, field.clone());
+                        flatten.builder.push_delete(DeleteItem::Has {
+                            optional,
+                            owner,
+                            field: field.clone(),
+                        });
                     }
                 }
                 Stage::Delete(thing) => {
@@ -2715,7 +2793,19 @@ impl StepNode {
                     flatten.things.insert(identity(thing), binding);
                     flatten.scopes[0].things.push(identity(thing));
                     for ((field, _), operand) in fields.iter().zip(operands) {
-                        flatten.builder.thing_field(binding, field.clone(), operand);
+                        // An optional insert attaches its fields after it,
+                        // each in an optional item (TypeQL's `insert $n isa
+                        // note; try { $n has low == $m; };`).
+                        if optional {
+                            flatten.builder.push_attach(AttachItem::Has {
+                                optional,
+                                owner: binding,
+                                field: field.clone(),
+                                operand,
+                            });
+                        } else {
+                            flatten.builder.thing_field(binding, field.clone(), operand);
+                        }
                     }
                     for (role, player) in players {
                         flatten.builder.thing_player(binding, role, player);
@@ -2729,12 +2819,21 @@ impl StepNode {
                 } => {
                     let relation = flatten.thing(relation)?;
                     let player = flatten.thing(player)?;
+                    let role = role.clone();
                     if *unlink {
-                        flatten
-                            .builder
-                            .delete_player(relation, role.clone(), player);
+                        flatten.builder.push_delete(DeleteItem::Links {
+                            optional,
+                            relation,
+                            role,
+                            player,
+                        });
                     } else {
-                        flatten.builder.link(relation, role.clone(), player);
+                        flatten.builder.push_attach(AttachItem::Links {
+                            optional,
+                            relation,
+                            role,
+                            player,
+                        });
                     }
                 }
                 Stage::Reduce(reduce) => {
@@ -2742,6 +2841,7 @@ impl StepNode {
                     flatten.reduce_stage(reduce)?
                 }
                 Stage::CreateRows { .. } => unreachable!("rows are a statement of their own"),
+                Stage::Optional(_) => unreachable!("unwrapped above"),
             }
             if !matches!(stage, Stage::Match(_)) {
                 flatten.close_match();
@@ -2981,6 +3081,7 @@ impl Reads {
     fn stage(stage: &Stage) -> Self {
         let mut reads = Self::default();
         match stage {
+            Stage::Optional(write) => return Self::stage(write),
             Stage::Sort(terms) => reads.values.extend(
                 terms
                     .iter()
@@ -3290,7 +3391,9 @@ impl Flatten {
         if usage == FieldRead::GroupKey
             || matches!(
                 value.0.as_ref(),
-                ValueNode::Literal(_) | ValueNode::Field { optional: true, .. }
+                ValueNode::Literal(_)
+                    | ValueNode::Field { optional: true, .. }
+                    | ValueNode::Required(_)
             )
         {
             return self.operand(value);
