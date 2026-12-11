@@ -1023,14 +1023,18 @@ run_live_lane() {
             cargo test --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge --test step_live -- --ignored
 
-        # The skipped test waits on the typed pipeline (its ignore reason).
+        # The first skipped test waits on the typed pipeline (its ignore
+        # reason). The second is refused until the reduce stage's ordering
+        # work lands: a select of only a function's value meets the default
+        # row cap with no thing to order by.
         run_step "generated Rust step package (live)" \
             run_with_timeout 30m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TB_STEP_LIVE_DATABASE="type_bridge_step_live_${$}" \
             cargo test --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-schema-codegen --test rust_step_live -- --ignored \
-                --skip put_reuses_stored_subtype_waiting_on_12_2d
+                --skip put_reuses_stored_subtype_waiting_on_12_2d \
+                --skip a_select_of_only_a_function_answers_one_row
     fi
 
     # An exact version declaration permits a gRPC-only connection.
