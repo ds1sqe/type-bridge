@@ -4503,6 +4503,97 @@ async fn two_people_cut_from_an_unsorted_list_warn_refuse_or_stay_silent() {
     .await;
 }
 
+/// Ada placed two orders, of 30 and 45; Bo one, of 20. Setting each
+/// account's balance from its orders' totals sets Ada's twice, once per
+/// row: TypeDB keeps the last row's total, as the same raw TypeQL does,
+/// and the statement warns once with `lint_set_values`.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn each_account_s_balance_from_its_orders_keeps_the_last_order_s_total() {
+    use type_bridge_contract::schema::OwnsFactId;
+    const YAML: &str = "format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  balance: { value: integer }
+  total: { value: integer }
+entities:
+  account:
+    owns: { name: { key: true }, balance: {} }
+relations:
+  order:
+    relates: { buyer: {} }
+    owns: { total: {} }
+plays:
+  account:
+    order:
+      buyer: {}
+";
+    const DEFINE: &str = "define attribute name, value string;
+attribute balance, value integer; attribute total, value integer;
+entity account, owns name @key, owns balance @card(0..1), plays order:buyer;
+relation order, relates buyer, owns total @card(0..1);";
+    const SEED: &str = r#"insert $ada isa account, has name "Ada"; $bo isa account, has name "Bo";
+$o1 isa order, links (buyer: $ada), has total 30;
+$o2 isa order, links (buyer: $ada), has total 45;
+$o3 isa order, links (buyer: $bo), has total 20;"#;
+    const RESET: &str = "match { $x isa order; } or { $x isa account; }; delete $x;";
+    const RAW: &str =
+        "match $o isa order, links (buyer: $a), has total $t; update $a has balance == $t;";
+    async fn balance(db: &Database, name: &str) -> i64 {
+        let mut found = Vec::new();
+        for total in [20, 30, 45] {
+            let query = format!(r#"match $a isa account, has name "{name}", has balance {total};"#);
+            if super::row_count(db, &query).await == 1 {
+                found.push(total);
+            }
+        }
+        assert_eq!(found.len(), 1, "{name} has one balance: {found:?}");
+        found[0]
+    }
+    each_route_in((YAML, DEFINE), (RESET, SEED), async |r| {
+        let account = Thing::exact(ty("account"));
+        let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
+        let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+        let balance_field = OwnsFactId::new(ty("account"), attr("balance")).unwrap();
+        let program = StepProgram::new(
+            r.installed.shared_match_registry().unwrap(),
+            order
+                .step()
+                .set(&account, vec![(balance_field, order.field(attr("total")))])
+                .record()
+                .unwrap(),
+        )
+        .unwrap();
+        let explained = program.explain().unwrap();
+        let codes: Vec<&str> = explained.lints.iter().map(|l| l.code.as_str()).collect();
+        assert_eq!(codes, ["lint_set_values"]);
+        let options = TransactionOptions::default().with_kind(TransactionKind::Write);
+        let mut tx = match r.proxy {
+            Some(proxy) => proxy.transaction(options),
+            None => r.db.transaction(options),
+        };
+        let (staged, warned) = lint_warnings(|| program.stage(&mut tx, Default::default()));
+        assert_eq!(warned, ["lint_set_values"]);
+        let pending = staged.unwrap();
+        tx.commit().await.unwrap();
+        pending.outcome().unwrap();
+        let stepped = balance(r.db, "Ada").await;
+        assert_eq!(balance(r.db, "Bo").await, 20);
+
+        r.db.execute_raw(RESET, TxType::Write).await.unwrap();
+        r.db.execute_raw(SEED, TxType::Write).await.unwrap();
+        r.db.execute_raw(RAW, TxType::Write).await.unwrap();
+        let raw = balance(r.db, "Ada").await;
+        eprintln!(
+            "route {}: Ada's balance {stepped} by the step, {raw} by raw TypeQL",
+            if r.proxy.is_some() { "proxy" } else { "direct" }
+        );
+        assert_eq!(stepped, raw, "the step keeps the row TypeDB keeps");
+        assert_eq!(balance(r.db, "Bo").await, 20);
+    })
+    .await;
+}
+
 /// B-bay clears the two cheapest listings of its sold-out shelf. Paperback
 /// (12) is the cheapest; Iced tea and Lemonade tie at 15 for the second
 /// place, and TypeDB picks one. The delete answers the two it deleted, and
