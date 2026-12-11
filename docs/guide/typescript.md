@@ -240,7 +240,12 @@ and inherited ownerships are all single-valued. Each row needs the model's
 required fields and may omit optional fields. Inserts return models in input
 order. Puts run every row as TypeDB does and return the models TypeDB answers
 for them. Both return
-`[]` for empty input.
+`[]` for empty input. A relation's rows also name their players with
+bindings, as a single insert does (`{ quantity: 1n, buyer: Account.get("A1"),
+item: Item.get("pen") }`); rows that differ only in their literals are one
+statement, so a row whose player matches nothing writes nothing and equal
+rows behind the players' match are written once. They return the relations
+each statement wrote, in TypeDB's order.
 
 Every insert answers a list with one model per row. An insert of one literal
 object answers a list of one; an insert that reads a binding, as a player or a

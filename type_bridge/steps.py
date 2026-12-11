@@ -20,7 +20,9 @@ from type_bridge_core import (
     _Step,
     _step_cross,
     _step_insert,
+    _step_insert_many,
     _step_put,
+    _step_put_many,
     _step_select,
     _StepCondition,
     _StepThing,
@@ -294,6 +296,10 @@ class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
 class WriteRows[M: mv.Model](_Write[M, list[M]]):
     """The models a write answers, one per row TypeDB answers."""
 
+    # An insert or put of named values: whether it puts, its fields and its
+    # players, as a row of a list write takes them.
+    _row: tuple[bool, list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]] | None = None
+
 
 class _CreateScope:
     """A create has package authority but no implicit input row."""
@@ -349,7 +355,24 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 raise TypeError(
                     f"{model.__name__} has a many-valued field: write its rows one by one"
                 )
-            return WriteMany[M](scope, model.__tb_registry__.bulk_step(model, row, put))
+            if not any(isinstance(item, WriteRows) for item in cast(list[object], row)):
+                return WriteMany[M](scope, model.__tb_registry__.bulk_step(model, row, put))
+            # Rows written as this model's own inserts or puts, players and all.
+            written: list[tuple[list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]]] = []
+            for item in cast(list[object], row):
+                own = None
+                if isinstance(item, WriteRows):
+                    write = cast("WriteRows[mv.Model]", item)
+                    own = write._row if write._model is model else None
+                if own is None or own[0] != put:
+                    verb = "put" if put else "insert"
+                    raise TypeError(
+                        f"a list {verb} of {model.__name__} takes {model.__name__} models "
+                        f"or {model.__name__}.{verb}(...) rows"
+                    )
+                written.append((own[1], own[2]))
+            many = _step_put_many if put else _step_insert_many
+            return WriteMany[M](scope, many(model.__type_id__, written))
         if type(row) is not model:
             raise TypeError(f"{model.__name__} writes a whole model of its own type only")
         # A loaded or read model writes the fields it holds, as if they were named.
@@ -383,7 +406,9 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
         raise _error("unknown_field")
     create = _step_put if put else _step_insert
     step, thing = create(model.__type_id__, fields, players)
-    return WriteRows(model, thing, step)
+    write = WriteRows(model, thing, step)
+    write._row = (put, fields, players)
+    return write
 
 
 def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]

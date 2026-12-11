@@ -1425,7 +1425,18 @@ plan like any other:
   (`item.has(price)`): without it the gift card's listing, with no price,
   would form a group whose minimum is absent and sorts first.
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
-  fields. Inserts answer one model per input row in order. A put runs
+  fields and, for a relation, the players the single insert takes, any
+  binding. A relation's rows are each recorded as that insert, and rows
+  whose plans differ only in their given rows are one statement over all
+  of them, as TypeQL runs `given` rows: Danial 15, nobody 3 and Jack 7, each
+  naming its buyer by code, are one `given $code, $total; match $account
+  isa account, has code == $code; insert $order isa order, links (buyer:
+  $account), has total == $total;` that writes and counts 2; Danial twice
+  is one given row behind the match, written once. A player pinned by IID
+  stays a literal `$x iid 0x..;` (TypeDB refuses an IID from a variable),
+  so its rows are a statement each. They answer the relations each
+  statement wrote, in statement order and TypeDB's order. An entity's rows
+  insert one model per input row, answered in order. A put runs
   every row as TypeDB runs `given ..; put ..;`: its put does not see what
   it put for an earlier row, so equal rows that match nothing insert one
   thing each (two new memos for `7, 7`; `CNT9` when they share a new
@@ -1830,7 +1841,7 @@ collected column adds a `distinct`.
 | `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields attached after it, one block each |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
-| `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk |
+| `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk; a relation's rows, players and all, one statement per plan that differs only in its given rows |
 
 ### Programs
 

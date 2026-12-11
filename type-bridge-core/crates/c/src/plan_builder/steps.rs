@@ -29,7 +29,8 @@ use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 use type_bridge_contract::query_plan::{OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many, select,
+    Column, Condition, Row, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many,
+    select,
 };
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::session::staged::{TransactionKind, TransactionOptions};
@@ -571,10 +572,14 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
 }
 
 /// Insert (`put` 0) or put (`put` 1) rows of the registered type.
-/// `values` holds `row_count` rows of `field_count` step values, one
-/// per field, and TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits that field from its
-/// row. This standalone statement takes literal values. Insert answers in
-/// input order. Put answers each matched or inserted model once.
+/// `values` holds `row_count` rows of `field_count` step values, one per
+/// field, and `players` holds `row_count` rows of `role_count` step things,
+/// one per role of `roles`; TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits that field
+/// or player from its row. Each row takes literal fields and its players
+/// as `type_bridge_plan_step_insert` takes them. This standalone
+/// statement answers an entity's rows without players in input order;
+/// rows of a relation answer the things each statement writes, in TypeDB's
+/// order. Put answers the models TypeDB answers for its rows.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
@@ -584,17 +589,28 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
     fields: *const u32,
     field_count: usize,
     values: *const u32,
+    roles: *const u32,
+    role_count: usize,
+    players: *const u32,
     row_count: usize,
     out_step: *mut TypeBridgePlanStep,
 ) -> TypeBridgeStatus {
-    let Some(cells) = field_count.checked_mul(row_count) else {
+    let (Some(cells), Some(seats)) = (
+        field_count.checked_mul(row_count),
+        role_count.checked_mul(row_count),
+    ) else {
         return TypeBridgeStatus::InvalidArgument;
     };
-    let ranges = match (array_range(fields, field_count), array_range(values, cells)) {
-        (Ok(fields), Ok(values)) => [fields, values],
-        (Err(status), _) | (_, Err(status)) => return status,
+    let ranges = match (
+        array_range(fields, field_count),
+        array_range(values, cells),
+        array_range(roles, role_count),
+        array_range(players, seats),
+    ) {
+        (Ok(a), Ok(b), Ok(c), Ok(d)) => [a, b, c, d],
+        _ => return TypeBridgeStatus::InvalidArgument,
     };
-    // SAFETY: both arrays are read only after the pointer contract holds.
+    // SAFETY: the arrays are read only after the pointer contract holds.
     unsafe {
         run(builder, Some(out_step), &ranges, |b| {
             let create = b.constant(match put_flag {
@@ -605,22 +621,34 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
             let type_id = b.type_id(type_id);
             let fields = ids(fields, field_count);
             let values = ids(values, cells);
+            let roles = ids(roles, role_count);
+            let players = ids(players, seats);
             let mut rows = Some(Vec::with_capacity(row_count));
-            for row in values.chunks(field_count.max(1)).take(row_count) {
-                let present: Vec<(u32, u32)> = fields
+            for index in 0..row_count {
+                let row_values = &values[index * field_count..(index + 1) * field_count];
+                let (row_fields, row_values): (Vec<u32>, Vec<u32>) = fields
                     .iter()
-                    .zip(row)
+                    .zip(row_values)
                     .filter(|(_, value)| **value != TYPE_BRIDGE_PLAN_STEP_NO_VALUE)
                     .map(|(field, value)| (*field, *value))
-                    .collect();
-                let (row_fields, row_values): (Vec<u32>, Vec<u32>) = present.into_iter().unzip();
-                match (b.assignments(&row_fields, &row_values), rows.as_mut()) {
-                    (Some(row), Some(list)) => list.push(row),
+                    .unzip();
+                let row_players = &players[index * role_count..(index + 1) * role_count];
+                let mut cast = Some(Vec::with_capacity(role_count));
+                for (role, player) in roles.iter().zip(row_players) {
+                    if *player == TYPE_BRIDGE_PLAN_STEP_NO_VALUE {
+                        continue;
+                    }
+                    match (b.role_id(*role), b.step_thing(*player), cast.as_mut()) {
+                        (Some(role), Some(player), Some(list)) => list.push((role, player)),
+                        _ => cast = None,
+                    }
+                }
+                match (b.assignments(&row_fields, &row_values), cast, rows.as_mut()) {
+                    (Some(fields), Some(players), Some(list)) => {
+                        list.push(Row { fields, players });
+                    }
                     _ => rows = None,
                 }
-            }
-            if field_count == 0 {
-                rows = rows.map(|_| vec![vec![]; row_count]);
             }
             let step = match (create, type_id, rows) {
                 (Some(create), Some(type_id), Some(rows)) => Some(create(type_id, rows)),

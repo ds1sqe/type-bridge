@@ -190,7 +190,14 @@ models in input order. A list `put` runs every row as TypeDB
 does and returns the models TypeDB answers for them. An empty list returns `[]`. `.count()` on either
 returns the number of rows written instead, as each statement's `reduce
 $n = count;` added up. Each list is a standalone statement that can be
-staged in a write block.
+staged in a write block. A list may also hold the model's own keyword
+writes, and a relation's list holds those only, each naming its players
+with bindings: `OrderLine.insert([OrderLine.insert(quantity=1,
+buyer=Account.get("A1"), item=Item.get("I1")), ...])`. Rows that differ
+only in their literals are one statement, so a row whose player matches
+nothing writes nothing and equal rows behind the players' match are written
+once; the list returns the relations each statement wrote, in TypeDB's
+order.
 
 ```python
 item = Item.get("ABC")

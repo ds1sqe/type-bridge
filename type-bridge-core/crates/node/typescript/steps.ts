@@ -206,7 +206,7 @@ type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P>
 type Settable<F> = { [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never }[keyof F];
 type Required<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never }[keyof F];
 type Players<F> = { [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never }[keyof F];
-type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
 type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
 type LiteralInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]> }
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]> };
@@ -221,7 +221,7 @@ export interface WrittenMany<M> extends Plan<M[], "write"> {
   count(): Plan<bigint, "write">;
 }
 
-type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
+type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
   insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
   put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
 } : {};
@@ -851,6 +851,7 @@ class StepModel {
     const fieldValues: NativeStepValue[] = [];
     const roles: string[] = [];
     const things: NativeStepThing[] = [];
+    // A field read from a binding; a row of a rows write takes literals.
     let matched = false;
     // A model writes the fields it holds, as if they were named.
     const entries = "__typebridgeModel" in values
@@ -877,7 +878,6 @@ class StepModel {
       if (!named.has(name)) continue;
       roles.push(this.role(name).role);
       things.push(thingOf(named.get(name), this.pkg));
-      matched = true;
     }
     return { owns, fieldValues, roles, things, matched };
   }
@@ -887,13 +887,17 @@ class StepModel {
     if (Array.isArray(values)) {
       const owns: string[][] = [];
       const literals: NativeStepValue[][] = [];
+      const roles: string[][] = [];
+      const players: NativeStepThing[][] = [];
       for (const row of values) {
         const input = this.input(row);
         if (input.matched) throw tableError("query_plan_step_rows_literal", "insert and put rows hold literal fields only");
         owns.push(input.owns);
         literals.push(input.fieldValues);
+        roles.push(input.roles);
+        players.push(input.things);
       }
-      const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals));
+      const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals, roles, players));
       return new StepWrittenMany(this.pkg, step);
     }
     const { owns, fieldValues, roles, things } = this.input(values);

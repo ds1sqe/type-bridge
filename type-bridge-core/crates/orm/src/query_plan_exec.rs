@@ -750,24 +750,21 @@ pub fn merge_plan_answers(
     if answers.len() != plans.plans().len() || chunks.len() != answers.len() {
         return Err(bad());
     }
-    let put = matches!(
-        plans.projection_plan().pipeline().first(),
-        Some(Stage::Put { .. })
-    );
+    let correlated = plans.correlated();
     if !plans.returns_documents() {
         let mut total = 0u64;
         for (chunk, answer) in chunks.clone().zip(answers) {
             let PlanAnswer::Matched(count) = answer.as_ref() else {
                 return Err(bad());
             };
-            if !put && *count != u64::try_from(chunk.positions.len()).map_err(|_| bad())? {
+            if correlated && *count != u64::try_from(chunk.positions.len()).map_err(|_| bad())? {
                 return Err(bad());
             }
             total = total.checked_add(*count).ok_or_else(bad)?;
         }
         return Ok(Arc::new(PlanAnswer::Matched(total)));
     }
-    if put {
+    if !correlated {
         let mut merged = Vec::new();
         for answer in answers {
             let PlanAnswer::Documents(documents) = answer.as_ref() else {

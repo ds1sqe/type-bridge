@@ -198,7 +198,7 @@ type Required<F> = {
 type Players<F> = {
     [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never;
 }[keyof F];
-type Literal<D> = D extends Role<unknown, boolean> ? never : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
 type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
 type LiteralInput<F> = {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
@@ -221,7 +221,7 @@ export interface WrittenMany<M> extends Plan<M[], "write"> {
     /** The number of rows written instead: each statement ends in `reduce $n = count;`, and their counts add up. */
     count(): Plan<bigint, "write">;
 }
-type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown> | Role<unknown, boolean>> extends never ? {
+type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
     insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
     put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
 } : {};

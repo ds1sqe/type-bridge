@@ -216,7 +216,7 @@ impl ModelRegistry {
                     ));
                 }
             }
-            rows.push(row);
+            rows.push(row.into());
         }
         let write = if put { put_many } else { insert_many };
         Ok(crate::step_runtime::PyStep(write(id, rows)))

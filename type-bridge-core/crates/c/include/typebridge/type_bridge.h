@@ -2696,15 +2696,18 @@ type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
                              tb_step_t *out_step);
-/* insert_rows inserts (put 0) or puts (put 1) row_count rows of field_count
- * literal cells. TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits its field. This
- * standalone statement answers inserts in input order. A put answers each
- * matched or inserted model once. */
+/* insert_rows inserts (put 0) or puts (put 1) row_count rows, each of
+ * field_count literal cells of values and role_count step things of players,
+ * one per role of roles. TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits its field or
+ * player. This standalone statement answers an entity's rows without
+ * players in input order, a relation's rows the things each statement
+ * writes in TypeDB's order; a put answers what TypeDB answers. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t type,
                                   uint8_t put, const uint32_t *fields, size_t field_count,
-                                  const uint32_t *values, size_t row_count,
-                                  tb_step_t *out_step);
+                                  const uint32_t *values, const uint32_t *roles,
+                                  size_t role_count, const uint32_t *players,
+                                  size_t row_count, tb_step_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_link(type_bridge_plan_builder_t *builder, uint32_t relation,
                            uint32_t role, uint32_t player, uint8_t unlink,

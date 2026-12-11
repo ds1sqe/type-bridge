@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 use crate::diagnostic::Diagnostic;
 use crate::error_code::ErrorCode;
-use crate::id::{AttributeId, FunctionId, RoleId, TypeId};
+use crate::id::{AttributeId, FunctionId, RoleId, TypeId, TypeKind};
 use crate::migration_assertion::{BindingId, ValueComparator};
 use crate::query_plan::{
     ArithOp, AttachItem, Builtin, DeleteItem, Expr, OrderDirection, OrderTerm, PlanBuilder,
@@ -470,11 +470,11 @@ enum Stage {
     Reduce(Reduce),
     /// A write whose items are optional ([`optional`]).
     Optional(Box<Stage>),
-    /// A standalone insert or put over literal rows.
+    /// A standalone insert or put over rows.
     CreateRows {
         thing: Thing,
         put: bool,
-        rows: Vec<Vec<(OwnsFactId, Value)>>,
+        rows: Vec<Row>,
     },
 }
 
@@ -913,15 +913,40 @@ pub fn put(
     create(type_id, true, fields, players)
 }
 
-/// Insert one thing of `type_id` per row of literal fields, answering
-/// their models in row order. A statement of its own: joined with another
-/// step it is refused (`query_plan_step_rows_alone`), as is a field that
-/// is not a literal (`query_plan_step_rows_literal`). Rows of one field
-/// shape share a statement, at most 4096 rows a statement. Its
-/// [`Step::count`] is the rows written, `reduce $n = count;` after each
-/// statement, summed; its [`Step::exists`] whether that sum is above zero.
+/// One row of [`insert_many`] or [`put_many`]: literal fields, and the
+/// players the single [`insert`] takes.
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    /// The row's fields, each a literal.
+    pub fields: Vec<(OwnsFactId, Value)>,
+    /// The row's players, as [`insert`] takes them.
+    pub players: Vec<(RoleId, Thing)>,
+}
+
+impl From<Vec<(OwnsFactId, Value)>> for Row {
+    fn from(fields: Vec<(OwnsFactId, Value)>) -> Self {
+        Self {
+            fields,
+            players: vec![],
+        }
+    }
+}
+
+/// Insert one thing of `type_id` per row, answering their models. A
+/// statement of its own: joined with another step it is refused
+/// (`query_plan_step_rows_alone`), as is a field that is not a literal
+/// (`query_plan_step_rows_literal`). Rows of an entity without players
+/// share a statement per field shape, at most 4096 rows a statement, and
+/// answer their models in row order. Rows of a relation, or with players,
+/// are each recorded as the single [`insert`] and rows whose statements
+/// differ only in their given rows share one: TypeDB runs equal rows behind
+/// a `match` once, and a row whose player matches nothing writes nothing.
+/// They answer the things each statement created, in statement order and
+/// TypeDB's order. Its [`Step::count`] is the rows written, `reduce $n =
+/// count;` after each statement, summed; its [`Step::exists`] whether that
+/// sum is above zero.
 #[must_use]
-pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+pub fn insert_many(type_id: TypeId, rows: Vec<Row>) -> Step {
     create_rows(type_id, false, rows)
 }
 
@@ -931,11 +956,11 @@ pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step
 /// `match` after the put, which keeps one of equal rows. Grouped, split
 /// and counted as [`insert_many`].
 #[must_use]
-pub fn put_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+pub fn put_many(type_id: TypeId, rows: Vec<Row>) -> Step {
     create_rows(type_id, true, rows)
 }
 
-fn create_rows(type_id: TypeId, put: bool, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
+fn create_rows(type_id: TypeId, put: bool, rows: Vec<Row>) -> Step {
     let thing = Thing {
         root: Arc::new(Root::Created { type_id }),
         conditions: Arc::from([]),
@@ -1407,10 +1432,11 @@ impl StepNode {
                 "insert_many and put_many are a statement of their own",
             ));
         };
-        let rows = rows
+        let literals = rows
             .iter()
             .map(|row| {
-                row.iter()
+                row.fields
+                    .iter()
                     .map(|(field, value)| match value.0.as_ref() {
                         ValueNode::Literal(literal) => Ok((field.clone(), literal.clone())),
                         _ => Err(Diagnostic::new(
@@ -1428,7 +1454,28 @@ impl StepNode {
         } else {
             builder.insert(type_id.clone())
         };
-        builder.bind_model_rows(binding, rows);
+        if type_id.kind() == TypeKind::Relation || rows.iter().any(|row| !row.players.is_empty()) {
+            // Each row as the single insert records it.
+            let statements = rows
+                .iter()
+                .map(|row| {
+                    let (step, _) = create(
+                        type_id.clone(),
+                        *put,
+                        row.fields.clone(),
+                        row.players.clone(),
+                    );
+                    let recorded = step.record()?;
+                    let Models::Written { thing, .. } = recorded.models else {
+                        unreachable!("a single insert answers the thing it writes")
+                    };
+                    Ok((recorded.builder, thing))
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?;
+            builder.bind_statement_rows(statements);
+        } else {
+            builder.bind_model_rows(binding, literals);
+        }
         if let Some(result) = counted {
             builder.count();
             return Ok(Some(Recorded {

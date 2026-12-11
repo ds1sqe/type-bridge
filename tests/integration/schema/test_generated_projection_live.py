@@ -3841,6 +3841,26 @@ def test_generated_step_bulk_writes_live(
     assert db.write(m.Company.insert([]).count()) == 0
     assert db.read(m.Company.all().count()) == 5
 
+    # Alpha deals for 15, nobody for 3 and Charlie for 7, each row naming
+    # its seller by key: one statement, and TypeDB writes a deal for each
+    # seller its match finds, two, as raw given rows behind a match do.
+    def deals() -> Any:
+        return m.Deal.insert(
+            [
+                m.Deal.insert(n=15, seller=m.Company.get("A")),
+                m.Deal.insert(n=3, seller=m.Company.get("nobody")),
+                m.Deal.insert(n=7, seller=m.Company.get("C")),
+            ]
+        )
+
+    before = db.read(m.Deal.all().count())
+    assert len(deals().count().plan_bytes()) == 1
+    assert db.write(deals().count()) == 2
+    assert sorted(deal.n.value for deal in db.write(deals())) == [7, 15]
+    assert db.read(m.Deal.all().count()) == before + 4
+    with pytest.raises(TypeError):
+        m.Deal.insert([m.Deal.put(n=1, seller=m.Company.get("A"))])
+
 
 def test_generated_step_bulk_put_zones_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
@@ -3848,9 +3868,14 @@ def test_generated_step_bulk_put_zones_live(
     m, db = inheritance_models, inheritance_connection
     east = m.Meeting(zoned="2026-01-01T09:00:00+09:00")
     utc = m.Meeting(zoned="2026-01-01T00:00:00Z")
-    rows = db.write(m.Meeting.put([east, utc, east]))
+    rows = db.write(m.Meeting.put([east, utc]))
     assert len(rows) == 2 and rows[0].iid != rows[1].iid
     assert {row.zoned.canonical for row in rows} == {east.zoned.canonical, utc.zoned.canonical}
+    # Each row's put runs on its own, as TypeDB runs given rows: a new key
+    # put twice inserts twice, and the key refuses the second.
+    later = m.Meeting(zoned="2026-01-02T00:00:00Z")
+    with pytest.raises(TypeBridgeError):
+        db.write(m.Meeting.put([later, later]))
     assert db.read(m.Meeting.all().count()) == 2
 
 

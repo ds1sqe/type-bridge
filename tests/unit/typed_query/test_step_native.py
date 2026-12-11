@@ -148,11 +148,11 @@ def test_unset_removes_a_field_in_one_statement() -> None:
 
 def test_rows_hold_literals_alone_and_a_thing_is_only_a_function_argument() -> None:
     item = _StepThing.get(ITEM, "item-id", _text("I1"))
-    read = _step_insert_many(ITEM, [[(_owns(ITEM, "stock"), item.field("stock"))]])
+    read = _step_insert_many(ITEM, [([(_owns(ITEM, "stock"), item.field("stock"))], [])])
     with pytest.raises(TypeBridgeError) as raised:
         _StepProgram(read, _authority())
     assert getattr(raised.value, "code", None) == "query_plan_step_rows_literal"
-    rows = _step_insert_many(ITEM, [[(_owns(ITEM, "item-id"), _text("N1"))]])
+    rows = _step_insert_many(ITEM, [([(_owns(ITEM, "item-id"), _text("N1"))], [])])
     with pytest.raises(TypeBridgeError) as raised:
         _StepProgram(rows.first(), _authority())
     assert getattr(raised.value, "code", None) == "query_plan_step_rows_alone"

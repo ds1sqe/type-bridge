@@ -402,7 +402,6 @@ fn render_creates(
                         bounds.push(format!(
                             "{players}: type_bridge::__codegen::RoleWritePlayer<P{index}::Root, P{index}::Mode>"
                         ));
-                        card = "type_bridge::step::Many".to_owned();
                         let _ = write!(body, ".__player(Self::{}, {parameter})", member.token);
                     }
                 }
@@ -434,16 +433,20 @@ fn render_creates(
                 "/// Build a `{method}` for `{name}` of every field `value` holds: a [`type_bridge::Create`] loaded from JSON, or a read `{name}`. It writes what `{method}` with those fields named writes.\npub fn {method}_from(value: impl type_bridge::IntoCreate<{name}>) -> type_bridge::step::Insert<{name}, type_bridge::step::One, type_bridge::step::{verb}> {{ type_bridge::step::Insert::__from_create(value) }}"
             );
         }
-        if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
-            let (action, answers) = if method == "put" {
-                ("Put", "the models TypeDB answers for every row it puts")
-            } else {
-                ("Insert", "one model per input row in order")
+        let relation = model.id().kind() == TypeKind::Relation;
+        if relation || crate::supports_scalar_plan_writes(model) {
+            let (action, answers) = match (method == "put", relation) {
+                (true, _) => ("Put", "the models TypeDB answers for every row it puts"),
+                (false, false) => ("Insert", "one model per input row in order"),
+                (false, true) => (
+                    "Insert",
+                    "the relations each statement inserts, in TypeDB's order; equal rows behind a match are written once",
+                ),
             };
             let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
             let _ = writeln!(
                 output,
-                "/// {action} literal rows built with [`Self::{method}`] as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
+                "/// {action} rows built with [`Self::{method}`], literal fields and any players, as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
             );
         }
     }
@@ -510,7 +513,7 @@ fn render_creates(
             }
             MemberKind::Role(players) => {
                 let signature = format!(
-                    "fn {setter}<P: type_bridge::__codegen::Playing>(self, player: &type_bridge::step::Binding<P>) -> type_bridge::step::Insert<crate::{name}, type_bridge::step::Many, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
+                    "fn {setter}<P: type_bridge::__codegen::Playing>(self, player: &type_bridge::step::Binding<P>) -> type_bridge::step::Insert<crate::{name}, C, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
                 );
                 let _ = writeln!(
                     declarations,

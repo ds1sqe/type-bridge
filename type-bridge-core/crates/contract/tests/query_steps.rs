@@ -3048,7 +3048,7 @@ fn a_thing_is_a_value_only_as_a_schema_functions_argument() {
 #[test]
 fn rows_of_literals_are_a_statement_of_their_own() {
     use type_bridge_contract::query_steps::{insert_many, put_many};
-    let row = |id: &str| vec![(owns(entity("item"), "item-id"), Value::literal(text(id)))];
+    let row = |id: &str| vec![(owns(entity("item"), "item-id"), Value::literal(text(id)))].into();
     let rows = insert_many(entity("item"), vec![row("item-1"), row("item-2")]);
     let recorded = rows.record().unwrap();
     assert!(matches!(recorded.models, Models::Rows { .. }));
@@ -3092,10 +3092,13 @@ fn rows_of_literals_are_a_statement_of_their_own() {
     // A field that is not a literal is refused.
     let read = insert_many(
         entity("item"),
-        vec![vec![(
-            owns(entity("item"), "stock"),
-            item.field(attribute("stock")),
-        )]],
+        vec![
+            vec![(
+                owns(entity("item"), "stock"),
+                item.field(attribute("stock")),
+            )]
+            .into(),
+        ],
     );
     assert_eq!(refusal(&read), "query_plan_step_rows_literal");
 }

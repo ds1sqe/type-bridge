@@ -210,7 +210,8 @@ fn main() {
     let bulk = Doctor::insert_many([Doctor::insert().on_call(true), Doctor::insert()]);
     let doctor = TypeId::new(TypeKind::Entity, "doctor").unwrap();
     let flag = OwnsFactId::new(doctor.clone(), AttributeId::new("on-call").unwrap()).unwrap();
-    let rows = vec![vec![(flag, Value::literal(CanonicalValue::Boolean(true)))], vec![]];
+    let rows: Vec<type_bridge::__steps::Row> =
+        vec![vec![(flag, Value::literal(CanonicalValue::Boolean(true)))].into(), vec![].into()];
     let native = program::<AppSchema>(&insert_many(doctor, rows)).unwrap().explain().unwrap();
     assert_eq!(native.steps.len(), 2);
     assert_eq!(bulk.explain().unwrap().text(), native.text());

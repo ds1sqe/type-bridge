@@ -1140,6 +1140,14 @@ impl QueryPlan {
     pub fn functions(&self) -> &[LocalFunction] {
         &self.functions
     }
+    /// The thing the plan's fetch describes, if it fetches.
+    #[must_use]
+    pub fn fetched_thing(&self) -> Option<BindingId> {
+        self.pipeline.iter().find_map(|stage| match stage {
+            Stage::Fetch(document) => Some(document.thing),
+            _ => None,
+        })
+    }
     /// Whether the fetched root is deleted by this validated plan.
     #[must_use]
     pub fn fetched_thing_is_deleted(&self) -> bool {

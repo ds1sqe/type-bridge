@@ -230,6 +230,28 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     EXPECT(line->quantity == 1 && line->has_order_id &&
            (strcmp(line->order_id, "O1") == 0 || strcmp(line->order_id, "O2") == 0));
   }
+  type_bridge_rows_result_free(&rows);
+  /* Lines of items B1, nobody and B2, bought by A1, each row naming its
+   * players by key: one statement, and TypeDB writes a line for each item
+   * its match finds, two of three. */
+  {
+    shop_item_handle_t wanted[3];
+    shop_account_handle_t payer;
+    shop_order_line_values_t bought[3];
+    CHECK(shop_account_get(p, "A1", &payer));
+    CHECK(shop_item_get(p, "B1", &wanted[0]));
+    CHECK(shop_item_get(p, "nobody", &wanted[1]));
+    CHECK(shop_item_get(p, "B2", &wanted[2]));
+    for (size_t i = 0; i < 3; ++i)
+      bought[i] = (shop_order_line_values_t){.quantity = 1, .buyer = payer, .item = wanted[i]};
+    CHECK(shop_order_line_insert_many(p, bought, 3, &counted));
+    CHECK(db ? type_bridge_database_write(db, p, &counted, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, &diagnostics)
+             : type_bridge_proxy_connection_write(proxy, p, &counted, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows,
+                                                  &diagnostics));
+    CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &total, &diagnostics));
+    EXPECT(total == 2);
+    type_bridge_rows_result_free(&rows);
+  }
   failed = 0;
 cleanup:
   free(keys);

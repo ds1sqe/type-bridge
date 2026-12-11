@@ -586,18 +586,21 @@ pub fn step_insert(
 }
 
 /// Insert one thing of `type_json` per row; `owns[i]` names the fields of
-/// row `i`, `values[i]` their literals. A statement of its own, answering
-/// the models in row order.
+/// row `i`, `values[i]` their literals, `roles[i]` its roles and
+/// `things[i]` their players, as `stepInsert` takes them. A statement of
+/// its own.
 #[napi(js_name = "stepInsertMany")]
 pub fn step_insert_many(
     type_json: String,
     owns: Vec<Vec<String>>,
     values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
+    roles: Vec<Vec<String>>,
+    things: Vec<Vec<ClassInstance<'_, NodeStepThing>>>,
 ) -> napi::Result<NodeStep> {
     Ok(NodeStep {
         inner: type_bridge_contract::query_steps::insert_many(
             type_id(&type_json)?,
-            rows(owns, values)?,
+            rows(owns, values, roles, things)?,
         ),
     })
 }
@@ -608,11 +611,13 @@ pub fn step_put_many(
     type_json: String,
     owns: Vec<Vec<String>>,
     values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
+    roles: Vec<Vec<String>>,
+    things: Vec<Vec<ClassInstance<'_, NodeStepThing>>>,
 ) -> napi::Result<NodeStep> {
     Ok(NodeStep {
         inner: type_bridge_contract::query_steps::put_many(
             type_id(&type_json)?,
-            rows(owns, values)?,
+            rows(owns, values, roles, things)?,
         ),
     })
 }
@@ -620,16 +625,24 @@ pub fn step_put_many(
 fn rows(
     owns: Vec<Vec<String>>,
     values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
-) -> napi::Result<Vec<Vec<(OwnsFactId, Value)>>> {
-    if owns.len() != values.len() {
+    roles: Vec<Vec<String>>,
+    things: Vec<Vec<ClassInstance<'_, NodeStepThing>>>,
+) -> napi::Result<Vec<type_bridge_contract::query_steps::Row>> {
+    if owns.len() != values.len() || owns.len() != roles.len() || owns.len() != things.len() {
         return Err(napi_error(&Diagnostic::new(
             ErrorCode::PLAN_BUILDER_ROW_ARITY,
-            "each row needs its fields and values",
+            "each row needs its fields, values, roles and players",
         )));
     }
     owns.into_iter()
         .zip(values)
-        .map(|(owns, values)| fields(owns, values))
+        .zip(roles.into_iter().zip(things))
+        .map(|((owns, values), (roles, things))| {
+            Ok(type_bridge_contract::query_steps::Row {
+                fields: fields(owns, values)?,
+                players: players(roles, things)?,
+            })
+        })
         .collect()
 }
 

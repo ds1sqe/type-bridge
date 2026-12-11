@@ -127,7 +127,7 @@ available.
 | `<m>_set(p, h, &set, &step)` | write the non-zero members of `<m>_set_t`, once per matched row |
 | `<m>_delete(p, h, &step)` | delete the matched things |
 | `<m>_insert` / `<m>_put(p, &values, &step, &created)` | insert one thing from `<m>_values_t` (put: unless an equal one exists); `created`, when given, names it for later steps |
-| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` in one statement, for constructible entities whose declared and inherited ownerships are all scalar |
+| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` as a standalone write, for constructible entities whose declared and inherited ownerships are all scalar, and for relations, whose rows name their players with handles as `<m>_insert` does |
 | `<rel>_link_<role>` / `<rel>_unlink_<role>(p, h, player, &step)` | add or remove one player in one role, once per matched row |
 | `<rel>_links_<role>(p, h, player)` | the condition that `h` holds `player` in the role |
 | `<m>_rows(p, h, &step)` | `h` as a statement: rows of its model |

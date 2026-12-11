@@ -126,6 +126,9 @@ pub struct PlanBuilder {
     implicit_inputs: bool,
     bulk_inputs: bool,
     bulk_model: Option<(BindingId, Arc<Vec<BulkRows>>)>,
+    /// A rows write recorded row by row, each a single write with the
+    /// thing it creates ([`Self::bind_statement_rows`]).
+    statement_rows: Option<Arc<[(PlanBuilder, BindingId)]>>,
     patterns: Vec<Pattern>,
     crosses: BTreeSet<(BindingId, BindingId)>,
     scopes: Vec<Scope>,
@@ -739,6 +742,17 @@ impl PlanBuilder {
             }
             Err(error) => self.fail(error),
         }
+        self
+    }
+
+    /// Record a rows write as `rows`, each a single insert or put with the
+    /// thing it creates. Built, each row is its own plan, and rows whose
+    /// plans differ only in their given rows share one statement over all
+    /// their rows, in first-seen order and split by the limits; TypeQL runs
+    /// each statement as written. A count or exists set on this builder
+    /// applies to every statement.
+    pub fn bind_statement_rows(&mut self, rows: Vec<(PlanBuilder, BindingId)>) -> &mut Self {
+        self.statement_rows = Some(rows.into());
         self
     }
 
@@ -1745,6 +1759,9 @@ impl PlanBuilder {
         limits: crate::split::SplitLimits,
     ) -> Result<BuiltPlans, Diagnostic> {
         let finish = |builder: &Self| builder.build_selected(schema, semantics.clone(), selection);
+        if let Some(rows) = &self.statement_rows {
+            return self.statement_plans(rows, schema, semantics.clone(), selection, limits);
+        }
         let Some((thing, groups)) = &self.bulk_model else {
             return finish(self).map(BuiltPlans::single);
         };
@@ -1829,58 +1846,156 @@ impl PlanBuilder {
                 .expect("validated created thing exists")
                 .fields = columns;
             let template = finish(&builder)?;
-            let plan_bytes = template.canonical_bytes()?.len() + b",\"given_rows\":[]".len() - 1;
-            let units = group
+            let rows: Vec<InputRow> = group
                 .values
                 .iter()
-                .map(|row| {
-                    serde_json::to_vec(&InputRow::new(row.iter().cloned().map(Some).collect()))
-                        .map(|bytes| crate::split::SplitUnit {
-                            rows: 1,
-                            bytes: bytes.len() + 1,
-                        })
-                        .map_err(|_| {
-                            builder_error(
-                                ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
-                                "bulk row cannot be encoded",
-                            )
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let limits = crate::split::SplitLimits::new(
-                limits
-                    .max_rows
-                    .min(crate::limits::MAX_INPUT_ROWS)
-                    .min(self.limits.structural.input_rows),
-                limits
-                    .max_bytes
-                    .min(crate::limits::MAX_REMOTE_ENVELOPE_BYTES)
-                    .min(self.limits.codec.max_bytes)
-                    .min(plan_bytes.saturating_add(crate::limits::MAX_INPUT_BYTES - 1))
-                    .min(
-                        plan_bytes
-                            .saturating_add(self.limits.structural.input_bytes.saturating_sub(1)),
-                    ),
-            );
-            let ranges = crate::split::split(plan_bytes, &units, limits).map_err(|_| {
-                builder_error(
-                    ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
-                    "bulk input cannot fit the plan row/byte limits",
-                )
-            })?;
-            for range in ranges {
-                let rows = group.values[range.clone()]
-                    .iter()
-                    .map(|row| InputRow::new(row.iter().cloned().map(Some).collect()))
-                    .collect();
-                plans.push(template.with_given_rows(rows, schema)?);
+                .map(|row| InputRow::new(row.iter().cloned().map(Some).collect()))
+                .collect();
+            for range in self.split_rows(&template, &rows, limits)? {
+                plans.push(template.with_given_rows(rows[range.clone()].to_vec(), schema)?);
                 chunks.push(BulkChunk {
                     group: group_index,
                     range,
                 });
             }
         }
-        Ok(BuiltPlans::bulk(plans, groups, chunks, empty))
+        let correlated = matches!(&self.stages[0], Stage::Insert { .. });
+        Ok(BuiltPlans::bulk(plans, groups, chunks, empty, correlated))
+    }
+
+    /// The ranges of `rows` that fit one statement of `template` each,
+    /// within `limits` and this recording's input limits.
+    fn split_rows(
+        &self,
+        template: &QueryPlan,
+        rows: &[InputRow],
+        limits: crate::split::SplitLimits,
+    ) -> Result<Vec<std::ops::Range<usize>>, Diagnostic> {
+        let plan_bytes = template.canonical_bytes()?.len() + b",\"given_rows\":[]".len() - 1;
+        let units = rows
+            .iter()
+            .map(|row| {
+                serde_json::to_vec(row)
+                    .map(|bytes| crate::split::SplitUnit {
+                        rows: 1,
+                        bytes: bytes.len() + 1,
+                    })
+                    .map_err(|_| {
+                        builder_error(
+                            ErrorCode::QUERY_INVOCATION_INPUTS_UNENCODABLE,
+                            "bulk row cannot be encoded",
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let limits = crate::split::SplitLimits::new(
+            limits
+                .max_rows
+                .min(crate::limits::MAX_INPUT_ROWS)
+                .min(self.limits.structural.input_rows),
+            limits
+                .max_bytes
+                .min(crate::limits::MAX_REMOTE_ENVELOPE_BYTES)
+                .min(self.limits.codec.max_bytes)
+                .min(plan_bytes.saturating_add(crate::limits::MAX_INPUT_BYTES - 1))
+                .min(
+                    plan_bytes.saturating_add(self.limits.structural.input_bytes.saturating_sub(1)),
+                ),
+        );
+        crate::split::split(plan_bytes, &units, limits).map_err(|_| {
+            builder_error(
+                ErrorCode::QUERY_INVOCATION_INPUT_BYTE_LIMIT,
+                "bulk input cannot fit the plan row/byte limits",
+            )
+        })
+    }
+
+    /// The statements of a rows write recorded row by row: each row built
+    /// as its own plan (a model selection fetches the thing the row
+    /// creates), then the rows of plans equal but for their given rows
+    /// merged into one statement, as TypeQL runs `given` rows.
+    fn statement_plans(
+        &self,
+        rows: &[(PlanBuilder, BindingId)],
+        schema: &DeclaredSchema,
+        semantics: ManagedSemanticSchemaFingerprint,
+        selection: BuildSelection<'_>,
+        limits: crate::split::SplitLimits,
+    ) -> Result<BuiltPlans, Diagnostic> {
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        if rows.is_empty() {
+            // No statement. The models' shape is a read of the type's
+            // documents, never sent.
+            let projection = match selection {
+                BuildSelection::Model(document) => {
+                    let type_id = self.types.get(&document.thing).ok_or_else(|| {
+                        builder_error(
+                            ErrorCode::PLAN_BUILDER_MIXED_INPUTS,
+                            "a rows write fetches the thing it creates",
+                        )
+                    })?;
+                    let mut read = PlanBuilder::with_limits(self.limits);
+                    let thing = read.exact(type_id.clone());
+                    let document = ThingDocument {
+                        scalars: document.scalars.clone(),
+                        thing,
+                        roles: document.roles.clone(),
+                    };
+                    Some(read.build_selected(
+                        schema,
+                        semantics,
+                        BuildSelection::Model(&document),
+                    )?)
+                }
+                _ => None,
+            };
+            return Ok(BuiltPlans::statements(vec![], projection));
+        }
+        // Each template with its canonical bytes and its rows; a plan with
+        // no given rows is a statement of its own.
+        type Group = (QueryPlan, Option<(Vec<u8>, Vec<InputRow>)>);
+        let mut groups: Vec<Group> = Vec::new();
+        for (row, created) in rows {
+            let mut row = row.clone();
+            row.read = row.read.or(self.read);
+            let plan = match selection {
+                BuildSelection::Model(document) => {
+                    let document = ThingDocument {
+                        scalars: document.scalars.clone(),
+                        thing: *created,
+                        roles: document.roles.clone(),
+                    };
+                    row.build_selected(schema, semantics.clone(), BuildSelection::Model(&document))?
+                }
+                selection => row.build_selected(schema, semantics.clone(), selection)?,
+            };
+            let Some(given) = plan.given_rows().map(<[InputRow]>::to_vec) else {
+                groups.push((plan, None));
+                continue;
+            };
+            let template = plan.without_given_rows(schema)?;
+            let bytes = template.canonical_bytes()?;
+            match groups
+                .iter_mut()
+                .find_map(|(_, group)| group.as_mut().filter(|(seen, _)| *seen == bytes))
+            {
+                Some((_, merged)) => merged.extend(given),
+                None => groups.push((template, Some((bytes, given)))),
+            }
+        }
+        let mut plans = Vec::new();
+        for (template, group) in groups {
+            let Some((_, given)) = group else {
+                plans.push(template);
+                continue;
+            };
+            for range in self.split_rows(&template, &given, limits)? {
+                plans.push(template.with_given_rows(given[range].to_vec(), schema)?);
+            }
+        }
+        Ok(BuiltPlans::statements(plans, None))
     }
 }
 

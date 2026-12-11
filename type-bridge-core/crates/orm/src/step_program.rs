@@ -190,6 +190,8 @@ impl StepProgram {
                 )?;
                 let plans =
                     builder.build_step_row_models(authority.declared(), semantics, thing, roles)?;
+                // Rows recorded one by one fetch the thing each creates.
+                let thing = plans.projection_plan().fetched_thing().unwrap_or(thing);
                 let stack = crate::match_request::build_bulk_plan_fetch_stack(
                     &registry,
                     plans,

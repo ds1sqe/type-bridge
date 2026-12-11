@@ -4,8 +4,8 @@
 //! built on it.
 
 pub use type_bridge_contract::query_steps::{
-    Column, Condition, DEFAULT_ROWS, ResultColumn, Step, StepResult, Thing, Value, cross, insert,
-    insert_many, plan, put, put_many, select,
+    Column, Condition, DEFAULT_ROWS, ResultColumn, Row, Step, StepResult, Thing, Value, cross,
+    insert, insert_many, plan, put, put_many, select,
 };
 pub use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 

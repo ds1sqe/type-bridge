@@ -271,9 +271,11 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     }
     assert_eq!(db.read(Company::all().count()).await?, 10_000);
 
-    let rows = db.write(Letter::put_many([
-        Letter::put("a").nickname("draft"), Letter::put("b"), Letter::put("a").nickname("draft"),
-    ])).await?;
+    // Each row's put runs on its own, as TypeDB runs given rows: two equal
+    // rows of a new key both insert, and the key refuses the second (CNT9).
+    let twice = db.write(Letter::put_many([Letter::put("a"), Letter::put("a")])).await;
+    assert!(twice.is_err());
+    let rows = db.write(Letter::put_many([Letter::put("a").nickname("draft"), Letter::put("b")])).await?;
     assert_eq!(rows.len(), 2);
     let a = rows.iter().find(|row| row.title().value() == "a").unwrap();
     let b = rows.iter().find(|row| row.title().value() == "b").unwrap();
@@ -296,6 +298,28 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     assert_eq!(db.write(counted).await?, 2);
     assert_eq!(db.write(Letter::insert_many([]).count()).await?, 0);
     assert_eq!(db.read(Letter::all().count()).await?, 4);
+
+    // Acme owns letter a, nobody owns b, and Globex owns b: rows that name
+    // their players by key are one statement, and TypeDB writes an
+    // ownership for each owner its match finds, two. Acme owning a twice is
+    // one given row behind the match, written once.
+    db.write(Company::insert_many([Company::insert("acme"), Company::insert("globex")])).await?;
+    let before = db.read(Ownership::all().count()).await?;
+    let owned = || Ownership::insert_many([
+        Ownership::insert(&Letter::get("a"), &Company::get("acme")),
+        Ownership::insert(&Letter::get("b"), &Company::get("nobody")),
+        Ownership::insert(&Letter::get("b"), &Company::get("globex")),
+    ]);
+    assert_eq!(owned().explain()?.steps.len(), 1);
+    assert_eq!(db.write(owned().count()).await?, 2);
+    let ownerships = db.write(owned()).await?;
+    assert_eq!(ownerships.len(), 2);
+    let twice = Ownership::insert_many([
+        Ownership::insert(&Letter::get("a"), &Company::get("acme")),
+        Ownership::insert(&Letter::get("a"), &Company::get("acme")),
+    ]);
+    assert_eq!(db.write(twice.count()).await?, 1);
+    assert_eq!(db.read(Ownership::all().count()).await?, before + 5);
     Ok(())
 }
 
@@ -525,7 +549,7 @@ fn iid_lookup_matches_and_pins_on_both_routes() {
 
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-fn bulk_inserts_keep_input_order_and_puts_return_distinct_models_on_both_routes() {
+fn bulk_rows_write_as_typedb_runs_them_on_both_routes() {
     run_consumer(&["bulk-direct"]);
     run_consumer(&["bulk-proxy"]);
 }

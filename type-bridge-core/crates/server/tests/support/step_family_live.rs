@@ -1894,8 +1894,12 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
         let name = OwnsFactId::new(ty("party"), attr("name")).unwrap();
         let literal = |s: &str| Value::literal(super::text(s).unwrap());
         let row = |value| vec![(name.clone(), value)];
-        let batch =
-            |names: &[&str]| put_many(org.clone(), names.iter().map(|s| row(literal(s))).collect());
+        let batch = |names: &[&str]| {
+            put_many(
+                org.clone(),
+                names.iter().map(|s| row(literal(s)).into()).collect(),
+            )
+        };
         let iids = |rows: Json| {
             let mut iids = rows["rows"]
                 .as_array()
@@ -1956,7 +1960,7 @@ async fn step_put_answers_each_matched_or_inserted_thing_once() {
         assert_eq!(stored().await, all);
 
         // The empty pattern in a separate field group also matches both Bs.
-        let overlapping = put_many(org.clone(), vec![vec![], row(literal("B"))]);
+        let overlapping = put_many(org.clone(), vec![vec![].into(), row(literal("B")).into()]);
         assert_eq!(write(overlapping).await, all);
         assert_eq!(stored().await, all);
     })
@@ -4055,7 +4059,7 @@ async fn a_step_set_writes_a_key_and_typedb_refuses_a_shared_one() {
 #[ignore = "requires a live TypeDB"]
 async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
     use type_bridge_contract::{
-        query_steps::{Value, insert_many},
+        query_steps::{Row, Value, insert_many},
         schema::OwnsFactId,
     };
     use type_bridge_orm::session::backend::QueryResult;
@@ -4074,7 +4078,7 @@ async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
                         Value::literal(type_bridge_contract::value::CanonicalValue::Long(total)),
                     )
                 }));
-                row
+                Row::from(row)
             };
             let opened = insert_many(
                 account.clone(),
@@ -4159,6 +4163,161 @@ async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
                 let outcome = r.run(step, TransactionKind::Write).await.unwrap();
                 assert_eq!(outcome["value"], answer);
             }
+        },
+    )
+    .await;
+}
+
+/// Danial orders for 15, nobody for 3 and Jack for 7, as rows of orders
+/// that name their buyer by code. TypeDB writes an order for each buyer
+/// its match finds: two, in one statement, as raw `given $code, $total;
+/// match $account isa account, has code == $code; insert $order isa
+/// order, links (buyer: $account), has total == $total;` writes them, on
+/// 3.16 and 3.14.0. The rows answer the two orders. Danial twice is one
+/// given row behind the match, so TypeDB writes it once, raw and library.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn orders_by_buyer_code_write_what_the_raw_rows_write() {
+    use type_bridge_contract::{
+        query_steps::{Row, Value, insert_many},
+        schema::OwnsFactId,
+    };
+    use type_bridge_orm::session::backend::QueryResult;
+    use type_bridge_orm::{GivenRowsSpec, GivenValue};
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let order = TypeId::new(TypeKind::Relation, "order").unwrap();
+            let total = OwnsFactId::new(order.clone(), attr("total")).unwrap();
+            let buyer = RoleId::new("order", "buyer").unwrap();
+            let row = |code: &str, amount: i64| Row {
+                fields: vec![(
+                    total.clone(),
+                    Value::literal(type_bridge_contract::value::CanonicalValue::Long(amount)),
+                )],
+                players: vec![(
+                    buyer.clone(),
+                    Thing::get(
+                        ty("account"),
+                        attr("code"),
+                        Value::literal(super::text(code).unwrap()),
+                    ),
+                )],
+            };
+            let orders = |rows: &[(&str, i64)]| {
+                insert_many(
+                    order.clone(),
+                    rows.iter()
+                        .map(|(code, amount)| row(code, *amount))
+                        .collect(),
+                )
+            };
+            let placed = orders(&[("danial", 15), ("nobody", 3), ("jack", 7)]);
+            let new_orders = r#"match $o isa order, links (buyer: $a), has total $t;
+                $a has code $c; { $t == 15; } or { $t == 3; } or { $t == 7; }; select $c, $t;"#;
+            let stored = async || {
+                let QueryResult::Rows(rows) =
+                    r.db.execute_raw(new_orders, TxType::Read).await.unwrap()
+                else {
+                    panic!("rows")
+                };
+                let mut rows = rows
+                    .iter()
+                    .map(|row| format!("{} {}", row["c"]["value"], row["t"]["value"]))
+                    .collect::<Vec<_>>();
+                rows.sort();
+                rows
+            };
+            let forget = async || {
+                r.db.execute_raw(
+                    &new_orders.replace("select $c, $t;", "delete $o;"),
+                    TxType::Write,
+                )
+                .await
+                .unwrap();
+            };
+            // One statement for the three rows, as the raw rows are one.
+            let typeql = r.typeql(&placed.count());
+            assert_eq!(typeql.matches("given ").count(), 1, "{typeql}");
+            let counted = r.run(placed.count(), TransactionKind::Write).await.unwrap();
+            assert_eq!(counted["value"], 2);
+            let library = stored().await;
+            assert_eq!(library, [r#""danial" 15"#, r#""jack" 7"#]);
+            forget().await;
+            // The rows answer the two orders TypeDB wrote.
+            let answered = r.run(placed.clone(), TransactionKind::Write).await.unwrap();
+            let mut totals = answered["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[0].to_string())
+                .map(|cell| {
+                    ["15", "7"]
+                        .into_iter()
+                        .find(|t| cell.contains(&format!("\"{t}\"")))
+                })
+                .collect::<Vec<_>>();
+            totals.sort_unstable();
+            assert_eq!(totals, [Some("15"), Some("7")]);
+            assert_eq!(stored().await, library);
+            forget().await;
+
+            let raw = async |rows: Vec<Vec<GivenValue>>| {
+                let spec = GivenRowsSpec {
+                    variables: vec!["code".to_owned(), "total".to_owned()],
+                    rows,
+                };
+                let QueryResult::Rows(rows) =
+                    r.db.execute_with_rows(
+                        "given $code: string, $total: integer;
+                         match $account isa account, has code == $code;
+                         insert $order isa order, links (buyer: $account), has total == $total;
+                         reduce $n = count;",
+                        TxType::Write,
+                        spec,
+                    )
+                    .await
+                    .unwrap()
+                else {
+                    panic!("a count")
+                };
+                rows[0]["n"]["value"].as_u64().unwrap()
+            };
+            let given = |code: &str, amount: i64| {
+                vec![
+                    GivenValue::String(code.to_owned()),
+                    GivenValue::Integer(amount),
+                ]
+            };
+            let raw_count = raw(vec![
+                given("danial", 15),
+                given("nobody", 3),
+                given("jack", 7),
+            ])
+            .await;
+            assert_eq!(raw_count, 2);
+            assert_eq!(stored().await, library);
+            forget().await;
+
+            // Danial twice behind the match: one order, raw and library.
+            let twice = orders(&[("danial", 15), ("danial", 15)]);
+            let counted = r.run(twice.count(), TransactionKind::Write).await.unwrap();
+            assert_eq!(counted["value"], 1);
+            let library = stored().await;
+            assert_eq!(library, [r#""danial" 15"#]);
+            forget().await;
+            assert_eq!(raw(vec![given("danial", 15), given("danial", 15)]).await, 1);
+            assert_eq!(stored().await, library);
+            forget().await;
+
+            // No rows: nothing is sent, the count is 0 and no order answers.
+            let none = orders(&[]);
+            assert_eq!(r.typeql(&none.count()), "");
+            let counted = r.run(none.count(), TransactionKind::Write).await.unwrap();
+            assert_eq!(counted["value"], 0);
+            let answered = r.run(none, TransactionKind::Write).await.unwrap();
+            assert_eq!(answered["rows"], json!([]));
         },
     )
     .await;

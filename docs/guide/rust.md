@@ -355,10 +355,23 @@ empty input returns an empty vector. `.count()` returns the number of rows
 written instead (each statement ends in `reduce $n = count;` and the counts
 add up).
 
+A relation's rows name their players as the single insert does, with any
+binding. Rows whose statements differ only in their literals are one
+statement, as TypeQL runs `given` rows: a row whose player matches nothing
+writes nothing, and equal rows behind the players' match are written once.
+They return the relations each statement wrote, in TypeDB's order.
+
 ```rust
 let items = db.write(Item::insert_many([Item::insert("I1"), Item::insert("I2")])).await?;
 let items = db.write(Item::put_many([Item::put("I1"), Item::put("I1")])).await?;
 let written: u64 = db.write(Item::insert_many([Item::insert("I3")]).count()).await?;
+// Two lines when A1 and I1 exist and "nobody" does not.
+let line = |buyer: &str, item: &str| {
+    OrderLine::insert().quantity(1).buyer(&Account::get(buyer)).item(&Item::get(item))
+};
+let lines: u64 = db
+    .write(OrderLine::insert_many([line("A1", "I1"), line("nobody", "I1"), line("A1", "I2")]).count())
+    .await?;
 ```
 
 Fire a bulk plan with `db.write` or stage it in a write transaction.

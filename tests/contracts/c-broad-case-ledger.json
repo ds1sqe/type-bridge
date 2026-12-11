@@ -36,7 +36,7 @@
       "source_commit": "177ce24ac182b94269561c8622e5533d29891a44",
       "authorities": [
         {"path": "tests/contracts/c-artifact-journey-v1.json", "sha256": "76e7057180129fd5e0e7d47a314cb6059c4fc69f99d59942b690e99331b5270f"},
-        {"path": "tests/contracts/c-distribution-v1.json", "sha256": "05f9d9dc04d0f3e3b1286844505c0894101f9da5a01ea9a0c1990664f360066e"}
+        {"path": "tests/contracts/c-distribution-v1.json", "sha256": "e4bb60d7f82737bef479d68fe79398c7be9139a7627f8a3abf2579a6e9f6b6de"}
       ]
     }
   },

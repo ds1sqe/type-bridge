@@ -110,6 +110,9 @@ pub struct BuiltPlans {
     chunks: Vec<BulkChunk>,
     documents: bool,
     projection: Option<QueryPlan>,
+    /// Each statement answers one document per input row, correlated back
+    /// to input order; otherwise the statements' answers are concatenated.
+    correlated: bool,
 }
 
 impl AsRef<[QueryPlan]> for BuiltPlans {
@@ -129,6 +132,7 @@ impl BuiltPlans {
             chunks: vec![],
             documents,
             projection: None,
+            correlated: false,
         }
     }
 
@@ -137,6 +141,7 @@ impl BuiltPlans {
         rows: Arc<Vec<BulkRows>>,
         chunks: Vec<BulkChunk>,
         projection: QueryPlan,
+        correlated: bool,
     ) -> Self {
         Self {
             plans,
@@ -144,7 +149,43 @@ impl BuiltPlans {
             chunks,
             documents: projection.fetch_document_shape().is_some(),
             projection: Some(projection),
+            correlated,
         }
+    }
+
+    /// The statements of a rows write recorded row by row: their answers
+    /// are concatenated in statement order, each in TypeDB's order. With no
+    /// rows there are none, and `projection` stands for their shape.
+    pub(super) fn statements(plans: Vec<QueryPlan>, projection: Option<QueryPlan>) -> Self {
+        let chunks = plans
+            .iter()
+            .map(|_| BulkChunk {
+                group: 0,
+                range: 0..0,
+            })
+            .collect();
+        Self {
+            documents: plans
+                .first()
+                .or(projection.as_ref())
+                .is_some_and(|plan| plan.fetch_document_shape().is_some()),
+            plans,
+            bulk: Some(Arc::new(vec![BulkRows {
+                fields: vec![],
+                values: vec![],
+                positions: vec![],
+            }])),
+            chunks,
+            projection,
+            correlated: false,
+        }
+    }
+
+    /// Whether each statement's documents are correlated back to input
+    /// rows, one per row; otherwise they are concatenated as answered.
+    #[must_use]
+    pub const fn correlated(&self) -> bool {
+        self.correlated
     }
 
     /// Plans in first-seen shape and then chunk order; empty bulk has none.

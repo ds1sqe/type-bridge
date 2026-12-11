@@ -3626,7 +3626,7 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
     };
     let bulk = |start, count, split| {
         (start..start + count)
-            .map(|i| row(i, split && i % 2 == 0))
+            .map(|i| row(i, split && i % 2 == 0).into())
             .collect()
     };
     let two_inserts = || {
@@ -3642,7 +3642,7 @@ async fn step_transaction_item_budget_rolls_back_the_whole_stack() {
     let one_shape = vec![insert_many(item.clone(), bulk(0, 6, false))];
     let two_shapes = vec![insert_many(item.clone(), bulk(0, 6, true))];
     let put = vec![put_many(item.clone(), bulk(0, 6, true))];
-    let identical = vec![put_many(item.clone(), vec![row(0, false); 6])];
+    let identical = vec![put_many(item.clone(), vec![row(0, false).into(); 6])];
     let singles = (0..6)
         .map(|i| insert(item.clone(), row(i, false), vec![]).0)
         .collect();
@@ -4374,14 +4374,17 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
         Arc::clone(&registry),
         insert_many(
             TypeId::new(TypeKind::Entity, "item").unwrap(),
-            vec![vec![(
-                OwnsFactId::new(
-                    TypeId::new(TypeKind::Entity, "item").unwrap(),
-                    AttributeId::new("item-id").unwrap(),
-                )
-                .unwrap(),
-                Value::literal(text("I9").unwrap()),
-            )]],
+            vec![
+                vec![(
+                    OwnsFactId::new(
+                        TypeId::new(TypeKind::Entity, "item").unwrap(),
+                        AttributeId::new("item-id").unwrap(),
+                    )
+                    .unwrap(),
+                    Value::literal(text("I9").unwrap()),
+                )]
+                .into(),
+            ],
         )
         .record()
         .unwrap(),
@@ -4567,7 +4570,7 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
         if let Some(price) = price {
             row.push((owns("price"), Value::literal(CanonicalValue::Long(price))));
         }
-        row
+        type_bridge_contract::query_steps::Row::from(row)
     };
     // Two field shapes: the second row has no price.
     let rows = vec![row("N1", Some(5)), row("N2", None), row("N3", Some(7))];
@@ -4827,7 +4830,7 @@ entity reading, owns at, owns weight;";
         let rows_of = || {
             cells
                 .iter()
-                .map(|cell| vec![(owns.clone(), cell.clone())])
+                .map(|cell| vec![(owns.clone(), cell.clone())].into())
                 .collect::<Vec<_>>()
         };
         // Put: two readings, each answering itself.
@@ -4888,7 +4891,9 @@ entity reading, owns at, owns weight;";
     for pair in [[valid.clone(), invalid.clone()], [invalid, valid.clone()]] {
         let put = StepProgram::new(
             Arc::clone(&registry),
-            put_many(reading.clone(), pair.into()).record().unwrap(),
+            put_many(reading.clone(), pair.map(Into::into).into())
+                .record()
+                .unwrap(),
         )
         .unwrap();
         let error = db.write_step(&put, limits()).await.unwrap_err();
@@ -4899,7 +4904,10 @@ entity reading, owns at, owns weight;";
         Arc::clone(&registry),
         put_many(
             reading.clone(),
-            vec![valid, zone_row("09", "Europe/Amsterdam", 3600)],
+            vec![
+                valid.into(),
+                zone_row("09", "Europe/Amsterdam", 3600).into(),
+            ],
         )
         .record()
         .unwrap(),

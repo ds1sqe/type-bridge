@@ -750,7 +750,12 @@ impl Module<'_> {
                     }
                 };
                 if bulk {
-                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, rows: list[_Self], /) -> _s.WriteMany[_Self]: ...\n");
+                    let rows = if whole {
+                        "list[_Self] | list[_s.WriteRows[_Self]]"
+                    } else {
+                        "list[_s.WriteRows[_Self]]"
+                    };
+                    writeln!(model, "    @_overload\n    @classmethod\n    def insert(cls, rows: {rows}, /) -> _s.WriteMany[_Self]: ...").unwrap();
                 }
                 if whole {
                     // A loaded or read entity writes every field it holds.
@@ -776,8 +781,10 @@ impl Module<'_> {
             } else if parent_write.is_none_or(|p| supports_list_write(p) != bulk) {
                 // Otherwise the inherited classmethods already dispatch on cls.
                 for (verb, put) in [("insert", "False"), ("put", "True")] {
-                    let (params, args) = if bulk {
+                    let (params, args) = if bulk && whole {
                         ("*rows: list[_Self] | _Self, ", ", *rows, bulk=True")
+                    } else if bulk {
+                        ("*rows: list[_Self], ", ", *rows, bulk=True")
                     } else if whole {
                         ("*rows: _Self, ", ", *rows")
                     } else {
@@ -858,13 +865,14 @@ impl Module<'_> {
 }
 
 // Only entities with scalar ownerships accept a positional list of models.
+/// A list write: an entity's models or its own inserts, a relation's own
+/// inserts with their players.
 fn supports_list_write(model: &ModelProjection) -> bool {
-    model.id().kind() == TypeKind::Entity
-        && model
-            .query_tokens()
-            .fields()
-            .values()
-            .all(|field| field.multiplicity().container() != ProjectedContainer::Sequence)
+    model
+        .query_tokens()
+        .fields()
+        .values()
+        .all(|field| field.multiplicity().container() != ProjectedContainer::Sequence)
 }
 
 fn narrows_write(model: &ModelProjection, parent: &ModelProjection) -> bool {

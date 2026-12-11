@@ -2933,11 +2933,26 @@ test("generated step models hydrate concrete subtypes and role players directly 
       const [robot] = await target.write(Robot.insert([{ badge: route }]));
       assert.equal(robot.badge.value, route);
       const fresh = { badge: `fresh-${route}` };
-      const put = await target.write(Robot.put([fresh, { badge: route }, fresh]));
+      // Each row's put runs on its own, as TypeDB runs given rows: a new
+      // badge put twice inserts twice, and its key refuses the second.
+      await assert.rejects(target.write(Robot.put([fresh, fresh])));
+      const put = await target.write(Robot.put([fresh, { badge: route }]));
       const [again] = await target.write(Robot.put([fresh]));
       const iids = (rows: { iid: IidValue }[]) => rows.map(row => row.iid.toString()).sort();
       assert.equal(again.badge.value, fresh.badge);
       assert.deepEqual(iids(put), iids([robot, again]));
+      // Rosters naming their member by badge: one statement, and TypeDB
+      // writes a roster for each member its match finds, two of three.
+      const spare = `spare-${route}`;
+      await target.write(Robot.insert({ badge: spare }));
+      const rosters = () => Roster.insert([
+        { member: Robot.get(fresh.badge) },
+        { member: Robot.get(`nobody-${route}`) },
+        { member: Robot.get(spare) },
+      ]);
+      assert.equal(rosters().count().planBytes().length, 1);
+      assert.equal(await target.write(rosters().count()), 2n);
+      assert.equal((await target.write(rosters())).length, 2);
       await t.test(`${route} put answers each matching memo once`, async () => {
         const row = { nick: route };
         await target.write(Memo.insert([row, row]));

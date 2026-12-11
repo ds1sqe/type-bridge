@@ -250,7 +250,8 @@ impl sealed::Sealed for One {}
 
 /// Whether a value is a literal ([`One`]) or read from a binding
 /// ([`Many`]). A key lookup takes a literal, and a bulk insert takes
-/// inserts of literals only. Every statement answers its rows either way.
+/// inserts of literal fields only, with any players. Every statement
+/// answers its rows either way.
 pub trait Card: sealed::Sealed {
     /// [`One`] only while both are literals.
     type Join<O: Card>: Card;
@@ -1229,7 +1230,7 @@ impl Complete for () {}
 impl<T: Complete> Complete for (IsSet, T) {}
 
 /// An insert of `M`, answering the models it writes, one per row. `C` is
-/// [`One`] while it writes only literals (a bulk insert takes those);
+/// [`One`] while its fields are literals (a bulk insert takes those);
 /// `V` is [`New`] or [`Put`]; `R` is the required members a named insert
 /// has set ([`Complete`]). Generated traits add a setter per field and
 /// role.
@@ -1342,17 +1343,20 @@ impl<M: ThingModel, V: Verb, R: Complete> Insert<M, One, V, R> {
     #[doc(hidden)]
     pub fn __many(rows: impl IntoIterator<Item = Self>) -> Plan<Vec<M>, Write, M::Schema> {
         let (type_id, mut fault) = type_of::<M>();
-        let mut fields = Vec::new();
+        let mut many = Vec::new();
         for row in rows {
             fault = fault.and(&row.fault);
-            fields.push(row.fields);
+            many.push(core_steps::Row {
+                fields: row.fields,
+                players: row.players,
+            });
         }
         let create = if V::PUT {
             core_steps::put_many
         } else {
             core_steps::insert_many
         };
-        Plan::new(create(type_id, fields), fault)
+        Plan::new(create(type_id, many), fault)
     }
 }
 
@@ -1442,13 +1446,15 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     }
 
     /// Also link `player` in `role`; generated role setters. A role with
-    /// several players takes one per call.
+    /// several players takes one per call. A player keeps the insert's
+    /// [`Card`]: a bulk insert's rows take players as the single insert
+    /// does.
     #[doc(hidden)]
     pub fn __player<O: Model, Players, P: Playing>(
         mut self,
         role: RoleToken<O, Players>,
         player: &Binding<P>,
-    ) -> Insert<M, Many, V, R>
+    ) -> Insert<M, C, V, R>
     where
         Players: RoleWritePlayer<P::Root, P::Mode>,
     {

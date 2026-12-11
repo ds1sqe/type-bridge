@@ -461,29 +461,46 @@ fn _step_put(
     create(type_json, fields, players, true)
 }
 
-/// Insert one thing of `type_json` per row of literal fields; a statement
-/// of its own, answering their models in row order.
+/// Insert one thing of `type_json` per row: each row its literal fields and
+/// its players, as `_step_insert` takes them. A statement of its own.
 #[pyfunction]
-fn _step_insert_many(
-    type_json: &str,
-    rows: Vec<Vec<(String, PyRef<'_, PyStepValue>)>>,
-) -> PyResult<PyStep> {
+fn _step_insert_many(type_json: &str, rows: Vec<PyRow<'_>>) -> PyResult<PyStep> {
     Ok(PyStep(type_bridge_contract::query_steps::insert_many(
         type_id(type_json)?,
-        rows.into_iter().map(fields).collect::<PyResult<_>>()?,
+        many(rows)?,
     )))
 }
 
 /// `_step_insert_many` as TypeQL `put`.
 #[pyfunction]
-fn _step_put_many(
-    type_json: &str,
-    rows: Vec<Vec<(String, PyRef<'_, PyStepValue>)>>,
-) -> PyResult<PyStep> {
+fn _step_put_many(type_json: &str, rows: Vec<PyRow<'_>>) -> PyResult<PyStep> {
     Ok(PyStep(type_bridge_contract::query_steps::put_many(
         type_id(type_json)?,
-        rows.into_iter().map(fields).collect::<PyResult<_>>()?,
+        many(rows)?,
     )))
+}
+
+type PyRow<'py> = (
+    Vec<(String, PyRef<'py, PyStepValue>)>,
+    Vec<(String, PyRef<'py, PyStepThing>)>,
+);
+
+fn many(rows: Vec<PyRow<'_>>) -> PyResult<Vec<type_bridge_contract::query_steps::Row>> {
+    rows.into_iter()
+        .map(|(row_fields, row_players)| {
+            Ok(type_bridge_contract::query_steps::Row {
+                fields: fields(row_fields)?,
+                players: players(row_players)?,
+            })
+        })
+        .collect()
+}
+
+fn players(players: Vec<(String, PyRef<'_, PyStepThing>)>) -> PyResult<Vec<(RoleId, Thing)>> {
+    players
+        .into_iter()
+        .map(|(role, player)| Ok((role_id(&role)?, player.0.clone())))
+        .collect()
 }
 
 fn create(
@@ -492,10 +509,7 @@ fn create(
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
     put: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    let players = players
-        .into_iter()
-        .map(|(role, player)| Ok((role_id(&role)?, player.0.clone())))
-        .collect::<PyResult<Vec<_>>>()?;
+    let players = self::players(players)?;
     let create = if put {
         type_bridge_contract::query_steps::put
     } else {

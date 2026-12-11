@@ -463,6 +463,9 @@ unsafe extern "C" {
         fields: *const u32,
         field_count: usize,
         values: *const u32,
+        roles: *const u32,
+        role_count: usize,
+        players: *const u32,
         row_count: usize,
         out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
@@ -900,6 +903,9 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
                 fields.as_ptr(),
                 fields.len(),
                 values.as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
                 2,
                 out,
             )
@@ -1805,7 +1811,9 @@ fn compiled_c_steps_live(case: Option<&str>) {
             assert!(!statements.is_empty());
             assert_eq!(explained, statements.join("\n\n"));
         }
-        assert_eq!(purchases, Some(2), "{target}");
+        // Two purchases, and the two lines of the rows insert of B1,
+        // nobody and B2.
+        assert_eq!(purchases, Some(4), "{target}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

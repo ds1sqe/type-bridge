@@ -10,7 +10,7 @@ use type_bridge::__codegen::{
 };
 use type_bridge::schema::sealed;
 use type_bridge::step::{
-    Arg, Binding, Card, Cond, Expr, Insert, Many, One, Optional, Plan, Put, Verb, Write,
+    Arg, Binding, Card, Cond, Expr, Insert, One, Optional, Plan, Put, Verb, Write,
 };
 use type_bridge::{ErrorCode, Iid};
 
@@ -251,13 +251,13 @@ pub trait PurchaseInsert<C: Card, V> {
     fn buyer<P: type_bridge::__codegen::Playing>(
         self,
         player: &Binding<P>,
-    ) -> Insert<Purchase, Many, V>
+    ) -> Insert<Purchase, C, V>
     where
         PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
     fn item<P: type_bridge::__codegen::Playing>(
         self,
         player: &Binding<P>,
-    ) -> Insert<Purchase, Many, V>
+    ) -> Insert<Purchase, C, V>
     where
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>;
 }
@@ -268,16 +268,13 @@ impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
     fn buyer<P: type_bridge::__codegen::Playing>(
         self,
         player: &Binding<P>,
-    ) -> Insert<Purchase, Many, V>
+    ) -> Insert<Purchase, C, V>
     where
         PurchaseBuyer: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {
         self.__player(Purchase::BUYER, player)
     }
-    fn item<P: type_bridge::__codegen::Playing>(
-        self,
-        player: &Binding<P>,
-    ) -> Insert<Purchase, Many, V>
+    fn item<P: type_bridge::__codegen::Playing>(self, player: &Binding<P>) -> Insert<Purchase, C, V>
     where
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {

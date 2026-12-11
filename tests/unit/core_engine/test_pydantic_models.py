@@ -34,7 +34,7 @@ from type_bridge_core import (
 
 from type_bridge import ExecutionProgramExplanation
 from type_bridge import model_values as runtime
-from type_bridge.steps import StagedTransaction, WriteRows
+from type_bridge.steps import StagedTransaction, WriteMany, WriteRows
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -349,10 +349,11 @@ def test_bulk_write_inputs(generated: ModuleType) -> None:
         for args, kwargs in [(([meter],), {"stock": 2}), (([], []), {}), (((meter,),), {})]:
             with pytest.raises(TypeError):
                 write(*args, **kwargs)
-    # The core rows form supports scalar entities only.
-    for model in (m.Purchase, m.Item, m.FinalItem):
+    # The core rows form takes scalar entities, and relations' own writes.
+    for model in (m.Item, m.FinalItem):
         with pytest.raises(TypeError):
             model.insert([])
+    assert isinstance(m.Purchase.insert([]), WriteMany)
 
 
 def test_generated_writes_compile(generated: ModuleType) -> None:

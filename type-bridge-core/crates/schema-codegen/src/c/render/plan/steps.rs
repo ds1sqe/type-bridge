@@ -105,6 +105,11 @@ pub(super) fn symbols(
                 }
             } else {
                 symbols.push(name(model, "values_t")?);
+                if model.id().kind() == TypeKind::Relation {
+                    for suffix in ["insert_many", "put_many"] {
+                        symbols.push(name(model, suffix)?);
+                    }
+                }
             }
         }
         for field in model.query_tokens().fields().values() {
@@ -312,7 +317,7 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
         if has_step_insert(model) {
             for put in [false, true] {
                 render_create(output, projection, model, prefix, &opened, put)?;
-                if has_values(model) {
+                if has_values(model) || model.id().kind() == TypeKind::Relation {
                     render_bulk(output, projection, model, prefix, &opened, put)?;
                 }
             }
@@ -596,54 +601,86 @@ status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (
 if (p == NULL || (rows == NULL && n != 0u) || !valid_count || !valid_text) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
-    if width == 0 {
+    // Each row's player handles, as the single insert takes them.
+    let create_roles: Vec<_> = roles::roles(model)
+        .filter(|(_, role)| model.create().roles().contains_key(role.role()))
+        .collect();
+    let seats = create_roles.len();
+    let _ = writeln!(
+        output,
+        "uint32_t fields[{}], roles[{}]; uint32_t *ids = NULL, *players = NULL;
+if (n > SIZE_MAX / ({}u * sizeof(uint32_t))) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;",
+        width.max(1),
+        seats.max(1),
+        width.max(seats).max(1),
+    );
+    if width != 0 {
         let _ = writeln!(
             output,
-            "return type_bridge_plan_step_insert_rows(p, type, {put}u, NULL, 0u, NULL, n, out_step);\n}}"
+            "if (n != 0u && (ids = (uint32_t *)malloc(n * {width}u * sizeof(uint32_t))) == NULL) return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT;"
         );
-    } else {
+    }
+    if seats != 0 {
         let _ = writeln!(
             output,
-            "uint32_t fields[{width}];
-if (n > SIZE_MAX / sizeof(fields)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
-uint32_t *ids = n == 0u ? NULL : (uint32_t *)malloc(n * sizeof(fields));
-if (n != 0u && ids == NULL) return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT;"
+            "if (n != 0u && (players = (uint32_t *)malloc(n * {seats}u * sizeof(uint32_t))) == NULL) {{ free(ids); return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT; }}"
         );
-        let mut cells = String::new();
-        for (column, create) in model.create().fields().iter().enumerate() {
-            let index = fields
-                .keys()
-                .position(|id| id == create.token())
-                .expect("create field is a query token");
-            let field = &fields[create.token()];
-            let member = member(prefix, field)?;
-            let _ = writeln!(
-                output,
-                "fields[{column}] = type_bridge_plan_builder_model_field(p, {token}.ordinal, {index}u);"
-            );
-            let host = format!("rows[i].{member}");
-            let id = format!("ids[i * {width}u + {column}u]");
-            if !create.multiplicity().required() {
-                let _ = writeln!(
-                    cells,
-                    "if (!rows[i].has_{member}) {{ {id} = TYPE_BRIDGE_PLAN_STEP_NO_VALUE; }} else {{"
-                );
-            }
+    }
+    let mut cells = String::new();
+    for (column, create) in model.create().fields().iter().enumerate() {
+        let index = fields
+            .keys()
+            .position(|id| id == create.token())
+            .expect("create field is a query token");
+        let field = &fields[create.token()];
+        let member = member(prefix, field)?;
+        let _ = writeln!(
+            output,
+            "fields[{column}] = type_bridge_plan_builder_model_field(p, {token}.ordinal, {index}u);"
+        );
+        let host = format!("rows[i].{member}");
+        let id = format!("ids[i * {width}u + {column}u]");
+        if !create.multiplicity().required() {
             let _ = writeln!(
                 cells,
-                "{} if (status != TYPE_BRIDGE_STATUS_OK) break;",
-                lower(projection, field, &host, &format!("&{id}"))?
+                "if (!rows[i].has_{member}) {{ {id} = TYPE_BRIDGE_PLAN_STEP_NO_VALUE; }} else {{"
             );
-            if !create.multiplicity().required() {
-                cells.push_str("}\n");
-            }
         }
-        let _ = writeln!(output, "for (size_t i = 0u; i < n; ++i) {{
-{cells}}}
-if (status == TYPE_BRIDGE_STATUS_OK) status = type_bridge_plan_step_insert_rows(p, type, {put}u, fields, {width}u, ids, n, out_step);
-free(ids);
+        let _ = writeln!(
+            cells,
+            "{} if (status != TYPE_BRIDGE_STATUS_OK) break;",
+            lower(projection, field, &host, &format!("&{id}"))?
+        );
+        if !create.multiplicity().required() {
+            cells.push_str("}\n");
+        }
+    }
+    for (seat, (index, role)) in create_roles.iter().enumerate() {
+        let member = roles::escaped_member(prefix, role.target_name())?;
+        let (player, accepted) = roles::player_handle(
+            projection,
+            role,
+            prefix,
+            &format!("rows[i].{member}"),
+            RoleUse::Write,
+        )?;
+        let _ = writeln!(
+            output,
+            "roles[{seat}] = type_bridge_plan_builder_model_role(p, {token}.ordinal, {index}u);"
+        );
+        let _ = writeln!(
+            cells,
+            "if ({player}.recording == NULL) {{ players[i * {seats}u + {seat}u] = TYPE_BRIDGE_PLAN_STEP_NO_VALUE; }}
+else if ({player}.recording != p || !({accepted})) {{ status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; break; }}
+else {{ players[i * {seats}u + {seat}u] = {player}.binding; }}"
+        );
+    }
+    let _ = writeln!(output, "for (size_t i = 0u; i < n; ++i) {{
+{cells}if (status != TYPE_BRIDGE_STATUS_OK) break;
+}}
+if (status == TYPE_BRIDGE_STATUS_OK) status = type_bridge_plan_step_insert_rows(p, type, {put}u, fields, {width}u, ids, roles, {seats}u, players, n, out_step);
+free(ids); free(players);
 return status;
 }}");
-    }
     Ok(())
 }
