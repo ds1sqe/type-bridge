@@ -444,10 +444,9 @@ def race_problems(
                         raise ValueError("reported invalid attempt count")
                     if type(r["conflicts"]) is not int or r["conflicts"] < 0:
                         raise ValueError("reported invalid conflict count")
-                    built = r.get("plans")
-                    check_shop_plans(built, recorded[person], person)
                     if route == "direct":
-                        check_direct_commits(r, [shop_shape(p) for p in built], packing)
+                        shapes = [shop_shape(p) for p in recorded[person]]
+                        check_direct_commits(r, shapes, packing)
                     if r["conflicts"]:
                         contenders.add(sdk)
                 except (ValueError, TypeError, KeyError) as error:
@@ -589,13 +588,6 @@ def scenario_cell(
     state = states.get(route) if isinstance(states, dict) else None
     if state != story["state"]:
         return f"FAIL (state {state!r}, expected {story['state']!r})"
-    actor = story["cast"][0]
-    try:
-        printed = actual.get("plans")
-        built = printed.get(route) if isinstance(printed, dict) else None
-        check_shop_plans(built, plans[name][actor], actor)
-    except ValueError as error:
-        return f"FAIL ({error})"
     return "pass"
 
 

@@ -94,7 +94,6 @@ where
     Vec<M>: Decode,
 {
     /// Every plan the statements stage, in order, from the plan bytes accessor.
-    /// A live run prints them before each attempt.
     fn plans(&self) -> type_bridge::Result<Value> {
         let mut plans = Vec::new();
         for step in &self.before {
@@ -129,7 +128,6 @@ where
     Vec<M>: Decode,
 {
     for attempt in 1..=MAX_ATTEMPTS {
-        println!("{}", statements.plans()?);
         let mut tx = db.write_transaction().await?;
         for step in &statements.before {
             step.stage(&mut tx)?;
@@ -227,7 +225,6 @@ where
             wait = false;
         }
     } else {
-        println!("{}", statements.plans()?);
         model_answer(db.write(statements.answer).await?, is_deleted)?
     };
     Ok(output)

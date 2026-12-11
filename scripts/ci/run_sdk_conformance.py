@@ -1295,25 +1295,6 @@ def writes_run(
     return outputs
 
 
-def is_plans(reply: Any) -> bool:
-    return isinstance(reply, list) and len(reply) == 2 and reply[0] == "plans"
-
-
-def take_plans(replies: list[Any]) -> tuple[list[str] | dict[str, str], list[Any]]:
-    """Split a scenario program's output into its plans and its answers.
-
-    A program prints the plan bytes of its statements before each attempt;
-    every attempt must print the same plans.
-    """
-    attempts = [reply[1] for reply in replies if is_plans(reply)]
-    answers = [reply for reply in replies if not is_plans(reply)]
-    if not attempts:
-        return {"error": "no plans line"}, answers
-    if any(plans != attempts[0] for plans in attempts):
-        return {"error": "an attempt printed other plans"}, answers
-    return attempts[0], answers
-
-
 def shop_target(target: dict[str, Any]) -> dict[str, str]:
     return {
         "TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE": target["direct_database"],
@@ -1390,28 +1371,23 @@ async def race_buyers(
                         start_new_session=True,
                     )
                     assert process.stdout is not None
-                    # The first attempt's plans come before the racer is ready.
-                    output = []
-                    while (line := await process.stdout.readline()) != b"ready\n":
-                        if not line:
-                            raise RunnerError("racer stopped before release")
-                        output.append(json.loads(line))
+                    if await process.stdout.readline() != b"ready\n":
+                        raise RunnerError("racer stopped before release")
                     await ready.wait()
                     assert process.stdin is not None
                     process.stdin.write(b"\n")
                     result["release_ns"] = time.monotonic_ns()
                     process.stdin.close()
+                    replies = []
                     async for line in process.stdout:
                         now = time.monotonic_ns()
                         if not line.endswith(b"\n"):
                             raise RunnerError("incomplete racer answer")
-                        output.append(reply := json.loads(line))
-                        if "first_answer_ns" not in result and not is_plans(reply):
-                            result["first_answer_ns"] = now
+                        replies.append(json.loads(line))
+                        result.setdefault("first_answer_ns", now)
                     await process.wait()
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
-                    result["plans"], replies = take_plans(output)
                     if repeats:
                         claims = replies
                         if not claims:
@@ -1586,7 +1562,6 @@ def run_shop_scenarios(
                 entry = outputs[sdk][name]
                 target = fixture["bindings"][sdk]
                 entry["keys"] = target["keys"]
-                plans = entry.setdefault("plans", {})
                 for route in writes_contract.TRANSPORTS:
                     try:
                         output = run(
@@ -1596,8 +1571,7 @@ def run_shop_scenarios(
                             capture=True,
                             capture_stderr=True,
                         )
-                        replies = [json.loads(line) for line in output.splitlines()]
-                        plans[route], (entry[route],) = take_plans(replies)
+                        (entry[route],) = [json.loads(line) for line in output.splitlines()]
                     except (RunnerError, ValueError, OSError, KeyError) as error:
                         entry[route] = {"error": str(error)}
         server_version = fixture["server_version"]

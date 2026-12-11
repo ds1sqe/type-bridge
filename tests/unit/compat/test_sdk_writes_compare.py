@@ -242,8 +242,8 @@ STORIES, SHOP_PLANS = COMPARE.load_scenarios()
 def with_race_evidence(name: str, result: dict) -> dict:
     exchanges = []
     for i, r in enumerate(result["racers"]):
-        r["plans"] = SHOP_PLANS[name][r["packer" if name == PACKERS else "buyer"]]
-        writes = [COMPARE.shop_shape(p) for p in r["plans"]]
+        plans = SHOP_PLANS[name][r["packer" if name == PACKERS else "buyer"]]
+        writes = [COMPARE.shop_shape(p) for p in plans]
         r.update(release_ns=10 + i, first_answer_ns=100 + i, commits=[], conflicts=int(i > 0))
         if r["conflicts"]:
             exchanges.append("STC2")
@@ -405,7 +405,6 @@ def shop_report(binding: str) -> dict[str, Any]:
                             refusal=story["answer"].get("refusal"),
                         )
             continue
-        entry["plans"] = dict.fromkeys(COMPARE.TRANSPORTS, SHOP_PLANS[name][story["cast"][0]])
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
             keys = {}
@@ -478,15 +477,6 @@ def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
     assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct").startswith("FAIL")
 
 
-@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
-def test_an_ordinary_story_without_plan_bytes_fails(route: str) -> None:
-    report = shop_report("python")
-    report["scenarios"][ALICE]["plans"][route] = []
-    assert COMPARE.scenario_cell(ALICE, STORIES[ALICE], SHOP_PLANS, report, route).startswith(
-        "FAIL (no plan bytes: empty or missing"
-    )
-
-
 def offline_shop_report(binding: str) -> dict[str, Any]:
     """Offline, a program reports the plan bytes of each recorded actor's statements."""
     report = shop_report(binding)
@@ -539,7 +529,7 @@ def test_a_packer_must_take_older_orders_first() -> None:
 
 
 def match_c_key_lookup_exactly(report: dict[str, Any]) -> None:
-    plans = report["scenarios"][ALICE]["plans"]["direct"]
+    plans = report["scenarios"][ALICE]["plans"]["alice"]
     plan = json.loads(bytes.fromhex(plans[0]))
     keyed = next(p for p in plan["pipeline"][0]["patterns"] if p["kind"] == "isa")
     assert keyed["include_subtypes"] is True
@@ -548,11 +538,28 @@ def match_c_key_lookup_exactly(report: dict[str, Any]) -> None:
 
 
 def change_c_order_time(report: dict[str, Any]) -> None:
-    plans = report["scenarios"][ALICE]["plans"]["direct"]
+    plans = report["scenarios"][ALICE]["plans"]["alice"]
     plan = json.loads(bytes.fromhex(plans[0]))
     placed_at = next(given for given in plan["given_rows"][0] if given["kind"] == "datetime")
     placed_at["value"] = "2026-12-03T23:59:00"
     plans[0] = COMPARE.canonical_json_bytes(plan).rstrip(b"\n").hex()
+
+
+@pytest.mark.parametrize(
+    ("mutate", "field"),
+    [(match_c_key_lookup_exactly, "pipeline"), (change_c_order_time, "given_rows")],
+)
+def test_offline_a_plan_that_differs_from_its_recording_fails(
+    tmp_path: Path, mutate: Callable[[dict[str, Any]], None], field: str
+) -> None:
+    reports = [offline_shop_report(sdk) for sdk in COMPARE.BINDINGS]
+    mutate(next(report for report in reports if report["binding"] == "c"))
+    with pytest.raises(COMPARE.ContractError) as error:
+        COMPARE.compare_reports(write(tmp_path, reports), live=False)
+    assert (
+        f"{ALICE} c offline offline: FAIL (alice: plan 1 differs from alice's recording in {field})"
+        in str(error.value)
+    )
 
 
 @pytest.mark.parametrize(
@@ -578,25 +585,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             "direct",
             "connection refused",
         ),
-        (
-            ALICE,
-            match_c_key_lookup_exactly,
-            "direct",
-            "plan 1 differs from alice's recording in pipeline",
-        ),
-        (
-            ALICE,
-            change_c_order_time,
-            "direct",
-            "plan 1 differs from alice's recording in given_rows",
-        ),
         (ALICE, lambda report: report["scenarios"].pop(ALICE), "proxy", "missing scenario"),
-        (
-            ALICE,
-            _set(("scenarios", ALICE, "plans", "direct"), {"error": "no plans line"}),
-            "direct",
-            "no plan bytes: no plans line",
-        ),
         (
             PACKERS,
             duplicate_packed_order,
@@ -732,45 +721,14 @@ def test_shop_scenario_names_the_failing_cell(
     assert f"{scenario} c {route} 3.16.0-rc0: FAIL ({message}" in str(error)
 
 
-@pytest.mark.parametrize("route", COMPARE.TRANSPORTS)
-@pytest.mark.parametrize(
-    ("fault", "message"),
-    [
-        ("store", "plan 1 differs from iris's recording in given_rows"),
-        ("buyer", "plan 1 differs from iris's recording in given_rows"),
-        ("statement", "plan 1 differs from iris's recording in bindings"),
-        ("empty", "no plan bytes: empty or missing"),
-        ("error", "no plan bytes: no plans line"),
-    ],
-)
-def test_each_racer_must_fire_its_own_plan(route: str, fault: str, message: str) -> None:
-    reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
-    racers = reports["python"]["scenarios"][LAST_COKE][route]["1"]["racers"]
-    racer = next(r for r in racers if r["buyer"] == "iris")
-    assert racer["sdk"] == "python"
-    if fault == "store":
-        plan = bytes.fromhex(racer["plans"][0])
-        assert b'"b-bay"' in plan
-        racer["plans"] = [plan.replace(b'"b-bay"', b'"night-owl"').hex()]
-    elif fault == "buyer":
-        racer["plans"] = SHOP_PLANS[LAST_COKE]["danial"]
-    elif fault == "statement":
-        racer["plans"] = SHOP_PLANS[JACK]["jack"]
-    else:
-        racer["plans"] = [] if fault == "empty" else {"error": "no plans line"}
-    problems = COMPARE.race_problems(
-        LAST_COKE, STORIES[LAST_COKE], SHOP_PLANS[LAST_COKE], reports, route
-    )
-    assert problems["python"] == f"round 1: iris (python): {message}"
-
-
 @pytest.mark.parametrize("sent", [["pay"], ["pay", "order"], ["pay", "take", "order"]])
 def test_a_refused_buyer_sends_exactly_the_payment_and_the_take(sent: list[str]) -> None:
     reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
     racers = reports["python"]["scenarios"][CHECKOUT]["direct"]["1"]["racers"]
     racer = next(r for r in racers if r["sdk"] == "python" and r["answer"][0] == "failure")
     statements = ("pay", "take", "order")
-    shapes: dict[str, str] = dict(zip(statements, map(COMPARE.shop_shape, racer["plans"])))
+    plans = SHOP_PLANS[CHECKOUT][racer["buyer"]]
+    shapes: dict[str, str] = dict(zip(statements, map(COMPARE.shop_shape, plans)))
     racer["commits"][-1]["writes"] = [shapes[statement] for statement in sent]
     problems = COMPARE.race_problems(
         CHECKOUT, STORIES[CHECKOUT], SHOP_PLANS[CHECKOUT], reports, "direct"

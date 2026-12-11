@@ -107,7 +107,6 @@ static type_bridge_status_t print_accounts(const type_bridge_rows_result_t *rows
 }
 
 /* Every plan the statements stage, in order, as hex, from the plan bytes accessor.
- * A live run prints them before each attempt.
  * plan_bytes gives each plan's canonical JSON on a line of its own. */
 static type_bridge_status_t print_plans(type_bridge_plan_builder_t *plan,
                                         const statements_t *action,
@@ -144,7 +143,6 @@ static type_bridge_status_t race(type_bridge_database_t *db, type_bridge_proxy_c
   for (unsigned attempt = 1;; ++attempt) {
     type_bridge_staged_transaction_t *tx = NULL;
     type_bridge_staged_step_t *bought = NULL;
-    TRY(print_plans(plan, action, diagnostics));
     type_bridge_status_t status =
         db ? type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, diagnostics)
            : type_bridge_proxy_connection_transaction(proxy, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
@@ -197,13 +195,11 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
     type_bridge_status_t status;
     if (racing || action->count > 1)
       status = race(db, proxy, plan, action, racing, wait, &rows, diagnostics);
-    else {
-      TRY(print_plans(plan, action, diagnostics));
+    else
       status = db ? type_bridge_database_write(db, plan, first->steps, first->count, first->shape,
                                                &rows, diagnostics)
                   : type_bridge_proxy_connection_write(proxy, plan, first->steps, first->count,
                                                        first->shape, &rows, diagnostics);
-    }
     if (status != TYPE_BRIDGE_STATUS_OK) {
       type_bridge_execution_diagnostic_view_v1_t error;
       if (!refusal || !*diagnostics ||

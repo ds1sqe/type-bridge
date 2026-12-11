@@ -32,10 +32,7 @@ def model_snapshot(model: Model) -> dict[str, object]:
 
 
 def print_plans(steps: tuple[Plan[object], ...]) -> None:
-    """Every plan the statements stage, in order, from the plan bytes accessor.
-
-    A live run prints them before each attempt.
-    """
+    """Every plan the statements stage, in order, from the plan bytes accessor."""
     plans = [plan.hex() for step in steps for plan in step.plan_bytes()]
     print(json.dumps(["plans", plans]), flush=True)
 
@@ -50,7 +47,6 @@ def race[T](
     attempt = 0
     while True:
         attempt += 1
-        print_plans((*first, statement))
         try:
             with database.write() as tx:
                 for step in first:
@@ -104,7 +100,6 @@ def main() -> None:
             if racing or first:
                 models = race(database, first, statement, racing, wait)
             else:
-                print_plans((*first, statement))
                 models = database.write(statement)
             print(json.dumps(["models", [model_snapshot(model) for model in models]]), flush=True)
             if not (repeats and models):

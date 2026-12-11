@@ -89,15 +89,19 @@ C’s printer reads each returned model type through its generated view because
 the C ABI has no generic model view.
 
 `scenarios/expected.json` holds the core’s canonical plans for each actor
-in each recorded story. Each program prints the plan bytes of its statements
-through its SDK's plan bytes accessor, one `["plans", [...]]` line. On both
-live routes, the process that fires the statement prints that line before each
-attempt. Every attempt and packer claim must print the same plans. Offline,
-each program prints only that line, without a connection
-(`<statement> <actor> plans`), for every recorded actor. The comparer checks
-every actor’s bytes, including input values, against that actor’s recording.
-Direct and proxy answers are checked independently. Model answers carry the
-type, IID, fields, deleted flag and role-player IIDs.
+in each recorded story. Offline, each program prints the plan bytes of its
+statements through its SDK's plan bytes accessor, one `["plans", [...]]` line,
+without a connection (`<statement> <actor> plans`), for every recorded actor.
+The comparer checks every actor’s bytes, including input values, against that
+actor’s recording. The plans a program fires are the accessor’s, because
+firing a statement and the accessor build it through one function:
+`Plan._program` in `type_bridge/_step_results.py` (Python), `StepPlan.program`
+in `type-bridge-core/crates/node/typescript/steps.ts` (TypeScript), `program` in
+`type-bridge-core/crates/rust/src/step/fire.rs` (Rust) and `build_statement` in
+`type-bridge-core/crates/c/src/plan_builder/steps.rs` (C). So a live run checks answers and
+stored state, not the plans again. Direct and proxy answers are checked
+independently. Model answers carry the type, IID, fields, deleted flag and
+role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, the same eight buyers pay first, take the last
