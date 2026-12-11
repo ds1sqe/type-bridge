@@ -474,6 +474,14 @@ unsafe extern "C" {
         out: *mut *mut CanonicalBytes,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_plan_bytes(
+        b: *mut Builder,
+        steps: *const TypeBridgePlanStep,
+        count: usize,
+        result: u32,
+        out: *mut *mut CanonicalBytes,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_thing(
         b: *mut Builder,
         mode: u32,
@@ -819,13 +827,31 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
 }
 
 #[test]
-fn c_step_purchase_explains_the_recorded_purchase_offline() {
+fn c_step_purchase_builds_and_explains_the_recorded_purchase_offline() {
     let fixture = purchase_package();
     let package = OpenPackage::new(&fixture);
     let p = step_plan(&package);
     let steps = step_purchase(&p, "O1");
-    // The C statement explains exactly the text of the independently recorded purchase.
+    // The C statement builds exactly the plan of the independently recorded
+    // purchase, one canonical plan per line, and explains its text.
     let recorded = fixture.step_recording("O1", "I1", "A1");
+    let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: a live plan, a readable step array and two distinct output slots.
+    let status = unsafe {
+        type_bridge_plan_step_plan_bytes(
+            p.0,
+            steps.as_ptr(),
+            steps.len(),
+            STEP_COUNT,
+            &mut bytes,
+            &mut diagnostics,
+        )
+    };
+    assert_eq!(status, TypeBridgeStatus::Ok);
+    assert!(diagnostics.is_null());
+    let mut line = recorded.canonical_bytes().unwrap();
+    line.push(b'\n');
+    assert_eq!(take_bytes(bytes).into_bytes(), line);
     let expected = type_bridge_orm::execution_program::ExecutionProgram::Bound(
         std::slice::from_ref(&recorded),
     )

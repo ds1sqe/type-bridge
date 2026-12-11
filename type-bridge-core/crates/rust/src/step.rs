@@ -1972,6 +1972,25 @@ pub trait IntoPlan: sealed::Sealed {
             .explain()
             .map_err(crate::Error::from_contract_diagnostic)
     }
+
+    /// The canonical bytes of each plan this statement runs, in execution
+    /// order, without a connection: canonical JSON, the same in every SDK
+    /// for the same statement and caller values. A capture build records
+    /// these bytes for each plan it dispatches.
+    ///
+    /// # Errors
+    ///
+    /// As [`IntoPlan::explain`], and a plan over the codec limits.
+    fn plan_bytes(&self) -> crate::Result<Vec<Vec<u8>>> {
+        fire::program::<Self>(self)?
+            .plans()
+            .iter()
+            .map(|plan| {
+                plan.canonical_bytes()
+                    .map_err(crate::Error::from_contract_diagnostic)
+            })
+            .collect()
+    }
 }
 
 impl<T, K, S> sealed::Sealed for Plan<T, K, S> {}

@@ -25,8 +25,17 @@ function modelSnapshot(model: CompleteFacet<string>) {
 
 const [name, buyer, route, mode, refusal] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
+const action = statements[name as keyof typeof statements](buyer!);
+const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
+if (route === "plans") {
+  // Every plan the statements stage, in order, without a connection.
+  const plans = [...before, statement].flatMap((step) => step.planBytes())
+    .map((bytes) => Buffer.from(bytes).toString("hex"));
+  writeSync(1, JSON.stringify(["plans", plans]) + "\n");
+  process.exit(0);
+}
 const repeats = mode === "race-until-empty";
-if (route !== "direct" && route !== "proxy") throw new Error("Expected direct or proxy");
+if (route !== "direct" && route !== "proxy") throw new Error("Expected direct, proxy or plans");
 const env = process.env;
 const database = route === "proxy"
   ? await connectProxy(env.TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT!)
@@ -36,8 +45,6 @@ const database = route === "proxy"
     ));
 const racing = mode === "race" || repeats;
 try {
-  const action = statements[name as keyof typeof statements](buyer!);
-  const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
   async function race(wait: boolean) {
     for (let attempt = 1; ; attempt++) {
       try {

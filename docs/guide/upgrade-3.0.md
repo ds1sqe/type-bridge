@@ -133,6 +133,7 @@ handle the list of matches.
 | `allow_cross_join` and session aggregates | Declare an independent pair with `cross(a, b)`. Use `employees.reduce(count())` or `employees.group_by(Employee.code).reduce(count())`. |
 | `Page`, `page_by`, `count_by`, `exists_by` and terminal sort arguments | Window the source binding before selection. Stage the unwindowed root’s `count()` or `exists()` separately, as above. |
 | Manager and query explain views, `explain_program()` | Call `statement.explain()` offline. Inspect its structured steps or print it for the native provider text and hydration templates. |
+| `plan.canonical_bytes()` of a built plan | `statement.plan_bytes()` gives the canonical bytes of each plan the statement runs, in execution order, offline. |
 | `with Plan()`, builders, handles, templates, `given`, explicit fetch and returning clauses | Write a function that takes ordinary Python arguments and returns a binding, `select(...)` or `plan(*steps)`. Annotate a composed result with `type_bridge.steps.Plan[T]`. |
 | Typed transaction contexts, result references and `pending.documents()` | Use `with db.write() as tx` or `with db.read() as tx`. Stage statements and read each `pending.result()` after clean exit. Compose data-dependent writes through bindings within a statement. In a migration callback use `tx.execute(statement)` on the borrowed context. |
 | `blocking(session)`, host-supplied exchange callbacks and per-terminal policy | Use the synchronous connection or await `db.read` and `db.write` on an async connection. For HTTP use `connect_proxy(endpoint, headers=...)`. Derive a handle with `with_limits` or `with_cancellation`. |
@@ -488,6 +489,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `allow_cross_join(a, b)` | `cross((&a, &b))` |
 | `db.transaction(opts)`, `tx.stage(&plan)?`, `pending.result()?` | `db.write_transaction()`, `tx.stage(plan)?`, `staged.result()?` |
 | `plan.explain()`, `plan.explain_program()`, `mgr.explain().insert(..)` | `plan.explain()` |
+| `plan.canonical_bytes()` | `plan.plan_bytes()?`, one canonical plan per element in execution order |
 | `db.read()` / `db.write()` eager transactions | `db.read(plan)` / `db.write(plan)` |
 | `EntityManager::add_hook` | wrap the call site |
 
@@ -754,6 +756,7 @@ const line = await db.write(purchase); // a plan(...) value; null wrote nothing
 | `Plan.build((p) => ..)`, `Plan.builder()`, `PlanBuilder`, `Item.match/subtypes`, handles, `handle.set/link/unlink/delete/deleteReturning`, `p.returning/count/exists/require` | `Item.get(key)` / `Item.where(..)`, `binding.set/link/unlink/delete`, `plan(..)`, `select(..)` |
 | `Plan.template()`, `plan.bind(rows)` | A function returning a plan |
 | Manager `explain.*`, query `explain`, `Plan.explainProgram()` | `plan.explain()`; `String(plan.explain())` for the statements |
+| `plan.canonicalBytes()` | `plan.planBytes()`, one canonical plan per element in execution order |
 | `db.stagedTransaction()`, `proxy.transaction()`, `tx.stage(plan)`, `await tx.commit()`, `Pending`, `pending.result()`, `Matched`, `StagedTransaction` | `const [a, b] = await db.write((tx) => [tx.stage(p), tx.stage(q)])`; `.count()` for a number of written things |
 | `db.transaction(kind)`, `TransactionContext`, managers on a transaction | A `read` or `write` block; raw TypeQL keeps `db.rawTransaction(kind)` |
 | Session and transaction `timeoutMilliseconds`, `resources` and `cancellation` options | `db.withLimits(new QueryExecutionResourceLimits({ .. }))`, `proxy.withLimits(..)` |
@@ -931,6 +934,7 @@ runtime exports exactly those.
 | page and total | the same steps with `_sort`, `_offset`, `_limit`, and with `COUNT`, staged in one read transaction |
 | `staged_transaction_stage_selection` with `pending_plan_result` and `<m>_result_at` | `type_bridge_staged_transaction_stage_step(tx, p, steps, n, result, &staged, &d)`, commit, `type_bridge_staged_step_rows` and `<m>_at` |
 | `type_bridge_plan_explain(_program)`, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` returns UTF-8 statement text. Remove any JSON decoding of these bytes. |
+| `type_bridge_plan_canonical_bytes` | `type_bridge_plan_step_plan_bytes(p, steps, n, result, &bytes, &d)` returns one plan's canonical JSON per line, each line ending in a newline. |
 | `read_transaction_open`, `write_transaction_open` / `_commit` | `type_bridge_database_transaction`, `stage_step`, commit |
 | `*_transaction_with_options` | the connection's `answer_limits` (`timeout_milliseconds`, `collect_phase_timestamps`), or a handle from `type_bridge_database_with_limits` / `type_bridge_proxy_connection_with_limits` |
 | `type_bridge_plan_builder_*`, `type_bridge_plan_<domain>_field`, `type_bridge_plan_t` | the generated wrappers |

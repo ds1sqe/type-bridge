@@ -1543,6 +1543,36 @@ def run_shop_race(
     return server
 
 
+def shop_plans(
+    programs: WritesPrograms,
+    stories: dict[str, Any],
+    recorded: dict[str, dict[str, list[str]]],
+    environment: dict[str, str],
+    outputs: dict[str, Any],
+) -> None:
+    """Each SDK's plan bytes for every recorded actor of every story it spells, offline."""
+    for name, story in stories.items():
+        if "statement" not in story or name not in recorded:
+            continue
+        waiting = story.get("waiting", {})
+        for sdk, (command, cwd, extra) in programs.items():
+            if f"{sdk}.statement" in waiting:
+                continue
+            built = outputs[sdk][name].setdefault("plans", {})
+            for actor in recorded[name]:
+                try:
+                    output = run(
+                        [*command, story["statement"], actor, "plans"],
+                        cwd=cwd,
+                        env=environment | extra,
+                        capture=True,
+                    )
+                    kind, plans = json.loads(output)
+                    built[actor] = plans if kind == "plans" else {"error": output}
+                except (RunnerError, ValueError, TypeError) as error:
+                    built[actor] = {"error": str(error)}
+
+
 def run_shop_scenarios(
     directory: Path,
     programs: WritesPrograms,
@@ -1553,6 +1583,7 @@ def run_shop_scenarios(
     stories, recorded = writes_contract.load_scenarios()
     outputs: dict[str, Any] = {sdk: {name: {} for name in stories} for sdk in programs}
     if not live:
+        shop_plans(programs, stories, recorded, environment, outputs)
         return outputs, None
     server_version = None
     workspace = directory / "workspace"

@@ -191,6 +191,36 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
   return TYPE_BRIDGE_STATUS_OK;
 }
 
+/* Every plan the statements stage, in order, as hex, without a connection.
+ * plan_bytes gives each plan's canonical JSON on a line of its own. */
+static type_bridge_status_t print_plans(type_bridge_plan_builder_t *plan,
+                                        const statements_t *action,
+                                        type_bridge_execution_diagnostics_t **diagnostics) {
+  fputs("[\"plans\",[", stdout);
+  int first = 1;
+  for (size_t i = 0; i < action->count; ++i) {
+    const statement_t *statement = &action->statements[i];
+    type_bridge_canonical_bytes_t *bytes = NULL;
+    type_bridge_byte_view_t lines;
+    TRY(type_bridge_plan_step_plan_bytes(plan, statement->steps, statement->count,
+                                         statement->shape, &bytes, diagnostics));
+    TRY(type_bridge_canonical_bytes_view(bytes, &lines));
+    for (size_t at = 0; at < lines.length; ++at) {
+      if (at == 0 || lines.data[at - 1] == '\n') {
+        fputs(first ? "\"" : ",\"", stdout);
+        first = 0;
+      }
+      if (lines.data[at] == '\n')
+        putchar('"');
+      else
+        printf("%02x", lines.data[at]);
+    }
+    type_bridge_canonical_bytes_close(&bytes);
+  }
+  puts("]]");
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static const struct {
   const char *name;
   type_bridge_status_t (*build)(type_bridge_plan_builder_t *, const char *, statements_t *);
@@ -223,6 +253,11 @@ static type_bridge_status_t run(const char *name, const char *actor, const char 
   if (!action.count) {
     fprintf(stderr, "Missing statement %s\n", name);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+  }
+  if (!strcmp(route, "plans")) {
+    TRY(print_plans(plan, &action, diagnostics));
+    type_bridge_plan_builder_free(&plan);
+    return TYPE_BRIDGE_STATUS_OK;
   }
   type_bridge_schema_package_t *package = NULL;
   TRY(tb_writes_schema_package_open(&package, diagnostics));
@@ -266,7 +301,7 @@ int main(int argc, char **argv) {
   int repeats = argc >= 5 && !strcmp(argv[4], "race-until-empty");
   if (argc < 4 || argc > 6 || (argc >= 5 && !repeats && strcmp(argv[4], "race")))
     return EXIT_FAILURE;
-  if (strcmp(argv[3], "direct") && strcmp(argv[3], "proxy"))
+  if (strcmp(argv[3], "direct") && strcmp(argv[3], "proxy") && strcmp(argv[3], "plans"))
     return EXIT_FAILURE;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_status_t status =

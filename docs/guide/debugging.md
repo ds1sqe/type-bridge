@@ -64,6 +64,13 @@ Inspect a generated step before firing it. For example, a person lookup needs no
 C explain requires ABI 3.0 and returns the core's explanation text. The byte
 view contains TypeQL in dispatch order, with a blank line between statements.
 
+A statement also gives the canonical bytes of each plan it runs, in
+execution order and without a connection: `plan_bytes()` in Python and
+Rust, `planBytes()` in TypeScript and `type_bridge_plan_step_plan_bytes` in
+C (one plan per line). Unlike the explanation, they include caller values.
+The same statement gives the same bytes in every SDK; they are the bytes
+a plan capture build records for each plan it dispatches.
+
 The four purchase conformance programs record the same native single-plan
 explanation. Python model steps expose the complete program, including the
 plan explanation for each bound step. Their conformance report is compared

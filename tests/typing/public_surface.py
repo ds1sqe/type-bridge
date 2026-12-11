@@ -101,6 +101,7 @@ async def public_surface(
     assert_type(db.write(daniel), list[Contractor])
     assert_type(db.write(daniel.one()), Contractor)
     assert_type(people.explain(), ExecutionProgramExplanation)
+    assert_type(people.plan_bytes(), list[bytes])
     assert_type(Rows([{"nested": [None, {"value": 3}]}]).rows, list[dict[str, JsonValue]])
     assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)
     assert_type(result.source_column, int)

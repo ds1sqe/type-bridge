@@ -76,12 +76,16 @@ struct Statements<M> {
 // Earlier statements have different Rust result types. Only the last answer is printed.
 trait BeforeAnswer {
     fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()>;
+    fn plans(&self) -> type_bridge::Result<Vec<Vec<u8>>>;
 }
 
 impl<P: IntoPlan<Schema = AppSchema> + Clone> BeforeAnswer for P {
     fn stage(&self, tx: &mut Transaction<AppSchema, Write>) -> type_bridge::Result<()> {
         tx.stage(self.clone())?;
         Ok(())
+    }
+    fn plans(&self) -> type_bridge::Result<Vec<Vec<u8>>> {
+        self.plan_bytes()
     }
 }
 
@@ -153,6 +157,20 @@ where
     Vec<M>: Decode,
 {
     let db = match arguments.next().as_deref() {
+        Some("plans") => {
+            // Every plan the statements stage, in order, without a connection.
+            let mut plans = Vec::new();
+            for step in &statements.before {
+                plans.extend(step.plans()?);
+            }
+            plans.extend(statements.answer.plan_bytes()?);
+            let hex = plans.iter().map(|plan| {
+                plan.iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            });
+            return Ok(json!(["plans", hex.collect::<Vec<_>>()]));
+        }
         Some("direct") => Connection::Direct(
             Database::connect(
                 ConnectionOptions::new(
@@ -172,7 +190,7 @@ where
             .await?
             .with_schema(SCHEMA)?,
         ),
-        _ => return Err("Expected direct or proxy".into()),
+        _ => return Err("Expected direct, proxy or plans".into()),
     };
     let mode = arguments.next();
     let racing = mode.is_some();

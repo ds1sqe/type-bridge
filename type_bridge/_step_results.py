@@ -158,6 +158,15 @@ class Plan[R]:
         """Build the core's JSON explanation against the installed schema, without I/O."""
         return ExecutionProgramExplanation.from_json(self._program().explain_json())
 
+    def plan_bytes(self) -> list[bytes]:
+        """The canonical bytes of each plan this statement runs, in execution order, without I/O.
+
+        They are canonical JSON, the same in every SDK for the same statement
+        and caller values; a capture build records these bytes for each plan
+        it dispatches.
+        """
+        return self._program().plan_bytes()
+
 
 class ReadPlan[R](Plan[R]):
     """A statement accepted by a read transaction."""

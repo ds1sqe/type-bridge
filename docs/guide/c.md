@@ -225,6 +225,10 @@ It lists provider statements in dispatch order, separated by blank lines.
 Hydration uses a template for IIDs that execution will supply. Read it with
 `type_bridge_canonical_bytes_view` and close it with
 `type_bridge_canonical_bytes_close`. See [Debugging plans](debugging.md).
+`type_bridge_plan_step_plan_bytes` takes the same arguments and returns the
+canonical bytes of each plan the statement runs, one plan's canonical JSON
+per line, each line ending in a newline: the bytes every SDK gives for the
+same statement and caller values.
 
 To run several statements in one transaction, open it with
 `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,

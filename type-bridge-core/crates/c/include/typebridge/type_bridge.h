@@ -2746,7 +2746,12 @@ type_bridge_plan_step_reduce(type_bridge_plan_builder_t *builder, tb_step_t step
  * and every view borrows them. COUNT and EXISTS answer one row of one
  * integer_64 or bool cell. explain needs no connection and returns the provider
  * statements in dispatch order, separated by a blank line, as owned UTF-8
- * bytes. Close the buffer with type_bridge_canonical_bytes_close. */
+ * bytes. plan_bytes needs no connection either and returns the canonical
+ * bytes of each plan the statement runs, in execution order, one plan's
+ * canonical JSON per line, each line ending in a newline: the bytes every
+ * SDK gives for the same statement and caller values, and what a capture
+ * build records for each plan it dispatches. Close either buffer with
+ * type_bridge_canonical_bytes_close. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_read(const type_bridge_database_t *database,
                           type_bridge_plan_builder_t *plan, const tb_step_t *steps,
@@ -2774,6 +2779,11 @@ type_bridge_plan_step_explain(type_bridge_plan_builder_t *plan, const tb_step_t 
                               size_t count, uint32_t result,
                               type_bridge_canonical_bytes_t **out_bytes,
                               type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_plan_bytes(type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                                 size_t count, uint32_t result,
+                                 type_bridge_canonical_bytes_t **out_bytes,
+                                 type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_staged_transaction_stage_step(
     type_bridge_staged_transaction_t *transaction, type_bridge_plan_builder_t *plan,

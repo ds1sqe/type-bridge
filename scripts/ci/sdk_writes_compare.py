@@ -517,6 +517,19 @@ def check_shop_plans(built: Any, recorded: list[str], actor: str) -> None:
                 raise ValueError(f"plan {number} differs from {actor}'s recording in {field}")
 
 
+def offline_plans(actual: dict[str, Any], recorded: dict[str, list[str]]) -> str:
+    """Offline, an SDK reports only the plan bytes of each recorded actor's statements."""
+    built = actual.get("plans")
+    if set(actual) != {"plans"} or not isinstance(built, dict) or set(built) != set(recorded):
+        return "FAIL (expected only the plans of every recorded actor)"
+    for actor, golden in recorded.items():
+        try:
+            check_shop_plans(built[actor], golden, actor)
+        except ValueError as error:
+            return f"FAIL ({actor}: {error})"
+    return "pass"
+
+
 def comparable(answer: Any, recorded: list[str]) -> bytes:
     """Models from a statement without a sort have no defined order, so they compare as a set."""
     sorts = any(
@@ -571,7 +584,7 @@ def scenario_cell(
     if name not in plans:
         return "FAIL (missing core recording)"
     if route == "offline":
-        return "live only" if actual == {} else "FAIL (unexpected offline execution evidence)"
+        return offline_plans(actual, plans[name])
     if story.get("race"):
         return f"FAIL ({race_problem})" if race_problem else "pass"
     if route not in actual:

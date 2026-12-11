@@ -65,8 +65,15 @@ def race[T](
 
 def main() -> None:
     name, buyer, route, *mode = sys.argv[1:]
+    action = getattr(statements, name)(buyer)
+    first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
+    if route == "plans":
+        # Every plan the statements stage, in order, without a connection.
+        plans = [plan.hex() for step in (*first, statement) for plan in step.plan_bytes()]
+        print(json.dumps(["plans", plans]))
+        return
     if route not in ("direct", "proxy"):
-        raise ValueError("Expected direct or proxy")
+        raise ValueError("Expected direct, proxy or plans")
     if route == "proxy":
         database = connect_proxy(os.environ["TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT"])
     else:
@@ -84,8 +91,6 @@ def main() -> None:
     refusal = mode[1] if len(mode) == 2 else None
     wait = racing
     try:
-        action = getattr(statements, name)(buyer)
-        first, statement = (action[:-1], action[-1]) if isinstance(action, tuple) else ((), action)
         while True:
             models = (
                 race(database, first, statement, racing, wait)

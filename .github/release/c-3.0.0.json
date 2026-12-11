@@ -246,6 +246,7 @@
       "type_bridge_plan_step_not",
       "type_bridge_plan_step_of",
       "type_bridge_plan_step_offset",
+      "type_bridge_plan_step_plan_bytes",
       "type_bridge_plan_step_reachable",
       "type_bridge_plan_step_reduce",
       "type_bridge_plan_step_select",
@@ -389,7 +390,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "ae52c8513e7372ebbad243aadf012749cc49f0bc5b5cd1e008a7d344644027aa"
+    "header_sha256": "1e22613c7dee0291d36e8e994f3689ce6f5e500f212da849612a77076d3bcacf"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

@@ -488,17 +488,33 @@ def test_an_ordinary_story_with_empty_plan_capture_fails(route: str) -> None:
     )
 
 
-def test_offline_shop_plans_require_a_firing_child(tmp_path: Path) -> None:
-    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
-    for report in reports:
-        report.pop("server_version")
-        report["scenarios"] = {name: {} for name in STORIES}
+def offline_shop_report(binding: str) -> dict[str, Any]:
+    """Offline, a program reports the plan bytes of each recorded actor's statements."""
+    report = shop_report(binding)
+    report.pop("server_version")
+    scenarios: dict[str, Any] = {name: {} for name in STORIES}
+    for name, actors in SHOP_PLANS.items():
+        if f"{binding}.statement" not in STORIES[name].get("waiting", {}):
+            scenarios[name] = {"plans": copy.deepcopy(actors)}
+    report["scenarios"] = scenarios
+    return report
+
+
+def test_offline_every_sdk_builds_each_actors_recorded_plans(tmp_path: Path) -> None:
+    # Every racer of the last Coke builds its own purchase: the actors' plans
+    # differ only in the buyer's name, and each must match its own recording.
+    reports = [offline_shop_report(sdk) for sdk in COMPARE.BINDINGS]
     summary = COMPARE.compare_reports(write(tmp_path, reports), live=False)
     for sdk in COMPARE.BINDINGS:
-        assert f"{ALICE} | {sdk} | live only" in summary["table"]
+        assert f"{LAST_COKE} | {sdk} | pass" in summary["table"]
 
-    reports[0]["scenarios"][ALICE]["plans"] = SHOP_PLANS[ALICE]
-    with pytest.raises(COMPARE.ContractError, match="unexpected offline execution evidence"):
+    plans = reports[0]["scenarios"][LAST_COKE]["plans"]
+    plans["jack"] = plans["danial"]
+    with pytest.raises(COMPARE.ContractError, match="jack: plan 1 differs from jack's recording"):
+        COMPARE.compare_reports(write(tmp_path, reports), live=False)
+
+    del plans["jack"]
+    with pytest.raises(COMPARE.ContractError, match="the plans of every recorded actor"):
         COMPARE.compare_reports(write(tmp_path, reports), live=False)
 
 

@@ -51,7 +51,7 @@ report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 transports.
 
 ```bash
-# Offline plan checks for the other writes programs; shop scenario captures require a live run
+# Offline plan checks for every writes program, the shop scenarios included
 uv run python scripts/ci/run_sdk_conformance.py writes --offline \
     --semantic-profile typedb-3.13.6/v1 --output <new directory>
 # Plan bytes, answers and state on a live TypeDB 3.16
@@ -93,9 +93,12 @@ in each recorded story. On both live routes, the process that fires the
 statement has its own label and capture file. The comparer checks every
 actor’s captured bytes, including input values, against that actor’s recording.
 Repeated attempts and packer claims must have the same plan stack.
-Direct and proxy answers are checked independently. The offline run builds
-all four consumers and checks the story file, while only live runs compare
-scenario plan bytes captured from the process that fires the statement. Model
+Direct and proxy answers are checked independently. Offline, each program
+prints the plan bytes of every recorded actor's statements without a
+connection (`<statement> <actor> plans`, through each SDK's plan bytes
+accessor), and the comparer checks them against that actor's recording.
+Live runs compare the bytes captured from the process that fires the
+statement. Model
 answers carry the type, IID, fields, deleted flag and role-player IIDs.
 A live run leaves the test-capture builds of the Python extension and Node
 addon in the environment, as the models suite does.

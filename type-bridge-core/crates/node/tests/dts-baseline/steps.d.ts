@@ -93,6 +93,13 @@ export interface Plan<T, K extends Kind> {
     readonly [kindOf]: K;
     /** The statements this plan sends, without a connection. */
     explain(): Explanation;
+    /**
+     * The canonical bytes of each plan this statement runs, in execution
+     * order, without a connection: canonical JSON, the same in every SDK for
+     * the same statement and caller values. A capture build records these
+     * bytes for each plan it dispatches.
+     */
+    planBytes(): Uint8Array[];
 }
 /** A step that may stand before another step in `plan(...)`. */
 export interface Stage<K extends Kind> {

@@ -1358,6 +1358,54 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
     })
 }
 
+/// The canonical bytes of each plan the statement of `count` steps answering
+/// as `result` runs, without I/O: one plan's canonical JSON per line, each
+/// line ending in a newline, in execution order. These are the bytes every
+/// SDK gives for the same statement, and what a capture build records for
+/// each plan it dispatches. Close the buffer with
+/// `type_bridge_canonical_bytes_close`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_plan_bytes(
+    builder: *mut TypeBridgePlanBuilder,
+    steps: *const TypeBridgePlanStep,
+    count: usize,
+    result: u32,
+    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded caller contract.
+    let steps =
+        match unsafe { prepare_fire(builder, steps, count, None, out_bytes, out_diagnostics) } {
+            Ok(steps) => steps,
+            Err(status) => return status,
+        };
+    guarded(|| {
+        // SAFETY: the caller lends a live, fenced plan.
+        let recorder = unsafe { &*builder };
+        let lines = match &recorder.package {
+            Some(package) => recorder.build_statement(&steps, result, package),
+            None => Err(invalid(
+                ErrorCode::PLAN_CONTEXT_MISSING,
+                "Encoding a statement's plans requires a plan opened under a package",
+            )),
+        }
+        .and_then(|built| {
+            let mut lines = Vec::new();
+            for plan in built.program.plans() {
+                // Canonical JSON escapes control characters, so a plan
+                // never holds a newline.
+                lines.extend(plan.canonical_bytes().map_err(|error| {
+                    contract_error(&error, "the statement's plans cannot be encoded")
+                })?);
+                lines.push(b'\n');
+            }
+            Ok(lines)
+        });
+        // SAFETY: both output slots were fenced and initialized above.
+        unsafe { crate::staged::publish_canonical_bytes(lines, out_bytes, out_diagnostics) }
+    })
+}
+
 /// Stage the statement of `count` steps answering as `result` on a direct
 /// or proxy transaction; its rows resolve after commit. Models over the
 /// transaction's answer limits refuse the commit. Free the handle with

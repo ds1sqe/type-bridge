@@ -2458,6 +2458,21 @@ lower the template's statement minimum.
 Native target pieces whose absence is an allowed no-op use an explicit
 conditional; required target pieces remain unconditional on successful paths.
 
+### Plan bytes of a statement
+
+A built statement also gives the canonical bytes of each plan it runs, in
+execution order, without a connection: Python `plan.plan_bytes()` and
+TypeScript `plan.planBytes()` return one byte string per plan, Rust
+`IntoPlan::plan_bytes` returns `Vec<Vec<u8>>`, and C
+`type_bridge_plan_step_plan_bytes(p, steps, count, result, &bytes, &d)`
+returns one plan per line, each line ending in a newline. Each plan is the
+bounded canonical JSON of `typebridge.query-plan/v3`, caller values
+included. The same statement with the same values gives the same bytes in
+every SDK. They are the bytes a plan capture build (the test-only
+`--cfg type_bridge_test_plan_capture`) records for each plan it
+dispatches. The writes suite compares each SDK's bytes for the shop
+scenarios against the core's recordings.
+
 
 ## Registry-backed ORM managers
 
