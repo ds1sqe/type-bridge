@@ -3830,16 +3830,22 @@ async fn a_purchase_that_charges_after_taking_the_stock_keeps_the_stock_taken() 
 /// account with an order the smallest is Danial's 30, Jack's 12, and none
 /// for Mina, whose order has no total: a `min` output may be absent.
 /// Written as it is, the plan is refused, as TypeDB refuses `update
-/// $account has smallest-total == $m;` (`REP252`; `WCP14` on 3.14). In an
-/// optional write the update runs only where the output is set (`update if
-/// { isset $m; } then { .. };`, `update try { .. };` before 3.15): Danial
-/// and Jack are written and Mina's row goes on unwritten, three rows.
-/// Through `required()` Mina's row is dropped (`match let $r = $m; update
-/// ...;`, TypeDB 3.15's `isset` guard written out): the same two are
-/// written, two rows. An optional insert of a
-/// new order per account attaches its total, the smallest, only where it
-/// is set: three new orders, two with a total. Each stores what the raw
-/// TypeQL stores on 3.16 and on 3.14.0.
+/// $account has smallest-total == $m;` (`REP252`; `WCP14` on 3.14). Each
+/// write below stores what the raw TypeQL beside it stores, run on the same
+/// seed on the same server; on 3.14 the raw `if { isset .. }` form is a
+/// syntax error, so the plan sent the `try` form:
+///
+/// - optional, the update runs only where the output is set: Danial and
+///   Jack are written, three rows (`update if { isset $m; } then { .. };`
+///   from 3.15, `update try { .. };` before);
+/// - through `required()` Mina's row is dropped: the same two, two rows
+///   (`match let $r = $m; update ...;`);
+/// - a select of the account and its required smallest total answers
+///   Danial's row first and counts 2, as `match let $r = $m;` before the
+///   window and the count does;
+/// - an optional insert of a new order per account, with the account as
+///   buyer and the smallest as its total, gives Danial an order of 30,
+///   Jack one of 12 and Mina one without a total.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn an_absent_output_is_written_only_where_it_is_set() {
@@ -3848,13 +3854,17 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
         query_steps::{Value, insert, optional, plan},
         schema::OwnsFactId,
     };
+    // The 3.14 line spells a write block `try`; 3.15 and newer `if { isset .. }`.
+    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
             let account = Thing::exact(ty("account"));
-            let order = Thing::exact(TypeId::new(TypeKind::Relation, "order").unwrap());
-            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let order_type = TypeId::new(TypeKind::Relation, "order").unwrap();
+            let buyer = RoleId::new("order", "buyer").unwrap();
+            let order = Thing::exact(order_type.clone());
+            let order = order.and(order.links(buyer.clone(), &account));
             let per_account = order.step().reduce(
                 vec![Value::thing(&account)],
                 vec![(Reducer::Min, Some(order.field(attr("total"))))],
@@ -3862,68 +3872,89 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
             let smallest = per_account.outputs()[0].clone();
             let kept = OwnsFactId::new(ty("account"), attr("smallest-total")).unwrap();
             let keep = |value: &Value| per_account.set(&account, vec![(kept.clone(), value.clone())]);
-            let write = TransactionKind::Write;
-            // Danial keeps 30, Jack 12, and no one else keeps a total.
-            let stored = async || {
-                (
-                    super::row_count(r.db, r#"match $a isa account, has code "danial", has smallest-total 30; select $a;"#).await,
-                    super::row_count(r.db, r#"match $a isa account, has code "jack", has smallest-total 12; select $a;"#).await,
-                    super::row_count(r.db, "match $a isa account, has smallest-total $s; select $a;").await,
-                )
-            };
+            let (write, read) = (TransactionKind::Write, TransactionKind::Read);
+            let reduce = "match $a isa account; $o isa order, links (buyer: $a); \
+                          try { $o has total $t; }; reduce $m = min($t) groupby $a;";
             let reset = async || {
                 r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
                 r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+            // Each account's code and kept total.
+            let stored = async || {
+                let mut kept = Vec::new();
+                for (code, total) in [("danial", 30), ("jack", 12)] {
+                    let query = format!(
+                        r#"match $a isa account, has code "{code}", has smallest-total {total}; select $a;"#
+                    );
+                    kept.push(super::row_count(r.db, &query).await);
+                }
+                kept.push(super::row_count(r.db, "match $a isa account, has smallest-total $s; select $a;").await);
+                kept
+            };
+            // The raw statement's stored state, from the seed.
+            let raw = async |query: String| {
+                reset().await;
+                r.db.execute_raw(&query, TxType::Write).await.unwrap();
+                let state = stored().await;
+                reset().await;
+                state
             };
 
             assert_eq!(
                 r.run(keep(&smallest), write).await.unwrap_err(),
                 "query_plan_write_optional_operand"
             );
+
             let guarded = optional(&keep(&smallest));
-            assert!(
-                r.typeql(&guarded).contains(
-                    "update if { isset $min_order_total; } then { $account has smallest-total == $min_order_total; };"
-                ),
-                "{}",
-                r.typeql(&guarded)
-            );
+            let isset = format!("{reduce} update if {{ isset $m; }} then {{ $a has smallest-total == $m; }};");
+            let block = if before_315 {
+                assert!(r.db.execute_raw(&isset, TxType::Write).await.is_err());
+                format!("{reduce} update try {{ $a has smallest-total == $m; }};")
+            } else {
+                isset
+            };
+            let expected = raw(block).await;
+            assert_eq!(expected, [1, 1, 2]);
             assert_eq!(r.run(guarded.count(), write).await.unwrap()["value"], 3);
-            assert_eq!(stored().await, (1, 1, 2));
+            assert_eq!(stored().await, expected);
 
             reset().await;
-            let required = keep(&smallest.required());
-            assert!(
-                r.typeql(&required).contains(
-                    "match isset $min_order_total; let $min_order_total_required = $min_order_total; update $account has smallest-total == $min_order_total_required;"
-                ),
-                "{}",
-                r.typeql(&required)
-            );
-            assert_eq!(r.run(required.count(), write).await.unwrap()["value"], 2);
-            assert_eq!(stored().await, (1, 1, 2));
+            let expected =
+                raw(format!("{reduce} match let $r = $m; update $a has smallest-total == $r;")).await;
+            assert_eq!(r.run(keep(&smallest.required()).count(), write).await.unwrap()["value"], 2);
+            assert_eq!(stored().await, expected);
 
             reset().await;
-            let (note, _) = insert(
-                TypeId::new(TypeKind::Relation, "order").unwrap(),
-                vec![(
-                    OwnsFactId::new(TypeId::new(TypeKind::Relation, "order").unwrap(), attr("total"))
-                        .unwrap(),
-                    smallest.clone(),
-                )],
-                vec![(RoleId::new("order", "buyer").unwrap(), account.clone())],
+            let rows = plan(&[
+                per_account.clone(),
+                select(vec![Column::Model(account.clone()), Column::Value(smallest.required())]),
+            ]);
+            let raw_rows = format!("{reduce} match let $r = $m; select $a, $r;");
+            assert_eq!(super::row_count(r.db, &raw_rows).await, 2);
+            assert_eq!(r.run(rows.count(), read).await.unwrap()["value"], 2);
+            let first = r.run(rows.first(), read).await.unwrap();
+            let first = first["rows"].as_array().unwrap();
+            assert_eq!(first.len(), 1, "{first:?}");
+            assert!(first[0][0].as_array().unwrap().contains(&json!("danial")), "{first:?}");
+            assert_eq!(first[0][1], json!("30"), "{first:?}");
+
+            let (reorder, _) = insert(
+                order_type.clone(),
+                vec![(OwnsFactId::new(order_type, attr("total")).unwrap(), smallest.clone())],
+                vec![(buyer, account.clone())],
             );
-            let noted = optional(&plan(&[per_account.clone(), note]));
-            assert_eq!(r.run(noted.count(), write).await.unwrap()["value"], 3);
-            // Seven orders, the three new ones totalling 30, 12 and none.
+            let reordered = optional(&plan(&[per_account.clone(), reorder]));
+            assert_eq!(r.run(reordered.count(), write).await.unwrap()["value"], 3);
+            let orders = |code: &str, total: &str| {
+                format!(r#"match $a isa account, has code "{code}"; $o isa order, links (buyer: $a){total}; select $o;"#)
+            };
             assert_eq!(super::row_count(r.db, "match $o isa order; select $o;").await, 7);
+            assert_eq!(super::row_count(r.db, &orders("danial", ", has total 30")).await, 2);
+            assert_eq!(super::row_count(r.db, &orders("jack", ", has total 12")).await, 2);
+            assert_eq!(super::row_count(r.db, &orders("mina", "")).await, 2);
             assert_eq!(
-                super::row_count(r.db, "match $o isa order, has total 30; select $o;").await,
-                2
-            );
-            assert_eq!(
-                super::row_count(r.db, "match $o isa order, has total 12; select $o;").await,
-                2
+                super::row_count(r.db, r#"match $a isa account, has code "mina"; $o isa order, links (buyer: $a), has total $t; select $o;"#).await,
+                0
             );
         },
     )

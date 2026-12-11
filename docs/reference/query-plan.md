@@ -1444,12 +1444,17 @@ always set. A later step reads an absent output as any optional value: a
 comparison drops its row, a sort puts it first ascending. Written as it
 is, it is refused when the plan is built
 (`query_plan_write_optional_operand`), as TypeDB refuses it (`REP252`;
-`WCP14` before 3.15). Two spellings write it. `value.required()` is the
+`WCP14` before 3.15). Arithmetic over it builds, as TypeDB runs it: the
+`let` of the result drops the rows where the output is absent, so
+`smallest + 1` written to each account writes Danial 31 and Jack 13 and
+skips Mina, on 3.16 and 3.14.0 alike, and `required()` adds nothing
+there. Two spellings write the output itself. `value.required()` is the
 value where it is set: `let $v = $value;` at the top level of a match
 after the reduce, which keeps only those rows, so a plain write takes it
 (from 3.15 that match starts with `isset $value;`, the guard TypeDB adds
 itself; read in the match that binds the value in a `try`, TypeDB
-refuses it, `REP44`). `optional(write)` makes every write item of the step
+refuses it, `REP44`, and so does the plan, with
+`query_plan_expression_binding`). `optional(write)` makes every write item of the step
 optional: each runs only in the rows where the values and things it
 reads are set, and the other rows go on unwritten. A `set` is an
 optional update, an `unset` and an unlink optional deletions, a `link` an

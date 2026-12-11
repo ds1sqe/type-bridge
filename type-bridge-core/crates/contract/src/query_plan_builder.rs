@@ -1194,7 +1194,8 @@ impl PlanBuilder {
         self
     }
 
-    fn push_set(&mut self, set: Set) -> &mut Self {
+    /// Add `set` to an update stage.
+    pub(crate) fn push_set(&mut self, set: Set) -> &mut Self {
         if let Stage::Update { sets } = self.write_stage(
             |stage| matches!(stage, Stage::Update { .. }),
             Stage::Update { sets: vec![] },

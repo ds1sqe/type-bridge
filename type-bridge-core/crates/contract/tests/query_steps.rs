@@ -14,7 +14,7 @@ use type_bridge_contract::query_plan::{
 };
 use type_bridge_contract::query_steps::{
     Column, Condition, Models, ResultColumn, Step, StepResult, Thing, Value, cross, insert, plan,
-    select,
+    put, select,
 };
 use type_bridge_contract::schema::{
     AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, OwnsFact, OwnsFactId,
@@ -1765,7 +1765,7 @@ fn only_an_exists_before_another_step_is_refused() {
 /// $least_required = $least; update ...;`).
 #[test]
 fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_wcp14() {
-    use type_bridge_contract::query_plan::{AttachItem, DeleteItem, Pattern, Set};
+    use type_bridge_contract::query_plan::{AttachItem, Pattern, Set};
     use type_bridge_contract::query_steps::optional;
     let account = Thing::exact(entity("account"));
     let item = Thing::exact(entity("item"));
@@ -1819,6 +1819,17 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
         [Set::Field { optional: false, operand: QueryOperand::Binding { binding: written }, .. }]
         if written == binding));
 
+    // Arithmetic over the absent output builds: its `let` drops the rows
+    // where it is absent, as TypeDB does (`match let $v = $least + 1;`).
+    assert_eq!(
+        stage_kinds(&build(&write(&Value::arith(
+            ArithOp::Add,
+            least.clone(),
+            long(1)
+        )))),
+        ["match", "reduce", "match", "update"]
+    );
+
     // Every write item of the step is optional: an insert's fields are
     // attached after it, an unset and an unlink are optional deletions.
     let (memo, _) = insert(
@@ -1841,22 +1852,78 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
             AttachItem::Has { optional: true, .. }
         ]
     ));
-    let cleared = build(&optional(&account.unset(vec![balance.clone()])));
-    let unlinked = build(&optional(&purchase.step().link(
-        &purchase,
-        item_role(),
-        &item,
-        true,
-    )));
-    for plan in [cleared, unlinked] {
-        let Some(Stage::Delete { items }) = plan.pipeline().last() else {
-            panic!("a delete")
+    let last_items = |step: &Step| match build(step).pipeline().last() {
+        Some(Stage::Delete { items }) => format!("{items:?}"),
+        Some(Stage::Attach { items }) => format!("{items:?}"),
+        other => panic!("a delete or an attach, not {other:?}"),
+    };
+    let link = |unlink| optional(&purchase.step().link(&purchase, item_role(), &item, unlink));
+    let cleared = last_items(&optional(&account.unset(vec![balance.clone()])));
+    assert!(cleared.starts_with("[Has { optional: true"), "{cleared}");
+    let unlinked = last_items(&link(true));
+    assert!(
+        unlinked.starts_with("[Links { optional: true"),
+        "{unlinked}"
+    );
+    let linked = last_items(&link(false));
+    assert!(linked.starts_with("[Links { optional: true"), "{linked}");
+    // A put has no optional item: its fields stay in the put, so an absent
+    // value there is refused, as TypeDB refuses `put $a isa account, has
+    // balance == $least;` (`REP252`).
+    let (put_memo, _) = put(
+        entity("account"),
+        vec![
+            (owns(entity("account"), "id"), Value::literal(text("memo"))),
+            (balance.clone(), least.clone()),
+        ],
+        vec![],
+    );
+    assert_eq!(
+        refusal(&optional(&plan(&[per_buyer.clone(), put_memo]))),
+        "query_plan_write_optional_operand"
+    );
+
+    // A required column filters the answer's rows before its window, so
+    // `first` and `count` are over the rows the select answers: `reduce
+    // ...; match let $least_required = $least; let $account_iid = ...;
+    // sort ...; limit 1;` and `... match let ...;` counted.
+    let required_rows = plan(&[
+        per_buyer.clone(),
+        select(vec![
+            Column::Model(account.clone()),
+            Column::Value(least.required()),
+        ]),
+    ]);
+    for (step, stages) in [
+        (
+            required_rows.first(),
+            vec!["match", "reduce", "match", "sort", "limit"],
+        ),
+        (required_rows.count(), vec!["match", "reduce", "match"]),
+    ] {
+        let built = build(&step);
+        assert_eq!(stage_kinds(&built), stages);
+        let (Stage::Reduce { assignments, .. }, Stage::Match { patterns }) =
+            (&built.pipeline()[1], &built.pipeline()[2])
+        else {
+            panic!("a reduce, then a match")
         };
-        assert!(matches!(
-            items.as_slice(),
-            [DeleteItem::Has { optional: true, .. } | DeleteItem::Links { optional: true, .. }]
-        ));
+        assert!(
+            matches!(&patterns[0], Pattern::Let { expr: Expr::Operand(QueryOperand::Binding { binding }), .. }
+                if *binding == assignments[0].assigned()),
+            "{patterns:?}"
+        );
     }
+
+    // Read in the match that binds it in a `try`, a required value is
+    // refused, as TypeDB refuses `try { $a has balance $b; }; let $r =
+    // $b;` (`REP44`).
+    assert_eq!(
+        refusal(&select(vec![Column::Value(
+            account.optional_field(attribute("balance")).required()
+        )])),
+        "query_plan_expression_binding"
+    );
 }
 
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's

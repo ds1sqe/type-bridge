@@ -52,7 +52,7 @@ use crate::id::{AttributeId, FunctionId, RoleId, TypeId};
 use crate::migration_assertion::{BindingId, ValueComparator};
 use crate::query_plan::{
     ArithOp, AttachItem, Builtin, DeleteItem, Expr, OrderDirection, OrderTerm, PlanBuilder,
-    QueryOperand, Reducer, Site,
+    QueryOperand, Reducer, Set, Site,
 };
 use crate::schema::OwnsFactId;
 use crate::value::CanonicalValue;
@@ -319,8 +319,11 @@ impl Value {
     /// of a later match, which TypeDB runs only on the rows where `$value`
     /// is set. A reduce's `min`, `max`, `mean`, `median` or `std` output is
     /// absent for a group with no input; read through `required()`, it is
-    /// present, so a plain write takes it. Read in the match that binds the
-    /// value in a `try`, TypeDB refuses it (`REP44`).
+    /// present, so a plain write takes it. Arithmetic over such an output
+    /// already drops the rows where it is absent, as TypeDB does, so there
+    /// `required()` adds nothing. Read in the match that binds the value in
+    /// a `try`, TypeDB refuses it (`REP44`), and so does the plan
+    /// (`query_plan_expression_binding`).
     #[must_use]
     pub fn required(&self) -> Self {
         Self(Arc::new(ValueNode::Required(self.clone())))
@@ -1525,6 +1528,23 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
     }
 }
 
+/// Whether `value` is read through [`Value::required`], directly or through
+/// the values it is computed from.
+fn requires(value: &Value) -> bool {
+    match value.0.as_ref() {
+        ValueNode::Required(_) => true,
+        ValueNode::Arith { lhs, rhs, .. } => requires(lhs) || requires(rhs),
+        ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+            args.iter().any(requires)
+        }
+        ValueNode::Field { .. }
+        | ValueNode::Literal(_)
+        | ValueNode::Iid(_)
+        | ValueNode::Thing(_)
+        | ValueNode::Output => false,
+    }
+}
+
 /// Whether `value` reads `thing`, directly or through the values it is
 /// computed from.
 fn reads_thing(value: &Value, thing: usize) -> bool {
@@ -2053,6 +2073,22 @@ impl Flatten {
                     return Ok(operand);
                 };
                 self.open();
+                // TypeDB's `REP44`: a `let` reads no value its own match
+                // binds in a `try`.
+                if self.handles.get(&value_key(inner)).is_some_and(|handle| {
+                    handle.place.stage == self.stage
+                        && (matches!(inner.0.as_ref(), ValueNode::Field { optional: true, .. })
+                            || handle
+                                .place
+                                .blocks
+                                .iter()
+                                .any(|b| matches!(b, Block::Try(_))))
+                }) {
+                    return Err(Diagnostic::new(
+                        ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
+                        "a required value is read in the match that binds it in a `try`, which TypeDB refuses (REP44): require it in a later step, or read it with `field`",
+                    ));
+                }
                 QueryOperand::Binding {
                     binding: self
                         .builder
@@ -2749,13 +2785,12 @@ impl StepNode {
                     let owner = flatten.thing(thing)?;
                     let operands = flatten.bind_values(Some(thing), fields, &anchors)?;
                     for ((field, _), operand) in fields.iter().zip(operands) {
-                        if optional {
-                            flatten
-                                .builder
-                                .update_optional(owner, field.clone(), operand);
-                        } else {
-                            flatten.builder.update(owner, field.clone(), operand);
-                        }
+                        flatten.builder.push_set(Set::Field {
+                            optional,
+                            owner,
+                            field: field.clone(),
+                            operand,
+                        });
                     }
                 }
                 Stage::Unset(thing, fields) => {
@@ -3317,6 +3352,16 @@ impl Flatten {
         optional.retain(|thing| !self.things.contains_key(&identity(thing)));
         for thing in &optional {
             self.optional(thing, keys)?;
+        }
+        // A required value filters the rows the answer holds: its `let` is
+        // in the match before the window, so a window, count or exists of
+        // the answer is over the rows it answers.
+        for column in node.shape.columns() {
+            if let Column::Value(value) = column
+                && requires(value)
+            {
+                self.binding(value)?;
+            }
         }
         // Constants alone are bound where the answer joins: the window,
         // count or exists after them runs on the one row their `let` makes,
