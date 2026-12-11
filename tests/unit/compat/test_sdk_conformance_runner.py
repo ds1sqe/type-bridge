@@ -729,12 +729,12 @@ def test_a_racer_prints_its_plans_before_each_attempt() -> None:
     bought = ["models", [{"type": "order-line"}]]
     # Danial lost one conflict: two attempts, one answer.
     output = [["plans", steps], ["plans", steps], bought]
-    assert RUNNER.take_plans(output) == (steps, 2, [bought])
+    assert RUNNER.take_plans(output) == (steps, [bought])
     # A retry that stages other plans is not the recorded statement.
-    plans, staged, _ = RUNNER.take_plans([["plans", steps], ["plans", steps[::-1]], bought])
-    assert (plans, staged) == ({"error": "an attempt printed other plans"}, 2)
+    plans, _ = RUNNER.take_plans([["plans", steps], ["plans", steps[::-1]], bought])
+    assert plans == {"error": "an attempt printed other plans"}
     # A program that answers without its plans has nothing to compare.
-    assert RUNNER.take_plans([bought]) == ({"error": "no plans line"}, 0, [bought])
+    assert RUNNER.take_plans([bought]) == ({"error": "no plans line"}, [bought])
 
 
 def test_race_trace_counts_conflicts_across_packer_claims() -> None:

@@ -107,7 +107,7 @@ static type_bridge_status_t print_accounts(const type_bridge_rows_result_t *rows
 }
 
 /* Every plan the statements stage, in order, as hex, from the plan bytes accessor.
- * A live run prints them before each attempt, so the lines count the attempts.
+ * A live run prints them before each attempt.
  * plan_bytes gives each plan's canonical JSON on a line of its own. */
 static type_bridge_status_t print_plans(type_bridge_plan_builder_t *plan,
                                         const statements_t *action,

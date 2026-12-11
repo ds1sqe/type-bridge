@@ -1299,19 +1299,19 @@ def is_plans(reply: Any) -> bool:
     return isinstance(reply, list) and len(reply) == 2 and reply[0] == "plans"
 
 
-def take_plans(replies: list[Any]) -> tuple[list[str] | dict[str, str], int, list[Any]]:
-    """Split a scenario program's output into its plans, its attempts and its answers.
+def take_plans(replies: list[Any]) -> tuple[list[str] | dict[str, str], list[Any]]:
+    """Split a scenario program's output into its plans and its answers.
 
-    A program prints the plan bytes of its statements before each attempt, so
-    the plans lines also count the attempts it staged.
+    A program prints the plan bytes of its statements before each attempt;
+    every attempt must print the same plans.
     """
-    staged = [reply[1] for reply in replies if is_plans(reply)]
+    attempts = [reply[1] for reply in replies if is_plans(reply)]
     answers = [reply for reply in replies if not is_plans(reply)]
-    if not staged:
-        return {"error": "no plans line"}, 0, answers
-    if any(plans != staged[0] for plans in staged):
-        return {"error": "an attempt printed other plans"}, len(staged), answers
-    return staged[0], len(staged), answers
+    if not attempts:
+        return {"error": "no plans line"}, answers
+    if any(plans != attempts[0] for plans in attempts):
+        return {"error": "an attempt printed other plans"}, answers
+    return attempts[0], answers
 
 
 def shop_target(target: dict[str, Any]) -> dict[str, str]:
@@ -1411,7 +1411,7 @@ async def race_buyers(
                     await process.wait()
                     if process.returncode:
                         raise RunnerError(f"racer exited {process.returncode}")
-                    result["plans"], result["staged"], replies = take_plans(output)
+                    result["plans"], replies = take_plans(output)
                     if repeats:
                         claims = replies
                         if not claims:
@@ -1597,7 +1597,7 @@ def run_shop_scenarios(
                             capture_stderr=True,
                         )
                         replies = [json.loads(line) for line in output.splitlines()]
-                        plans[route], _, (entry[route],) = take_plans(replies)
+                        plans[route], (entry[route],) = take_plans(replies)
                     except (RunnerError, ValueError, OSError, KeyError) as error:
                         entry[route] = {"error": str(error)}
         server_version = fixture["server_version"]

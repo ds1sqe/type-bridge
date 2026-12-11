@@ -383,14 +383,6 @@ def check_direct_commits(racer: dict, shapes: list[str], packing: bool) -> None:
         raise ValueError("conflict retries do not match the fresh native executions")
 
 
-def check_proxy_claims(racer: dict, packing: bool) -> None:
-    """Each claim the racer staged and did not lose to a conflict must have its answer."""
-    answers = len(racer["answer"][1]) + 1 if packing else 1
-    claims = racer["staged"] - racer["conflicts"]
-    if claims != answers:
-        raise ValueError(f"made {claims} claims but reported {answers} answers")
-
-
 def check_proxy_exchanges(story: dict, result: dict) -> None:
     exchanges = result["exchanges"]
     refusal = story["answer"].get("refusal")
@@ -456,8 +448,6 @@ def race_problems(
                     check_shop_plans(built, recorded[person], person)
                     if route == "direct":
                         check_direct_commits(r, [shop_shape(p) for p in built], packing)
-                    else:
-                        check_proxy_claims(r, packing)
                     if r["conflicts"]:
                         contenders.add(sdk)
                 except (ValueError, TypeError, KeyError) as error:

@@ -34,7 +34,7 @@ def model_snapshot(model: Model) -> dict[str, object]:
 def print_plans(steps: tuple[Plan[object], ...]) -> None:
     """Every plan the statements stage, in order, from the plan bytes accessor.
 
-    A live run prints them before each attempt, so the lines count the attempts.
+    A live run prints them before each attempt.
     """
     plans = [plan.hex() for step in steps for plan in step.plan_bytes()]
     print(json.dumps(["plans", plans]), flush=True)

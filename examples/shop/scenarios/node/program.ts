@@ -28,7 +28,7 @@ if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name
 const action = statements[name as keyof typeof statements](buyer!);
 const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
 // Every plan the statements stage, in order, from the plan bytes accessor.
-// A live run prints them before each attempt, so the lines count the attempts.
+// A live run prints them before each attempt.
 function printPlans() {
   const plans = [...before, statement].flatMap((step) => step.planBytes())
     .map((bytes) => Buffer.from(bytes).toString("hex"));

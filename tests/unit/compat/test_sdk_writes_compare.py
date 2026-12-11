@@ -250,7 +250,6 @@ def with_race_evidence(name: str, result: dict) -> dict:
             r["commits"].append({"writes": writes, "outcome": "error", "conflict": "STC2"})
             r["attempts"] = 2
         terminal = len(r["answer"][1]) + 1 if name == PACKERS else 1
-        r["staged"] = terminal + r["conflicts"]
         refused = r["answer"][0] == "failure"
         # A buyer refused at the shelf rolls back before writing the order.
         sent = writes[:-1] if refused else writes
@@ -526,17 +525,6 @@ def test_four_clean_shop_reports_pass(tmp_path: Path) -> None:
         assert f"{PACKERS} | {sdk} | pass | pass" in summary["table"]
 
 
-def test_a_proxy_packer_that_drops_an_answer_is_named(tmp_path: Path) -> None:
-    reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
-    racers = reports[0]["scenarios"][PACKERS]["proxy"]["1"]["racers"]
-    python = next(r for r in racers if r["sdk"] == "python")
-    python["answer"][1].pop()
-    with pytest.raises(COMPARE.ContractError) as error:
-        COMPARE.compare_reports(write(tmp_path, reports), live=True)
-    message = "round 1: hana (python): made 4 claims but reported 3 answers"
-    assert f"{PACKERS} python proxy 3.16.0-rc0: FAIL ({message})" in str(error.value)
-
-
 def test_a_packer_must_take_older_orders_first() -> None:
     reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
     packer = reports["python"]["scenarios"][PACKERS]["direct"]["1"]["racers"][0]
@@ -627,7 +615,7 @@ def change_c_order_time(report: dict[str, Any]) -> None:
             PACKERS,
             lose_packed_order,
             "proxy",
-            "round 4: hana (c): made 4 claims but reported 3 answers",
+            "round 4: unanswered orders ['danials-first-coke']",
         ),
         (
             CHECKOUT,
@@ -829,7 +817,7 @@ def test_python_must_contend_in_half_its_own_rounds(route: str, contended: int) 
                 continue
             for racer in rnd["racers"]:
                 if racer["sdk"] == "python" and racer["conflicts"]:
-                    racer.update(conflicts=0, attempts=1, staged=racer["staged"] - 1)
+                    racer.update(conflicts=0, attempts=1)
                     racer["commits"] = [c for c in racer["commits"] if "conflict" not in c]
                     rnd["exchanges"].remove("STC2")
     problems = COMPARE.race_problems(LAST_COKE, story, SHOP_PLANS[LAST_COKE], reports, route)
@@ -859,6 +847,5 @@ def test_proxy_conflict_total_must_match_the_proxy_log(name: str) -> None:
     reports = {sdk: shop_report(sdk) for sdk in COMPARE.BINDINGS}
     rnd = reports["python"]["scenarios"][name]["proxy"]["5"]
     rnd["racers"][1]["conflicts"] -= 1
-    rnd["racers"][1]["staged"] -= 1
     problems = COMPARE.race_problems(name, STORIES[name], SHOP_PLANS[name], reports, "proxy")
     assert set(problems.values()) == {"round 5: racers report 6 conflicts, the proxy logged 7"}

@@ -92,13 +92,12 @@ the C ABI has no generic model view.
 in each recorded story. Each program prints the plan bytes of its statements
 through its SDK's plan bytes accessor, one `["plans", [...]]` line. On both
 live routes, the process that fires the statement prints that line before each
-attempt, so a racer's lines also count the attempts it staged. Every attempt
-and packer claim must print the same plans. Offline, each program prints only
-that line, without a connection (`<statement> <actor> plans`), for every
-recorded actor. The comparer checks every actor’s bytes, including input
-values, against that actor’s recording. Direct and proxy answers are checked
-independently. Model answers carry the type, IID, fields, deleted flag and
-role-player IIDs.
+attempt. Every attempt and packer claim must print the same plans. Offline,
+each program prints only that line, without a connection
+(`<statement> <actor> plans`), for every recorded actor. The comparer checks
+every actor’s bytes, including input values, against that actor’s recording.
+Direct and proxy answers are checked independently. Model answers carry the
+type, IID, fields, deleted flag and role-player IIDs.
 
 Danial and Jack each buy a Coke. In the last-Coke race, eight buyers compete
 for one. In the staged checkout, the same eight buyers pay first, take the last
@@ -120,9 +119,8 @@ show a failed commit followed by a fresh execution. The highest retry number
 plus one gives the peak attempts per claim (one with no retries), bounded at 21.
 The proxy logs the outcome of each write transaction it executes. Subtracting
 conflicts from the round total must leave one terminal exchange per buyer,
-or one per open order plus one final empty claim per packer. Each proxy racer
-must also answer every claim it staged and did not lose to a conflict, so a
-dropped answer names its SDK.
+or one per open order plus one final empty claim per packer. A dropped answer
+leaves its order unanswered and fails the round.
 
 For each race and route, each SDK must contend in at least half the rounds it
 enters, with a conflict from one of its own racers or, in a two-racer round,

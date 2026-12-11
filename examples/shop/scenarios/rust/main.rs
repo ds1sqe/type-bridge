@@ -94,7 +94,7 @@ where
     Vec<M>: Decode,
 {
     /// Every plan the statements stage, in order, from the plan bytes accessor.
-    /// A live run prints them before each attempt, so the lines count the attempts.
+    /// A live run prints them before each attempt.
     fn plans(&self) -> type_bridge::Result<Value> {
         let mut plans = Vec::new();
         for step in &self.before {
