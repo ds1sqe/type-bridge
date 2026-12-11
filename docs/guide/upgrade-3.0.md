@@ -921,7 +921,7 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 378 functions and the
+per-transaction options. `type_bridge.h` declares 388 functions and the
 runtime exports exactly those.
 
 | Before | After |
@@ -932,6 +932,7 @@ runtime exports exactly those.
 | `<m>_match(p, key, &h)`, `_match_by` | `<m>_get` for an eligible key, or `<m>_all` followed by `<m>_where` |
 | `<m>_subtypes`, `<m>_subtypes_by` | `<m>_all` includes descendants by default. Use `<m>_exact` for a concrete model with subtypes. |
 | `<m>_link`, `<m>_unlink` with `<m>_link_t` | `<rel>_link_<role>`, `<rel>_unlink_<role>`: one player in one role per step |
+| A `<player>_handle_t` for a role whose one concrete player has an abstract ancestor whose concrete subtypes all play the role, in `<rel>_link_t`, `<rel>_values_t` or a link call: `.member = person` | The role's union `<rel>_plan_<role>_player_t`, as for a role with several players: `.member = {.person = person}`, or `{.actor = actor}` for the ancestor's binding |
 | `type_bridge_query_session_open`, `query_*`, generated `<pkg>_query_*` | steps on a plan: `type_bridge_plan_step_select`, `_sort` / `_offset` / `_limit`, `_reduce`, `<rel>_links_<role>` |
 | `type_bridge_query_allow_cross_join` | `type_bridge_plan_step_cross` |
 | page and total | the same steps with `_sort`, `_offset`, `_limit`, and with `COUNT`, staged in one read transaction |
@@ -947,6 +948,10 @@ Also changed:
 - Conditions are `tb_cond_t` throughout: `type_bridge_plan_step_has`, `_is`,
   `_links`, `_not`, `_any`, `_all` and `_reachable` return one, and
   `_thing_and` takes one.
+- `<rel>_links_<role>` also takes an abstract model's handle when any of its
+  concrete subtypes plays the role, as TypeDB narrows it to those. Where that
+  admits more models than a write, the condition takes
+  `<rel>_plan_<role>_match_t`.
 - A handle derived with `*_with_limits` runs its statements and
   transactions under limits clamped, dimension by dimension, to its
   parent's; it never widens them.
