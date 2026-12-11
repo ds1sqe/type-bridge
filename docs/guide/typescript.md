@@ -238,7 +238,8 @@ Only concrete models expose `insert` and `put`. Pass an array of literal field
 objects to either method for a standalone write on an entity whose declared
 and inherited ownerships are all single-valued. Each row needs the model's
 required fields and may omit optional fields. Inserts return models in input
-order. Puts return each distinct matched or inserted model once. Both return
+order. Puts run every row as TypeDB does and return the models TypeDB answers
+for them. Both return
 `[]` for empty input.
 
 Every insert answers a list with one model per row. An insert of one literal

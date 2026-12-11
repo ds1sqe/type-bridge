@@ -436,7 +436,7 @@ fn render_creates(
         }
         if model.id().kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
             let (action, answers) = if method == "put" {
-                ("Put", "each distinct matched or inserted model once")
+                ("Put", "the models TypeDB answers for every row it puts")
             } else {
                 ("Insert", "one model per input row in order")
             };

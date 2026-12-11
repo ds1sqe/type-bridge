@@ -925,8 +925,11 @@ pub fn insert_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step
     create_rows(type_id, false, rows)
 }
 
-/// Put each row of literal fields and answer every distinct model matched
-/// or inserted across the rows.
+/// Put each row of literal fields and answer the models TypeDB answers:
+/// each row's put runs on its own, so equal rows that match nothing insert
+/// one thing each (or fail a key, `CNT9`). The models are read by a
+/// `match` after the put, which keeps one of equal rows. Grouped, split
+/// and counted as [`insert_many`].
 #[must_use]
 pub fn put_many(type_id: TypeId, rows: Vec<Vec<(OwnsFactId, Value)>>) -> Step {
     create_rows(type_id, true, rows)

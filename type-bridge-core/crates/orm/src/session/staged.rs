@@ -4765,7 +4765,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bulk_put_of_equal_rows_puts_one_thing_and_answers_what_typedb_answers() {
+    async fn bulk_put_sends_every_row_and_answers_what_typedb_answers() {
         use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
         use type_bridge_contract::query_plan::PlanBuilder;
         use type_bridge_contract::schema::OwnsFactId;
@@ -4803,12 +4803,12 @@ mod tests {
                     .managed_semantic_schema()
                     .clone(),
                 false,
-                type_bridge_contract::split::SplitLimits::new(2, usize::MAX),
+                type_bridge_contract::split::SplitLimits::new(3, usize::MAX),
             )
             .unwrap();
-        // The repeated Alice is put once: one statement over Alice and Bob.
+        // Every row is sent, the repeated Alice too: one statement of three.
         assert_eq!(built.plans().len(), 1);
-        assert_eq!(built.plans()[0].given_rows().map(<[_]>::len), Some(2));
+        assert_eq!(built.plans()[0].given_rows().map(<[_]>::len), Some(3));
         let source = Arc::new(
             crate::match_request::build_bulk_plan_fetch_stack(
                 &registry,
@@ -4823,10 +4823,13 @@ mod tests {
         let (mut tx, state) = fixture(Default::default());
         state.lock().unwrap().given = true;
         let document = |iid, name| serde_json::json!({"_iid":iid,"_type":"person","attributes":{"person-name":name}});
-        // Two stored people are named Bob: the put matches both.
+        // Each Alice row puts its own Alice, as TypeDB's put does not see
+        // what it put for an earlier row; two stored people are named Bob,
+        // and the put matches both.
         state.lock().unwrap().snapshot_batches = [vec![
+            document("0x04", "Alice"),
+            document("0x05", "Alice"),
             document("0x02", "Bob"),
-            document("0x01", "Alice"),
             document("0x03", "Bob"),
         ]]
         .into();
@@ -4842,9 +4845,9 @@ mod tests {
             .iter()
             .map(|document| document["_iid"].clone())
             .collect();
-        // Each answered thing once, in the provider's order, not at each row.
-        assert_eq!(iids, ["0x02", "0x01", "0x03"]);
-        assert_eq!(result.model_rows(), &[0, 1, 2]);
+        // What the provider answers, in its order.
+        assert_eq!(iids, ["0x04", "0x05", "0x02", "0x03"]);
+        assert_eq!(result.model_rows(), &[0, 1, 2, 3]);
     }
 
     #[tokio::test]

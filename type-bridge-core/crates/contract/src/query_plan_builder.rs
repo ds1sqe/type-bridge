@@ -1716,11 +1716,12 @@ impl PlanBuilder {
         selection: BuildSelection<'_>,
         limits: crate::split::SplitLimits,
     ) -> Result<BuiltPlans, Diagnostic> {
-        self.split_plans(schema, semantics, selection, limits, |_| {})
+        self.split_plans(schema, semantics, selection, limits)
     }
 
-    /// Fetch the models of a step over literal rows. A put selects its
-    /// distinct things before the fetch in each split statement.
+    /// Fetch the models of a step over literal rows: each statement's
+    /// rows as TypeDB answers them, one per row of an insert and every
+    /// thing a put matches or inserts for each row.
     pub fn build_step_row_models(
         &self,
         schema: &DeclaredSchema,
@@ -1733,11 +1734,6 @@ impl PlanBuilder {
             semantics,
             BuildSelection::Model(&ThingDocument::new(thing, roles)),
             crate::split::SplitLimits::CANONICAL,
-            |base| {
-                if matches!(base.stages.as_slice(), [Stage::Put { .. }]) {
-                    base.select(vec![thing]).distinct();
-                }
-            },
         )
     }
 
@@ -1747,7 +1743,6 @@ impl PlanBuilder {
         semantics: ManagedSemanticSchemaFingerprint,
         selection: BuildSelection<'_>,
         limits: crate::split::SplitLimits,
-        project_rows: impl FnOnce(&mut Self),
     ) -> Result<BuiltPlans, Diagnostic> {
         let finish = |builder: &Self| builder.build_selected(schema, semantics.clone(), selection);
         let Some((thing, groups)) = &self.bulk_model else {
@@ -1770,7 +1765,6 @@ impl PlanBuilder {
         base.bulk_model = None;
         base.bulk_inputs = false;
         base.implicit_inputs = false;
-        project_rows(&mut base);
         let empty = finish(&base)?;
         let documents = empty.fetch_document_shape().is_some();
         if !documents
@@ -1799,14 +1793,9 @@ impl PlanBuilder {
                 "generated bulk writes require scalar ownerships",
             ));
         }
-        // Equal put rows run once: a row equal to an earlier row of its
-        // group is dropped here. TypeDB, given both, would run the put per
-        // row, and its put does not see what it put for the earlier one.
-        let groups = if matches!(&self.stages[0], Stage::Put { .. }) {
-            Arc::new(super::bulk::distinct_bulk_rows(groups))
-        } else {
-            Arc::clone(groups)
-        };
+        // Every row is sent as given: TypeDB runs a put once per row, and
+        // its put does not see what it put for an earlier equal row.
+        let groups = Arc::clone(groups);
         let mut plans = Vec::new();
         let mut chunks = Vec::new();
         for (group_index, group) in groups.iter().enumerate() {

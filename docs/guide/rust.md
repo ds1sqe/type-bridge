@@ -349,7 +349,8 @@ at that field before any I/O.
 
 For concrete entities with only scalar fields (including inherited fields),
 pass literal rows to a standalone write. `insert_many` returns models in input
-order. `put_many` returns each distinct matched or inserted model once. An
+order. `put_many` runs every row as TypeDB does and returns the models TypeDB
+answers for them. An
 empty input returns an empty vector. `.count()` returns the number of rows
 written instead (each statement ends in `reduce $n = count;` and the counts
 add up).

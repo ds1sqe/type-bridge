@@ -1423,7 +1423,8 @@ impl PlanFetchStack {
         let super::MatchResult::Rows { rows } = result.for_request(&request)? else {
             unreachable!("single fetch model result")
         };
-        // Assign model ordinals in document order. Distinct bulk puts arrive sorted by IID.
+        // Assign model ordinals in document order: a thing answered in
+        // several rows is one model.
         let mut first = BTreeMap::new();
         let model_rows = documents
             .iter()

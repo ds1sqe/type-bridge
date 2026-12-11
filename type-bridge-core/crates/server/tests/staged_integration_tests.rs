@@ -4535,19 +4535,21 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
 }
 
 /// `insert_many` answers one model per row, in row order, with one
-/// statement per field shape. A put answers each distinct model. Empty
-/// inputs answer no models and send nothing.
-/// Alike directly, borrowed and over the proxy.
+/// statement per field shape. A put runs every row as TypeDB does: an
+/// item two equal rows match is answered once, as TypeDB's match after the
+/// put keeps one of equal rows, and a new key put twice fails as the raw
+/// statement fails (`CNT9`). Empty inputs answer no models and send
+/// nothing. Alike directly, borrowed and over the proxy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
-async fn step_rows_inserts_in_order_and_puts_distinct_models_on_every_target() {
+async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
     use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
     use type_bridge_contract::query_steps::{Value, insert_many, put_many};
     use type_bridge_contract::schema::OwnsFactId;
     use type_bridge_orm::QueryExecutionResourceLimits;
     use type_bridge_orm::step_program::{StepOutcome, StepProgram};
     if !staged_live::given_rows_supported(
-        "step_rows_inserts_in_order_and_puts_distinct_models_on_every_target",
+        "step_rows_insert_in_order_and_put_every_row_on_every_target",
     )
     .await
     {
@@ -4659,35 +4661,58 @@ async fn step_rows_inserts_in_order_and_puts_distinct_models_on_every_target() {
             assert_eq!(row_count(db, new_items).await, 3);
         }
     }
-    // Equal rows of a put answer one model.
-    let repeated = program(put_many(
+    // Raw `given $name, $stock; put $item isa item, has name == $name, has
+    // stock == $stock; match $item isa! $t; select $item;` over (Pen, 3),
+    // (Pen, 3), (Ink, 1) with Pen stored answers Pen and Ink and stores one
+    // Ink, on 3.16 and 3.14.0; over (Ink, 1), (Ink, 1) it fails `CNT9`, as
+    // each row's put inserts.
+    let n1_twice = program(put_many(
         item.clone(),
-        vec![row("D1", None), row("D1", None), row("N1", Some(5))],
+        vec![row("N1", Some(5)), row("N1", Some(5)), row("D1", None)],
     ));
-    let d1 = r#"match $i isa item, has item-id "D1"; select $i;"#;
+    let d2_twice = program(put_many(
+        item.clone(),
+        vec![row("D2", None), row("D2", None)],
+    ));
+    let counted = |id: &str| format!(r#"match $i isa item, has item-id "{id}"; select $i;"#);
+    let answered = ["D1", "N1"];
     let outcome = direct
-        .write_step(&repeated, limits())
+        .write_step(&n1_twice, limits())
         .await
         .expect("direct");
-    assert_eq!(ids(&direct, &repeated, &outcome), ["D1", "N1"]);
+    assert_eq!(ids(&direct, &n1_twice, &outcome), answered);
+    let refused = direct.write_step(&d2_twice, limits()).await.unwrap_err();
+    assert!(format!("{refused:?}").contains("CNT9"), "{refused:?}");
     let mut tx = borrowed.transaction(TransactionOptions::default());
-    let staged = repeated.stage(&mut tx, limits()).expect("staged");
+    let staged = n1_twice.stage(&mut tx, limits()).expect("staged");
     tx.commit().await.expect("borrowed commit");
     assert_eq!(
-        ids(&borrowed, &repeated, &staged.outcome().expect("answer")),
-        ["D1", "N1"]
+        ids(&borrowed, &n1_twice, &staged.outcome().expect("answer")),
+        answered
     );
+    let mut tx = borrowed.transaction(TransactionOptions::default());
+    let _ = d2_twice.stage(&mut tx, limits()).expect("staged");
+    let refused = tx.commit().await.unwrap_err();
+    assert!(format!("{refused:?}").contains("CNT9"), "{refused:?}");
     let (mut remote, _) = sdk_transaction(&proxy, false);
-    let staged = repeated
+    let staged = n1_twice
         .stage(&mut remote, limits())
         .expect("staged over the proxy");
     remote.commit().await.expect("proxy commit");
     assert_eq!(
-        ids(&proxied, &repeated, &staged.outcome().expect("answer")),
-        ["D1", "N1"]
+        ids(&proxied, &n1_twice, &staged.outcome().expect("answer")),
+        answered
     );
+    let (mut remote, _) = sdk_transaction(&proxy, false);
+    let _ = d2_twice
+        .stage(&mut remote, limits())
+        .expect("staged over the proxy");
+    let refused = remote.commit().await.unwrap_err();
+    assert!(format!("{refused:?}").contains("CNT9"), "{refused:?}");
     for db in [&direct, &borrowed, &proxied] {
-        assert_eq!(row_count(db, d1).await, 1);
+        assert_eq!(row_count(db, &counted("N1")).await, 1);
+        assert_eq!(row_count(db, &counted("D1")).await, 1);
+        assert_eq!(row_count(db, &counted("D2")).await, 0);
     }
     for db in [direct, borrowed, proxied] {
         drop_database(db).await;
@@ -4696,7 +4721,8 @@ async fn step_rows_inserts_in_order_and_puts_distinct_models_on_every_target() {
 
 /// Rows equal only as instants in two zones, or as 0.0 and -0.0, are two
 /// rows: `put_many` puts both and `insert_many` answers each its own model,
-/// whichever order TypeDB answers them in, live on 3.14.0.
+/// whichever order TypeDB answers them in, live on 3.14.0. Two spellings
+/// of one zone are two rows too: each row's put inserts its reading.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn step_rows_equal_only_as_instants_or_zeros_stay_two_rows() {
@@ -4883,8 +4909,8 @@ entity reading, owns at, owns weight;";
     let answered = rows(&put, &outcome);
     let durable = row_count(&db, "match $r isa reading; select $r;").await;
     drop_database(db).await;
-    assert_eq!(durable, 1);
-    assert_eq!(answered.as_array().unwrap().len(), 1);
+    assert_eq!(durable, 2);
+    assert_eq!(answered.as_array().unwrap().len(), 2);
 }
 
 /// A schema function taking a thing reads the step's thing as its

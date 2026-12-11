@@ -478,31 +478,6 @@ impl BulkRowSlice<'_> {
     }
 }
 
-/// Each group without the rows that repeat an earlier row of it.
-pub(super) fn distinct_bulk_rows(groups: &[BulkRows]) -> Vec<BulkRows> {
-    groups
-        .iter()
-        .map(|group| {
-            // Structurally equal: TypeDB keeps instants in two zones, and
-            // 0.0 and -0.0, apart.
-            let mut seen = BTreeSet::new();
-            let mut distinct = BulkRows {
-                fields: group.fields.clone(),
-                values: vec![],
-                positions: vec![],
-            };
-            for (row, position) in group.values.iter().zip(&group.positions) {
-                let key: Vec<_> = row.iter().map(StoredValue::from).collect();
-                if seen.insert(key) {
-                    distinct.values.push(row.clone());
-                    distinct.positions.push(*position);
-                }
-            }
-            distinct
-        })
-        .collect()
-}
-
 /// Group bulk rows by present fields, preserving first-seen group order and
 /// row order inside each group. Values and schema validation stay with the
 /// ordinary plan builder.
@@ -809,7 +784,7 @@ mod correlation_tests {
     }
 
     #[test]
-    fn put_and_correlation_use_the_stored_zone_and_instant() {
+    fn correlation_uses_the_stored_zone_and_instant() {
         let at = |name, hour| {
             CanonicalValue::DateTimeTz(
                 CanonicalDateTimeTz::new_named_resolved(
@@ -829,10 +804,6 @@ mod correlation_tests {
                 vec![at("Europe/Berlin", "09")],
             ],
         };
-        assert_eq!(
-            distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
-            vec![0, 2]
-        );
         let docs = [
             document(at("Europe/Berlin", "09")),
             document(at("Europe/Paris", "09")),
@@ -867,10 +838,6 @@ mod correlation_tests {
                 positions: vec![0, 1],
                 values: pair.map(|value| vec![value.clone()]).into(),
             };
-            assert_eq!(
-                distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
-                vec![0, 1]
-            );
             assert!(
                 group
                     .correlate(&[document(valid.clone()), document(valid.clone())])
@@ -898,21 +865,6 @@ mod correlation_tests {
             assert_eq!(group.correlate(&docs).unwrap(), vec![0, 1]);
             let docs = vec![document(second.clone()), document(first.clone())];
             assert_eq!(group.correlate(&docs).unwrap(), vec![1, 0]);
-            // A put keeps both rows: TypeDB keeps them apart.
-            let distinct = distinct_bulk_rows(std::slice::from_ref(&group));
-            assert_eq!(distinct[0].values.len(), 2);
         }
-        let group = BulkRows {
-            fields: vec![field()],
-            positions: vec![0, 1],
-            values: vec![
-                vec![tz("2026-01-01T00:00:00Z")],
-                vec![tz("2026-01-01T00:00:00Z")],
-            ],
-        };
-        assert_eq!(
-            distinct_bulk_rows(std::slice::from_ref(&group))[0].positions,
-            vec![0]
-        );
     }
 }

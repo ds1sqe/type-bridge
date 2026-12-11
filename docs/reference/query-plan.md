@@ -1425,8 +1425,15 @@ plan like any other:
   (`item.has(price)`): without it the gift card's listing, with no price,
   would form a group whose minimum is absent and sorts first.
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
-  fields. Inserts answer one model per input row in order. Puts answer each
-  distinct matched or inserted model once. Both run one statement per field
+  fields. Inserts answer one model per input row in order. A put runs
+  every row as TypeDB runs `given ..; put ..;`: its put does not see what
+  it put for an earlier row, so equal rows that match nothing insert one
+  thing each (two new memos for `7, 7`; `CNT9` when they share a new
+  key). Its models are read by a `match` after the put, and TypeDB's
+  match keeps one of equal rows: with Pen stored, rows `Pen, Pen, Ink`
+  answer Pen and the new Ink, and count 3, as raw `given ..; put ..;
+  match $item isa! $t; select $item;` and `.. reduce $n = count;`
+  answer. Both run one statement per field
   shape and chunk of at most 4096 rows, listed by `explain()`. `count()`
   answers the rows written instead of their models: each statement ends
   in `reduce $PlanCount = count;`, as TypeDB counts the rows of `given
@@ -1435,10 +1442,7 @@ plan like any other:
   3 in all; no rows count 0 and send nothing). `exists()` is that sum
   above zero. Joining either with another step, narrowing it or reading
   its count in a later step raises `query_plan_step_rows_alone`. A nonliteral field raises
-  `query_plan_step_rows_literal`. The legacy typed bulk put runs equal
-  rows once and answers every thing TypeDB answers, in its order. TypeDB stores IANA zone names in their canonical
-  spelling, so `europe/amsterdam` and `Europe/Amsterdam` at the same
-  instant and effective offset share a put result. A row with an invalid
+  `query_plan_step_rows_literal`. A row with an invalid
   zone offset fails the whole write in either input order. Different zones
   at one instant remain distinct in both the put and its answer. TypeDB also stores `0.0` and
   `-0.0` separately. An empty input answers no models without provider work.

@@ -14,8 +14,9 @@
 //! parent also has `exact()`. Use `set(F, None)` to clear an optional field.
 //! A standalone `put` answers every matching model as a vector. On concrete
 //! entities with only scalar fields, `insert_many` and `put_many` take literal
-//! rows of the same verb. Inserts answer in input order. Puts return each
-//! distinct matched or inserted model once. `.count()` on either answers
+//! rows of the same verb. Inserts answer in input order. Puts run every
+//! row as TypeDB does and answer the models TypeDB answers for them.
+//! `.count()` on either answers
 //! the number of rows written instead.
 //! [`IntoPlan::explain`] shows the program without a connection. Call
 //! [`ExecutionProgramExplanation::text`] for its provider statements in
