@@ -356,10 +356,12 @@ written instead (each statement ends in `reduce $n = count;` and the counts
 add up).
 
 A relation's rows name their players as the single insert does, with any
-binding. Rows whose statements differ only in their literals are one
-statement, as TypeQL runs `given` rows: a row whose player matches nothing
-writes nothing, and equal rows behind the players' match are written once.
-They return the relations each statement wrote, in TypeDB's order.
+binding. Consecutive rows whose statements differ only in their literals
+are one statement, as TypeQL runs `given` rows, and the statements run in
+the rows' order: a row whose player matches nothing writes nothing, and
+what TypeDB does with equal rows is TypeDB's
+([How often a write runs](../reference/query-plan.md#how-often-a-write-runs)). They return the relations each statement
+wrote, in TypeDB's order.
 
 ```rust
 let items = db.write(Item::insert_many([Item::insert("I1"), Item::insert("I2")])).await?;

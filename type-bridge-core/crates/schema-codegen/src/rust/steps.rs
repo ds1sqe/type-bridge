@@ -440,7 +440,7 @@ fn render_creates(
                 (false, false) => ("Insert", "one model per input row in order"),
                 (false, true) => (
                     "Insert",
-                    "the relations each statement inserts, in TypeDB's order; equal rows behind a match are written once",
+                    "the relations each statement inserts, in TypeDB's order (for equal rows see \"How often a write runs\" in the query-plan reference)",
                 ),
             };
             let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());

@@ -193,11 +193,12 @@ $n = count;` added up. Each list is a standalone statement that can be
 staged in a write block. A list may also hold the model's own keyword
 writes, and a relation's list holds those only, each naming its players
 with bindings: `OrderLine.insert([OrderLine.insert(quantity=1,
-buyer=Account.get("A1"), item=Item.get("I1")), ...])`. Rows that differ
-only in their literals are one statement, so a row whose player matches
-nothing writes nothing and equal rows behind the players' match are written
-once; the list returns the relations each statement wrote, in TypeDB's
-order.
+buyer=Account.get("A1"), item=Item.get("I1")), ...])`. Consecutive rows
+that differ only in their literals are one statement, and the statements
+run in the rows' order, so a row whose player matches nothing writes
+nothing; what TypeDB does with equal rows is TypeDB's ([How often a write
+runs](../reference/query-plan.md#how-often-a-write-runs)). The list returns
+the relations each statement wrote, in TypeDB's order.
 
 ```python
 item = Item.get("ABC")

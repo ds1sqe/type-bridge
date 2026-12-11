@@ -936,11 +936,13 @@ impl From<Vec<(OwnsFactId, Value)>> for Row {
 /// statement of its own: joined with another step it is refused
 /// (`query_plan_step_rows_alone`), as is a field that is not a literal
 /// (`query_plan_step_rows_literal`). Rows of an entity without players
-/// share a statement per field shape, at most 4096 rows a statement, and
-/// answer their models in row order. Rows of a relation, or with players,
-/// are each recorded as the single [`insert`] and rows whose statements
-/// differ only in their given rows share one: TypeDB runs equal rows behind
-/// a `match` once, and a row whose player matches nothing writes nothing.
+/// share a statement per run of one field shape, at most 4096 rows a
+/// statement, and answer their models in row order. Rows of a relation, or
+/// with players, are each recorded as the single [`insert`] and consecutive
+/// rows whose statements differ only in their given rows share one; a row
+/// whose player matches nothing writes nothing. The statements run in row
+/// order. What TypeDB does with equal given rows is TypeDB's (the
+/// query-plan reference, "How often a write runs").
 /// They answer the things each statement created, in statement order and
 /// TypeDB's order. Its [`Step::count`] is the rows written, `reduce $n =
 /// count;` after each statement, summed; its [`Step::exists`] whether that

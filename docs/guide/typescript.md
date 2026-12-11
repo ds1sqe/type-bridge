@@ -242,9 +242,10 @@ order. Puts run every row as TypeDB does and return the models TypeDB answers
 for them. Both return
 `[]` for empty input. A relation's rows also name their players with
 bindings, as a single insert does (`{ quantity: 1n, buyer: Account.get("A1"),
-item: Item.get("pen") }`); rows that differ only in their literals are one
-statement, so a row whose player matches nothing writes nothing and equal
-rows behind the players' match are written once. They return the relations
+item: Item.get("pen") }`); consecutive rows that differ only in their
+literals are one statement, and the statements run in the rows' order, so a
+row whose player matches nothing writes nothing; what TypeDB does with equal
+rows is TypeDB's ([How often a write runs](../reference/query-plan.md#how-often-a-write-runs)). They return the relations
 each statement wrote, in TypeDB's order.
 
 Every insert answers a list with one model per row. An insert of one literal

@@ -1426,17 +1426,27 @@ plan like any other:
   would form a group whose minimum is absent and sorts first.
 - `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
   fields and, for a relation, the players the single insert takes, any
-  binding. A relation's rows are each recorded as that insert, and rows
-  whose plans differ only in their given rows are one statement over all
-  of them, as TypeQL runs `given` rows: Danial 15, nobody 3 and Jack 7, each
-  naming its buyer by code, are one `given $code, $total; match $account
-  isa account, has code == $code; insert $order isa order, links (buyer:
-  $account), has total == $total;` that writes and counts 2; Danial twice
-  is one given row behind the match, written once. A player pinned by IID
-  stays a literal `$x iid 0x..;` (TypeDB refuses an IID from a variable),
-  so its rows are a statement each. They answer the relations each
-  statement wrote, in statement order and TypeDB's order. An entity's rows
-  insert one model per input row, answered in order. A put runs
+  binding. A relation's rows are each recorded as that insert, and
+  consecutive rows whose plans differ only in their given rows are one
+  statement over all of them, as TypeQL runs `given` rows: Danial 15,
+  nobody 3 and Jack 7, each naming its buyer by code, are one `given $code,
+  $total; match $account isa account, has code == $code; insert $order isa
+  order, links (buyer: $account), has total == $total;` that writes and
+  counts 2. What TypeDB does with equal given rows is TypeDB's ([How often
+  a write runs](#how-often-a-write-runs)). The statements keep the rows'
+  order, so each row sees what the rows before it wrote, as the rows run
+  one by one: put rows of Danial 1, Alice with no total and Alice 2 are
+  three statements and write two Alice orders. A player pinned by IID
+  stays a literal `$x iid 0x..;` (TypeQL takes no IID as a given value,
+  `TQL0`), so rows naming players by IID are a statement each, except
+  consecutive rows naming the same IIDs with given fields. Each statement
+  counts against the proxy's limit of 64 statements a call
+  (`query_remote_plan_limit`): 70 holdings naming 70 accounts by IID are
+  70 statements, written directly and refused over the proxy, while the
+  same rows naming the accounts by code are one. They answer the
+  relations each statement wrote, in statement order and TypeDB's order.
+  An entity's rows insert one model per input row, answered in order. A
+  put runs
   every row as TypeDB runs `given ..; put ..;`: its put does not see what
   it put for an earlier row, so equal rows that match nothing insert one
   thing each (two new memos for `7, 7`; `CNT9` when they share a new
@@ -1444,8 +1454,8 @@ plan like any other:
   match keeps one of equal rows: with Pen stored, rows `Pen, Pen, Ink`
   answer Pen and the new Ink, and count 3, as raw `given ..; put ..;
   match $item isa! $t; select $item;` and `.. reduce $n = count;`
-  answer. Both run one statement per field
-  shape and chunk of at most 4096 rows, listed by `explain()`. `count()`
+  answer. Both run one statement per run of consecutive rows of one
+  field shape, in chunks of at most 4096 rows, listed by `explain()`. `count()`
   answers the rows written instead of their models: each statement ends
   in `reduce $PlanCount = count;`, as TypeDB counts the rows of `given
   ..; insert ..;`, and the counts of the statements add up (Ink and Pad
@@ -1570,6 +1580,12 @@ shows each rule with a measured example.
    answer with `first` or `one`, [count its rows](#write-counts), or
    reduce over single values. A relation with several players of one role includes
    those players in the same model.
+6. Rows given to a statement (`insert_many`, `put_many`) are TypeQL's
+   `given` rows, and what TypeDB does with equal ones is TypeDB's. On
+   TypeDB 3.16.0-rc0, equal given rows behind a `match` are written once
+   per 64-row batch TypeDB reads: 2 or 64 equal order rows write 1 order,
+   65 or 128 write 2, 129 write 3 and 5000 write 79. Two equal given rows
+   with no match before the insert write two orders.
 
 **Refused.** A `get` on a field that is not a declared `@key` is
 `query_plan_step_get_non_key`.
@@ -1841,7 +1857,7 @@ collected column adds a `distinct`.
 | `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields attached after it, one block each |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
-| `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per field shape and chunk; a relation's rows, players and all, one statement per plan that differs only in its given rows |
+| `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per run of consecutive rows of one field shape and chunk; a relation's rows, players and all, one statement per run of consecutive plans that differ only in their given rows |
 
 ### Programs
 
