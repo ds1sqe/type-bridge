@@ -4710,8 +4710,35 @@ async fn wide_updates_write_changed_keys_and_keep_start_key_references_live() {
                     );
                     let linked = if self_playing { &output[0] } else { &output[1] };
                     assert_eq!(linked.roles()[&prior][0].iid(), first.iid());
+                    let statements = log.lock().unwrap().statements.len();
                     tx.rollback().await.unwrap();
                     assert_eq!(log.lock().unwrap().commits, 0);
+                    if width > 0 {
+                        // A failure in the last statement rolls the whole
+                        // update back: the key is still `a`.
+                        *log.lock().unwrap() = DispatchLog {
+                            fail_at: Some(statements),
+                            ..Default::default()
+                        };
+                        let failure = ProjectedBatchExecutor::new(&installed)
+                            .execute(&counted, &batch, control())
+                            .await
+                            .unwrap_err();
+                        assert_eq!(failure.code().as_str(), "transaction_state_invalid");
+                        {
+                            let observed = log.lock().unwrap();
+                            assert_eq!(observed.statements.len(), statements);
+                            assert_eq!((observed.commits, observed.rollbacks), (0, 1));
+                        }
+                        assert!(
+                            raw.get_by_iid(first.iid()).await.unwrap()[0]
+                                .attributes
+                                .contains(&(
+                                    "snapshot-key".into(),
+                                    type_bridge_orm::AttributeValue::String("a".into())
+                                ))
+                        );
+                    }
                 }
             }
         }

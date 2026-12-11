@@ -32,6 +32,7 @@ const YAML: &str = r#"format: typebridge.schema/v2
 attributes:
   proxy-selector: { value: string }
   proxy-tag: { value: string }
+  proxy-failure-key: { value: string }
   proxy-failure-tag: { value: string }
 entities:
   proxy-person:
@@ -39,6 +40,7 @@ entities:
       proxy-selector: { card: { min: 0, max: 1 } }
   proxy-failure:
     owns:
+      proxy-failure-key: { key: true }
       proxy-failure-tag: { unique: true, card: { min: 0 } }
 relations:
   proxy-link:
@@ -53,9 +55,10 @@ plays:
 const TYPEQL: &str = r#"define
 attribute proxy-selector, value string;
 attribute proxy-tag, value string;
+attribute proxy-failure-key, value string;
 attribute proxy-failure-tag, value string;
 entity proxy-person, owns proxy-selector @card(0..1), plays proxy-link:member;
-entity proxy-failure, owns proxy-failure-tag @unique @card(0..);
+entity proxy-failure, owns proxy-failure-key @key, owns proxy-failure-tag @unique @card(0..);
 relation proxy-link, owns proxy-tag @card(0..), relates member @card(0..);
 "#;
 
@@ -378,20 +381,23 @@ async fn wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece() {
         Arc::clone(&registry),
         registry.entity("proxy-failure").unwrap(),
     );
-    failures
-        .insert(&vec![(
+    let blocker = vec![
+        (
+            "proxy-failure-key".into(),
+            AttributeValue::String("blocker".into()),
+        ),
+        (
             "proxy-failure-tag".into(),
             AttributeValue::String("failure-299".into()),
-        )])
-        .await
-        .unwrap();
-    let program = program(
-        &plans,
-        "proxy-failure",
-        WriteKind::Insert,
-        &attributes("proxy-failure-tag", "failure"),
-        &[],
-    );
+        ),
+    ];
+    failures.insert(&blocker).await.unwrap();
+    let mut fresh = attributes("proxy-failure-tag", "failure");
+    fresh.push((
+        "proxy-failure-key".into(),
+        AttributeValue::String("fresh".into()),
+    ));
+    let program = program(&plans, "proxy-failure", WriteKind::Insert, &fresh, &[]);
     let entries = program
         .staged_entries(plans.authority().unwrap())
         .unwrap()
@@ -450,14 +456,121 @@ async fn wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece() {
     }
     let remaining = failures.all().await.unwrap();
     assert_eq!(remaining.len(), 1);
-    assert_eq!(
-        remaining[0].attributes,
-        vec![(
-            "proxy-failure-tag".into(),
-            AttributeValue::String("failure-299".into())
-        )]
-    );
+    let mut stored = remaining[0].attributes.clone();
+    stored.sort_by_key(|(name, _)| name.clone());
+    assert_eq!(stored, blocker);
     assert_transaction(&trace(&path)[before..], count, false);
+    // The same clash in the last piece of a wide Put or Update, as the SDK
+    // batches send them, rolls the whole write back, directly and over the
+    // proxy: the target keeps its one tag.
+    let target = failures
+        .insert(&vec![
+            (
+                "proxy-failure-key".into(),
+                AttributeValue::String("target".into()),
+            ),
+            (
+                "proxy-failure-tag".into(),
+                AttributeValue::String("kept".into()),
+            ),
+        ])
+        .await
+        .unwrap()
+        .item()
+        .expect("one written root")
+        .iid
+        .clone()
+        .unwrap();
+    let model = TypeId::new(TypeKind::Entity, "proxy-failure").unwrap();
+    let value = |attribute: &str, value: String| {
+        crate::ProjectedAttributeValue::try_new(
+            &installed,
+            TypeId::new(TypeKind::Attribute, attribute).unwrap(),
+            CanonicalValue::String(CanonicalString::new(value).unwrap()),
+        )
+        .unwrap()
+    };
+    let field = |attribute: &str| {
+        OwnsFactId::new(model.clone(), AttributeId::new(attribute).unwrap()).unwrap()
+    };
+    for over_proxy in [false, true] {
+        for operation in [
+            crate::ProjectedBatchOperation::Put,
+            crate::ProjectedBatchOperation::Update,
+        ] {
+            let replacement = crate::ProjectedCreate::try_new(
+                &installed,
+                model.clone(),
+                vec![
+                    (
+                        field("proxy-failure-key"),
+                        vec![value("proxy-failure-key", "target".into())],
+                    ),
+                    (
+                        field("proxy-failure-tag"),
+                        (0..300)
+                            .map(|index| value("proxy-failure-tag", format!("failure-{index:03}")))
+                            .collect(),
+                    ),
+                ],
+                vec![],
+            )
+            .unwrap();
+            let row = if operation == crate::ProjectedBatchOperation::Update {
+                crate::ProjectedBatchRow::Update {
+                    iid: target.clone(),
+                    replacement,
+                }
+            } else {
+                crate::ProjectedBatchRow::Create(replacement)
+            };
+            let batch =
+                crate::ProjectedBatch::try_new(&installed, model.clone(), operation, vec![row])
+                    .unwrap();
+            let before = trace(&path).len();
+            let error = crate::ProjectedBatchExecutor::new(&installed)
+                .execute_on_target_mapped(
+                    if over_proxy {
+                        crate::QueryTarget::Proxy(&proxy)
+                    } else {
+                        crate::QueryTarget::Database(&db)
+                    },
+                    &batch,
+                    crate::ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                    (),
+                    |_| Ok(()),
+                )
+                .await
+                .unwrap_err()
+                .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
+            let code = error.details().get(
+                &type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("code").unwrap(),
+            );
+            assert!(
+                format!("{code:?}").contains("\"CNT9\""),
+                "{operation:?} over_proxy={over_proxy}: {error:?}"
+            );
+            if over_proxy {
+                // Several pieces went out in one transaction, then it rolled back.
+                let events = trace(&path);
+                let pieces = events.len() - before - 2;
+                assert!(pieces > 1, "{operation:?}: {pieces} pieces");
+                assert_transaction(&events[before..], pieces, false);
+            }
+            let kept = failures.get_by_iid_exact(&target).await.unwrap().unwrap();
+            assert!(
+                kept.attributes.contains(&(
+                    "proxy-failure-tag".into(),
+                    AttributeValue::String("kept".into())
+                )) && kept.attributes.len() == 2,
+                "{operation:?} over_proxy={over_proxy}: {:?}",
+                kept.attributes
+            );
+        }
+    }
     if std::env::var("TYPE_BRIDGE_WIDE_BENCHMARK").as_deref() == Ok("1") {
         benchmark_count(&proxy, &installed, &plans, &path).await;
     }

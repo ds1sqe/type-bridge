@@ -1078,6 +1078,24 @@ run_live_lane() {
         run_step "build the staged smoke server" \
             cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-server --example staged_smoke_server
+        # Wide manager writes whose last piece clashes on an `@unique` value
+        # roll back whole, directly and over the smoke server.
+        wide_proxy_trace="$(mktemp "${TMPDIR:-/tmp}/typebridge-wide-proxy.XXXXXXXXXX")"
+        run_step "wide manager writes roll back their last piece over a proxy" \
+            run_with_timeout 15m \
+            env TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
+                TYPE_BRIDGE_TRANSACTION_LIVE_VERSION="$typedb_server_version" \
+                TYPE_BRIDGE_TRANSACTION_LIVE_DATABASE="type_bridge_wide_proxy_${$}" \
+                TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                SMOKE_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')" \
+                SMOKE_TRACE_FILE="$wide_proxy_trace" \
+                TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                plan_builders::bulk_write::program::static_stack::proxy_live::wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-orm --lib
+        rm -f -- "$wide_proxy_trace"
+        run_step "drop the wide proxy database" drop_databases "type_bridge_wide_proxy_${$}"
         # The skipped test waits on the typed pipeline (its ignore reason).
         run_step "compiled C17 step plans, direct and over a proxy" \
             run_with_timeout 30m \

@@ -146,8 +146,9 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         "raw_answers_match_typedb_http_and_host_refusal_writes_nothing",
     ):
         assert workflow.count(selector) == 1
-    # The retired-server migration probe left with its local server branch.
-    assert local.count(gate_call) == 19
+    # The retired-server migration probe left with its local server branch; the
+    # wide manager proxy story runs locally beside the C step stories' smoke server.
+    assert local.count(gate_call) == 20
     assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
     for selector in lane_tests:
         assert _name_count(workflow, selector) == 1, selector
