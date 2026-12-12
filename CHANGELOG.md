@@ -10,6 +10,21 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- A step that writes an optional column's thing (a `set`, `unset`,
+  `link`, unlink or `delete` of it, or an `insert` with it as a
+  player) writes it as it is bound. Under `optional(..)` it runs only
+  in the rows where the thing is present (`update try { .. };` before
+  TypeDB 3.15, `update if { isset $o; } then { .. };` from 3.15), and
+  an optional insert attaches such a player after it in an optional
+  `links` item. Plain, the write is refused with
+  `query_plan_write_unbound_target`, as TypeDB refuses each such write
+  of an optional `$o` (`REP252`, `WCP14` before 3.15); a `put` with
+  such a player is refused plainly and under `optional(..)` alike. A
+  write that filters that thing further, or reads a field of it the
+  `select` did not keep, is refused the same way before anything is
+  sent: put the filter in the optional column, or read the field as a
+  value column. Before, such writes matched the thing again after the
+  `select` and dropped the rows where it was absent.
 - A `limit` or `offset` the caller writes keeps TypeDB's order. The
   library no longer adds IID sort terms to a sort or to an unsorted
   window, and `query_plan_unordered_truncation` is gone;
@@ -2895,6 +2910,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A value column beside an optional column in a `select` followed by
+  more steps is read in that column's `try`, as the answer reads it;
+  before, it made the optional column required and dropped the rows
+  where it was absent.
 - A Python, Rust or TypeScript step insert writes its fields and role
   players in schema order, whatever order the caller sets them in, so
   one statement gives the same plan bytes in every SDK.
