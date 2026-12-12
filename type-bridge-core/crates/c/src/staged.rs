@@ -1381,6 +1381,78 @@ mod tests {
         assert_eq!(records.lock().unwrap().len(), count);
     }
 
+    /// Every pair of accounts, counted with nothing linking the two: TypeDB
+    /// counts the product. Staging the count warns the database's C
+    /// listener with `lint_disconnected`, before anything is sent.
+    #[test]
+    fn a_count_of_every_pair_of_accounts_warns_the_listener_with_its_code() {
+        unsafe extern "C" fn record(view: TypeBridgeByteView, context: *mut std::ffi::c_void) {
+            // SAFETY: the test retains this vector and the callback receives live bytes.
+            let records = unsafe { &*(context.cast::<Mutex<Vec<serde_json::Value>>>()) };
+            let bytes = unsafe { std::slice::from_raw_parts(view.data, view.length) };
+            records
+                .lock()
+                .unwrap()
+                .push(serde_json::from_slice(bytes).unwrap());
+        }
+        let schema = decode_declared_schema(SCHEMA).unwrap();
+        let semantics = type_bridge_contract::query_plan::decode_query_plan(COUNT, &schema)
+            .unwrap()
+            .managed_semantics()
+            .clone();
+        let account = type_bridge_contract::id::TypeId::new(
+            type_bridge_contract::id::TypeKind::Entity,
+            "account",
+        )
+        .unwrap();
+        let mut pairs = type_bridge_contract::query_plan::PlanBuilder::new();
+        pairs.exact(account.clone());
+        pairs.exact(account);
+        pairs.count();
+        let bytes = pairs
+            .build(&schema, semantics)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let mut plan = decode(&bytes);
+        let records = Mutex::new(Vec::<serde_json::Value>::new());
+        let shop = fixture(vec![], COMMIT_SUCCESS);
+        // SAFETY: the listener context lives until it is cleared below.
+        assert_eq!(
+            unsafe {
+                crate::runtime::type_bridge_debug_listener_set(
+                    &*shop.database,
+                    Some(record),
+                    (&records as *const _ as *mut Mutex<Vec<serde_json::Value>>).cast(),
+                )
+            },
+            TypeBridgeStatus::Ok
+        );
+        let mut transaction = open(&shop, TYPE_BRIDGE_TRANSACTION_READ);
+        let mut pending = stage(transaction, plan);
+        let lints: Vec<_> = records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record["name"] == "type_bridge.plan.lint")
+            .map(|record| (record["level"].clone(), record["fields"]["code"].clone()))
+            .collect();
+        assert_eq!(
+            lints,
+            [(
+                serde_json::json!("WARN"),
+                serde_json::json!("lint_disconnected")
+            )]
+        );
+        // SAFETY: clear the callback before its context is released; close owned handles.
+        unsafe {
+            crate::runtime::type_bridge_debug_listener_set(&*shop.database, None, ptr::null_mut());
+            type_bridge_pending_free(&mut pending);
+            type_bridge_staged_transaction_close(&mut transaction);
+            type_bridge_plan_free(&mut plan);
+        }
+    }
+
     /// Category, path count and detail keys as an ABI 1.6 consumer reads them.
     fn c_shape(handle: *const TypeBridgeExecutionDiagnostics) -> (u32, usize, Vec<String>) {
         let mut view = empty_diagnostic_view();

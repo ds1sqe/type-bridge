@@ -5,10 +5,10 @@ import net = require("node:net");
 import path = require("node:path");
 import test = require("node:test");
 
-import { PlanAuthority, TypeBridgeError } from "../../typescript/index.js";
+import { PlanAuthority, TypeBridgeError, debug, setDebugListener, type DebugEvent } from "../../typescript/index.js";
 import { loadNative } from "../../typescript/internal/native.js";
 import { ProxyConnection, QueryExecutionResourceLimits } from "../../typescript/runtime-projection.js";
-import { InstalledRuntimeProjection, proxyTransaction } from "../../typescript/internal/index.js";
+import { InstalledRuntimeProjection, Plan, proxyTransaction } from "../../typescript/internal/index.js";
 
 interface Corpus {
   readonly declared_b64: string;
@@ -190,6 +190,32 @@ test("a staged proxy transaction refuses an unknown kind before any exchange", a
     proxyTransaction(connection, "bogus" as "read"),
     (error: unknown) => error instanceof TypeBridgeError && error.code === "unknown_enum_value",
   );
+});
+
+test("every pair of people staged on a pinned proxy warns the listener with the lint's code", async () => {
+  // Both advertisements are pinned, so the transaction opens and stages
+  // without reaching the endpoint; nothing is committed.
+  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
+    advertisement: advertisement(),
+    stagedAdvertisement: advertisement(),
+  });
+  const transaction = await proxyTransaction(connection, "read");
+  // Two people with nothing linking them: TypeDB answers every pair.
+  const pairs = Plan.builder();
+  const person = { typeKey: JSON.stringify({ kind: "entity", label: "smoke-person" }) };
+  pairs.returning([pairs.exact(person), pairs.exact(person)]);
+  const plan = pairs.build(authority());
+  const events: DebugEvent[] = [];
+  setDebugListener((event) => events.push(event));
+  try {
+    transaction.stage(plan);
+    await debug.flush();
+  } finally {
+    setDebugListener(null);
+    transaction.close();
+  }
+  const lints = events.filter((event) => event.name === "type_bridge.plan.lint");
+  assert.deepEqual(lints.map((event) => [event.level, event.fields.code]), [["WARN", "lint_disconnected"]]);
 });
 
 test("a derived proxy handle only tightens the connection's answer limits", async () => {
