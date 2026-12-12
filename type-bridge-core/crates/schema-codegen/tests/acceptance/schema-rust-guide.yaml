@@ -17,6 +17,8 @@ attributes:
   score: { value: integer }
   ssn: { value: string }
   gender: { value: string }
+  doc-id: { value: string }
+  status: { value: string }
 entities:
   doctor:
     owns: { name: {}, on-call: {} }
@@ -39,6 +41,13 @@ entities:
       score: {}
       ssn: {}
       gender: {}
+  document:
+    abstract: true
+    owns: { doc-id: { key: true }, status: { card: 1 } }
+  report:
+    sub: document
+  memo:
+    sub: document
 relations:
   order-line:
     relates: { buyer: {}, item: {} }

@@ -75,6 +75,46 @@ static const char *json_member(const char *s, const char *key) {
       return NULL;
   }
 }
+/* Decode the JSON string token at `s` into a new NUL-terminated string. */
+static char *json_decode(const char *s) {
+  s = json_space(s);
+  if (*s++ != '"')
+    return NULL;
+  char *out = malloc(strlen(s) + 1), *at = out;
+  if (out == NULL)
+    return NULL;
+  for (; *s && *s != '"'; ++s) {
+    if (*s != '\\') {
+      *at++ = *s;
+      continue;
+    }
+    switch (*++s) {
+    case 'n': *at++ = '\n'; break;
+    case 't': *at++ = '\t'; break;
+    case 'r': *at++ = '\r'; break;
+    case 'b': *at++ = '\b'; break;
+    case 'f': *at++ = '\f'; break;
+    case 'u': {
+      unsigned code = (unsigned)strtoul((char[5]){s[1], s[2], s[3], s[4], 0}, NULL, 16);
+      s += 4;
+      if (code < 0x80)
+        *at++ = (char)code;
+      else if (code < 0x800) {
+        *at++ = (char)(0xC0 | (code >> 6));
+        *at++ = (char)(0x80 | (code & 0x3F));
+      } else {
+        *at++ = (char)(0xE0 | (code >> 12));
+        *at++ = (char)(0x80 | ((code >> 6) & 0x3F));
+        *at++ = (char)(0x80 | (code & 0x3F));
+      }
+      break;
+    }
+    default: *at++ = *s; break;
+    }
+  }
+  *at = 0;
+  return out;
+}
 static void json_value(const char *s) {
   if (s == NULL) {
     fputs("null", stdout);

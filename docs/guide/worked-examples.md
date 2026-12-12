@@ -1,7 +1,7 @@
 # Worked examples
 
-Follow a typed call through its plan, lowered TypeQL, raw answer documents
-and hydrated generated models in Python, TypeScript, Rust and C. The examples
+Follow a step statement through its plans, lowered TypeQL and hydrated
+generated models in Python, TypeScript, Rust and C. The examples
 use the shop `Account`, `Item` and `OrderLine` schema, extended with abstract
 `Document` and its `Report` and `Memo` subtypes for delete returning.
 
@@ -37,36 +37,25 @@ storage and concurrency.
 The programs live in `examples/walkthrough/{python,typescript,rust,c}/`.
 Their source files contain the connection setup, output helpers and C's
 checked `OK(...)` wrapper.
-Each Rust call below shows the public step spelling, or names the missing
-operation. The Rust program executes the legacy comparison calls to produce
-the canonical plans, TypeQL and answers shown here.
+Each call below is the statement its program runs.
 For Rust imports and result types, see [Rust plans as step values](rust.md#plans).
 
 ## Reading the output
 
-Each typed call prints its code, plan, TypeQL, raw documents and typed model
-fields in that order. Authored plans use `explain()` and their canonical plan
-bytes, omitting transported input values. Inputs are shown as row and byte
-counts. The programs compare explained statements with the provider TRACE
-events captured at dispatch, including counted input redaction. In split
-model reads, `{hydration_iids}` marks the match stage built from the preceding
-selection. Several dispatches can use the same template.
+Each case prints its code, plans, TypeQL and typed model fields in that
+order. The plans are the canonical plan bytes of each statement, in execution
+order, omitting transported input rows. The TypeQL is each statement's
+`explain()` text; the programs compare it with the provider TRACE events
+captured at dispatch. In model reads, `{hydration_iids}` marks the match stage
+built from the preceding selection. Several dispatches can use the same
+template. Step results do not keep TypeDB's answer documents, so only the
+unchecked raw query shows one.
 
-For manager calls, the transcript shows the program fingerprint and each
-step's plan explanation. The producer checks the explanations against the TRACE
-statements for that call.
-Automatically split batches and the filtered update (whose program adds a key
-check that runs only when nothing was written) show executed plan fingerprints
-and statements through TRACE instead. Each block names its source. Manager
-results do not expose retained raw documents; that step says `raw documents:
-not exposed by manager result`. No extra query is issued to reconstruct those
-documents.
-
-The comparator checks plans and TypeQL across all four SDKs, and compares
-raw documents and typed fields after replacing IIDs with ordinals. Role
-players are displayed as type and IID references. Each section shows the
-recorded TypeScript, Rust and C calls with their shared output. The comparator
-also checks the recorded [Python producer calls](../development/walkthrough-python.md)
+The comparator checks plans and TypeQL across all four SDKs byte for byte,
+and compares typed fields after replacing IIDs with ordinals. Role players are
+displayed as type and IID references. Each section shows the recorded
+TypeScript, Rust and C calls with their shared output. The comparator also
+checks the recorded [Python calls](../development/walkthrough-python.md)
 byte for byte. For a purchase using Python model steps, see
 [An atomic purchase](models.md#an-atomic-purchase).
 Large result blocks show a summary. The transcripts retain every row.
@@ -74,21 +63,20 @@ See [Debugging plans](debugging.md) for TRACE and explanation details.
 
 ## Purchase
 
-Start with account `A1` holding a balance of 10 and item `I1` costing 3, with stock 5. Match both, require stock and sufficient balance, subtract one item and its price, then insert order line `O1`. The operations belong to one plan and commit in one transaction. The programs assert the hydrated buyer balance is 7 and item stock is 4.
+Start with account `A1` holding a balance of 10 and item `I1` costing 3, with stock 5. Match both, require stock and sufficient balance, subtract one item and its price, then insert order line `O1`. The steps form one plan, sent as one statement and committed in one transaction. The answer is the new order line.
 
 ### Typescript
 
 <!-- walkthrough:purchase:call:typescript -->
 ```typescript
-Plan.build(() => {
-  const item = Item.match("I1").where(Item.stock.gt(0n));
-  let buyer = Account.match("A1");
-  const balance = buyer.balance;
-  buyer = buyer.where(balance.ge(item.price));
-  item.set({ stock: item.stock.sub(1n) });
-  buyer.set({ balance: buyer.balance.sub(item.price) });
-  return OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item });
-});
+const item = Item.get("I1").where(Item.stock.gt(0n));
+const buyer = Account.get("A1").where(Account.balance.ge(item.price));
+const bought = await db.write(plan(
+  buyer,
+  item.set({ stock: item.stock.sub(1n) }),
+  buyer.set({ balance: buyer.balance.sub(item.price) }),
+  OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item }),
+));
 ```
 
 ### Rust
@@ -97,11 +85,11 @@ Plan.build(() => {
 ```rust
 let item = Item::get("I1").where_(Item::STOCK.gt(0));
 let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
-let order = OrderLine::insert().order_id("O1").quantity(1).buyer(&buyer).item(&item);
 let bought: Vec<OrderLine> = db.write(plan((
+    buyer.clone(),
     item.set(Item::STOCK, item.stock() - 1),
     buyer.set(Account::BALANCE, buyer.balance() - item.price()),
-    order,
+    OrderLine::insert().order_id("O1").quantity(1).buyer(&buyer).item(&item),
 ))).await?;
 ```
 
@@ -109,81 +97,89 @@ let bought: Vec<OrderLine> = db.write(plan((
 
 <!-- walkthrough:purchase:call:c -->
 ```c
-type_bridge_plan_builder_t *p = recording();
 tb_walkthrough_item_handle_t item;
 tb_walkthrough_account_handle_t buyer;
-OK(tb_walkthrough_item_match(p, "I1", &item));
+tb_step_t steps[4];
+OK(tb_walkthrough_item_get(p, "I1", &item));
 OK(tb_walkthrough_item_where(
-    p, item,
-    tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));
-OK(tb_walkthrough_account_match(p, "A1", &buyer));
-tb_integer_64_t price = tb_walkthrough_item_plan_price(p, item);
-OK(tb_walkthrough_account_where(
-    p, buyer,
-    tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer), price)));
-tb_walkthrough_item_set_t stock = {
-    .stock =
-        tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};
-OK(tb_walkthrough_item_set(p, item, &stock));
-tb_walkthrough_account_set_t balance = {
-    .balance =
-        tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer), price)};
-OK(tb_walkthrough_account_set(p, buyer, &balance));
-tb_walkthrough_order_line_insert_t order = {.order_id = "O1",
-                                             .has_order_id = true,
-                                             .quantity = 1,
-                                             .has_quantity = true,
-                                             .buyer = buyer,
-                                             .item = item};
-tb_walkthrough_order_line_plan_t selected;
-OK(tb_walkthrough_order_line_insert(p, &order, &selected));
+    p, &item, tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));
+OK(tb_walkthrough_account_get(p, "A1", &buyer));
+OK(tb_walkthrough_account_where(p, &buyer,
+                                tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer),
+                                                 tb_walkthrough_item_plan_price(p, item))));
+OK(tb_walkthrough_account_rows(p, buyer, &steps[0]));
+tb_walkthrough_item_set_t take = {
+    .stock = tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};
+OK(tb_walkthrough_item_set(p, item, &take, &steps[1]));
+tb_walkthrough_account_set_t pay = {
+    .balance = tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer),
+                                 tb_walkthrough_item_plan_price(p, item))};
+OK(tb_walkthrough_account_set(p, buyer, &pay, &steps[2]));
+tb_walkthrough_order_line_values_t order = {.order_id = "O1", .has_order_id = true,
+                                            .quantity = 1, .has_quantity = true,
+                                            .buyer = buyer, .item = item};
+OK(tb_walkthrough_order_line_insert(p, &order, &steps[3], NULL));
+OK(type_bridge_database_write(database, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_ROWS, &bought,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:purchase:plan -->
 ```json
-{
-  "plan": {
+[
+  {
     "bindings": [
       {
         "id": 0,
-        "variable": "item"
-      },
-      {
-        "id": 1,
-        "variable": "item_price"
-      },
-      {
-        "id": 2,
-        "variable": "item_sku"
-      },
-      {
-        "id": 3,
         "variable": "account"
       },
       {
-        "id": 4,
-        "variable": "item_stock"
-      },
-      {
-        "id": 5,
+        "id": 1,
         "variable": "account_account_id"
       },
       {
-        "id": 6,
+        "id": 2,
         "variable": "account_balance"
       },
       {
-        "id": 7,
-        "variable": "account_balance_2"
+        "id": 3,
+        "variable": "item"
       },
       {
-        "id": 8,
+        "id": 4,
+        "variable": "item_price"
+      },
+      {
+        "id": 5,
+        "variable": "item_sku"
+      },
+      {
+        "id": 6,
+        "variable": "item_stock"
+      },
+      {
+        "id": 7,
         "variable": "item_stock_2"
       },
       {
+        "id": 8,
+        "variable": "item_stock_3"
+      },
+      {
         "id": 9,
+        "variable": "account_balance_2"
+      },
+      {
+        "id": 10,
+        "variable": "item_price_2"
+      },
+      {
+        "id": 11,
+        "variable": "account_balance_3"
+      },
+      {
+        "id": 12,
         "variable": "order_line"
       }
     ],
@@ -199,13 +195,13 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
       {
         "id": 1,
         "optional": false,
-        "public_name": "sku",
+        "public_name": "account_id",
         "value_type": "string"
       },
       {
         "id": 2,
         "optional": false,
-        "public_name": "account_id",
+        "public_name": "sku",
         "value_type": "string"
       },
       {
@@ -248,16 +244,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
         "patterns": [
           {
             "binding": 0,
-            "include_subtypes": false,
-            "kind": "isa",
-            "type_id": {
-              "kind": "entity",
-              "label": "item"
-            }
-          },
-          {
-            "binding": 3,
-            "include_subtypes": false,
+            "include_subtypes": true,
             "kind": "isa",
             "type_id": {
               "kind": "entity",
@@ -265,58 +252,49 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             }
           },
           {
+            "binding": 3,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
             "attribute": 1,
-            "attribute_id": "price",
+            "attribute_id": "account-id",
             "kind": "has",
             "owner": 0
           },
           {
             "attribute": 2,
-            "attribute_id": "sku",
+            "attribute_id": "balance",
             "kind": "has",
             "owner": 0
           },
           {
             "attribute": 4,
-            "attribute_id": "stock",
+            "attribute_id": "price",
             "kind": "has",
-            "owner": 0
+            "owner": 3
           },
           {
             "attribute": 5,
-            "attribute_id": "account-id",
+            "attribute_id": "sku",
             "kind": "has",
             "owner": 3
           },
           {
             "attribute": 6,
-            "attribute_id": "balance",
+            "attribute_id": "stock",
             "kind": "has",
             "owner": 3
           },
           {
-            "binding": 7,
-            "expr": {
-              "kind": "arith",
-              "value": {
-                "lhs": {
-                  "kind": "operand",
-                  "value": {
-                    "binding": 6,
-                    "kind": "binding"
-                  }
-                },
-                "op": "sub",
-                "rhs": {
-                  "kind": "operand",
-                  "value": {
-                    "binding": 1,
-                    "kind": "binding"
-                  }
-                }
-              }
-            },
-            "kind": "let"
+            "attribute": 7,
+            "attribute_id": "stock",
+            "kind": "has",
+            "owner": 3
           },
           {
             "binding": 8,
@@ -326,7 +304,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                 "lhs": {
                   "kind": "operand",
                   "value": {
-                    "binding": 4,
+                    "binding": 6,
                     "kind": "binding"
                   }
                 },
@@ -346,7 +324,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             "comparator": "equal",
             "kind": "value",
             "left": {
-              "binding": 2,
+              "binding": 1,
               "kind": "binding"
             },
             "right": {
@@ -370,7 +348,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             "comparator": "greater",
             "kind": "value",
             "left": {
-              "binding": 4,
+              "binding": 7,
               "kind": "binding"
             },
             "right": {
@@ -382,11 +360,11 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             "comparator": "greater_or_equal",
             "kind": "value",
             "left": {
-              "binding": 6,
+              "binding": 2,
               "kind": "binding"
             },
             "right": {
-              "binding": 1,
+              "binding": 4,
               "kind": "binding"
             }
           }
@@ -408,8 +386,54 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
               "binding": 8,
               "kind": "binding"
             },
+            "owner": 3
+          }
+        ]
+      },
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "attribute": 9,
+            "attribute_id": "balance",
+            "kind": "has",
             "owner": 0
           },
+          {
+            "attribute": 10,
+            "attribute_id": "price",
+            "kind": "has",
+            "owner": 3
+          },
+          {
+            "binding": 11,
+            "expr": {
+              "kind": "arith",
+              "value": {
+                "lhs": {
+                  "kind": "operand",
+                  "value": {
+                    "binding": 9,
+                    "kind": "binding"
+                  }
+                },
+                "op": "sub",
+                "rhs": {
+                  "kind": "operand",
+                  "value": {
+                    "binding": 10,
+                    "kind": "binding"
+                  }
+                }
+              }
+            },
+            "kind": "let"
+          }
+        ]
+      },
+      {
+        "kind": "update",
+        "sets": [
           {
             "field": {
               "attribute": "balance",
@@ -420,10 +444,10 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             },
             "kind": "field",
             "operand": {
-              "binding": 7,
+              "binding": 11,
               "kind": "binding"
             },
-            "owner": 3
+            "owner": 0
           }
         ]
       },
@@ -431,7 +455,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
         "kind": "insert",
         "things": [
           {
-            "binding": 9,
+            "binding": 12,
             "fields": [
               [
                 {
@@ -466,14 +490,14 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
                   "declaring_relation": "order-line",
                   "label": "buyer"
                 },
-                3
+                0
               ],
               [
                 {
                   "declaring_relation": "order-line",
                   "label": "item"
                 },
-                0
+                3
               ]
             ],
             "type_id": {
@@ -501,7 +525,7 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
             }
           }
         ],
-        "thing": 9
+        "thing": 12
       }
     ],
     "required_capabilities": [
@@ -513,22 +537,23 @@ OK(tb_walkthrough_order_line_insert(p, &order, &selected));
       "query.output.rows",
       "query.pattern.has",
       "query.pattern.isa",
+      "query.pattern.isa-subtypes",
       "query.pattern.value",
+      "query.pipeline.rematch",
       "query.plan",
       "query.plan.v3",
       "query.write.insert",
       "query.write.update"
     ]
-  },
-  "source": "canonical_bytes"
-}
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:purchase:typeql -->
 ```typeql
-given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $order_id: string, $quantity: integer; match $item isa! item; $account isa! account; $item has price $item_price; $item has sku $item_sku; $item has stock $item_stock; $account has account-id $account_account_id; $account has balance $account_balance; $item_sku == $sku; $account_account_id == $account_id; $item_stock > $stock_2; $account_balance >= $item_price; let $account_balance_2 = ($account_balance - $item_price); let $item_stock_2 = ($item_stock - $stock); update $item has stock == $item_stock_2; $account has balance == $account_balance_2; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $stock: integer, $account_id: string, $sku: string, $stock_2: integer, $order_id: string, $quantity: integer; match $account isa account; $item isa item; $account has account-id $account_account_id; $account has balance $account_balance; $item has price $item_price; $item has sku $item_sku; $item has stock $item_stock; $item has stock $item_stock_2; $account_account_id == $account_id; $item_sku == $sku; $item_stock_2 > $stock_2; $account_balance >= $item_price; let $item_stock_3 = ($item_stock - $stock); update $item has stock == $item_stock_3; match $account has balance $account_balance_2; $item has price $item_price_2; let $account_balance_3 = ($account_balance_2 - $item_price_2); update $account has balance == $account_balance_3; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
  let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
  let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
@@ -537,81 +562,6 @@ given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $or
  let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
  let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
 }; fetch { "_iid": iid($order_line), "_type": label($PlanFetchType), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
-```
-
-### Input counts and columns
-
-<!-- walkthrough:purchase:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 93,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "stock",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "sku",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "account_id",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "stock_2",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "order_id",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "quantity",
-        "value_type": "integer"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:purchase:raw -->
-```json
-[
-  {
-    "_iid": "iid:0",
-    "_role_0_attributes": {
-      "account-id": "A1",
-      "balance": 7
-    },
-    "_role_0_iid": "iid:1",
-    "_role_0_type": "account",
-    "_role_1_attributes": {
-      "price": 3,
-      "sku": "I1",
-      "stock": 4
-    },
-    "_role_1_iid": "iid:2",
-    "_role_1_type": "item",
-    "_type": "order-line",
-    "attributes": {
-      "order-id": "O1",
-      "quantity": 1
-    }
-  }
-]
 ```
 
 ### Typed result
@@ -639,41 +589,44 @@ given $stock: integer, $sku: string, $account_id: string, $stock_2: integer, $or
 
 ## Delete returning concrete subtypes
 
-`Document` is abstract. Select its concrete `Report` and `Memo` subtypes with status `archived`, then delete them and return their generated models. The returned objects retain their concrete types and have `deleted: true`.
+`Document` is abstract. `Document.where(..)` matches its concrete `Report` and `Memo` subtypes with status `archived`; the delete returns their generated models. The returned objects retain their concrete types and have `deleted: true`.
 
 ### Typescript
 
 <!-- walkthrough:delete_subtypes:call:typescript -->
 ```typescript
-Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).deleteReturning())
+const removed = await db.write(Document.where(Document.status.eq("archived")).delete());
 ```
 
 ### Rust
 
 <!-- walkthrough:delete_subtypes:call:rust -->
-Rust uses `Document::where_(Document::STATUS.eq("archived")).delete()` to delete the matching subtypes.
+```rust
+let removed: Vec<DocumentFamily> =
+    db.write(Document::where_(Document::STATUS.eq("archived")).delete()).await?;
+```
 
 ### C
 
 <!-- walkthrough:delete_subtypes:call:c -->
 ```c
-type_bridge_plan_builder_t *p = recording();
 tb_walkthrough_document_handle_t document;
-tb_walkthrough_document_plan_t selected;
-OK(tb_walkthrough_document_subtypes(p, &document));
+tb_step_t step;
+OK(tb_walkthrough_document_all(p, &document));
 OK(tb_walkthrough_document_where(
-    p, document,
-    tb_string_eq(tb_walkthrough_document_plan_status(p, document),
-                 tb_string(view("archived")))));
-OK(tb_walkthrough_document_delete_returning(p, document, &selected));
+    p, &document,
+    tb_string_eq(tb_walkthrough_document_plan_status(p, document), tb_string(text("archived")))));
+OK(tb_walkthrough_document_delete(p, document, &step));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &removed,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:delete_subtypes:plan -->
 ```json
-{
-  "plan": {
+[
+  {
     "bindings": [
       {
         "id": 0,
@@ -771,9 +724,8 @@ OK(tb_walkthrough_document_delete_returning(p, document, &selected));
       "query.write.delete",
       "query.write.delete-snapshot"
     ]
-  },
-  "source": "canonical_bytes"
-}
+  }
+]
 ```
 
 ### TypeQL
@@ -783,51 +735,6 @@ OK(tb_walkthrough_document_delete_returning(p, document, &selected));
 given $status: string; match $document isa document; $document has status $document_status; $document_status == $status; match $document isa! $PlanFetchType; fetch { "_iid": iid($document), "_type": label($PlanFetchType), "attributes": {  $document.*}};
 
 given $status: string; match $document isa document; $document has status $document_status; $document_status == $status; delete $document;
-```
-
-### Input counts and columns
-
-<!-- walkthrough:delete_subtypes:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 25,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "status",
-        "value_type": "string"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:delete_subtypes:raw -->
-```json
-[
-  {
-    "_iid": "iid:0",
-    "_type": "memo",
-    "attributes": {
-      "doc-id": "M1",
-      "status": "archived"
-    }
-  },
-  {
-    "_iid": "iid:1",
-    "_type": "report",
-    "attributes": {
-      "doc-id": "R1",
-      "status": "archived"
-    }
-  }
-]
 ```
 
 ### Typed result
@@ -854,13 +761,13 @@ given $status: string; match $document isa document; $document has status $docum
 
 ## Bulk insert with automatic splitting
 
-Insert 10,000 items, keyed `B0` through `B9999`, with price 3 and stock 10. The SDK splits the input automatically into three statements. The transcript contains every raw document and typed model in input order; the page shows the count, first two records and last record.
+Insert 10,000 items, keyed `B0` through `B9999`, with price 3 and stock 10, as one list insert. The SDK splits the rows automatically into three statements. The transcript contains every typed model in input order; the page shows the count, first two records and last record.
 
 ### Typescript
 
 <!-- walkthrough:bulk_insert:call:typescript -->
 ```typescript
-Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n }))))
+const items = await db.write(Item.insert(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n }))));
 ```
 
 ### Rust
@@ -875,36 +782,370 @@ let items: Vec<Item> = db.write(Item::insert_many(rows)).await?;
 
 <!-- walkthrough:bulk_insert:call:c -->
 ```c
-type_bridge_plan_builder_t *p = recording();
-tb_walkthrough_item_plan_t selected;
-tb_walkthrough_item_values_t *rows = calloc(10000, sizeof(*rows));
-char (*keys)[16] = calloc(10000, sizeof(*keys));
-assert(rows && keys);
-for (size_t i = 0; i < 10000; ++i) {
-  snprintf(keys[i], 16, "B%zu", i);
-  rows[i].sku = keys[i];
-  rows[i].price = 3;
-  rows[i].has_price = true;
-  rows[i].stock = 10;
-  rows[i].has_stock = true;
+tb_walkthrough_item_values_t *values = calloc(10000, sizeof(*values));
+char (*keys)[8] = calloc(10000, sizeof(*keys));
+for (size_t n = 0; n < 10000; ++n) {
+  snprintf(keys[n], sizeof(*keys), "B%zu", n);
+  values[n] = (tb_walkthrough_item_values_t){
+      .sku = keys[n], .price = 3, .has_price = true, .stock = 10, .has_stock = true};
 }
-OK(tb_walkthrough_item_insert_many(p, rows, 10000, &selected));
-free(rows);
-free(keys);
+tb_step_t step;
+OK(tb_walkthrough_item_insert_many(p, values, 10000, &step));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:bulk_insert:plan -->
 ```json
-{
-  "fingerprints": [
-    "93ef3b8c5f933cff6d3cda746f6b5e6f6b3d2c069a31abe31fa0b9b85be4d964",
-    "93ef3b8c5f933cff6d3cda746f6b5e6f6b3d2c069a31abe31fa0b9b85be4d964",
-    "93ef3b8c5f933cff6d3cda746f6b5e6f6b3d2c069a31abe31fa0b9b85be4d964"
-  ],
-  "source": "TRACE"
-}
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "item_price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "item_sku",
+        "value_type": "string"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "item_stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "price",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "stock",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 2,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  },
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "item_price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "item_sku",
+        "value_type": "string"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "item_stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "price",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "stock",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 2,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  },
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "item_price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "item_sku",
+        "value_type": "string"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "item_stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "price",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "stock",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 2,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  }
+]
 ```
 
 ### TypeQL
@@ -916,46 +1157,6 @@ given $item_price: integer, $item_sku: string, $item_stock: integer; insert $ite
 given $item_price: integer, $item_sku: string, $item_stock: integer; insert $item isa item, has price == $item_price, has sku == $item_sku, has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
 given $item_price: integer, $item_sku: string, $item_stock: integer; insert $item isa item, has price == $item_price, has sku == $item_sku, has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
-```
-
-### Raw answer
-
-<!-- walkthrough:bulk_insert:raw -->
-```json
-{
-  "count": 10000,
-  "first": [
-    {
-      "_iid": "iid:0",
-      "_type": "item",
-      "attributes": {
-        "price": 3,
-        "sku": "B0",
-        "stock": 10
-      }
-    },
-    {
-      "_iid": "iid:1",
-      "_type": "item",
-      "attributes": {
-        "price": 3,
-        "sku": "B1",
-        "stock": 10
-      }
-    }
-  ],
-  "last": [
-    {
-      "_iid": "iid:9999",
-      "_type": "item",
-      "attributes": {
-        "price": 3,
-        "sku": "B9999",
-        "stock": 10
-      }
-    }
-  ]
-}
 ```
 
 ### Typed result
@@ -1003,81 +1204,156 @@ Insert item `M1` with price 3 and stock 5 and retain its typed IID for the later
 
 <!-- walkthrough:insert:call:typescript -->
 ```typescript
-Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) }))
+const made = await db.write(Item.insert({ sku: "M1", price: 3n, stock: 5n }));
 ```
 
 ### Rust
 
 <!-- walkthrough:insert:call:rust -->
 ```rust
-let item: Item = db.write(Item::insert("M1").price(3).stock(5).one()).await?;
+let made: Vec<Item> = db.write(Item::insert("M1").price(3).stock(5)).await?;
 ```
 
 ### C
 
 <!-- walkthrough:insert:call:c -->
 ```c
-tb_walkthrough_item_database_insert(database, created, NULL, NULL, &inserted, &diagnostics);
+tb_walkthrough_item_values_t values = {
+    .sku = "M1", .price = 3, .has_price = true, .stock = 5, .has_stock = true};
+tb_step_t step;
+OK(tb_walkthrough_item_insert(p, &values, &step, NULL));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &made,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:insert:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "1bb49d9a3b9744383b7f9fa871d2dffd42d71ed422190ad1c2476f6f655108c5",
-    "domain": "typebridge.execution-program-shape"
-  },
-  "source": "explain"
-}
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "price",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "stock",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 2,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:insert:typeql -->
 ```typeql
-given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has price == $in0, has sku == $in1, has stock == $in2; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
-```
-
-### Input counts and columns
-
-<!-- walkthrough:insert:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 47,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "in0",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "in1",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "in2",
-        "value_type": "integer"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:insert:raw -->
-```json
-"raw documents: not exposed by manager result"
+given $price: integer, $sku: string, $stock: integer; insert $item isa item, has price == $price, has sku == $sku, has stock == $stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Typed result
@@ -1098,15 +1374,18 @@ given $in0: integer, $in1: string, $in2: integer; insert $thing0 isa item, has p
 
 ## Put by key
 
-The manager's `put` changes the stock of item `M1` from 5 to 6 and preserves its IID.
-The Rust step transaction puts the key alone, then sets price and stock on
-that item. Fields supplied to a step `put` participate in its match.
+Put item `M1` by its key alone, then set its price and stock in the same
+transaction: the stock changes from 5 to 6 and the IID stays. Fields supplied
+to a `put` take part in its match. The answer is the set's.
 
 ### Typescript
 
 <!-- walkthrough:put:call:typescript -->
 ```typescript
-Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) }))
+const [items] = await db.write(tx => {
+  tx.stage(Item.put({ sku: "M1" }));
+  return [tx.stage(Item.get("M1").set({ price: 3n, stock: 6n }))];
+});
 ```
 
 ### Rust
@@ -1124,67 +1403,282 @@ let items: Vec<Item> = updated.result()?;
 
 <!-- walkthrough:put:call:c -->
 ```c
-tb_walkthrough_item_database_put(database, created, NULL, NULL, &put, &diagnostics);
+tb_walkthrough_item_values_t key = {.sku = "M1"};
+tb_walkthrough_item_handle_t item;
+tb_step_t put, update;
+OK(tb_walkthrough_item_put(p, &key, &put, NULL));
+OK(tb_walkthrough_item_get(p, "M1", &item));
+tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(6)};
+OK(tb_walkthrough_item_set(p, item, &values, &update));
+OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
+                                    &diagnostics));
+OK(type_bridge_staged_transaction_stage_step(tx, p, &put, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                             &staged[0], &diagnostics));
+OK(type_bridge_staged_transaction_stage_step(tx, p, &update, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                             &staged[1], &diagnostics));
+OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
+OK(type_bridge_staged_step_rows(staged[1], &items, &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:put:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "aa59cc5ec13dd42ad86a5cb633b03bed47b628e6122e8e694a0f9a6a9db3705e",
-    "domain": "typebridge.execution-program-shape"
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "put",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.put"
+    ]
   },
-  "source": "explain"
-}
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      },
+      {
+        "id": 1,
+        "variable": "item_sku"
+      },
+      {
+        "id": 2,
+        "variable": "item_price"
+      },
+      {
+        "id": 3,
+        "variable": "item_stock"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "stock",
+        "value_type": "long"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "attribute": 1,
+            "attribute_id": "sku",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "binding": 2,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 0,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          },
+          {
+            "binding": 3,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 1,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 1,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 2,
+              "kind": "input"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "update",
+        "sets": [
+          {
+            "field": {
+              "attribute": "price",
+              "owner": {
+                "kind": "entity",
+                "label": "item"
+              }
+            },
+            "kind": "field",
+            "operand": {
+              "binding": 2,
+              "kind": "binding"
+            },
+            "owner": 0
+          },
+          {
+            "field": {
+              "attribute": "stock",
+              "owner": {
+                "kind": "entity",
+                "label": "item"
+              }
+            },
+            "kind": "field",
+            "operand": {
+              "binding": 3,
+              "kind": "binding"
+            },
+            "owner": 0
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.let",
+      "query.output.rows",
+      "query.pattern.has",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.pattern.value",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.update"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:put:typeql -->
 ```typeql
-given $in0: string, $in1: integer, $in2: integer; put $thing0 isa! item, has sku == $in0; update $thing0 has price == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
-```
+given $sku: string; put $item isa! item, has sku == $sku; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
-### Input counts and columns
-
-<!-- walkthrough:put:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 47,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "in0",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "in1",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "in2",
-        "value_type": "integer"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:put:raw -->
-```json
-"raw documents: not exposed by manager result"
+given $price: integer, $stock: integer, $sku: string; match $item isa item; $item has sku $item_sku; $item_sku == $sku; let $item_price = $price; let $item_stock = $stock; update $item has price == $item_price; $item has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Typed result
@@ -1205,13 +1699,13 @@ given $in0: string, $in1: integer, $in2: integer; put $thing0 isa! item, has sku
 
 ## Filter by typed IID
 
-Read the inserted item with its typed IID. The returned model has stock 6.
+Read the inserted item by its typed IID, which the plan carries in its match. The returned model has stock 6.
 
 ### Typescript
 
 <!-- walkthrough:typed_iid:call:typescript -->
 ```typescript
-Item.manager(db).filter({ iid }).all()
+const items = await db.read(Item.where(Item.iid.eq(iid)));
 ```
 
 ### Rust
@@ -1225,58 +1719,145 @@ let items: Vec<Item> = db.read(Item::all().where_iid(iid)).await?;
 
 <!-- walkthrough:typed_iid:call:c -->
 ```c
-type_bridge_manager_filter_iid(root, iid, &selected, &diagnostics);
-type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagnostics);
+tb_walkthrough_item_handle_t item;
+tb_step_t step;
+OK(tb_walkthrough_item_all(p, &item));
+OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+OK(tb_walkthrough_item_rows(p, item, &step));
+OK(type_bridge_database_read(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,
+                             &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:typed_iid:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "8cf8f96c46be0cc655570c639028cd0f4a008af64517493b371d387a5a63773d",
-    "domain": "typebridge.execution-program-shape"
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "rows"
+    },
+    "output": {
+      "columns": [
+        0
+      ],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "binding": 0,
+            "iid": "0x1e00020000000000002711",
+            "kind": "iid"
+          }
+        ]
+      },
+      {
+        "kind": "limit",
+        "rows": 100001
+      }
+    ],
+    "required_capabilities": [
+      "query.output.rows",
+      "query.pattern.iid",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.plan",
+      "query.plan.v3",
+      "query.stage.limit"
+    ]
   },
-  "source": "explain"
-}
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": false,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.output.rows",
+      "query.pattern.isa",
+      "query.plan",
+      "query.plan.v3"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:typed_iid:typeql -->
 ```typeql
-given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = iid($item); select $item; distinct; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
-```
+match $item isa item; $item iid 0x1e00020000000000002711; limit 100001; select $item;
 
-### Input counts and columns
-
-<!-- walkthrough:typed_iid:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 41,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "iid",
-        "value_type": "string"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:typed_iid:raw -->
-```json
-"raw documents: not exposed by manager result"
+{hydration_iids}
+match $item isa! item; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Typed result
@@ -1297,13 +1878,13 @@ given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = ii
 
 ## Filtered typed read with fetch
 
-Filter items by the generated `Sku` attribute, equal to `M1`. Fetch hydrates the complete generated item model.
+Filter items by `sku` equal to `M1`. The read hydrates the complete generated item model.
 
 ### Typescript
 
 <!-- walkthrough:filtered_fetch:call:typescript -->
 ```typescript
-Item.manager(db).filter({ sku: Sku.create("M1") }).all()
+const items = await db.read(Item.where(Item.sku.eq("M1")));
 ```
 
 ### Rust
@@ -1317,58 +1898,177 @@ let items: Vec<Item> = db.read(Item::where_(Item::SKU.eq("M1"))).await?;
 
 <!-- walkthrough:filtered_fetch:call:c -->
 ```c
-type_bridge_manager_filter_compare(root, &tb_walkthrough_item_sku_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, (const type_bridge_projected_value_t *)sku, &filtered, &diagnostics);
-type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagnostics);
+tb_walkthrough_item_handle_t item;
+tb_step_t step;
+OK(tb_walkthrough_item_all(p, &item));
+OK(tb_walkthrough_item_where(
+    p, &item, tb_string_eq(tb_walkthrough_item_plan_sku(p, item), tb_string(text("M1")))));
+OK(tb_walkthrough_item_rows(p, item, &step));
+OK(type_bridge_database_read(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,
+                             &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:filtered_fetch:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "f2a5ae2e6adb018fa9b509266bc6257e2a8a8bc9603b149f4bb7fb10175e9a3f",
-    "domain": "typebridge.execution-program-shape"
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      },
+      {
+        "id": 1,
+        "variable": "item_sku"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "rows"
+    },
+    "output": {
+      "columns": [
+        0
+      ],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "attribute": 1,
+            "attribute_id": "sku",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 1,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 0,
+              "kind": "input"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "limit",
+        "rows": 100001
+      }
+    ],
+    "required_capabilities": [
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.pattern.has",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.pattern.value",
+      "query.plan",
+      "query.plan.v3",
+      "query.stage.limit"
+    ]
   },
-  "source": "explain"
-}
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      },
+      {
+        "id": 1,
+        "variable": "item_sku"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": false,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.output.rows",
+      "query.pattern.isa",
+      "query.plan",
+      "query.plan.v3"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:filtered_fetch:typeql -->
 ```typeql
-given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku == $sku; select $item; distinct; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
-```
+given $sku: string; match $item isa item; $item has sku $item_sku; $item_sku == $sku; limit 100001; select $item;
 
-### Input counts and columns
-
-<!-- walkthrough:filtered_fetch:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 19,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "sku",
-        "value_type": "string"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:filtered_fetch:raw -->
-```json
-"raw documents: not exposed by manager result"
+{hydration_iids}
+match $item isa! item; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Typed result
@@ -1395,7 +2095,7 @@ Update the selected item to price 3 and stock 8, retaining its key and identity.
 
 <!-- walkthrough:update:call:typescript -->
 ```typescript
-Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) }))
+const updated = await db.write(Item.where(Item.iid.eq(iid)).set({ price: 3n, stock: 8n }));
 ```
 
 ### Rust
@@ -1410,39 +2110,172 @@ let updated: Vec<Item> = db.write(item.set(Item::PRICE, 3).set(Item::STOCK, 8)).
 
 <!-- walkthrough:update:call:c -->
 ```c
-type_bridge_database_manager_update(database, selected, (const type_bridge_projected_create_t *)created, NULL, NULL, &updated, &diagnostics);
+tb_walkthrough_item_handle_t item;
+tb_step_t step;
+OK(tb_walkthrough_item_all(p, &item));
+OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(8)};
+OK(tb_walkthrough_item_set(p, item, &values, &step));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &updated,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:update:plan -->
 ```json
-{
-  "fingerprints": [
-    "c739b01acc6b33662a3d011f78a9d326a31731dd74094a71e7cd32fdab4e7635"
-  ],
-  "source": "TRACE"
-}
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      },
+      {
+        "id": 1,
+        "variable": "item_price"
+      },
+      {
+        "id": 2,
+        "variable": "item_stock"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "price",
+        "value_type": "long"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "binding": 0,
+            "iid": "0x1e00020000000000002711",
+            "kind": "iid"
+          },
+          {
+            "binding": 1,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 0,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          },
+          {
+            "binding": 2,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 1,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          }
+        ]
+      },
+      {
+        "kind": "update",
+        "sets": [
+          {
+            "field": {
+              "attribute": "price",
+              "owner": {
+                "kind": "entity",
+                "label": "item"
+              }
+            },
+            "kind": "field",
+            "operand": {
+              "binding": 1,
+              "kind": "binding"
+            },
+            "owner": 0
+          },
+          {
+            "field": {
+              "attribute": "stock",
+              "owner": {
+                "kind": "entity",
+                "label": "item"
+              }
+            },
+            "kind": "field",
+            "operand": {
+              "binding": 2,
+              "kind": "binding"
+            },
+            "owner": 0
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.let",
+      "query.output.rows",
+      "query.pattern.iid",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.update"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:update:typeql -->
 ```typeql
-given $in0: integer, $in1: string, $in2: integer; match $thing0 isa! item; $thing0 iid {root_iid_0}; match try { $thing0 has price $PlanHas1x0; 
- $PlanHas1x0 isa! price; 
-}; try { $thing0 has sku $PlanHas1x1; 
- $PlanHas1x1 isa! sku; 
-}; try { $thing0 has stock $PlanHas1x2; 
- $PlanHas1x2 isa! stock; 
-}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; }; if { isset $PlanHas1x2; } then { has $PlanHas1x2 of $thing0; }; insert $thing0 has price == $in0; $thing0 has sku == $in1; $thing0 has stock == $in2; select $thing0; distinct; match $thing0 isa! $PlanFetchType; fetch { "_iid": iid($thing0), "_type": label($PlanFetchType), "attributes": {  $thing0.*}};
-```
-
-### Raw answer
-
-<!-- walkthrough:update:raw -->
-```json
-"raw documents: not exposed by manager result"
+given $price: integer, $stock: integer; match $item isa item; $item iid 0x1e00020000000000002711; let $item_price = $price; let $item_stock = $stock; update $item has price == $item_price; $item has stock == $item_stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Typed result
@@ -1463,13 +2296,15 @@ given $in0: integer, $in1: string, $in2: integer; match $thing0 isa! item; $thin
 
 ## Insert related rows
 
-Insert order lines `L1` and `L2` in one homogeneous batch. Both refer to the existing account and item selected by the purchase, using their typed role references.
+Insert order lines `L1` and `L2` as one list insert. Each row names its players by key, account `A1` and item `I1`; rows that differ only in their literals are one statement.
 
 ### Typescript
 
 <!-- walkthrough:insert_many:call:typescript -->
 ```typescript
-OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0].buyer, item: bought[0].item })))
+const lines = await db.write(OrderLine.insert(["L1", "L2"].map(key => (
+  { orderId: key, quantity: 1n, buyer: Account.get("A1"), item: Item.get("I1") }
+))));
 ```
 
 ### Rust
@@ -1487,123 +2322,292 @@ let lines: Vec<OrderLine> = db
 
 <!-- walkthrough:insert_many:call:c -->
 ```c
-tb_walkthrough_account_ref *account = NULL;
-tb_walkthrough_item_ref *item = NULL;
-tb_walkthrough_order_line_buyer_player *buyer = NULL;
-tb_walkthrough_order_line_item_player *product = NULL;
-OK(tb_walkthrough_account_ref_from_iid(package, view(purchase_buyer_iid),
-                                       &account, &diagnostics));
-OK(tb_walkthrough_item_ref_from_iid(package, view(purchase_item_iid), &item,
-                                    &diagnostics));
-OK(tb_walkthrough_order_line_buyer_player_from_account(account, &buyer,
-                                                        &diagnostics));
-OK(tb_walkthrough_order_line_item_player_from_item(item, &product,
-                                                    &diagnostics));
-type_bridge_projected_batch_builder_t *builder = NULL;
-type_bridge_projected_batch_t *batch = NULL;
-type_bridge_projected_batch_result_t *result = NULL;
-OK(type_bridge_projected_batch_builder_open_v1(
-    package, &tb_walkthrough_order_line_model,
-    TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, NULL, NULL, &builder,
-    &diagnostics));
-for (size_t i = 0; i < 2; ++i) {
-  tb_walkthrough_order_id *key = NULL;
-  tb_walkthrough_quantity *quantity = NULL;
-  tb_walkthrough_order_line_create *created = NULL;
-  OK(tb_walkthrough_order_id_open(package, view(i ? "L2" : "L1"), &key,
-                                   &diagnostics));
-  OK(tb_walkthrough_quantity_open(package, 1, &quantity, &diagnostics));
-  tb_walkthrough_order_line_create_args_v1_t args = {
-      .struct_size = sizeof(args),
-      .version = 1,
-      .field_order_id = key,
-      .field_quantity = quantity,
-      .role_buyer = buyer,
-      .role_item = product};
-  OK(tb_walkthrough_order_line_create_open(package, &args, &created,
-                                            &diagnostics));
-  OK(type_bridge_projected_batch_builder_add_v1(
-      builder, NULL, (const type_bridge_projected_create_t *)created,
-      &diagnostics));
-  OK(tb_walkthrough_order_line_create_close(&created));
-  OK(tb_walkthrough_order_id_close(&key));
-  OK(tb_walkthrough_quantity_close(&quantity));
+const char *keys[2] = {"L1", "L2"};
+tb_walkthrough_order_line_values_t values[2];
+for (size_t n = 0; n < 2; ++n) {
+  tb_walkthrough_account_handle_t buyer;
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_account_get(p, "A1", &buyer));
+  OK(tb_walkthrough_item_get(p, "I1", &item));
+  values[n] = (tb_walkthrough_order_line_values_t){
+      .order_id = keys[n], .has_order_id = true, .quantity = 1, .has_quantity = true,
+      .buyer = buyer, .item = item};
 }
-OK(type_bridge_projected_batch_builder_finish(&builder, &batch,
-                                              &diagnostics));
-
-OK(type_bridge_database_projected_batch_execute_v1(
-    database, batch, NULL, NULL, &result, &diagnostics));
+tb_step_t step;
+OK(tb_walkthrough_order_line_insert_many(p, values, 2, &step));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &lines,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:insert_many:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "81e6e4142a84ff3ed07a84ed3a357393ecf37ae3101c802c353610f399eab2ef",
-    "domain": "typebridge.execution-program-shape"
-  },
-  "source": "explain"
-}
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "account"
+      },
+      {
+        "id": 1,
+        "variable": "account_account_id"
+      },
+      {
+        "id": 2,
+        "variable": "item"
+      },
+      {
+        "id": 3,
+        "variable": "item_sku"
+      },
+      {
+        "id": 4,
+        "variable": "account_order_id"
+      },
+      {
+        "id": 5,
+        "variable": "account_quantity"
+      },
+      {
+        "id": 6,
+        "variable": "order_line"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "order_id",
+        "value_type": "string"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "quantity",
+        "value_type": "long"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "account_id",
+        "value_type": "string"
+      },
+      {
+        "id": 3,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "account"
+            }
+          },
+          {
+            "binding": 2,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "attribute": 1,
+            "attribute_id": "account-id",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "attribute": 3,
+            "attribute_id": "sku",
+            "kind": "has",
+            "owner": 2
+          },
+          {
+            "binding": 4,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 0,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          },
+          {
+            "binding": 5,
+            "expr": {
+              "kind": "operand",
+              "value": {
+                "column": 1,
+                "kind": "input"
+              }
+            },
+            "kind": "let"
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 1,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 2,
+              "kind": "input"
+            }
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 3,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 3,
+              "kind": "input"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 6,
+            "fields": [
+              [
+                {
+                  "attribute": "order-id",
+                  "owner": {
+                    "kind": "relation",
+                    "label": "order-line"
+                  }
+                },
+                {
+                  "binding": 4,
+                  "kind": "binding"
+                }
+              ],
+              [
+                {
+                  "attribute": "quantity",
+                  "owner": {
+                    "kind": "relation",
+                    "label": "order-line"
+                  }
+                },
+                {
+                  "binding": 5,
+                  "kind": "binding"
+                }
+              ]
+            ],
+            "players": [
+              [
+                {
+                  "declaring_relation": "order-line",
+                  "label": "buyer"
+                },
+                0
+              ],
+              [
+                {
+                  "declaring_relation": "order-line",
+                  "label": "item"
+                },
+                2
+              ]
+            ],
+            "type_id": {
+              "kind": "relation",
+              "label": "order-line"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [
+          {
+            "required": false,
+            "role": {
+              "declaring_relation": "order-line",
+              "label": "buyer"
+            }
+          },
+          {
+            "required": false,
+            "role": {
+              "declaring_relation": "order-line",
+              "label": "item"
+            }
+          }
+        ],
+        "thing": 6
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.let",
+      "query.output.rows",
+      "query.pattern.has",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.pattern.value",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:insert_many:typeql -->
 ```typeql
-given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $player_0_0: string, $player_1_0: string; match { $player2 isa! account; { $player_0_0 == "{player_0_0_iid_0}"; $player2 iid {player_0_0_iid_0}; }; }; { $player3 isa! item; { $player_1_0 == "{player_1_0_iid_0}"; $player3 iid {player_1_0_iid_0}; }; }; let $ordinal1 = $ordinal_input; insert $root0 isa order-line; insert if { isset $field_0_0; } then { $root0 has order-id == $field_0_0; }; if { isset $field_1_0; } then { $root0 has quantity == $field_1_0; }; $root0 links (buyer: $player2); $root0 links (item: $player3); select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1, "_role_0_players": [ match $root0 links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $root0 links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
-```
-
-### Input counts and columns
-
-<!-- walkthrough:insert_many:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 245,
-      "row_count": 2
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "ordinal_input",
-        "value_type": "integer"
-      },
-      {
-        "optional": true,
-        "public_name": "field_0_0",
-        "value_type": "string"
-      },
-      {
-        "optional": true,
-        "public_name": "field_1_0",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "player_0_0",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "player_1_0",
-        "value_type": "string"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:insert_many:raw -->
-```json
-"raw documents: not exposed by manager result"
+given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+ $PlanFetchRole0 isa! $PlanFetchRole0Type; 
+ let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
+ let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
+}; try { $order_line links (item: $PlanFetchRole1); 
+ $PlanFetchRole1 isa! $PlanFetchRole1Type; 
+ let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
+ let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
+}; fetch { "_iid": iid($order_line), "_type": label($PlanFetchType), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
 ```
 
 ### Typed result
@@ -1646,13 +2650,13 @@ given $ordinal_input: integer, $field_0_0: string?, $field_1_0: integer?, $playe
 
 ## Delete and read the snapshot
 
-Delete item `M1` by its typed IID and return its last values, including stock 8. The returned record is marked deleted.
+Delete item `M1` by its typed IID and return its last values, including stock 8. The returned model is marked deleted.
 
 ### Typescript
 
 <!-- walkthrough:delete_returning:call:typescript -->
 ```typescript
-Item.manager(db).deleteReturning(iid)
+const deleted = await db.write(Item.where(Item.iid.eq(iid)).delete());
 ```
 
 ### Rust
@@ -1666,72 +2670,102 @@ let deleted: Vec<Item> = db.write(Item::all().where_iid(iid).delete()).await?;
 
 <!-- walkthrough:delete_returning:call:c -->
 ```c
-type_bridge_database_manager_delete_returning(database, &tb_walkthrough_item_model, *iid, NULL, NULL, &deleted, &diagnostics);
+tb_walkthrough_item_handle_t item;
+tb_step_t step;
+OK(tb_walkthrough_item_all(p, &item));
+OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+OK(tb_walkthrough_item_delete(p, item, &step));
+OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &deleted,
+                              &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:delete_returning:plan -->
 ```json
-{
-  "fingerprint": {
-    "algorithm": "sha256",
-    "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "cd07f3e6f4966a3f574808ff46f232444433eef8cbbc19aeed1507121d63e36f",
-    "domain": "typebridge.execution-program-shape"
-  },
-  "source": "explain"
-}
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "binding": 0,
+            "iid": "0x1e00020000000000002711",
+            "kind": "iid"
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      },
+      {
+        "items": [
+          {
+            "binding": 0,
+            "kind": "thing"
+          }
+        ],
+        "kind": "delete"
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.output.rows",
+      "query.pattern.iid",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.delete",
+      "query.write.delete-snapshot"
+    ]
+  }
+]
 ```
 
 ### TypeQL
 
 <!-- walkthrough:delete_returning:typeql -->
 ```typeql
-match $root0 isa! item; $root0 iid {root_iids}; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
+given $delete_snapshot_iid0: string; match $item isa item; let $delete_snapshot_iid1 = iid($item); $delete_snapshot_iid1 == $delete_snapshot_iid0; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
-match $root0 isa! item; $root0 iid {root_iids}; delete $root0;
-```
-
-### Input counts and columns
-
-<!-- walkthrough:delete_returning:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 0,
-      "row_count": 0
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "in0",
-        "value_type": "string"
-      }
-    ]
-  },
-  {
-    "given": {
-      "canonical_bytes": 0,
-      "row_count": 0
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "in0",
-        "value_type": "string"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:delete_returning:raw -->
-```json
-"raw documents: not exposed by manager result"
+given $delete_snapshot_iid0: string; match $item isa item; let $delete_snapshot_iid1 = iid($item); $delete_snapshot_iid1 == $delete_snapshot_iid0; delete $item;
 ```
 
 ### Typed result
@@ -1752,22 +2786,20 @@ match $root0 isa! item; $root0 iid {root_iids}; delete $root0;
 
 ## One transaction with dependent plans
 
-Stage a new account `A2`, a new item `I2`, and order line `O2` in one transaction. The third plan matches the keys inserted by the first two, so those players are visible before commit. The programs assert the order line points to the new account and item. Inserted selections cannot be bound as role-player match handles, so this uses three staged plans with subsequent key matches.
+Stage a new account `A2`, a new item `I2`, and order line `O2` in one transaction. The third statement matches the keys inserted by the first two, so those players are visible before commit. The programs assert the order line points to the new account and item.
 
 ### Typescript
 
 <!-- walkthrough:staged_transaction:call:typescript -->
 ```typescript
-const newAccount = Plan.build(() => Account.insert({ accountId: "A2", balance: 20n }));
-const newItem = Plan.build(() => Item.insert({ price: 4n, sku: "I2", stock: 3n }));
-const newOrder = Plan.build(() => {
-  const buyer = Account.match("A2");
-  const item = Item.match("I2");
-  return OrderLine.insert({ orderId: "O2", quantity: 1n, buyer, item });
-});
-const tx = db.stagedTransaction();
-const pending = [tx.stage(newAccount), tx.stage(newItem), tx.stage(newOrder)];
-await tx.commit();
+const [account, item, order] = await db.write(tx => [
+  tx.stage(Account.insert({ accountId: "A2", balance: 20n })),
+  tx.stage(Item.insert({ sku: "I2", price: 4n, stock: 3n })),
+  tx.stage(OrderLine.insert({
+    orderId: "O2", quantity: 1n, buyer: Account.get("A2"), item: Item.get("I2"),
+  })),
+]);
+const answers = [...account, ...item, ...order];
 ```
 
 ### Rust
@@ -1780,485 +2812,503 @@ let item = tx.stage(Item::insert("I2").price(4).stock(3))?;
 let order = tx.stage(OrderLine::insert().order_id("O2").quantity(1)
     .buyer(&Account::get("A2")).item(&Item::get("I2")))?;
 tx.commit().await?;
-let (account, item, orders) = (account.result()?, item.result()?, order.result()?);
+let (accounts, items, orders) = (account.result()?, item.result()?, order.result()?);
 ```
 
 ### C
 
 <!-- walkthrough:staged_transaction:call:c -->
 ```c
-type_bridge_plan_builder_t *p[3] = {recording(), recording(), recording()};
-tb_walkthrough_account_plan_t account_plan;
-tb_walkthrough_item_plan_t item_plan;
-tb_walkthrough_order_line_plan_t order_plan;
-tb_walkthrough_account_insert_t account = {
+tb_walkthrough_account_values_t account = {
     .account_id = "A2", .balance = 20, .has_balance = true};
-tb_walkthrough_item_insert_t item = {.sku = "I2",
-                                     .price = 4,
-                                     .has_price = true,
-                                     .stock = 3,
-                                     .has_stock = true};
-OK(tb_walkthrough_account_insert(p[0], &account, &account_plan));
-OK(tb_walkthrough_item_insert(p[1], &item, &item_plan));
+tb_walkthrough_item_values_t item = {
+    .sku = "I2", .price = 4, .has_price = true, .stock = 3, .has_stock = true};
 tb_walkthrough_account_handle_t buyer;
-tb_walkthrough_item_handle_t product;
-OK(tb_walkthrough_account_match(p[2], "A2", &buyer));
-OK(tb_walkthrough_item_match(p[2], "I2", &product));
-tb_walkthrough_order_line_insert_t order = {.order_id = "O2",
-                                             .has_order_id = true,
-                                             .quantity = 1,
-                                             .has_quantity = true,
-                                             .buyer = buyer,
-                                             .item = product};
-OK(tb_walkthrough_order_line_insert(p[2], &order, &order_plan));
-uint32_t selection[3] = {account_plan.selection, item_plan.selection,
-                         order_plan.selection};
-type_bridge_staged_transaction_t *tx = NULL;
-type_bridge_pending_t *pending[3] = {NULL};
-OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                    &tx, &diagnostics));
+tb_walkthrough_item_handle_t bought;
+tb_step_t steps[3];
+OK(tb_walkthrough_account_insert(p, &account, &steps[0], NULL));
+OK(tb_walkthrough_item_insert(p, &item, &steps[1], NULL));
+OK(tb_walkthrough_account_get(p, "A2", &buyer));
+OK(tb_walkthrough_item_get(p, "I2", &bought));
+tb_walkthrough_order_line_values_t order = {.order_id = "O2", .has_order_id = true,
+                                            .quantity = 1, .has_quantity = true,
+                                            .buyer = buyer, .item = bought};
+OK(tb_walkthrough_order_line_insert(p, &order, &steps[2], NULL));
+OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
+                                    &diagnostics));
 for (size_t i = 0; i < 3; ++i)
-  OK(type_bridge_staged_transaction_stage_selection(
-      tx, p[i], selection[i], &pending[i], &diagnostics));
+  OK(type_bridge_staged_transaction_stage_step(tx, p, &steps[i], 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                               &staged[i], &diagnostics));
 OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
+for (size_t i = 0; i < 3; ++i)
+  OK(type_bridge_staged_step_rows(staged[i], &answers[i], &diagnostics));
 ```
 
 ### Plan
 
 <!-- walkthrough:staged_transaction:plan -->
 ```json
-{
-  "plans": [
-    {
-      "bindings": [
-        {
-          "id": 0,
-          "variable": "account"
-        }
-      ],
-      "format": "typebridge.query-plan/v3",
-      "functions": [],
-      "inputs": [
-        {
-          "id": 0,
-          "optional": false,
-          "public_name": "account_id",
-          "value_type": "string"
-        },
-        {
-          "id": 1,
-          "optional": false,
-          "public_name": "balance",
-          "value_type": "long"
-        }
-      ],
-      "managed_semantics": {
-        "algorithm": "sha256",
-        "canonicalization": "typebridge.managed-semantic/v1",
-        "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
-        "domain": "typebridge.schema.managed-semantic",
-        "semantic_profile": "typedb-3.13.6/v1"
+[
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "account"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "account_id",
+        "value_type": "string"
       },
-      "operation": {
-        "kind": "write",
-        "returns": "rows"
-      },
-      "output": {
-        "columns": [],
-        "kind": "rows"
-      },
-      "pipeline": [
-        {
-          "kind": "insert",
-          "things": [
-            {
-              "binding": 0,
-              "fields": [
-                [
-                  {
-                    "attribute": "account-id",
-                    "owner": {
-                      "kind": "entity",
-                      "label": "account"
-                    }
-                  },
-                  {
-                    "column": 0,
-                    "kind": "input"
-                  }
-                ],
-                [
-                  {
-                    "attribute": "balance",
-                    "owner": {
-                      "kind": "entity",
-                      "label": "account"
-                    }
-                  },
-                  {
-                    "column": 1,
-                    "kind": "input"
-                  }
-                ]
-              ],
-              "players": [],
-              "type_id": {
-                "kind": "entity",
-                "label": "account"
-              }
-            }
-          ]
-        },
-        {
-          "kind": "fetch",
-          "roles": [],
-          "thing": 0
-        }
-      ],
-      "required_capabilities": [
-        "query.fetch.thing",
-        "query.input.columns",
-        "query.input.given-rows",
-        "query.output.rows",
-        "query.plan",
-        "query.plan.v3",
-        "query.write.insert"
-      ]
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "balance",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
     },
-    {
-      "bindings": [
-        {
-          "id": 0,
-          "variable": "item"
-        }
-      ],
-      "format": "typebridge.query-plan/v3",
-      "functions": [],
-      "inputs": [
-        {
-          "id": 0,
-          "optional": false,
-          "public_name": "price",
-          "value_type": "long"
-        },
-        {
-          "id": 1,
-          "optional": false,
-          "public_name": "sku",
-          "value_type": "string"
-        },
-        {
-          "id": 2,
-          "optional": false,
-          "public_name": "stock",
-          "value_type": "long"
-        }
-      ],
-      "managed_semantics": {
-        "algorithm": "sha256",
-        "canonicalization": "typebridge.managed-semantic/v1",
-        "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
-        "domain": "typebridge.schema.managed-semantic",
-        "semantic_profile": "typedb-3.13.6/v1"
-      },
-      "operation": {
-        "kind": "write",
-        "returns": "rows"
-      },
-      "output": {
-        "columns": [],
-        "kind": "rows"
-      },
-      "pipeline": [
-        {
-          "kind": "insert",
-          "things": [
-            {
-              "binding": 0,
-              "fields": [
-                [
-                  {
-                    "attribute": "price",
-                    "owner": {
-                      "kind": "entity",
-                      "label": "item"
-                    }
-                  },
-                  {
-                    "column": 0,
-                    "kind": "input"
-                  }
-                ],
-                [
-                  {
-                    "attribute": "sku",
-                    "owner": {
-                      "kind": "entity",
-                      "label": "item"
-                    }
-                  },
-                  {
-                    "column": 1,
-                    "kind": "input"
-                  }
-                ],
-                [
-                  {
-                    "attribute": "stock",
-                    "owner": {
-                      "kind": "entity",
-                      "label": "item"
-                    }
-                  },
-                  {
-                    "column": 2,
-                    "kind": "input"
-                  }
-                ]
-              ],
-              "players": [],
-              "type_id": {
-                "kind": "entity",
-                "label": "item"
-              }
-            }
-          ]
-        },
-        {
-          "kind": "fetch",
-          "roles": [],
-          "thing": 0
-        }
-      ],
-      "required_capabilities": [
-        "query.fetch.thing",
-        "query.input.columns",
-        "query.input.given-rows",
-        "query.output.rows",
-        "query.plan",
-        "query.plan.v3",
-        "query.write.insert"
-      ]
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
     },
-    {
-      "bindings": [
-        {
-          "id": 0,
-          "variable": "account"
-        },
-        {
-          "id": 1,
-          "variable": "account_account_id"
-        },
-        {
-          "id": 2,
-          "variable": "item"
-        },
-        {
-          "id": 3,
-          "variable": "item_sku"
-        },
-        {
-          "id": 4,
-          "variable": "order_line"
-        }
-      ],
-      "format": "typebridge.query-plan/v3",
-      "functions": [],
-      "inputs": [
-        {
-          "id": 0,
-          "optional": false,
-          "public_name": "account_id",
-          "value_type": "string"
-        },
-        {
-          "id": 1,
-          "optional": false,
-          "public_name": "sku",
-          "value_type": "string"
-        },
-        {
-          "id": 2,
-          "optional": false,
-          "public_name": "order_id",
-          "value_type": "string"
-        },
-        {
-          "id": 3,
-          "optional": false,
-          "public_name": "quantity",
-          "value_type": "long"
-        }
-      ],
-      "managed_semantics": {
-        "algorithm": "sha256",
-        "canonicalization": "typebridge.managed-semantic/v1",
-        "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
-        "domain": "typebridge.schema.managed-semantic",
-        "semantic_profile": "typedb-3.13.6/v1"
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "account-id",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "account"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "balance",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "account"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "account"
+            }
+          }
+        ]
       },
-      "operation": {
-        "kind": "write",
-        "returns": "rows"
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  },
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "item"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "price",
+        "value_type": "long"
       },
-      "output": {
-        "columns": [],
-        "kind": "rows"
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
       },
-      "pipeline": [
-        {
-          "kind": "match",
-          "patterns": [
-            {
-              "binding": 0,
-              "include_subtypes": false,
-              "kind": "isa",
-              "type_id": {
-                "kind": "entity",
-                "label": "account"
-              }
-            },
-            {
-              "binding": 2,
-              "include_subtypes": false,
-              "kind": "isa",
-              "type_id": {
-                "kind": "entity",
-                "label": "item"
-              }
-            },
-            {
-              "attribute": 1,
-              "attribute_id": "account-id",
-              "kind": "has",
-              "owner": 0
-            },
-            {
-              "attribute": 3,
-              "attribute_id": "sku",
-              "kind": "has",
-              "owner": 2
-            },
-            {
-              "comparator": "equal",
-              "kind": "value",
-              "left": {
-                "binding": 1,
-                "kind": "binding"
-              },
-              "right": {
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "stock",
+        "value_type": "long"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 0,
+            "fields": [
+              [
+                {
+                  "attribute": "price",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 0,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "sku",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 1,
+                  "kind": "input"
+                }
+              ],
+              [
+                {
+                  "attribute": "stock",
+                  "owner": {
+                    "kind": "entity",
+                    "label": "item"
+                  }
+                },
+                {
+                  "column": 2,
+                  "kind": "input"
+                }
+              ]
+            ],
+            "players": [],
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [],
+        "thing": 0
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.output.rows",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  },
+  {
+    "bindings": [
+      {
+        "id": 0,
+        "variable": "account"
+      },
+      {
+        "id": 1,
+        "variable": "account_account_id"
+      },
+      {
+        "id": 2,
+        "variable": "item"
+      },
+      {
+        "id": 3,
+        "variable": "item_sku"
+      },
+      {
+        "id": 4,
+        "variable": "account_order_id"
+      },
+      {
+        "id": 5,
+        "variable": "account_quantity"
+      },
+      {
+        "id": 6,
+        "variable": "order_line"
+      }
+    ],
+    "format": "typebridge.query-plan/v3",
+    "functions": [],
+    "inputs": [
+      {
+        "id": 0,
+        "optional": false,
+        "public_name": "order_id",
+        "value_type": "string"
+      },
+      {
+        "id": 1,
+        "optional": false,
+        "public_name": "quantity",
+        "value_type": "long"
+      },
+      {
+        "id": 2,
+        "optional": false,
+        "public_name": "account_id",
+        "value_type": "string"
+      },
+      {
+        "id": 3,
+        "optional": false,
+        "public_name": "sku",
+        "value_type": "string"
+      }
+    ],
+    "managed_semantics": {
+      "algorithm": "sha256",
+      "canonicalization": "typebridge.managed-semantic/v1",
+      "digest": "2570099d0a370ee35940a05381b04bf7174ad4d7b8a212718b9ec4536146e342",
+      "domain": "typebridge.schema.managed-semantic",
+      "semantic_profile": "typedb-3.13.6/v1"
+    },
+    "operation": {
+      "kind": "write",
+      "returns": "rows"
+    },
+    "output": {
+      "columns": [],
+      "kind": "rows"
+    },
+    "pipeline": [
+      {
+        "kind": "match",
+        "patterns": [
+          {
+            "binding": 0,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "account"
+            }
+          },
+          {
+            "binding": 2,
+            "include_subtypes": true,
+            "kind": "isa",
+            "type_id": {
+              "kind": "entity",
+              "label": "item"
+            }
+          },
+          {
+            "attribute": 1,
+            "attribute_id": "account-id",
+            "kind": "has",
+            "owner": 0
+          },
+          {
+            "attribute": 3,
+            "attribute_id": "sku",
+            "kind": "has",
+            "owner": 2
+          },
+          {
+            "binding": 4,
+            "expr": {
+              "kind": "operand",
+              "value": {
                 "column": 0,
                 "kind": "input"
               }
             },
-            {
-              "comparator": "equal",
-              "kind": "value",
-              "left": {
-                "binding": 3,
-                "kind": "binding"
-              },
-              "right": {
+            "kind": "let"
+          },
+          {
+            "binding": 5,
+            "expr": {
+              "kind": "operand",
+              "value": {
                 "column": 1,
                 "kind": "input"
               }
-            }
-          ]
-        },
-        {
-          "kind": "insert",
-          "things": [
-            {
-              "binding": 4,
-              "fields": [
-                [
-                  {
-                    "attribute": "order-id",
-                    "owner": {
-                      "kind": "relation",
-                      "label": "order-line"
-                    }
-                  },
-                  {
-                    "column": 2,
-                    "kind": "input"
-                  }
-                ],
-                [
-                  {
-                    "attribute": "quantity",
-                    "owner": {
-                      "kind": "relation",
-                      "label": "order-line"
-                    }
-                  },
-                  {
-                    "column": 3,
-                    "kind": "input"
-                  }
-                ]
-              ],
-              "players": [
-                [
-                  {
-                    "declaring_relation": "order-line",
-                    "label": "buyer"
-                  },
-                  0
-                ],
-                [
-                  {
-                    "declaring_relation": "order-line",
-                    "label": "item"
-                  },
-                  2
-                ]
-              ],
-              "type_id": {
-                "kind": "relation",
-                "label": "order-line"
-              }
-            }
-          ]
-        },
-        {
-          "kind": "fetch",
-          "roles": [
-            {
-              "required": false,
-              "role": {
-                "declaring_relation": "order-line",
-                "label": "buyer"
-              }
             },
-            {
-              "required": false,
-              "role": {
-                "declaring_relation": "order-line",
-                "label": "item"
-              }
+            "kind": "let"
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 1,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 2,
+              "kind": "input"
             }
-          ],
-          "thing": 4
-        }
-      ],
-      "required_capabilities": [
-        "query.fetch.thing",
-        "query.input.columns",
-        "query.input.given-rows",
-        "query.output.rows",
-        "query.pattern.has",
-        "query.pattern.isa",
-        "query.pattern.value",
-        "query.plan",
-        "query.plan.v3",
-        "query.write.insert"
-      ]
-    }
-  ],
-  "source": "canonical_bytes"
-}
+          },
+          {
+            "comparator": "equal",
+            "kind": "value",
+            "left": {
+              "binding": 3,
+              "kind": "binding"
+            },
+            "right": {
+              "column": 3,
+              "kind": "input"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "insert",
+        "things": [
+          {
+            "binding": 6,
+            "fields": [
+              [
+                {
+                  "attribute": "order-id",
+                  "owner": {
+                    "kind": "relation",
+                    "label": "order-line"
+                  }
+                },
+                {
+                  "binding": 4,
+                  "kind": "binding"
+                }
+              ],
+              [
+                {
+                  "attribute": "quantity",
+                  "owner": {
+                    "kind": "relation",
+                    "label": "order-line"
+                  }
+                },
+                {
+                  "binding": 5,
+                  "kind": "binding"
+                }
+              ]
+            ],
+            "players": [
+              [
+                {
+                  "declaring_relation": "order-line",
+                  "label": "buyer"
+                },
+                0
+              ],
+              [
+                {
+                  "declaring_relation": "order-line",
+                  "label": "item"
+                },
+                2
+              ]
+            ],
+            "type_id": {
+              "kind": "relation",
+              "label": "order-line"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "fetch",
+        "roles": [
+          {
+            "required": false,
+            "role": {
+              "declaring_relation": "order-line",
+              "label": "buyer"
+            }
+          },
+          {
+            "required": false,
+            "role": {
+              "declaring_relation": "order-line",
+              "label": "item"
+            }
+          }
+        ],
+        "thing": 6
+      }
+    ],
+    "required_capabilities": [
+      "query.fetch.thing",
+      "query.input.columns",
+      "query.input.given-rows",
+      "query.let",
+      "query.output.rows",
+      "query.pattern.has",
+      "query.pattern.isa",
+      "query.pattern.isa-subtypes",
+      "query.pattern.value",
+      "query.plan",
+      "query.plan.v3",
+      "query.write.insert"
+    ]
+  }
+]
 ```
 
 ### TypeQL
@@ -2269,7 +3319,7 @@ given $account_id: string, $balance: integer; insert $account isa account, has a
 
 given $price: integer, $sku: string, $stock: integer; insert $item isa item, has price == $price, has sku == $sku, has stock == $stock; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 
-given $account_id: string, $sku: string, $order_id: string, $quantity: integer; match $account isa! account; $item isa! item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
+given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; match $order_line isa! $PlanFetchType; try { $order_line links (buyer: $PlanFetchRole0); 
  $PlanFetchRole0 isa! $PlanFetchRole0Type; 
  let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
  let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
@@ -2278,129 +3328,6 @@ given $account_id: string, $sku: string, $order_id: string, $quantity: integer; 
  let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
  let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
 }; fetch { "_iid": iid($order_line), "_type": label($PlanFetchType), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
-```
-
-### Input counts and columns
-
-<!-- walkthrough:staged_transaction:inputs -->
-```json
-[
-  {
-    "given": {
-      "canonical_bytes": 34,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "account_id",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "balance",
-        "value_type": "integer"
-      }
-    ]
-  },
-  {
-    "given": {
-      "canonical_bytes": 47,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "price",
-        "value_type": "integer"
-      },
-      {
-        "optional": false,
-        "public_name": "sku",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "stock",
-        "value_type": "integer"
-      }
-    ]
-  },
-  {
-    "given": {
-      "canonical_bytes": 65,
-      "row_count": 1
-    },
-    "inputs": [
-      {
-        "optional": false,
-        "public_name": "account_id",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "sku",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "order_id",
-        "value_type": "string"
-      },
-      {
-        "optional": false,
-        "public_name": "quantity",
-        "value_type": "integer"
-      }
-    ]
-  }
-]
-```
-
-### Raw answer
-
-<!-- walkthrough:staged_transaction:raw -->
-```json
-[
-  {
-    "_iid": "iid:0",
-    "_type": "account",
-    "attributes": {
-      "account-id": "A2",
-      "balance": 20
-    }
-  },
-  {
-    "_iid": "iid:1",
-    "_type": "item",
-    "attributes": {
-      "price": 4,
-      "sku": "I2",
-      "stock": 3
-    }
-  },
-  {
-    "_iid": "iid:2",
-    "_role_0_attributes": {
-      "account-id": "A2",
-      "balance": 20
-    },
-    "_role_0_iid": "iid:0",
-    "_role_0_type": "account",
-    "_role_1_attributes": {
-      "price": 4,
-      "sku": "I2",
-      "stock": 3
-    },
-    "_role_1_iid": "iid:1",
-    "_role_1_type": "item",
-    "_type": "order-line",
-    "attributes": {
-      "order-id": "O2",
-      "quantity": 1
-    }
-  }
-]
 ```
 
 ### Typed result
@@ -2443,27 +3370,36 @@ given $account_id: string, $sku: string, $order_id: string, $quantity: integer; 
 
 ## Unchecked raw query
 
-Count the four order lines with raw `execute_query`. This call has no typed plan and no generated-model hydration. Its result is explicitly labelled unchecked in the transcript.
+Count the four order lines with raw `execute_query` in a raw read transaction. This call has no typed plan and no generated-model hydration. Its result is explicitly labelled unchecked in the transcript.
 
 ### Typescript
 
 <!-- walkthrough:raw_unchecked:call:typescript -->
 ```typescript
-db.executeQuery("match $x isa order-line; reduce $n = count;")
+const tx = await db.rawTransaction("read");
+try {
+  const answer = await tx.executeQuery("match $x isa order-line; reduce $n = count;");
+} finally {
+  await tx.close();
+}
 ```
 
 ### Rust
 
 <!-- walkthrough:raw_unchecked:call:rust -->
 ```rust
-db.execute_query("match $x isa order-line; reduce $n = count;", TransactionKind::Read).await?
+let mut tx = db.raw_transaction(TransactionKind::Read).await?;
+let answer = tx.execute_query("match $x isa order-line; reduce $n = count;").await?;
 ```
 
 ### C
 
 <!-- walkthrough:raw_unchecked:call:c -->
 ```c
-type_bridge_database_execute_query(database, view("match $x isa order-line; reduce $n = count;"), TYPE_BRIDGE_TRANSACTION_READ, &result, &errors);
+OK(type_bridge_database_raw_transaction(database, TYPE_BRIDGE_TRANSACTION_READ, &tx,
+                                        &errors));
+OK(type_bridge_raw_transaction_execute_query(
+    tx, text("match $x isa order-line; reduce $n = count;"), &answer, &errors));
 ```
 
 ### Raw answer

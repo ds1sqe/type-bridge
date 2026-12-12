@@ -30,17 +30,20 @@ def test_iid_normalization_preserves_references_and_user_values() -> None:
 def test_comparison_rejects_typeql_and_hydration_changes() -> None:
     first = {
         "purchase": {
-            "plan": {"pipeline": [{"kind": "insert"}]},
-            "explain": {"statements": ["insert $x isa item;"]},
+            "plan": [{"pipeline": [{"kind": "insert"}]}],
+            "explain": ["insert $x isa item;"],
             "models": [{"iid": "0xaa", "stock": 4}],
-            "raw": [{"_iid": "0xaa", "attributes": {"stock": 4}}],
         }
     }
     second = deepcopy(first)
     second["purchase"]["models"][0]["iid"] = "0xbb"
     compare.compare({"python": first, "typescript": second})
-    second["purchase"]["explain"]["statements"][0] += " "
+    second["purchase"]["explain"][0] += " "
     with pytest.raises(ValueError, match="purchase/explain"):
+        compare.compare({"python": first, "typescript": second})
+    second = deepcopy(first)
+    second["purchase"]["plan"][0]["pipeline"][0]["kind"] = "put"
+    with pytest.raises(ValueError, match="purchase/plan"):
         compare.compare({"python": first, "typescript": second})
     second = deepcopy(first)
     second["purchase"]["models"][0]["stock"] = 5
@@ -55,14 +58,13 @@ def test_transcript_rejects_missing_steps(tmp_path: Path) -> None:
         compare.read(path)
 
 
-def test_comparison_requires_authored_raw_documents_and_compares_their_values() -> None:
-    first = {"purchase": {"plan": {}, "explain": {}, "models": [], "raw": [{"stock": 4}]}}
+def test_comparison_compares_raw_answers_after_iid_normalization() -> None:
+    first = {"raw_unchecked": {"call": "", "unchecked": "", "raw": [{"iid": "0xaa", "n": 4}]}}
     second = deepcopy(first)
-    second["purchase"]["raw"] = compare.RAW_SEAM
-    with pytest.raises(ValueError, match="must expose"):
-        compare.compare({"python": first, "typescript": second})
-    second["purchase"]["raw"] = [{"stock": 5}]
-    with pytest.raises(ValueError, match="purchase/raw differs"):
+    second["raw_unchecked"]["raw"][0]["iid"] = "0xbb"
+    compare.compare({"python": first, "typescript": second})
+    second["raw_unchecked"]["raw"][0]["n"] = 5
+    with pytest.raises(ValueError, match="raw_unchecked/raw differs"):
         compare.compare({"python": first, "typescript": second})
 
 
@@ -72,13 +74,8 @@ def test_page_checks_exact_statement_bytes_and_rejects_missing_or_duplicate_bloc
     case = {
         "purchase": {
             "call": "Item.insert(sku='I1')",
-            "plan": {"source": "canonical_bytes", "plan": {"bindings": []}},
-            "explain": {
-                "statements": ["insert $x isa item;\nfetch { $x.* };"],
-                "given": {"row_count": 1, "canonical_bytes": 12},
-                "inputs": [],
-            },
-            "raw": [{"_iid": "0xaa"}],
+            "plan": [{"bindings": []}],
+            "explain": ["insert $x isa item;\nfetch { $x.* };"],
             "models": [{"iid": "0xaa", "stock": 4}],
         }
     }
@@ -116,19 +113,3 @@ def test_page_checks_exact_statement_bytes_and_rejects_missing_or_duplicate_bloc
         path.write_bytes(changed.encode())
         with pytest.raises(ValueError, match=message):
             compare.check_page(path, transcripts)
-
-
-def test_page_checks_a_missing_rust_call_as_prose(tmp_path: Path) -> None:
-    note = "Rust steps have no lookup by IID yet."
-    transcript = {"rust": {"typed_iid": {"call": note, "plan": {}, "explain": {"statements": []}}}}
-    page = "\n\n".join(
-        f"<!-- walkthrough:{marker} -->\n"
-        + (value if language == "rust" else f"```{language}\n{value}\n```")
-        for marker, (language, value) in compare.page_blocks(transcript).items()
-    )
-    path = tmp_path / "page.md"
-    path.write_text(page)
-    compare.check_page(path, transcript)
-    path.write_text(page.replace("lookup by IID", "update by IID"))
-    with pytest.raises(ValueError, match="typed_iid:call:rust differs byte for byte"):
-        compare.check_page(path, transcript)

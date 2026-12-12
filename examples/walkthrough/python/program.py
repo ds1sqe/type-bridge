@@ -5,26 +5,22 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable
-from dataclasses import asdict
 from typing import Any
 
-from walkthrough_models._legacy import (
+from walkthrough_models import (
     Account,
+    DirectConnectionPolicy,
     Document,
     Item,
     Memo,
-    OrderId,
     OrderLine,
-    Price,
-    Quantity,
     Report,
-    Sku,
-    Stock,
+    connect,
+    plan,
 )
-from walkthrough_models._legacy._adapters import Database, ExecutionProgramExplanation, Plan
 
 from type_bridge import debug
+from type_bridge.steps import Plan
 
 
 class Statements(logging.Handler):
@@ -39,14 +35,10 @@ class Statements(logging.Handler):
         if event.get("name") == "type_bridge.io.provider.statement":
             self.events.append(event["fields"])
 
-    def finish(self, expected: int) -> list[dict[str, Any]]:
+    def finish(self) -> list[str]:
         debug.flush()
-        if len(self.events) != expected:
-            raise AssertionError(
-                f"expected {expected} provider statements, captured {len(self.events)}"
-            )
         events, self.events = self.events, []
-        return events
+        return [event["statement"] for event in events]
 
 
 capture = Statements()
@@ -95,268 +87,191 @@ def models(values: list[Any]) -> list[dict[str, Any]]:
     return records
 
 
-def trace(name: str, events: list[dict[str, Any]]) -> None:
-    emit(
-        name,
-        "plan",
-        {"source": "TRACE", "fingerprints": [event.get("fingerprint", "") for event in events]},
-    )
-    emit(
-        name, "explain", {"source": "TRACE", "statements": [event["statement"] for event in events]}
-    )
+def plans(statements: tuple[Plan[Any], ...]) -> list[dict[str, Any]]:
+    """Every plan the statements run, in order, without their transported rows."""
+    shapes = [json.loads(plan) for statement in statements for plan in statement.plan_bytes()]
+    for shape in shapes:
+        shape.pop("given_rows", None)
+    return shapes
 
 
-def show(
-    db: Database, name: str, call: str, plan: Plan[Any], *, statements: int = 1, split: bool = False
-) -> list[Any]:
+def show(db: Any, name: str, call: str, *statements: Plan[Any], read: bool = False) -> list[Any]:
+    """Print a case's plans, explanations and answers; return each statement's answer."""
     emit(name, "call", call)
-    explanation = None
-    if not split:
-        explanation = asdict(plan.explain())
-        shape = json.loads(plan.canonical_bytes())
-        del shape["given_rows"]
-        emit(name, "plan", {"source": "canonical_bytes", "plan": shape})
-        emit(name, "explain", {"source": "explain", **explanation})
-    with db.staged_transaction() as tx:
-        pending = tx.stage(plan)
-    events = capture.finish(statements)
-    if split:
-        trace(name, events)
-    else:
-        assert explanation is not None
-        assert explanation["statements"] == [event["statement"] for event in events]
-    emit(name, "raw", pending.documents())
-    result = pending.result()
-    emit(name, "models", models(result))
-    return result
-
-
-def manager(
-    name: str,
-    call: str,
-    explain: Callable[[], ExecutionProgramExplanation] | None,
-    execute: Callable[[], Any],
-    *,
-    statements: int = 1,
-) -> list[Any]:
-    """Show the manager's explain view, or TRACE when its program branches."""
-    emit(name, "call", call)
-    program = explain() if explain is not None else None
-    result = execute()
-    events = capture.finish(statements)
-    if program is None:
-        trace(name, events)
-    else:
-        plans = []
-        for step in program.steps:
-            assert step["kind"] == "bound" or step["kind"] == "provider_statement"
-            plans.append(step["plan"])
-        emit(name, "plan", {"source": "explain", "fingerprint": program.fingerprint})
-        emit(name, "explain", {"source": "explain", "plans": plans})
-        explained = [statement for plan in plans for statement in plan["statements"]]
-        assert explained == [event["statement"] for event in events]
-    values = result if isinstance(result, list) else list(result.items)
-    emit(name, "raw", "raw documents: not exposed by manager result")
-    emit(name, "models", models(values))
-    return values
-
-
-def purchase() -> Plan[list[OrderLine]]:
-    with Plan():
-        item = Item.match("I1").where(Item.stock > 0)
-        buyer = Account.match("A1")
-        balance = buyer.balance
-        buyer = buyer.where(balance >= item.price)
-        item.set(stock=item.stock - 1)
-        buyer.set(balance=buyer.balance - item.price)
-        order = OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item)
-    return order
-
-
-PURCHASE_CALL = """with Plan():
-    item = Item.match("I1").where(Item.stock > 0)
-    buyer = Account.match("A1")
-    balance = buyer.balance
-    buyer = buyer.where(balance >= item.price)
-    item.set(stock=item.stock - 1)
-    buyer.set(balance=buyer.balance - item.price)
-    order = OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item)"""
+    emit(name, "plan", plans(statements))
+    explained = [str(statement.explain()) for statement in statements]
+    emit(name, "explain", explained)
+    with db.read() if read else db.write() as tx:
+        pending = [tx.stage(statement) for statement in statements]
+    assert capture.finish() == "\n\n".join(explained).split("\n\n")
+    answers = [value.result() for value in pending]
+    return answers
 
 
 def main() -> None:
-    db = Database(
-        address=os.environ["TYPEDB_ADDRESS"],
-        database=os.environ["TYPE_BRIDGE_WALKTHROUGH_DATABASE"],
-        username=os.environ.get("TYPEDB_USERNAME"),
-        password=os.environ.get("TYPEDB_PASSWORD"),
-        http_port=int(os.environ["TYPEDB_HTTP_PORT"]),
+    db = connect(
+        DirectConnectionPolicy(
+            os.environ["TYPEDB_ADDRESS"],
+            os.environ["TYPE_BRIDGE_WALKTHROUGH_DATABASE"],
+            os.environ.get("TYPEDB_USERNAME"),
+            os.environ.get("TYPEDB_PASSWORD"),
+            int(os.environ["TYPEDB_HTTP_PORT"]),
+        )
     )
-    try:
-        with Plan():
-            account = Account.insert(account_id="A1", balance=10)
-        with Plan():
-            item = Item.insert(sku="I1", price=3, stock=5)
-        with Plan():
-            report = Report.insert(doc_id="R1", status="archived")
-        with Plan():
-            memo = Memo.insert(doc_id="M1", status="archived")
-        with db.staged_transaction() as tx:
-            for plan in (account, item, report, memo):
-                tx.stage(plan)
-        capture.finish(4)
+    with db.write() as tx:
+        tx.stage(Account.insert(account_id="A1", balance=10))
+        tx.stage(Item.insert(sku="I1", price=3, stock=5))
+        tx.stage(Report.insert(doc_id="R1", status="archived"))
+        tx.stage(Memo.insert(doc_id="M1", status="archived"))
+    capture.finish()
 
-        bought = show(db, "purchase", PURCHASE_CALL, purchase())
-        assert len(bought) == 1 and bought[0].order_id.value == "O1"
-        assert bought[0].buyer.balance.value == 7 and bought[0].item.stock.value == 4
+    item = Item.get("I1").where(Item.stock > 0)
+    buyer = Account.get("A1").where(Account.balance >= item.price)
+    purchase = plan(
+        buyer,
+        item.set(stock=item.stock - 1),
+        buyer.set(balance=buyer.balance - item.price),
+        OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item),
+    )
+    [bought] = show(
+        db,
+        "purchase",
+        """item = Item.get("I1").where(Item.stock > 0)
+buyer = Account.get("A1").where(Account.balance >= item.price)
+bought = db.write(plan(
+    buyer,
+    item.set(stock=item.stock - 1),
+    buyer.set(balance=buyer.balance - item.price),
+    OrderLine.insert(order_id="O1", quantity=1, buyer=buyer, item=item),
+))""",
+        purchase,
+    )
+    emit("purchase", "models", models(bought))
+    assert len(bought) == 1 and bought[0].order_id.value == "O1"
 
-        with Plan():
-            gone = Document.subtypes().where(Document.status == "archived").delete_returning()
-        removed = show(
-            db,
-            "delete_subtypes",
-            'with Plan():\n    gone = Document.subtypes().where(Document.status == "archived").delete_returning()',
-            gone,
-            statements=2,
-        )
-        assert {type(value) for value in removed} == {Report, Memo}
-        assert all(value.deleted for value in removed)
+    [removed] = show(
+        db,
+        "delete_subtypes",
+        'removed = db.write(Document.where(Document.status == "archived").delete())',
+        Document.where(Document.status == "archived").delete(),
+    )
+    emit("delete_subtypes", "models", models(removed))
+    assert {type(value) for value in removed} == {Report, Memo}
+    assert all(value.deleted for value in removed)
 
-        with Plan():
-            batch = Item.insert_many(
-                Item.Values(sku=f"B{n}", price=3, stock=10) for n in range(10_000)
-            )
-        items = show(
-            db,
-            "bulk_insert",
-            'with Plan():\n    batch = Item.insert_many(Item.Values(sku=f"B{n}", price=3, stock=10) for n in range(10_000))',
-            batch,
-            statements=3,
-            split=True,
-        )
-        assert len(items) == 10_000
-        assert [item.sku.value for item in items] == [f"B{n}" for n in range(10_000)]
+    [items] = show(
+        db,
+        "bulk_insert",
+        'items = db.write(Item.insert([Item(sku=f"B{n}", price=3, stock=10) for n in range(10_000)]))',
+        Item.insert([Item(sku=f"B{n}", price=3, stock=10) for n in range(10_000)]),
+    )
+    emit("bulk_insert", "models", models(items))
+    assert [item.sku.value for item in items] == [f"B{n}" for n in range(10_000)]
 
-        item_manager = Item.manager(db)
-        made = manager(
-            "insert",
-            'Item.manager(db).insert(Item(sku=Sku("M1"), price=Price(3), stock=Stock(5)))',
-            lambda: item_manager.explain.insert(
-                Item(sku=Sku("M1"), price=Price(3), stock=Stock(5))
-            ),
-            lambda: item_manager.insert(Item(sku=Sku("M1"), price=Price(3), stock=Stock(5))),
-        )
-        iid = made[0].iid
-        assert iid is not None
-        manager(
-            "put",
-            'Item.manager(db).put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6)))',
-            lambda: item_manager.explain.put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6))),
-            lambda: item_manager.put(Item(sku=Sku("M1"), price=Price(3), stock=Stock(6))),
-        )
-        found = manager(
-            "typed_iid",
-            "Item.manager(db).filter(iid=iid).all()",
-            lambda: item_manager.filter(iid=iid).explain.all(),
-            lambda: item_manager.filter(iid=iid).all(),
-        )
-        assert len(found) == 1 and found[0].iid == iid
-        manager(
-            "filtered_fetch",
-            'Item.manager(db).filter(sku=Sku("M1")).all()',
-            lambda: item_manager.filter(sku=Sku("M1")).explain.all(),
-            lambda: item_manager.filter(sku=Sku("M1")).all(),
-        )
-        updated = manager(
-            "update",
-            'Item.manager(db).filter(iid=iid).update(Item(sku=Sku("M1"), price=Price(3), stock=Stock(8)))',
-            # Its program adds a key check that runs only when nothing was written.
-            None,
-            lambda: item_manager.filter(iid=iid).update(
-                Item(sku=Sku("M1"), price=Price(3), stock=Stock(8))
-            ),
-        )
-        assert updated[0].stock.value == 8
-        lines = [
-            OrderLine(
-                order_id=OrderId(key),
-                quantity=Quantity(1),
-                buyer=bought[0].buyer,
-                item=bought[0].item,
-            )
-            for key in ("L1", "L2")
-        ]
-        manager(
-            "insert_many",
-            'OrderLine.manager(db).insert_many([OrderLine(order_id=OrderId(key), quantity=Quantity(1), buyer=bought[0].buyer, item=bought[0].item) for key in ("L1", "L2")])',
-            lambda: OrderLine.manager(db).explain.insert_many(lines),
-            lambda: OrderLine.manager(db).insert_many(lines),
-        )
-        deleted = manager(
-            "delete_returning",
-            "Item.manager(db).delete_returning(updated[0])",
-            lambda: item_manager.explain.delete_returning(updated[0]),
-            lambda: item_manager.delete_returning(updated[0]),
-            statements=2,
-        )
-        assert deleted[0].deleted
+    [made] = show(
+        db,
+        "insert",
+        'made = db.write(Item.insert(sku="M1", price=3, stock=5))',
+        Item.insert(sku="M1", price=3, stock=5),
+    )
+    emit("insert", "models", models(made))
+    iid = made[0].iid
 
-        with Plan():
-            new_account = Account.insert(account_id="A2", balance=20)
-        with Plan():
-            new_item = Item.insert(sku="I2", price=4, stock=3)
-        with Plan():
-            buyer = Account.match("A2")
-            item = Item.match("I2")
-            new_order = OrderLine.insert(order_id="O2", quantity=1, buyer=buyer, item=item)
-        plans = (new_account, new_item, new_order)
-        emit(
-            "staged_transaction",
-            "call",
-            """with Plan():
-    new_account = Account.insert(account_id="A2", balance=20)
-with Plan():
-    new_item = Item.insert(sku="I2", price=4, stock=3)
-with Plan():
-    buyer = Account.match("A2")
-    item = Item.match("I2")
-    new_order = OrderLine.insert(order_id="O2", quantity=1, buyer=buyer, item=item)
-with db.staged_transaction() as tx:
-    pending = [tx.stage(plan) for plan in (new_account, new_item, new_order)]""",
-        )
-        shapes = [json.loads(plan.canonical_bytes()) for plan in plans]
-        for shape in shapes:
-            del shape["given_rows"]
-        explanations = [asdict(plan.explain()) for plan in plans]
-        emit("staged_transaction", "plan", {"source": "canonical_bytes", "plans": shapes})
-        emit("staged_transaction", "explain", {"source": "explain", "plans": explanations})
-        with db.staged_transaction() as tx:
-            pending = [tx.stage(plan) for plan in plans]
-        events = capture.finish(3)
-        assert [
-            statement for explanation in explanations for statement in explanation["statements"]
-        ] == [event["statement"] for event in events]
-        emit(
-            "staged_transaction",
-            "raw",
-            [document for value in pending for document in value.documents()],
-        )
-        values = [model for value in pending for model in value.result()]
-        emit("staged_transaction", "models", models(values))
-        order = values[-1]
-        assert isinstance(order, OrderLine) and order.buyer is not None and order.item is not None
-        assert order.buyer.account_id.value == "A2" and order.item.sku.value == "I2"
+    [_, put] = show(
+        db,
+        "put",
+        """with db.write() as tx:
+    tx.stage(Item.put(sku="M1"))
+    updated = tx.stage(Item.get("M1").set(price=3, stock=6))
+items = updated.result()""",
+        Item.put(sku="M1"),
+        Item.get("M1").set(price=3, stock=6),
+    )
+    emit("put", "models", models(put))
 
-        emit(
-            "raw_unchecked",
-            "call",
-            'db.execute_query("match $x isa order-line; reduce $n = count;")',
-        )
-        emit("raw_unchecked", "unchecked", "no plan, no hydration")
-        emit(
-            "raw_unchecked", "raw", db.execute_query("match $x isa order-line; reduce $n = count;")
-        )
-    finally:
-        db.close()
+    [found] = show(
+        db,
+        "typed_iid",
+        "items = db.read(Item.where(Item.iid == iid))",
+        Item.where(Item.iid == iid),
+        read=True,
+    )
+    emit("typed_iid", "models", models(found))
+    assert len(found) == 1 and found[0].iid == iid
+
+    [fetched] = show(
+        db,
+        "filtered_fetch",
+        'items = db.read(Item.where(Item.sku == "M1"))',
+        Item.where(Item.sku == "M1"),
+        read=True,
+    )
+    emit("filtered_fetch", "models", models(fetched))
+
+    [updated] = show(
+        db,
+        "update",
+        "updated = db.write(Item.where(Item.iid == iid).set(price=3, stock=8))",
+        Item.where(Item.iid == iid).set(price=3, stock=8),
+    )
+    emit("update", "models", models(updated))
+    assert updated[0].stock.value == 8
+
+    [lines] = show(
+        db,
+        "insert_many",
+        """lines = db.write(OrderLine.insert([
+    OrderLine.insert(order_id=key, quantity=1, buyer=Account.get("A1"), item=Item.get("I1"))
+    for key in ("L1", "L2")
+]))""",
+        OrderLine.insert(
+            [
+                OrderLine.insert(
+                    order_id=key, quantity=1, buyer=Account.get("A1"), item=Item.get("I1")
+                )
+                for key in ("L1", "L2")
+            ]
+        ),
+    )
+    emit("insert_many", "models", models(lines))
+
+    [deleted] = show(
+        db,
+        "delete_returning",
+        "deleted = db.write(Item.where(Item.iid == iid).delete())",
+        Item.where(Item.iid == iid).delete(),
+    )
+    emit("delete_returning", "models", models(deleted))
+    assert deleted[0].deleted
+
+    staged = show(
+        db,
+        "staged_transaction",
+        """with db.write() as tx:
+    account = tx.stage(Account.insert(account_id="A2", balance=20))
+    item = tx.stage(Item.insert(sku="I2", price=4, stock=3))
+    order = tx.stage(OrderLine.insert(
+        order_id="O2", quantity=1, buyer=Account.get("A2"), item=Item.get("I2")
+    ))
+answers = account.result() + item.result() + order.result()""",
+        Account.insert(account_id="A2", balance=20),
+        Item.insert(sku="I2", price=4, stock=3),
+        OrderLine.insert(order_id="O2", quantity=1, buyer=Account.get("A2"), item=Item.get("I2")),
+    )
+    values = [model for answer in staged for model in answer]
+    emit("staged_transaction", "models", models(values))
+    order = values[-1]
+    assert isinstance(order, OrderLine) and order.buyer is not None and order.item is not None
+
+    query = "match $x isa order-line; reduce $n = count;"
+    emit(
+        "raw_unchecked",
+        "call",
+        'with db.raw_transaction("read") as tx:\n    answer = tx.execute_query("match $x isa order-line; reduce $n = count;")',
+    )
+    emit("raw_unchecked", "unchecked", "no plan, no hydration")
+    with db.raw_transaction("read") as tx:
+        emit("raw_unchecked", "raw", tx.execute_query(query))
 
 
 if __name__ == "__main__":

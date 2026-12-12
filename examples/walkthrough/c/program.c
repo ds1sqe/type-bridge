@@ -1,6 +1,4 @@
-/* The runner owns schema setup and deletes its database on every exit. */
-/* The legacy authoring layers until this producer moves to steps (12.7). */
-#define TYPE_BRIDGE_C_LEGACY_V2 1
+/* A typed shop walkthrough; the runner owns schema setup and database cleanup. */
 #include "json.h"
 #include <assert.h>
 #include <inttypes.h>
@@ -10,26 +8,22 @@
 
 static type_bridge_execution_diagnostics_t *diagnostics;
 static type_bridge_database_t *database;
-static type_bridge_schema_package_t *package;
-static char *purchase_buyer_iid, *purchase_item_iid;
+
 static void checked(type_bridge_status_t status, const char *call, int line) {
-  if (status != TYPE_BRIDGE_STATUS_OK) {
-    fprintf(stderr, "line %d: %s returned %d\n", line, call, (int)status);
-    type_bridge_execution_diagnostic_view_v1_t diagnostic;
-    if (diagnostics &&
-        type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &diagnostic) ==
-            TYPE_BRIDGE_STATUS_OK) {
-      fprintf(stderr, "%.*s: %.*s\n", (int)diagnostic.code.length,
-              diagnostic.code.data, (int)diagnostic.message.length,
-              diagnostic.message.data);
-    }
-    exit(1);
-  }
+  if (status == TYPE_BRIDGE_STATUS_OK)
+    return;
+  fprintf(stderr, "line %d: %s returned %d\n", line, call, (int)status);
+  type_bridge_execution_diagnostic_view_v1_t first;
+  if (diagnostics &&
+      type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &first) == TYPE_BRIDGE_STATUS_OK)
+    fprintf(stderr, "%.*s: %.*s\n", (int)first.code.length, first.code.data,
+            (int)first.message.length, first.message.data);
+  exit(1);
 }
 #define OK(call) checked((call), #call, __LINE__)
-static type_bridge_byte_view_t view(const char *s) {
-  type_bridge_byte_view_t v = {(const uint8_t *)s, strlen(s)};
-  return v;
+
+static type_bridge_byte_view_t text(const char *s) {
+  return (type_bridge_byte_view_t){(const uint8_t *)s, strlen(s)};
 }
 static char *copy(type_bridge_byte_view_t v) {
   char *s = malloc(v.length + 1);
@@ -38,55 +32,137 @@ static char *copy(type_bridge_byte_view_t v) {
   s[v.length] = 0;
   return s;
 }
+
+/* The documented provider TRACE events, one statement each. */
 static char *events[32];
 static size_t event_count;
-static void TYPE_BRIDGE_CALL listener(type_bridge_byte_view_t json,
-                                      void *context) {
+static void TYPE_BRIDGE_CALL listener(type_bridge_byte_view_t json, void *context) {
   (void)context;
-  char *text = copy(json);
-  const char *name = json_member(text, "name");
+  char *event = copy(json);
+  const char *name = json_member(event, "name");
   if (name && strncmp(name, "\"type_bridge.io.provider.statement\"", 35) == 0) {
     assert(event_count < 32);
-    events[event_count++] = text;
-  } else
-    free(text);
+    events[event_count++] = json_decode(json_member(json_member(event, "fields"), "statement"));
+  }
+  free(event);
 }
-static void clear_events(size_t expected) {
-  assert(event_count == expected);
+/* The captured statements joined by blank lines; clears the capture. */
+static char *finish(size_t *count) {
+  size_t length = 1;
   for (size_t i = 0; i < event_count; ++i)
+    length += strlen(events[i]) + 2;
+  char *joined = calloc(length, 1);
+  assert(joined);
+  for (size_t i = 0; i < event_count; ++i) {
+    if (i)
+      strcat(joined, "\n\n");
+    strcat(joined, events[i]);
     free(events[i]);
+  }
+  *count = event_count;
   event_count = 0;
+  return joined;
 }
-static void trace(const char *name) {
+
+static void emit_text(const char *name, const char *step, const char *value) {
+  begin(name, step);
+  json_string(value);
+  end();
+}
+
+/* A statement: its steps joined in order, answering every row. */
+typedef struct {
+  tb_step_t steps[4];
+  size_t count;
+} statement_t;
+
+/* Print a case's plans and explanations, fire its statements in one
+ * transaction and check the provider TRACE; rows[i] answers statement i. */
+static void show(const char *name, const char *call, type_bridge_plan_builder_t *p,
+                 const statement_t *statements, size_t n, bool read,
+                 type_bridge_rows_result_t **rows) {
+  emit_text(name, "call", call);
   begin(name, "plan");
-  fputs("{\"source\":\"TRACE\",\"fingerprints\":[", stdout);
-  for (size_t i = 0; i < event_count; ++i) {
-    if (i)
-      putchar(',');
-    const char *fingerprint =
-        json_member(json_member(events[i], "fields"), "fingerprint");
-    if (fingerprint)
-      json_value(fingerprint);
-    else
-      json_string("");
+  putchar('[');
+  bool first = true;
+  for (size_t i = 0; i < n; ++i) {
+    type_bridge_canonical_bytes_t *bytes = NULL;
+    type_bridge_byte_view_t lines;
+    OK(type_bridge_plan_step_plan_bytes(p, statements[i].steps, statements[i].count,
+                                        TYPE_BRIDGE_PLAN_STEP_ROWS, &bytes, &diagnostics));
+    OK(type_bridge_canonical_bytes_view(bytes, &lines));
+    char *all = copy(lines);
+    for (char *line = strtok(all, "\n"); line; line = strtok(NULL, "\n")) {
+      if (!first)
+        putchar(',');
+      first = false;
+      json_without(line, "given_rows");
+    }
+    free(all);
+    type_bridge_canonical_bytes_close(&bytes);
   }
-  fputs("]}", stdout);
+  putchar(']');
   end();
+  char *explained[3];
+  size_t length = 1;
   begin(name, "explain");
-  fputs("{\"source\":\"TRACE\",\"statements\":[", stdout);
-  for (size_t i = 0; i < event_count; ++i) {
+  putchar('[');
+  for (size_t i = 0; i < n; ++i) {
+    type_bridge_canonical_bytes_t *bytes = NULL;
+    type_bridge_byte_view_t view;
+    OK(type_bridge_plan_step_explain(p, statements[i].steps, statements[i].count,
+                                     TYPE_BRIDGE_PLAN_STEP_ROWS, &bytes, &diagnostics));
+    OK(type_bridge_canonical_bytes_view(bytes, &view));
+    explained[i] = copy(view);
+    length += view.length + 2;
+    type_bridge_canonical_bytes_close(&bytes);
     if (i)
       putchar(',');
-    json_value(json_member(json_member(events[i], "fields"), "statement"));
+    json_string(explained[i]);
   }
-  fputs("]}", stdout);
+  putchar(']');
   end();
+
+  type_bridge_staged_transaction_t *tx = NULL;
+  type_bridge_staged_step_t *staged[3] = {NULL};
+  OK(type_bridge_database_transaction(
+      database, read ? TYPE_BRIDGE_TRANSACTION_READ : TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
+      &diagnostics));
+  for (size_t i = 0; i < n; ++i)
+    OK(type_bridge_staged_transaction_stage_step(tx, p, statements[i].steps, statements[i].count,
+                                                 TYPE_BRIDGE_PLAN_STEP_ROWS, &staged[i],
+                                                 &diagnostics));
+  OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
+  for (size_t i = 0; i < n; ++i) {
+    OK(type_bridge_staged_step_rows(staged[i], &rows[i], &diagnostics));
+    type_bridge_staged_step_free(&staged[i]);
+  }
+  type_bridge_staged_transaction_close(&tx);
+
+  /* The TRACE statements are the explanations split on blank lines. */
+  char *expected = calloc(length, 1);
+  assert(expected);
+  size_t pieces = 1;
+  for (size_t i = 0; i < n; ++i) {
+    if (i)
+      strcat(expected, "\n\n");
+    strcat(expected, explained[i]);
+    free(explained[i]);
+  }
+  for (const char *at = expected; (at = strstr(at, "\n\n")) != NULL; at += 2)
+    ++pieces;
+  size_t count;
+  char *traced = finish(&count);
+  if (count != pieces || strcmp(traced, expected) != 0) {
+    fprintf(stderr, "%s: TRACE differs from explain\n%s\n--\n%s\n", name, traced, expected);
+    exit(1);
+  }
+  free(traced);
+  free(expected);
 }
-static void call(const char *name, const char *code) {
-  begin(name, "call");
-  json_string(code);
-  end();
-}
+
+/* Models, as Python's models() records them. */
+enum model { ACCOUNT, ITEM, ORDER_LINE, DOCUMENT };
 static void identity(const char *type, const char *iid, bool deleted) {
   fputs("{\"type\":", stdout);
   json_string(type);
@@ -95,1100 +171,569 @@ static void identity(const char *type, const char *iid, bool deleted) {
   printf(",\"deleted\":%s", deleted ? "true" : "false");
 }
 static void string_field(const char *name, const char *value) {
-  putchar(',');
-  json_string(name);
-  putchar(':');
+  printf(",\"%s\":", name);
   json_string(value);
 }
 static void long_field(const char *name, int64_t value, bool present) {
-  putchar(',');
-  json_string(name);
-  putchar(':');
+  printf(",\"%s\":", name);
   if (present)
     printf("%" PRId64, value);
   else
     fputs("null", stdout);
 }
-#define ACCOUNT_FIELDS(v)                                                      \
-  do {                                                                         \
-    identity("account", (v).iid, (v).deleted);                                 \
-    string_field("account_id", (v).account_id);                               \
-    long_field("balance", (v).balance, (v).has_balance);                       \
-    putchar('}');                                                              \
-  } while (0)
-#define ITEM_FIELDS(v)                                                         \
-  do {                                                                         \
-    identity("item", (v).iid, (v).deleted);                                    \
-    string_field("sku", (v).sku);                                              \
-    long_field("price", (v).price, (v).has_price);                             \
-    long_field("stock", (v).stock, (v).has_stock);                             \
-    putchar('}');                                                              \
-  } while (0)
-#define DOCUMENT_FIELDS(type, v)                                               \
-  do {                                                                         \
-    identity(type, (v).iid, (v).deleted);                                      \
-    string_field("doc_id", (v).doc_id);                                       \
-    string_field("status", (v).status);                                        \
-    putchar('}');                                                              \
-  } while (0)
-static void order_fields(tb_walkthrough_order_line_plan_view_t v) {
-  if (!purchase_buyer_iid) {
-    assert(v.buyer_count == 1 && v.item_count == 1);
-    assert(v.buyer[0].balance == 7 && v.item[0].stock == 4);
-    purchase_buyer_iid = copy(view(v.buyer[0].iid));
-    purchase_item_iid = copy(view(v.item[0].iid));
-  }
-  identity("order-line", v.iid, v.deleted);
-  string_field("order_id", v.has_order_id ? v.order_id : NULL);
-  long_field("quantity", v.quantity, v.has_quantity);
-  fputs(",\"buyer\":", stdout);
-  if (v.buyer_count) {
-    fputs("{\"type\":\"account\",\"iid\":", stdout);
-    json_string(v.buyer[0].iid);
+static void player(const char *name, const char *type, const char *iid) {
+  printf(",\"%s\":", name);
+  if (iid) {
+    printf("{\"type\":\"%s\",\"iid\":", type);
+    json_string(iid);
     putchar('}');
   } else
     fputs("null", stdout);
-  fputs(",\"item\":", stdout);
-  if (v.item_count) {
-    fputs("{\"type\":\"item\",\"iid\":", stdout);
-    json_string(v.item[0].iid);
-    putchar('}');
-  } else
-    fputs("null", stdout);
-  putchar('}');
 }
-static void print_models(type_bridge_pending_t *pending, unsigned model,
-                         bool array) {
-  type_bridge_plan_result_t *result = NULL;
+/* Print each row's model, comma-separated after `*any` printed ones. */
+static void models(const type_bridge_rows_result_t *rows, enum model model, size_t *any) {
   size_t count;
-  OK(type_bridge_pending_plan_result(pending, &result, &diagnostics));
-  OK(type_bridge_plan_result_count(result, &count));
-  if (array)
-    putchar('[');
-  for (size_t i = 0; i < count; ++i) {
-    if (i)
+  OK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  for (size_t i = 0; i < count; ++i, ++*any) {
+    if (*any)
       putchar(',');
-    if (model == 0) {
-      tb_walkthrough_account_plan_view_t v;
-      OK(tb_walkthrough_account_result_at(
-          (const tb_walkthrough_account_result_t *)result, i, &v));
-      ACCOUNT_FIELDS(v);
-    } else if (model == 2) {
-      tb_walkthrough_item_plan_view_t v;
-      OK(tb_walkthrough_item_result_at(
-          (const tb_walkthrough_item_result_t *)result, i, &v));
-      if (count == 10000) {
-        char key[32];
-        snprintf(key, sizeof(key), "B%zu", i);
-        assert(strcmp(v.sku, key) == 0 && v.has_stock && v.stock == 10 &&
-               v.has_price && v.price == 3);
-      }
-      ITEM_FIELDS(v);
-    } else if (model == 5) {
-      tb_walkthrough_order_line_plan_view_t v;
-      OK(tb_walkthrough_order_line_result_at(
-          (const tb_walkthrough_order_line_result_t *)result, i, &v));
-      order_fields(v);
+    if (model == ACCOUNT) {
+      const tb_walkthrough_account_plan_view_t *v;
+      OK(tb_walkthrough_account_at(rows, i, 0, &v, &diagnostics));
+      identity("account", v->iid, v->deleted);
+      string_field("account_id", v->account_id);
+      long_field("balance", v->balance, v->has_balance);
+    } else if (model == ITEM) {
+      const tb_walkthrough_item_plan_view_t *v;
+      OK(tb_walkthrough_item_at(rows, i, 0, &v, &diagnostics));
+      identity("item", v->iid, v->deleted);
+      string_field("sku", v->sku);
+      long_field("price", v->price, v->has_price);
+      long_field("stock", v->stock, v->has_stock);
+    } else if (model == ORDER_LINE) {
+      const tb_walkthrough_order_line_plan_view_t *v;
+      OK(tb_walkthrough_order_line_at(rows, i, 0, &v, &diagnostics));
+      identity("order-line", v->iid, v->deleted);
+      string_field("order_id", v->has_order_id ? v->order_id : NULL);
+      long_field("quantity", v->quantity, v->has_quantity);
+      player("buyer", "account", v->buyer_count ? v->buyer[0].iid : NULL);
+      player("item", "item", v->item_count ? v->item[0].iid : NULL);
     } else {
-      tb_walkthrough_document_plan_view_t v;
-      OK(tb_walkthrough_document_result_at(
-          (const tb_walkthrough_document_result_t *)result, i, &v));
-      if (v.kind == tb_walkthrough_memo_model.ordinal) {
-        DOCUMENT_FIELDS("memo", v.value.memo);
-      } else {
-        assert(v.kind == tb_walkthrough_report_model.ordinal);
-        DOCUMENT_FIELDS("report", v.value.report);
-      }
+      const tb_walkthrough_document_plan_view_t *v;
+      OK(tb_walkthrough_document_at(rows, i, 0, &v, &diagnostics));
+      bool memo = v->kind == tb_walkthrough_memo_model.ordinal;
+      assert(memo || v->kind == tb_walkthrough_report_model.ordinal);
+      const tb_walkthrough_memo_plan_exact_view_t *m = &v->value.memo;
+      const tb_walkthrough_report_plan_exact_view_t *r = &v->value.report;
+      identity(memo ? "memo" : "report", memo ? m->iid : r->iid, memo ? m->deleted : r->deleted);
+      string_field("doc_id", memo ? m->doc_id : r->doc_id);
+      string_field("status", memo ? m->status : r->status);
     }
-  }
-  if (array)
-    putchar(']');
-  type_bridge_plan_result_free(&result);
-}
-/* Reproduce the fetch document through immutable public answer cursors. */
-static void document_attributes(const type_bridge_document_t *doc,
-                                const char *type) {
-  const char *fields[3];
-  size_t count;
-  if (!strcmp(type, "item")) {
-    fields[0] = "price";
-    fields[1] = "sku";
-    fields[2] = "stock";
-    count = 3;
-  } else if (!strcmp(type, "account")) {
-    fields[0] = "account-id";
-    fields[1] = "balance";
-    count = 2;
-  } else if (!strcmp(type, "order-line")) {
-    fields[0] = "order-id";
-    fields[1] = "quantity";
-    count = 2;
-  } else {
-    fields[0] = "doc-id";
-    fields[1] = "status";
-    count = 2;
-  }
-  putchar('{');
-  for (size_t i = 0; i < count; ++i) {
-    size_t n;
-    OK(type_bridge_document_attribute_count(doc, view(fields[i]), &n));
-    assert(n == 1);
-    if (i)
-      putchar(',');
-    json_string(fields[i]);
-    putchar(':');
-    type_bridge_value_kind_t kind;
-    OK(type_bridge_document_attribute_kind(doc, view(fields[i]), 0, &kind));
-    if (kind == TYPE_BRIDGE_VALUE_STRING) {
-      type_bridge_byte_view_t s;
-      OK(type_bridge_document_attribute_string(doc, view(fields[i]), 0, &s));
-      json_string_n((const char *)s.data, s.length);
-    } else {
-      int64_t value;
-      assert(kind == TYPE_BRIDGE_VALUE_INTEGER);
-      OK(type_bridge_document_attribute_integer_64(doc, view(fields[i]), 0, &value));
-      printf("%" PRId64, value);
-    }
-  }
-  putchar('}');
-}
-static void print_raw(type_bridge_pending_t *pending, bool array) {
-  size_t count;
-  OK(type_bridge_pending_document_count(pending, &count));
-  if (array)
-    putchar('[');
-  for (size_t i = 0; i < count; ++i) {
-    const type_bridge_document_t *doc;
-    type_bridge_byte_view_t iid, type;
-    OK(type_bridge_pending_document(pending, i, &doc));
-    OK(type_bridge_document_iid(doc, &iid));
-    OK(type_bridge_document_type(doc, &type));
-    char *label = copy(type);
-    if (i)
-      putchar(',');
-    fputs("{\"_iid\":", stdout);
-    json_string_n((const char *)iid.data, iid.length);
-    fputs(",\"_type\":", stdout);
-    json_string(label);
-    fputs(",\"attributes\":", stdout);
-    document_attributes(doc, label);
-    if (!strcmp(label, "order-line"))
-      for (size_t r = 0; r < 2; ++r) {
-        const type_bridge_document_t *player;
-        OK(type_bridge_document_role(doc, r, &player));
-        assert(player);
-        OK(type_bridge_document_iid(player, &iid));
-        OK(type_bridge_document_type(player, &type));
-        char *role_type = copy(type);
-        printf(",\"_role_%zu_iid\":", r);
-        json_string_n((const char *)iid.data, iid.length);
-        printf(",\"_role_%zu_type\":", r);
-        json_string(role_type);
-        printf(",\"_role_%zu_attributes\":", r);
-        document_attributes(player, role_type);
-        free(role_type);
-      }
     putchar('}');
-    free(label);
   }
-  if (array)
-    putchar(']');
 }
-static type_bridge_plan_builder_t *recording(void) {
+static void emit_models(const char *name, type_bridge_rows_result_t *rows, enum model model) {
+  size_t any = 0;
+  begin(name, "models");
+  putchar('[');
+  models(rows, model, &any);
+  putchar(']');
+  end();
+}
+
+static type_bridge_plan_builder_t *plan(void) {
   type_bridge_plan_builder_t *p = NULL;
   OK(tb_walkthrough_plan_open(NULL, &p, &diagnostics));
   return p;
 }
-static void show(const char *name, type_bridge_plan_builder_t *p,
-                 uint32_t selection, unsigned model, size_t expected,
-                 bool split) {
-  type_bridge_plan_t *inspection = NULL;
-  type_bridge_canonical_bytes_t *explanation = NULL;
-  char *explain = NULL;
-  if (!split) {
-    OK(type_bridge_plan_builder_selection_plan(p, selection, &inspection,
-                                               &diagnostics));
-    size_t n = 0;
-    const type_bridge_status_t size_status =
-        type_bridge_plan_canonical_bytes(inspection, NULL, 0, &n);
-    assert(size_status == TYPE_BRIDGE_STATUS_RESOURCE_LIMIT);
-    char *bytes = malloc(n + 1);
-    assert(bytes);
-    OK(type_bridge_plan_canonical_bytes(inspection, (uint8_t *)bytes, n, &n));
-    bytes[n] = 0;
-    begin(name, "plan");
-    fputs("{\"source\":\"canonical_bytes\",\"plan\":", stdout);
-    json_without(bytes, "given_rows");
-    putchar('}');
-    end();
-    free(bytes);
-    OK(type_bridge_plan_explain(inspection, &explanation, &diagnostics));
-    type_bridge_byte_view_t text;
-    OK(type_bridge_canonical_bytes_view(explanation, &text));
-    explain = copy(text);
-    begin(name, "explain");
-    fputs("{\"source\":\"explain\",", stdout);
-    fputs(explain + 1, stdout);
-    end();
-  }
+static tb_walkthrough_item_values_t item_values(const char *sku, int64_t price, int64_t stock) {
+  return (tb_walkthrough_item_values_t){
+      .sku = sku, .price = price, .has_price = true, .stock = stock, .has_stock = true};
+}
+static tb_walkthrough_order_line_values_t order_values(const char *order_id,
+                                                       tb_walkthrough_account_handle_t buyer,
+                                                       tb_walkthrough_item_handle_t item) {
+  return (tb_walkthrough_order_line_values_t){.order_id = order_id,
+                                              .has_order_id = true,
+                                              .quantity = 1,
+                                              .has_quantity = true,
+                                              .buyer = buyer,
+                                              .item = item};
+}
+
+static void seed(void) {
+  type_bridge_plan_builder_t *p = plan();
+  tb_walkthrough_account_values_t account = {.account_id = "A1", .balance = 10, .has_balance = true};
+  tb_walkthrough_item_values_t item = item_values("I1", 3, 5);
+  tb_walkthrough_report_values_t report = {.doc_id = "R1", .status = "archived"};
+  tb_walkthrough_memo_values_t memo = {.doc_id = "M1", .status = "archived"};
+  tb_step_t steps[4];
+  OK(tb_walkthrough_account_insert(p, &account, &steps[0], NULL));
+  OK(tb_walkthrough_item_insert(p, &item, &steps[1], NULL));
+  OK(tb_walkthrough_report_insert(p, &report, &steps[2], NULL));
+  OK(tb_walkthrough_memo_insert(p, &memo, &steps[3], NULL));
   type_bridge_staged_transaction_t *tx = NULL;
-  type_bridge_pending_t *pending = NULL;
-  OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                      &tx, &diagnostics));
-  OK(type_bridge_staged_transaction_stage_selection(tx, p, selection, &pending,
-                                                    &diagnostics));
+  type_bridge_staged_step_t *staged[4] = {NULL};
+  OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, &diagnostics));
+  for (size_t i = 0; i < 4; ++i)
+    OK(type_bridge_staged_transaction_stage_step(tx, p, &steps[i], 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                                 &staged[i], &diagnostics));
   OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
-  if (split)
-    trace(name);
-  else {
-    const char *statement = json_space(json_member(explain, "statements")) + 1;
-    for (size_t i = 0; i < event_count; ++i) {
-      statement = json_space(statement);
-      const char *actual =
-          json_member(json_member(events[i], "fields"), "statement");
-      assert(actual &&
-             json_end(statement) - statement == json_end(actual) - actual &&
-             !memcmp(statement, actual, (size_t)(json_end(actual) - actual)));
-      statement = json_space(json_end(statement));
-      if (*statement == ',')
-        ++statement;
-    }
-    assert(*json_space(statement) == ']');
-  }
-  clear_events(expected);
-  if (split) {
-    size_t count;
-    OK(type_bridge_pending_document_count(pending, &count));
-    assert(count == 10000);
-  }
-  begin(name, "raw");
-  print_raw(pending, true);
-  end();
-  begin(name, "models");
-  print_models(pending, model, true);
-  end();
-  type_bridge_pending_free(&pending);
+  for (size_t i = 0; i < 4; ++i)
+    type_bridge_staged_step_free(&staged[i]);
   type_bridge_staged_transaction_close(&tx);
   type_bridge_plan_builder_free(&p);
-  type_bridge_plan_free(&inspection);
-  type_bridge_canonical_bytes_close(&explanation);
-  free(explain);
+  size_t count;
+  free(finish(&count));
 }
-static void seed(void) {
-  type_bridge_staged_transaction_t *tx = NULL;
-  type_bridge_pending_t *pending[4] = {NULL};
-  type_bridge_plan_builder_t *p[4] = {recording(), recording(), recording(),
-                                      recording()};
-  tb_walkthrough_account_plan_t account;
-  tb_walkthrough_item_plan_t item;
-  tb_walkthrough_report_plan_t report;
-  tb_walkthrough_memo_plan_t memo;
-  tb_walkthrough_account_insert_t a = {
-      .account_id = "A1", .balance = 10, .has_balance = true};
-  tb_walkthrough_item_insert_t i = {.sku = "I1",
-                                    .price = 3,
-                                    .has_price = true,
-                                    .stock = 5,
-                                    .has_stock = true};
-  tb_walkthrough_report_insert_t r = {.doc_id = "R1", .status = "archived"};
-  tb_walkthrough_memo_insert_t m = {.doc_id = "M1", .status = "archived"};
-  OK(tb_walkthrough_account_insert(p[0], &a, &account));
-  OK(tb_walkthrough_item_insert(p[1], &i, &item));
-  OK(tb_walkthrough_report_insert(p[2], &r, &report));
-  OK(tb_walkthrough_memo_insert(p[3], &m, &memo));
-  uint32_t selections[4] = {account.selection, item.selection, report.selection,
-                            memo.selection};
-  OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                      &tx, &diagnostics));
-  for (size_t j = 0; j < 4; ++j)
-    OK(type_bridge_staged_transaction_stage_selection(
-        tx, p[j], selections[j], &pending[j], &diagnostics));
-  OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
-  clear_events(4);
-  for (size_t j = 0; j < 4; ++j) {
-    type_bridge_pending_free(&pending[j]);
-    type_bridge_plan_builder_free(&p[j]);
-  }
-  type_bridge_staged_transaction_close(&tx);
-}
+
 static void purchase(void) {
-  call(
-      "purchase",
-      "type_bridge_plan_builder_t *p = recording();\n"
-      "tb_walkthrough_item_handle_t item;\n"
-      "tb_walkthrough_account_handle_t buyer;\n"
-      "OK(tb_walkthrough_item_match(p, \"I1\", &item));\n"
-      "OK(tb_walkthrough_item_where(\n"
-      "    p, item,\n"
-      "    tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));\n"
-      "OK(tb_walkthrough_account_match(p, \"A1\", &buyer));\n"
-      "tb_integer_64_t price = tb_walkthrough_item_plan_price(p, item);\n"
-      "OK(tb_walkthrough_account_where(\n"
-      "    p, buyer,\n"
-      "    tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer), "
-      "price)));\n"
-      "tb_walkthrough_item_set_t stock = {\n"
-      "    .stock =\n"
-      "        tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), "
-      "tb_integer_64(1))};\n"
-      "OK(tb_walkthrough_item_set(p, item, &stock));\n"
-      "tb_walkthrough_account_set_t balance = {\n"
-      "    .balance =\n"
-      "        tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer), "
-      "price)};\n"
-      "OK(tb_walkthrough_account_set(p, buyer, &balance));\n"
-      "tb_walkthrough_order_line_insert_t order = {.order_id = \"O1\",\n"
-      "                                             .has_order_id = true,\n"
-      "                                             .quantity = 1,\n"
-      "                                             .has_quantity = true,\n"
-      "                                             .buyer = buyer,\n"
-      "                                             .item = item};\n"
-      "tb_walkthrough_order_line_plan_t selected;\n"
-      "OK(tb_walkthrough_order_line_insert(p, &order, &selected));");
-  type_bridge_plan_builder_t *p = recording();
+  type_bridge_plan_builder_t *p = plan();
   tb_walkthrough_item_handle_t item;
   tb_walkthrough_account_handle_t buyer;
-  OK(tb_walkthrough_item_match(p, "I1", &item));
+  statement_t bought = {.count = 4};
+  OK(tb_walkthrough_item_get(p, "I1", &item));
   OK(tb_walkthrough_item_where(
-      p, item,
-      tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));
-  OK(tb_walkthrough_account_match(p, "A1", &buyer));
-  tb_integer_64_t price = tb_walkthrough_item_plan_price(p, item);
-  OK(tb_walkthrough_account_where(
-      p, buyer,
-      tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer), price)));
-  tb_walkthrough_item_set_t stock = {
-      .stock =
-          tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};
-  OK(tb_walkthrough_item_set(p, item, &stock));
-  tb_walkthrough_account_set_t balance = {
-      .balance =
-          tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer), price)};
-  OK(tb_walkthrough_account_set(p, buyer, &balance));
-  tb_walkthrough_order_line_insert_t order = {.order_id = "O1",
-                                               .has_order_id = true,
-                                               .quantity = 1,
-                                               .has_quantity = true,
-                                               .buyer = buyer,
-                                               .item = item};
-  tb_walkthrough_order_line_plan_t selected;
-  OK(tb_walkthrough_order_line_insert(p, &order, &selected));
-  show("purchase", p, selected.selection, 5, 1, false);
+      p, &item, tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));
+  OK(tb_walkthrough_account_get(p, "A1", &buyer));
+  OK(tb_walkthrough_account_where(p, &buyer,
+                                  tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer),
+                                                   tb_walkthrough_item_plan_price(p, item))));
+  OK(tb_walkthrough_account_rows(p, buyer, &bought.steps[0]));
+  tb_walkthrough_item_set_t take = {
+      .stock = tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};
+  OK(tb_walkthrough_item_set(p, item, &take, &bought.steps[1]));
+  tb_walkthrough_account_set_t pay = {
+      .balance = tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer),
+                                   tb_walkthrough_item_plan_price(p, item))};
+  OK(tb_walkthrough_account_set(p, buyer, &pay, &bought.steps[2]));
+  tb_walkthrough_order_line_values_t order = order_values("O1", buyer, item);
+  OK(tb_walkthrough_order_line_insert(p, &order, &bought.steps[3], NULL));
+  type_bridge_rows_result_t *rows[1];
+  show("purchase",
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_walkthrough_account_handle_t buyer;\n"
+       "tb_step_t steps[4];\n"
+       "OK(tb_walkthrough_item_get(p, \"I1\", &item));\n"
+       "OK(tb_walkthrough_item_where(\n"
+       "    p, &item, tb_integer_64_gt(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(0))));\n"
+       "OK(tb_walkthrough_account_get(p, \"A1\", &buyer));\n"
+       "OK(tb_walkthrough_account_where(p, &buyer,\n"
+       "                                tb_integer_64_ge(tb_walkthrough_account_plan_balance(p, buyer),\n"
+       "                                                 tb_walkthrough_item_plan_price(p, item))));\n"
+       "OK(tb_walkthrough_account_rows(p, buyer, &steps[0]));\n"
+       "tb_walkthrough_item_set_t take = {\n"
+       "    .stock = tb_integer_64_sub(tb_walkthrough_item_plan_stock(p, item), tb_integer_64(1))};\n"
+       "OK(tb_walkthrough_item_set(p, item, &take, &steps[1]));\n"
+       "tb_walkthrough_account_set_t pay = {\n"
+       "    .balance = tb_integer_64_sub(tb_walkthrough_account_plan_balance(p, buyer),\n"
+       "                                 tb_walkthrough_item_plan_price(p, item))};\n"
+       "OK(tb_walkthrough_account_set(p, buyer, &pay, &steps[2]));\n"
+       "tb_walkthrough_order_line_values_t order = {.order_id = \"O1\", .has_order_id = true,\n"
+       "                                            .quantity = 1, .has_quantity = true,\n"
+       "                                            .buyer = buyer, .item = item};\n"
+       "OK(tb_walkthrough_order_line_insert(p, &order, &steps[3], NULL));\n"
+       "OK(type_bridge_database_write(database, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_ROWS, &bought,\n"
+       "                              &diagnostics));",
+       p, &bought, 1, false, rows);
+  emit_models("purchase", rows[0], ORDER_LINE);
+  const tb_walkthrough_order_line_plan_view_t *line;
+  OK(tb_walkthrough_order_line_at(rows[0], 0, 0, &line, &diagnostics));
+  assert(strcmp(line->order_id, "O1") == 0);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
 }
+
 static void delete_subtypes(void) {
-  call("delete_subtypes",
-       "type_bridge_plan_builder_t *p = recording();\n"
-       "tb_walkthrough_document_handle_t document;\n"
-       "tb_walkthrough_document_plan_t selected;\n"
-       "OK(tb_walkthrough_document_subtypes(p, &document));\n"
-       "OK(tb_walkthrough_document_where(\n"
-       "    p, document,\n"
-       "    tb_string_eq(tb_walkthrough_document_plan_status(p, document),\n"
-       "                 tb_string(view(\"archived\")))));\n"
-       "OK(tb_walkthrough_document_delete_returning(p, document, &selected));");
-  type_bridge_plan_builder_t *p = recording();
+  type_bridge_plan_builder_t *p = plan();
   tb_walkthrough_document_handle_t document;
-  tb_walkthrough_document_plan_t selected;
-  OK(tb_walkthrough_document_subtypes(p, &document));
+  statement_t removed = {.count = 1};
+  OK(tb_walkthrough_document_all(p, &document));
   OK(tb_walkthrough_document_where(
-      p, document,
-      tb_string_eq(tb_walkthrough_document_plan_status(p, document),
-                   tb_string(view("archived")))));
-  OK(tb_walkthrough_document_delete_returning(p, document, &selected));
-  show("delete_subtypes", p, selected.selection, 1, 2, false);
+      p, &document,
+      tb_string_eq(tb_walkthrough_document_plan_status(p, document), tb_string(text("archived")))));
+  OK(tb_walkthrough_document_delete(p, document, &removed.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("delete_subtypes",
+       "tb_walkthrough_document_handle_t document;\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_document_all(p, &document));\n"
+       "OK(tb_walkthrough_document_where(\n"
+       "    p, &document,\n"
+       "    tb_string_eq(tb_walkthrough_document_plan_status(p, document), tb_string(text(\"archived\")))));\n"
+       "OK(tb_walkthrough_document_delete(p, document, &step));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &removed,\n"
+       "                              &diagnostics));",
+       p, &removed, 1, false, rows);
+  emit_models("delete_subtypes", rows[0], DOCUMENT);
+  size_t count;
+  OK(type_bridge_rows_result_count(rows[0], &count, &diagnostics));
+  assert(count == 2);
+  for (size_t i = 0; i < count; ++i) {
+    const tb_walkthrough_document_plan_view_t *v;
+    OK(tb_walkthrough_document_at(rows[0], i, 0, &v, &diagnostics));
+    assert(v->kind == tb_walkthrough_memo_model.ordinal ? v->value.memo.deleted
+                                                        : v->value.report.deleted);
+  }
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
 }
+
 static void bulk_insert(void) {
-  call("bulk_insert",
-       "type_bridge_plan_builder_t *p = recording();\n"
-       "tb_walkthrough_item_plan_t selected;\n"
-       "tb_walkthrough_item_values_t *rows = calloc(10000, sizeof(*rows));\n"
-       "char (*keys)[16] = calloc(10000, sizeof(*keys));\n"
-       "assert(rows && keys);\n"
-       "for (size_t i = 0; i < 10000; ++i) {\n"
-       "  snprintf(keys[i], 16, \"B%zu\", i);\n"
-       "  rows[i].sku = keys[i];\n"
-       "  rows[i].price = 3;\n"
-       "  rows[i].has_price = true;\n"
-       "  rows[i].stock = 10;\n"
-       "  rows[i].has_stock = true;\n"
+  type_bridge_plan_builder_t *p = plan();
+  statement_t inserted = {.count = 1};
+  tb_walkthrough_item_values_t *values = calloc(10000, sizeof(*values));
+  char (*keys)[8] = calloc(10000, sizeof(*keys));
+  assert(values && keys);
+  for (size_t n = 0; n < 10000; ++n) {
+    snprintf(keys[n], sizeof(*keys), "B%zu", n);
+    values[n] = item_values(keys[n], 3, 10);
+  }
+  OK(tb_walkthrough_item_insert_many(p, values, 10000, &inserted.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("bulk_insert",
+       "tb_walkthrough_item_values_t *values = calloc(10000, sizeof(*values));\n"
+       "char (*keys)[8] = calloc(10000, sizeof(*keys));\n"
+       "for (size_t n = 0; n < 10000; ++n) {\n"
+       "  snprintf(keys[n], sizeof(*keys), \"B%zu\", n);\n"
+       "  values[n] = (tb_walkthrough_item_values_t){\n"
+       "      .sku = keys[n], .price = 3, .has_price = true, .stock = 10, .has_stock = true};\n"
        "}\n"
-       "OK(tb_walkthrough_item_insert_many(p, rows, 10000, &selected));\n"
-       "free(rows);\n"
-       "free(keys);");
-  type_bridge_plan_builder_t *p = recording();
-  tb_walkthrough_item_plan_t selected;
-  tb_walkthrough_item_values_t *rows = calloc(10000, sizeof(*rows));
-  char (*keys)[16] = calloc(10000, sizeof(*keys));
-  assert(rows && keys);
-  for (size_t i = 0; i < 10000; ++i) {
-    snprintf(keys[i], 16, "B%zu", i);
-    rows[i].sku = keys[i];
-    rows[i].price = 3;
-    rows[i].has_price = true;
-    rows[i].stock = 10;
-    rows[i].has_stock = true;
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_insert_many(p, values, 10000, &step));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,\n"
+       "                              &diagnostics));",
+       p, &inserted, 1, false, rows);
+  emit_models("bulk_insert", rows[0], ITEM);
+  for (size_t n = 0; n < 10000; ++n) {
+    const tb_walkthrough_item_plan_view_t *v;
+    OK(tb_walkthrough_item_at(rows[0], n, 0, &v, &diagnostics));
+    assert(strcmp(v->sku, keys[n]) == 0);
   }
-  OK(tb_walkthrough_item_insert_many(p, rows, 10000, &selected));
-  free(rows);
+  free(values);
   free(keys);
-  show("bulk_insert", p, selected.selection, 2, 3, true);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
 }
-static tb_walkthrough_item_create *item_create(int64_t stock_value) {
-  tb_walkthrough_price *price = NULL;
-  tb_walkthrough_stock *stock = NULL;
-  tb_walkthrough_sku *sku = NULL;
-  tb_walkthrough_item_create *created = NULL;
-  OK(tb_walkthrough_price_open(package, 3, &price, &diagnostics));
-  OK(tb_walkthrough_stock_open(package, stock_value, &stock, &diagnostics));
-  OK(tb_walkthrough_sku_open(package, view("M1"), &sku, &diagnostics));
-  tb_walkthrough_item_create_args_v1_t args = {.struct_size = sizeof(args),
-                                               .version = 1,
-                                               .field_price = price,
-                                               .field_sku = sku,
-                                               .field_stock = stock};
-  OK(tb_walkthrough_item_create_open(package, &args, &created, &diagnostics));
-  OK(tb_walkthrough_price_close(&price));
-  OK(tb_walkthrough_stock_close(&stock));
-  OK(tb_walkthrough_sku_close(&sku));
-  return created;
-}
-static void nominal_item(const tb_walkthrough_item *item, bool deleted) {
-  type_bridge_byte_view_t iid, key;
-  tb_walkthrough_sku *sku = NULL;
-  tb_walkthrough_price *price = NULL;
-  tb_walkthrough_stock *stock = NULL;
-  int64_t p, s;
-  OK(tb_walkthrough_item_iid(item, &iid, &diagnostics));
-  char *id = copy(iid);
-  identity("item", id, deleted);
-  free(id);
-  OK(tb_walkthrough_item_sku(item, &sku, &diagnostics));
-  OK(tb_walkthrough_sku_value(sku, &key, &diagnostics));
-  char *text = copy(key);
-  string_field("sku", text);
-  free(text);
-  OK(tb_walkthrough_item_price(item, &price, &diagnostics));
-  OK(tb_walkthrough_price_value(price, &p, &diagnostics));
-  long_field("price", p, true);
-  OK(tb_walkthrough_item_stock(item, &stock, &diagnostics));
-  OK(tb_walkthrough_stock_value(stock, &s, &diagnostics));
-  long_field("stock", s, true);
-  putchar('}');
-  OK(tb_walkthrough_sku_close(&sku));
-  OK(tb_walkthrough_price_close(&price));
-  OK(tb_walkthrough_stock_close(&stock));
-}
-/* Owned copy of one explain call's canonical program JSON. */
-static char *program_json(type_bridge_canonical_bytes_t *bytes) {
-  type_bridge_byte_view_t text;
-  OK(type_bridge_canonical_bytes_view(bytes, &text));
-  char *program = copy(text);
-  OK(type_bridge_canonical_bytes_close(&bytes));
-  return program;
-}
-/* Emit the explained plans, asserting they are the captured statements. */
-static void explained(const char *name, char *program) {
-  begin(name, "plan");
-  fputs("{\"source\":\"explain\",\"fingerprint\":", stdout);
-  json_value(json_member(program, "fingerprint"));
-  putchar('}');
-  end();
-  begin(name, "explain");
-  fputs("{\"source\":\"explain\",\"plans\":[", stdout);
-  const char *step = json_space(json_member(program, "steps")) + 1;
-  size_t plans = 0, event = 0;
-  for (step = json_space(step); *step != ']';) {
-    const char *kind = json_member(step, "kind");
-    assert(kind && (strncmp(kind, "\"bound\"", 7) == 0 ||
-                    strncmp(kind, "\"provider_statement\"", 20) == 0));
-    const char *plan = json_member(step, "plan");
-    if (plans++)
-      putchar(',');
-    json_value(plan);
-    const char *statement = json_space(json_member(plan, "statements")) + 1;
-    for (statement = json_space(statement); *statement != ']';) {
-      assert(event < event_count);
-      const char *actual =
-          json_member(json_member(events[event++], "fields"), "statement");
-      assert(actual &&
-             json_end(statement) - statement == json_end(actual) - actual &&
-             !memcmp(statement, actual, (size_t)(json_end(actual) - actual)));
-      statement = json_space(json_end(statement));
-      if (*statement == ',')
-        statement = json_space(statement + 1);
-    }
-    step = json_space(json_end(step));
-    if (*step == ',')
-      step = json_space(step + 1);
-  }
-  assert(event == event_count);
-  fputs("]}", stdout);
-  end();
-  free(program);
-}
-/* Show the explain view, or TRACE (program NULL) when the program branches. */
-static void manager_seam(const char *name, char *program, size_t expected) {
-  if (program == NULL)
-    trace(name);
-  else
-    explained(name, program);
-  clear_events(expected);
-  begin(name, "raw");
-  json_string("raw documents: not exposed by manager result");
-  end();
-}
-static void manager_items(const char *name, char *program,
-                          type_bridge_projected_batch_result_t *result,
-                          type_bridge_projected_batch_operation_t operation,
-                          size_t statements) {
-  size_t count;
-  manager_seam(name, program, statements);
-  begin(name, "models");
-  putchar('[');
-  OK(type_bridge_projected_batch_result_count(
-      result, &tb_walkthrough_item_model, operation, &count,
-      &diagnostics));
-  for (size_t i = 0; i < count; ++i) {
-    type_bridge_projected_thing_t *thing = NULL;
-    OK(type_bridge_projected_batch_result_thing_at(
-        result, &tb_walkthrough_item_model, operation, i, &thing,
-        &diagnostics));
-    if (i)
-      putchar(',');
-    nominal_item((const tb_walkthrough_item *)thing,
-                 operation == TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_DELETE);
-    OK(type_bridge_projected_thing_close(&thing));
-  }
-  putchar(']');
-  end();
-  OK(type_bridge_projected_batch_result_close(&result));
-}
-static void manager_read(const char *name,
-                         const type_bridge_manager_filter_t *filter) {
-  type_bridge_manager_result_t *result = NULL;
-  type_bridge_canonical_bytes_t *bytes = NULL;
-  size_t count;
-  OK(type_bridge_database_manager_explain_all(database, filter, NULL, NULL,
-                                              &bytes, &diagnostics));
-  char *program = program_json(bytes);
-  OK(type_bridge_database_manager_all(database, filter, NULL, NULL, &result,
-                                      &diagnostics));
-  manager_seam(name, program, 1);
-  OK(type_bridge_manager_result_count(
-      result, &tb_walkthrough_item_model, &count, &diagnostics));
-  assert(count == 1);
-  begin(name, "models");
-  putchar('[');
-  for (size_t i = 0; i < count; ++i) {
-    type_bridge_projected_thing_t *thing = NULL;
-    OK(type_bridge_manager_result_at(result,
-                                     &tb_walkthrough_item_model, i,
-                                     &thing, &diagnostics));
-    if (i)
-      putchar(',');
-    nominal_item((const tb_walkthrough_item *)thing, false);
-    OK(type_bridge_projected_thing_close(&thing));
-  }
-  putchar(']');
-  end();
-  OK(type_bridge_manager_result_close(&result));
-}
-static type_bridge_iid_t *manager_calls(void) {
-  tb_walkthrough_item_create *created = item_create(5);
-  tb_walkthrough_item_insert_batch_result *inserted = NULL;
-  tb_walkthrough_item *item = NULL;
+
+static type_bridge_iid_t *insert(void) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t made = {.count = 1};
+  tb_walkthrough_item_values_t values = item_values("M1", 3, 5);
+  OK(tb_walkthrough_item_insert(p, &values, &made.steps[0], NULL));
+  type_bridge_rows_result_t *rows[1];
+  show("insert",
+       "tb_walkthrough_item_values_t values = {\n"
+       "    .sku = \"M1\", .price = 3, .has_price = true, .stock = 5, .has_stock = true};\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_insert(p, &values, &step, NULL));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &made,\n"
+       "                              &diagnostics));",
+       p, &made, 1, false, rows);
+  emit_models("insert", rows[0], ITEM);
+  const tb_walkthrough_item_plan_view_t *v;
   type_bridge_iid_t *iid = NULL;
-  type_bridge_byte_view_t text;
-  type_bridge_canonical_bytes_t *bytes = NULL;
-  call("insert", "tb_walkthrough_item_database_insert(database, created, NULL, "
-                 "NULL, &inserted, &diagnostics);");
-  OK(type_bridge_database_manager_explain_insert(
-      database, &tb_walkthrough_item_model,
-      (const type_bridge_projected_create_t *)created, NULL, NULL, &bytes,
-      &diagnostics));
-  char *program = program_json(bytes);
-  OK(tb_walkthrough_item_database_insert(database, created, NULL, NULL,
-                                         &inserted, &diagnostics));
-  OK(tb_walkthrough_item_insert_batch_result_item(inserted, &item,
-                                                  &diagnostics));
-  OK(tb_walkthrough_item_iid(item, &text, &diagnostics));
-  OK(type_bridge_iid_open(text, &iid));
-  manager_items("insert", program,
-                (type_bridge_projected_batch_result_t *)inserted,
-                TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, 1);
-  OK(tb_walkthrough_item_close(&item));
-  OK(tb_walkthrough_item_create_close(&created));
-  created = item_create(6);
-  tb_walkthrough_item_put_batch_result *put = NULL;
-  call("put", "tb_walkthrough_item_database_put(database, created, NULL, NULL, "
-              "&put, &diagnostics);");
-  bytes = NULL;
-  OK(type_bridge_database_manager_explain_put(
-      database, &tb_walkthrough_item_model,
-      (const type_bridge_projected_create_t *)created, NULL, NULL, &bytes,
-      &diagnostics));
-  program = program_json(bytes);
-  OK(tb_walkthrough_item_database_put(database, created, NULL, NULL, &put,
-                                      &diagnostics));
-  manager_items("put", program, (type_bridge_projected_batch_result_t *)put,
-                TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_PUT, 1);
-  OK(tb_walkthrough_item_create_close(&created));
-  type_bridge_manager_filter_t *root = NULL, *selected = NULL, *filtered = NULL;
-  OK(type_bridge_manager_filter_open(
-      package, &tb_walkthrough_item_model, &root, &diagnostics));
-  call("typed_iid", "type_bridge_manager_filter_iid(root, iid, &selected, "
-                    "&diagnostics);\ntype_bridge_database_manager_all(database,"
-                    " selected, NULL, NULL, &result, &diagnostics);");
-  OK(type_bridge_manager_filter_iid(root, iid, &selected, &diagnostics));
-  manager_read("typed_iid", selected);
-  tb_walkthrough_sku *sku = NULL;
-  OK(tb_walkthrough_sku_open(package, view("M1"), &sku, &diagnostics));
-  call("filtered_fetch",
-       "type_bridge_manager_filter_compare(root, "
-       "&tb_walkthrough_item_sku_field, "
-       "TYPE_BRIDGE_QUERY_COMPARE_EQUAL, (const type_bridge_projected_value_t "
-       "*)sku, &filtered, "
-       "&diagnostics);\ntype_bridge_database_manager_all(database, filtered, "
-       "NULL, NULL, &result, &diagnostics);");
-  OK(type_bridge_manager_filter_compare(
-      root, &tb_walkthrough_item_sku_field,
-      TYPE_BRIDGE_QUERY_COMPARE_EQUAL,
-      (const type_bridge_projected_value_t *)sku, &filtered, &diagnostics));
-  manager_read("filtered_fetch", filtered);
-  OK(tb_walkthrough_sku_close(&sku));
-  created = item_create(8);
-  type_bridge_projected_batch_result_t *updated = NULL;
-  call("update", "type_bridge_database_manager_update(database, selected, "
-                 "(const type_bridge_projected_create_t *)created, NULL, NULL, "
-                 "&updated, &diagnostics);");
-  OK(type_bridge_database_manager_update(
-      database, selected, (const type_bridge_projected_create_t *)created, NULL,
-      NULL, &updated, &diagnostics));
-  /* Its program adds a key check that runs only when nothing was written. */
-  manager_items("update", NULL, updated,
-                TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_UPDATE, 1);
-  OK(tb_walkthrough_item_create_close(&created));
-  OK(type_bridge_manager_filter_close(&root));
-  OK(type_bridge_manager_filter_close(&selected));
-  OK(type_bridge_manager_filter_close(&filtered));
+  OK(tb_walkthrough_item_at(rows[0], 0, 0, &v, &diagnostics));
+  OK(type_bridge_iid_open(text(v->iid), &iid));
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
   return iid;
 }
-static void manager_delete(type_bridge_iid_t **iid) {
-  type_bridge_projected_batch_result_t *deleted = NULL;
-  type_bridge_canonical_bytes_t *bytes = NULL;
-  OK(type_bridge_database_manager_explain_delete_returning(
-      database, &tb_walkthrough_item_model, *iid, NULL, NULL, &bytes,
-      &diagnostics));
-  char *program = program_json(bytes);
-  call("delete_returning", "type_bridge_database_manager_delete_returning("
-                           "database, &tb_walkthrough_item_model, "
-                           "*iid, NULL, NULL, &deleted, &diagnostics);");
-  OK(type_bridge_database_manager_delete_returning(
-      database, &tb_walkthrough_item_model, *iid, NULL, NULL,
-      &deleted, &diagnostics));
-  manager_items("delete_returning", program, deleted,
-                TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_DELETE, 2);
-  OK(type_bridge_iid_close(iid));
-}
-static void player_identity(const char *type, type_bridge_byte_view_t iid) {
-  fputs("{\"type\":", stdout);
-  json_string(type);
-  fputs(",\"iid\":", stdout);
-  json_string_n((const char *)iid.data, iid.length);
-  putchar('}');
-}
-static void nominal_order(const tb_walkthrough_order_line *order) {
-  type_bridge_byte_view_t iid, text;
-  tb_walkthrough_order_id *key = NULL;
-  tb_walkthrough_quantity *quantity = NULL;
-  int64_t n;
-  OK(tb_walkthrough_order_line_iid(order, &iid, &diagnostics));
-  char *id = copy(iid);
-  identity("order-line", id, false);
-  free(id);
-  OK(tb_walkthrough_order_line_order_id(order, &key, &diagnostics));
-  OK(tb_walkthrough_order_id_value(key, &text, &diagnostics));
-  char *label = copy(text);
-  string_field("order_id", label);
-  free(label);
-  OK(tb_walkthrough_order_line_quantity(order, &quantity, &diagnostics));
-  OK(tb_walkthrough_quantity_value(quantity, &n, &diagnostics));
-  long_field("quantity", n, true);
-  tb_walkthrough_order_line_buyer_player *buyer = NULL;
-  tb_walkthrough_account_ref *account = NULL;
-  tb_walkthrough_order_line_item_player *item = NULL;
-  tb_walkthrough_item_ref *product = NULL;
-  OK(tb_walkthrough_order_line_buyer(order, &buyer, &diagnostics));
-  OK(tb_walkthrough_order_line_buyer_player_as_account(buyer, &account,
-                                                        &diagnostics));
-  OK(tb_walkthrough_account_ref_iid(account, &iid, &diagnostics));
-  fputs(",\"buyer\":", stdout);
-  player_identity("account", iid);
-  OK(tb_walkthrough_order_line_item(order, &item, &diagnostics));
-  OK(tb_walkthrough_order_line_item_player_as_item(item, &product,
-                                                    &diagnostics));
-  OK(tb_walkthrough_item_ref_iid(product, &iid, &diagnostics));
-  fputs(",\"item\":", stdout);
-  player_identity("item", iid);
-  putchar('}');
-  OK(tb_walkthrough_order_id_close(&key));
-  OK(tb_walkthrough_quantity_close(&quantity));
-  OK(tb_walkthrough_order_line_buyer_player_close(&buyer));
-  OK(tb_walkthrough_account_ref_close(&account));
-  OK(tb_walkthrough_order_line_item_player_close(&item));
-  OK(tb_walkthrough_item_ref_close(&product));
-}
-static void insert_many(void) {
-  tb_walkthrough_account_ref *account = NULL;
-  tb_walkthrough_item_ref *item = NULL;
-  tb_walkthrough_order_line_buyer_player *buyer = NULL;
-  tb_walkthrough_order_line_item_player *product = NULL;
-  OK(tb_walkthrough_account_ref_from_iid(package, view(purchase_buyer_iid),
-                                         &account, &diagnostics));
-  OK(tb_walkthrough_item_ref_from_iid(package, view(purchase_item_iid), &item,
-                                      &diagnostics));
-  OK(tb_walkthrough_order_line_buyer_player_from_account(account, &buyer,
-                                                          &diagnostics));
-  OK(tb_walkthrough_order_line_item_player_from_item(item, &product,
-                                                      &diagnostics));
-  type_bridge_projected_batch_builder_t *builder = NULL;
-  type_bridge_projected_batch_t *batch = NULL;
-  type_bridge_projected_batch_result_t *result = NULL;
-  OK(type_bridge_projected_batch_builder_open_v1(
-      package, &tb_walkthrough_order_line_model,
-      TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, NULL, NULL, &builder,
-      &diagnostics));
-  for (size_t i = 0; i < 2; ++i) {
-    tb_walkthrough_order_id *key = NULL;
-    tb_walkthrough_quantity *quantity = NULL;
-    tb_walkthrough_order_line_create *created = NULL;
-    OK(tb_walkthrough_order_id_open(package, view(i ? "L2" : "L1"), &key,
-                                     &diagnostics));
-    OK(tb_walkthrough_quantity_open(package, 1, &quantity, &diagnostics));
-    tb_walkthrough_order_line_create_args_v1_t args = {
-        .struct_size = sizeof(args),
-        .version = 1,
-        .field_order_id = key,
-        .field_quantity = quantity,
-        .role_buyer = buyer,
-        .role_item = product};
-    OK(tb_walkthrough_order_line_create_open(package, &args, &created,
-                                              &diagnostics));
-    OK(type_bridge_projected_batch_builder_add_v1(
-        builder, NULL, (const type_bridge_projected_create_t *)created,
-        &diagnostics));
-    OK(tb_walkthrough_order_line_create_close(&created));
-    OK(tb_walkthrough_order_id_close(&key));
-    OK(tb_walkthrough_quantity_close(&quantity));
-  }
-  OK(type_bridge_projected_batch_builder_finish(&builder, &batch,
-                                                &diagnostics));
-  call("insert_many",
-       "tb_walkthrough_account_ref *account = NULL;\n"
-       "tb_walkthrough_item_ref *item = NULL;\n"
-       "tb_walkthrough_order_line_buyer_player *buyer = NULL;\n"
-       "tb_walkthrough_order_line_item_player *product = NULL;\n"
-       "OK(tb_walkthrough_account_ref_from_iid(package, "
-       "view(purchase_buyer_iid),\n"
-       "                                       &account, &diagnostics));\n"
-       "OK(tb_walkthrough_item_ref_from_iid(package, view(purchase_item_iid), "
-       "&item,\n"
+
+static void put(void) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t statements[2] = {{.count = 1}, {.count = 1}};
+  tb_walkthrough_item_values_t key = {.sku = "M1"};
+  OK(tb_walkthrough_item_put(p, &key, &statements[0].steps[0], NULL));
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_item_get(p, "M1", &item));
+  tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(6)};
+  OK(tb_walkthrough_item_set(p, item, &values, &statements[1].steps[0]));
+  type_bridge_rows_result_t *rows[2];
+  show("put",
+       "tb_walkthrough_item_values_t key = {.sku = \"M1\"};\n"
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_step_t put, update;\n"
+       "OK(tb_walkthrough_item_put(p, &key, &put, NULL));\n"
+       "OK(tb_walkthrough_item_get(p, \"M1\", &item));\n"
+       "tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(6)};\n"
+       "OK(tb_walkthrough_item_set(p, item, &values, &update));\n"
+       "OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,\n"
        "                                    &diagnostics));\n"
-       "OK(tb_walkthrough_order_line_buyer_player_from_account(account, "
-       "&buyer,\n"
-       "                                                        "
-       "&diagnostics));\n"
-       "OK(tb_walkthrough_order_line_item_player_from_item(item, &product,\n"
-       "                                                    &diagnostics));\n"
-       "type_bridge_projected_batch_builder_t *builder = NULL;\n"
-       "type_bridge_projected_batch_t *batch = NULL;\n"
-       "type_bridge_projected_batch_result_t *result = NULL;\n"
-       "OK(type_bridge_projected_batch_builder_open_v1(\n"
-       "    package, &tb_walkthrough_order_line_model,\n"
-       "    TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, NULL, NULL, "
-       "&builder,\n"
-       "    &diagnostics));\n"
-       "for (size_t i = 0; i < 2; ++i) {\n"
-       "  tb_walkthrough_order_id *key = NULL;\n"
-       "  tb_walkthrough_quantity *quantity = NULL;\n"
-       "  tb_walkthrough_order_line_create *created = NULL;\n"
-       "  OK(tb_walkthrough_order_id_open(package, view(i ? \"L2\" : \"L1\"), "
-       "&key,\n"
-       "                                   &diagnostics));\n"
-       "  OK(tb_walkthrough_quantity_open(package, 1, &quantity, "
-       "&diagnostics));\n"
-       "  tb_walkthrough_order_line_create_args_v1_t args = {\n"
-       "      .struct_size = sizeof(args),\n"
-       "      .version = 1,\n"
-       "      .field_order_id = key,\n"
-       "      .field_quantity = quantity,\n"
-       "      .role_buyer = buyer,\n"
-       "      .role_item = product};\n"
-       "  OK(tb_walkthrough_order_line_create_open(package, &args, &created,\n"
-       "                                            &diagnostics));\n"
-       "  OK(type_bridge_projected_batch_builder_add_v1(\n"
-       "      builder, NULL, (const type_bridge_projected_create_t *)created,\n"
-       "      &diagnostics));\n"
-       "  OK(tb_walkthrough_order_line_create_close(&created));\n"
-       "  OK(tb_walkthrough_order_id_close(&key));\n"
-       "  OK(tb_walkthrough_quantity_close(&quantity));\n"
-       "}\n"
-       "OK(type_bridge_projected_batch_builder_finish(&builder, &batch,\n"
-       "                                              &diagnostics));\n"
-       "\n"
-       "OK(type_bridge_database_projected_batch_execute_v1(\n"
-       "    database, batch, NULL, NULL, &result, &diagnostics));");
-  type_bridge_canonical_bytes_t *bytes = NULL;
-  OK(type_bridge_database_projected_batch_explain_v1(
-      database, batch, NULL, NULL, &bytes, &diagnostics));
-  char *program = program_json(bytes);
-  OK(type_bridge_database_projected_batch_execute_v1(
-      database, batch, NULL, NULL, &result, &diagnostics));
-  manager_seam("insert_many", program, 1);
+       "OK(type_bridge_staged_transaction_stage_step(tx, p, &put, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,\n"
+       "                                             &staged[0], &diagnostics));\n"
+       "OK(type_bridge_staged_transaction_stage_step(tx, p, &update, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,\n"
+       "                                             &staged[1], &diagnostics));\n"
+       "OK(type_bridge_staged_transaction_commit(tx, &diagnostics));\n"
+       "OK(type_bridge_staged_step_rows(staged[1], &items, &diagnostics));",
+       p, statements, 2, false, rows);
+  emit_models("put", rows[1], ITEM);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_rows_result_free(&rows[1]);
+  type_bridge_plan_builder_free(&p);
+}
+
+static void typed_iid(const type_bridge_iid_t *iid) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t found = {.count = 1};
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_item_all(p, &item));
+  OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+  OK(tb_walkthrough_item_rows(p, item, &found.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("typed_iid",
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_all(p, &item));\n"
+       "OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));\n"
+       "OK(tb_walkthrough_item_rows(p, item, &step));\n"
+       "OK(type_bridge_database_read(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,\n"
+       "                             &diagnostics));",
+       p, &found, 1, true, rows);
+  emit_models("typed_iid", rows[0], ITEM);
   size_t count;
-  OK(type_bridge_projected_batch_result_count(
-      result, &tb_walkthrough_order_line_model,
-      TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, &count, &diagnostics));
-  assert(count == 2);
-  begin("insert_many", "models");
-  putchar('[');
-  for (size_t i = 0; i < count; ++i) {
-    type_bridge_projected_thing_t *thing = NULL;
-    OK(type_bridge_projected_batch_result_thing_at(
-        result, &tb_walkthrough_order_line_model,
-        TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT, i, &thing, &diagnostics));
-    if (i)
-      putchar(',');
-    nominal_order((const tb_walkthrough_order_line *)thing);
-    OK(type_bridge_projected_thing_close(&thing));
-  }
-  putchar(']');
-  end();
-  OK(type_bridge_projected_batch_result_close(&result));
-  OK(type_bridge_projected_batch_close(&batch));
-  OK(tb_walkthrough_account_ref_close(&account));
-  OK(tb_walkthrough_item_ref_close(&item));
-  OK(tb_walkthrough_order_line_buyer_player_close(&buyer));
-  OK(tb_walkthrough_order_line_item_player_close(&product));
+  type_bridge_byte_view_t expected;
+  const tb_walkthrough_item_plan_view_t *v;
+  OK(type_bridge_rows_result_count(rows[0], &count, &diagnostics));
+  OK(type_bridge_iid_text(iid, &expected));
+  OK(tb_walkthrough_item_at(rows[0], 0, 0, &v, &diagnostics));
+  assert(count == 1 && strlen(v->iid) == expected.length &&
+         memcmp(v->iid, expected.data, expected.length) == 0);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
 }
-static void staged_dependency(void) {
-  const char *name = "staged_transaction";
-  call(name,
-       "type_bridge_plan_builder_t *p[3] = {recording(), recording(), "
-       "recording()};\n"
-       "tb_walkthrough_account_plan_t account_plan;\n"
-       "tb_walkthrough_item_plan_t item_plan;\n"
-       "tb_walkthrough_order_line_plan_t order_plan;\n"
-       "tb_walkthrough_account_insert_t account = {\n"
-       "    .account_id = \"A2\", .balance = 20, .has_balance = true};\n"
-       "tb_walkthrough_item_insert_t item = {.sku = \"I2\",\n"
-       "                                     .price = 4,\n"
-       "                                     .has_price = true,\n"
-       "                                     .stock = 3,\n"
-       "                                     .has_stock = true};\n"
-       "OK(tb_walkthrough_account_insert(p[0], &account, &account_plan));\n"
-       "OK(tb_walkthrough_item_insert(p[1], &item, &item_plan));\n"
-       "tb_walkthrough_account_handle_t buyer;\n"
-       "tb_walkthrough_item_handle_t product;\n"
-       "OK(tb_walkthrough_account_match(p[2], \"A2\", &buyer));\n"
-       "OK(tb_walkthrough_item_match(p[2], \"I2\", &product));\n"
-       "tb_walkthrough_order_line_insert_t order = {.order_id = \"O2\",\n"
-       "                                             .has_order_id = true,\n"
-       "                                             .quantity = 1,\n"
-       "                                             .has_quantity = true,\n"
-       "                                             .buyer = buyer,\n"
-       "                                             .item = product};\n"
-       "OK(tb_walkthrough_order_line_insert(p[2], &order, &order_plan));\n"
-       "uint32_t selection[3] = {account_plan.selection, item_plan.selection,\n"
-       "                         order_plan.selection};\n"
-       "type_bridge_staged_transaction_t *tx = NULL;\n"
-       "type_bridge_pending_t *pending[3] = {NULL};\n"
-       "OK(type_bridge_database_transaction(database, "
-       "TYPE_BRIDGE_TRANSACTION_WRITE,\n"
-       "                                    &tx, &diagnostics));\n"
-       "for (size_t i = 0; i < 3; ++i)\n"
-       "  OK(type_bridge_staged_transaction_stage_selection(\n"
-       "      tx, p[i], selection[i], &pending[i], &diagnostics));\n"
-       "OK(type_bridge_staged_transaction_commit(tx, &diagnostics));");
-  type_bridge_plan_builder_t *p[3] = {recording(), recording(), recording()};
-  tb_walkthrough_account_plan_t account_plan;
-  tb_walkthrough_item_plan_t item_plan;
-  tb_walkthrough_order_line_plan_t order_plan;
-  tb_walkthrough_account_insert_t account = {
-      .account_id = "A2", .balance = 20, .has_balance = true};
-  tb_walkthrough_item_insert_t item = {.sku = "I2",
-                                       .price = 4,
-                                       .has_price = true,
-                                       .stock = 3,
-                                       .has_stock = true};
-  OK(tb_walkthrough_account_insert(p[0], &account, &account_plan));
-  OK(tb_walkthrough_item_insert(p[1], &item, &item_plan));
+
+static void filtered_fetch(void) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t fetched = {.count = 1};
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_item_all(p, &item));
+  OK(tb_walkthrough_item_where(
+      p, &item, tb_string_eq(tb_walkthrough_item_plan_sku(p, item), tb_string(text("M1")))));
+  OK(tb_walkthrough_item_rows(p, item, &fetched.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("filtered_fetch",
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_all(p, &item));\n"
+       "OK(tb_walkthrough_item_where(\n"
+       "    p, &item, tb_string_eq(tb_walkthrough_item_plan_sku(p, item), tb_string(text(\"M1\")))));\n"
+       "OK(tb_walkthrough_item_rows(p, item, &step));\n"
+       "OK(type_bridge_database_read(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &items,\n"
+       "                             &diagnostics));",
+       p, &fetched, 1, true, rows);
+  emit_models("filtered_fetch", rows[0], ITEM);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
+}
+
+static void update(const type_bridge_iid_t *iid) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t updated = {.count = 1};
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_item_all(p, &item));
+  OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+  tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(8)};
+  OK(tb_walkthrough_item_set(p, item, &values, &updated.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("update",
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_all(p, &item));\n"
+       "OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));\n"
+       "tb_walkthrough_item_set_t values = {.price = tb_integer_64(3), .stock = tb_integer_64(8)};\n"
+       "OK(tb_walkthrough_item_set(p, item, &values, &step));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &updated,\n"
+       "                              &diagnostics));",
+       p, &updated, 1, false, rows);
+  emit_models("update", rows[0], ITEM);
+  const tb_walkthrough_item_plan_view_t *v;
+  OK(tb_walkthrough_item_at(rows[0], 0, 0, &v, &diagnostics));
+  assert(v->has_stock && v->stock == 8);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
+}
+
+static void insert_many(void) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t lines = {.count = 1};
+  const char *keys[2] = {"L1", "L2"};
+  tb_walkthrough_order_line_values_t values[2];
+  for (size_t n = 0; n < 2; ++n) {
+    tb_walkthrough_account_handle_t buyer;
+    tb_walkthrough_item_handle_t item;
+    OK(tb_walkthrough_account_get(p, "A1", &buyer));
+    OK(tb_walkthrough_item_get(p, "I1", &item));
+    values[n] = order_values(keys[n], buyer, item);
+  }
+  OK(tb_walkthrough_order_line_insert_many(p, values, 2, &lines.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("insert_many",
+       "const char *keys[2] = {\"L1\", \"L2\"};\n"
+       "tb_walkthrough_order_line_values_t values[2];\n"
+       "for (size_t n = 0; n < 2; ++n) {\n"
+       "  tb_walkthrough_account_handle_t buyer;\n"
+       "  tb_walkthrough_item_handle_t item;\n"
+       "  OK(tb_walkthrough_account_get(p, \"A1\", &buyer));\n"
+       "  OK(tb_walkthrough_item_get(p, \"I1\", &item));\n"
+       "  values[n] = (tb_walkthrough_order_line_values_t){\n"
+       "      .order_id = keys[n], .has_order_id = true, .quantity = 1, .has_quantity = true,\n"
+       "      .buyer = buyer, .item = item};\n"
+       "}\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_order_line_insert_many(p, values, 2, &step));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &lines,\n"
+       "                              &diagnostics));",
+       p, &lines, 1, false, rows);
+  emit_models("insert_many", rows[0], ORDER_LINE);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
+}
+
+static void delete_returning(const type_bridge_iid_t *iid) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t deleted = {.count = 1};
+  tb_walkthrough_item_handle_t item;
+  OK(tb_walkthrough_item_all(p, &item));
+  OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));
+  OK(tb_walkthrough_item_delete(p, item, &deleted.steps[0]));
+  type_bridge_rows_result_t *rows[1];
+  show("delete_returning",
+       "tb_walkthrough_item_handle_t item;\n"
+       "tb_step_t step;\n"
+       "OK(tb_walkthrough_item_all(p, &item));\n"
+       "OK(tb_walkthrough_item_where(p, &item, type_bridge_plan_step_iid_in(p, item.binding, &iid, 1)));\n"
+       "OK(tb_walkthrough_item_delete(p, item, &step));\n"
+       "OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &deleted,\n"
+       "                              &diagnostics));",
+       p, &deleted, 1, false, rows);
+  emit_models("delete_returning", rows[0], ITEM);
+  const tb_walkthrough_item_plan_view_t *v;
+  OK(tb_walkthrough_item_at(rows[0], 0, 0, &v, &diagnostics));
+  assert(v->deleted);
+  type_bridge_rows_result_free(&rows[0]);
+  type_bridge_plan_builder_free(&p);
+}
+
+static void staged_transaction(void) {
+  type_bridge_plan_builder_t *p = plan();
+  statement_t statements[3] = {{.count = 1}, {.count = 1}, {.count = 1}};
+  tb_walkthrough_account_values_t account = {.account_id = "A2", .balance = 20, .has_balance = true};
+  tb_walkthrough_item_values_t item = item_values("I2", 4, 3);
+  OK(tb_walkthrough_account_insert(p, &account, &statements[0].steps[0], NULL));
+  OK(tb_walkthrough_item_insert(p, &item, &statements[1].steps[0], NULL));
   tb_walkthrough_account_handle_t buyer;
-  tb_walkthrough_item_handle_t product;
-  OK(tb_walkthrough_account_match(p[2], "A2", &buyer));
-  OK(tb_walkthrough_item_match(p[2], "I2", &product));
-  tb_walkthrough_order_line_insert_t order = {.order_id = "O2",
-                                               .has_order_id = true,
-                                               .quantity = 1,
-                                               .has_quantity = true,
-                                               .buyer = buyer,
-                                               .item = product};
-  OK(tb_walkthrough_order_line_insert(p[2], &order, &order_plan));
-  uint32_t selection[3] = {account_plan.selection, item_plan.selection,
-                           order_plan.selection};
-  unsigned models[3] = {0, 2, 5};
-  char *bytes[3], *explain[3];
-  for (size_t i = 0; i < 3; ++i) {
-    type_bridge_plan_t *inspection = NULL;
-    type_bridge_canonical_bytes_t *explanation = NULL;
-    size_t n = 0;
-    type_bridge_byte_view_t text;
-    OK(type_bridge_plan_builder_selection_plan(p[i], selection[i], &inspection,
-                                               &diagnostics));
-    const type_bridge_status_t size_status =
-        type_bridge_plan_canonical_bytes(inspection, NULL, 0, &n);
-    assert(size_status == TYPE_BRIDGE_STATUS_RESOURCE_LIMIT);
-    bytes[i] = malloc(n + 1);
-    assert(bytes[i]);
-    OK(type_bridge_plan_canonical_bytes(inspection, (uint8_t *)bytes[i], n,
-                                        &n));
-    bytes[i][n] = 0;
-    OK(type_bridge_plan_explain(inspection, &explanation, &diagnostics));
-    OK(type_bridge_canonical_bytes_view(explanation, &text));
-    explain[i] = copy(text);
-    type_bridge_plan_free(&inspection);
-    OK(type_bridge_canonical_bytes_close(&explanation));
-  }
-  begin(name, "plan");
-  fputs("{\"source\":\"canonical_bytes\",\"plans\":[", stdout);
-  for (size_t i = 0; i < 3; ++i) {
-    if (i)
-      putchar(',');
-    json_without(bytes[i], "given_rows");
-  }
-  fputs("]}", stdout);
+  tb_walkthrough_item_handle_t bought;
+  OK(tb_walkthrough_account_get(p, "A2", &buyer));
+  OK(tb_walkthrough_item_get(p, "I2", &bought));
+  tb_walkthrough_order_line_values_t order = order_values("O2", buyer, bought);
+  OK(tb_walkthrough_order_line_insert(p, &order, &statements[2].steps[0], NULL));
+  type_bridge_rows_result_t *rows[3];
+  show("staged_transaction",
+       "tb_walkthrough_account_values_t account = {\n"
+       "    .account_id = \"A2\", .balance = 20, .has_balance = true};\n"
+       "tb_walkthrough_item_values_t item = {\n"
+       "    .sku = \"I2\", .price = 4, .has_price = true, .stock = 3, .has_stock = true};\n"
+       "tb_walkthrough_account_handle_t buyer;\n"
+       "tb_walkthrough_item_handle_t bought;\n"
+       "tb_step_t steps[3];\n"
+       "OK(tb_walkthrough_account_insert(p, &account, &steps[0], NULL));\n"
+       "OK(tb_walkthrough_item_insert(p, &item, &steps[1], NULL));\n"
+       "OK(tb_walkthrough_account_get(p, \"A2\", &buyer));\n"
+       "OK(tb_walkthrough_item_get(p, \"I2\", &bought));\n"
+       "tb_walkthrough_order_line_values_t order = {.order_id = \"O2\", .has_order_id = true,\n"
+       "                                            .quantity = 1, .has_quantity = true,\n"
+       "                                            .buyer = buyer, .item = bought};\n"
+       "OK(tb_walkthrough_order_line_insert(p, &order, &steps[2], NULL));\n"
+       "OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,\n"
+       "                                    &diagnostics));\n"
+       "for (size_t i = 0; i < 3; ++i)\n"
+       "  OK(type_bridge_staged_transaction_stage_step(tx, p, &steps[i], 1, TYPE_BRIDGE_PLAN_STEP_ROWS,\n"
+       "                                               &staged[i], &diagnostics));\n"
+       "OK(type_bridge_staged_transaction_commit(tx, &diagnostics));\n"
+       "for (size_t i = 0; i < 3; ++i)\n"
+       "  OK(type_bridge_staged_step_rows(staged[i], &answers[i], &diagnostics));",
+       p, statements, 3, false, rows);
+  size_t any = 0;
+  begin("staged_transaction", "models");
+  putchar('[');
+  models(rows[0], ACCOUNT, &any);
+  models(rows[1], ITEM, &any);
+  models(rows[2], ORDER_LINE, &any);
+  putchar(']');
   end();
-  begin(name, "explain");
-  fputs("{\"source\":\"explain\",\"plans\":[", stdout);
-  for (size_t i = 0; i < 3; ++i) {
-    if (i)
-      putchar(',');
-    fputs(explain[i], stdout);
-  }
-  fputs("]}", stdout);
-  end();
-  type_bridge_staged_transaction_t *tx = NULL;
-  type_bridge_pending_t *pending[3] = {NULL};
-  OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                      &tx, &diagnostics));
+  const tb_walkthrough_order_line_plan_view_t *line;
+  OK(tb_walkthrough_order_line_at(rows[2], 0, 0, &line, &diagnostics));
+  assert(line->buyer_count == 1 && line->item_count == 1);
   for (size_t i = 0; i < 3; ++i)
-    OK(type_bridge_staged_transaction_stage_selection(
-        tx, p[i], selection[i], &pending[i], &diagnostics));
-  OK(type_bridge_staged_transaction_commit(tx, &diagnostics));
-  assert(event_count == 3);
-  for (size_t i = 0; i < 3; ++i) {
-    const char *statement =
-        json_space(json_member(explain[i], "statements")) + 1;
-    statement = json_space(statement);
-    const char *actual =
-        json_member(json_member(events[i], "fields"), "statement");
-    assert(json_end(statement) - statement == json_end(actual) - actual &&
-           !memcmp(statement, actual, (size_t)(json_end(actual) - actual)));
-  }
-  clear_events(3);
-  begin(name, "raw");
-  putchar('[');
-  for (size_t i = 0; i < 3; ++i) {
-    if (i)
-      putchar(',');
-    print_raw(pending[i], false);
-  }
-  putchar(']');
-  end();
-  begin(name, "models");
-  putchar('[');
-  for (size_t i = 0; i < 3; ++i) {
-    if (i)
-      putchar(',');
-    print_models(pending[i], models[i], false);
-  }
-  putchar(']');
-  end();
-  for (size_t i = 0; i < 3; ++i) {
-    free(bytes[i]);
-    free(explain[i]);
-    type_bridge_pending_free(&pending[i]);
-    type_bridge_plan_builder_free(&p[i]);
-  }
-  type_bridge_staged_transaction_close(&tx);
+    type_bridge_rows_result_free(&rows[i]);
+  type_bridge_plan_builder_free(&p);
 }
+
 static void raw_unchecked(void) {
-  type_bridge_raw_result_t *result = NULL;
+  type_bridge_raw_transaction_t *tx = NULL;
+  type_bridge_raw_result_t *answer = NULL;
   type_bridge_diagnostics_t *errors = NULL;
   type_bridge_byte_view_t json;
-  call("raw_unchecked",
-       "type_bridge_database_execute_query(database, view(\"match $x isa "
-       "order-line; reduce $n = count;\"), TYPE_BRIDGE_TRANSACTION_READ, "
-       "&result, &errors);");
-  begin("raw_unchecked", "unchecked");
-  json_string("no plan, no hydration");
-  end();
-  OK(type_bridge_database_execute_query(
-      database, view("match $x isa order-line; reduce $n = count;"),
-      TYPE_BRIDGE_TRANSACTION_READ, &result, &errors));
-  OK(type_bridge_raw_result_json(result, &json));
+  emit_text("raw_unchecked", "call",
+            "OK(type_bridge_database_raw_transaction(database, TYPE_BRIDGE_TRANSACTION_READ, &tx,\n"
+            "                                        &errors));\n"
+            "OK(type_bridge_raw_transaction_execute_query(\n"
+            "    tx, text(\"match $x isa order-line; reduce $n = count;\"), &answer, &errors));");
+  emit_text("raw_unchecked", "unchecked", "no plan, no hydration");
+  OK(type_bridge_database_raw_transaction(database, TYPE_BRIDGE_TRANSACTION_READ, &tx, &errors));
+  OK(type_bridge_raw_transaction_execute_query(
+      tx, text("match $x isa order-line; reduce $n = count;"), &answer, &errors));
+  OK(type_bridge_raw_result_json(answer, &json));
   begin("raw_unchecked", "raw");
   fwrite(json.data, 1, json.length, stdout);
   end();
-  OK(type_bridge_raw_result_close(&result));
+  OK(type_bridge_raw_result_close(&answer));
+  OK(type_bridge_raw_transaction_close(&tx, &errors));
   OK(type_bridge_diagnostics_close(&errors));
-  clear_events(0);
 }
+
 static const char *environment(const char *key, const char *fallback) {
   const char *value = getenv(key);
   return value ? value : fallback;
 }
+
 int main(void) {
   type_bridge_runtime_t *runtime = NULL;
-  type_bridge_runtime_config_v1_t runtime_config = {0};
-  runtime_config.struct_size = sizeof(runtime_config);
-  runtime_config.version = TYPE_BRIDGE_RUNTIME_CONFIG_VERSION;
-  runtime_config.worker_threads = 2;
+  type_bridge_schema_package_t *package = NULL;
+  type_bridge_runtime_config_v1_t runtime_config = {.struct_size = sizeof(runtime_config),
+                                                    .version = TYPE_BRIDGE_RUNTIME_CONFIG_VERSION,
+                                                    .worker_threads = 2};
   OK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics));
   OK(tb_walkthrough_schema_package_open(&package, &diagnostics));
-  type_bridge_database_config_t config = {0};
-  config.struct_size = sizeof(config);
-  config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
-  config.address = view(environment("TYPEDB_ADDRESS", "127.0.0.1:1729"));
-  config.database = view(getenv("TYPE_BRIDGE_WALKTHROUGH_DATABASE"));
-  const char *username = getenv("TYPEDB_USERNAME");
-  const char *password = getenv("TYPEDB_PASSWORD");
-  if (username == NULL && password == NULL) {
-    username = "admin";
-    password = "password";
-  }
-  config.username = view(username == NULL ? "" : username);
-  config.password = view(password == NULL ? "" : password);
-  config.http_port =
-      (uint32_t)strtoul(environment("TYPEDB_HTTP_PORT", "8000"), NULL, 10);
-  config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
-  OK(type_bridge_database_open(runtime, package, &config, NULL, &database,
-                               &diagnostics));
+  type_bridge_database_config_t config = {
+      .struct_size = sizeof(config),
+      .version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION,
+      .address = text(environment("TYPEDB_ADDRESS", "127.0.0.1:1729")),
+      .database = text(getenv("TYPE_BRIDGE_WALKTHROUGH_DATABASE")),
+      .username = text(environment("TYPEDB_USERNAME", "admin")),
+      .password = text(environment("TYPEDB_PASSWORD", "password")),
+      .http_port = (uint32_t)strtoul(environment("TYPEDB_HTTP_PORT", "8000"), NULL, 10),
+      .tls_mode = TYPE_BRIDGE_TLS_DISABLED};
+  OK(type_bridge_database_open(runtime, package, &config, NULL, &database, &diagnostics));
   OK(type_bridge_debug_listener_set(database, listener, NULL));
   seed();
   purchase();
   delete_subtypes();
   bulk_insert();
-  type_bridge_iid_t *iid = manager_calls();
+  type_bridge_iid_t *iid = insert();
+  put();
+  typed_iid(iid);
+  filtered_fetch();
+  update(iid);
   insert_many();
-  manager_delete(&iid);
-  staged_dependency();
+  delete_returning(iid);
+  staged_transaction();
   raw_unchecked();
+  OK(type_bridge_iid_close(&iid));
   OK(type_bridge_database_close(&database, &diagnostics));
   OK(type_bridge_runtime_close(&runtime, &diagnostics));
   OK(type_bridge_schema_package_close(&package));
-  free(purchase_buyer_iid);
-  free(purchase_item_iid);
   type_bridge_execution_diagnostics_close(&diagnostics);
   return 0;
 }

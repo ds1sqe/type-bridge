@@ -24,7 +24,7 @@ def read(path: Path) -> dict[str, dict[str, Any]]:
         expected = (
             ["call", "unchecked", "raw"]
             if name == "raw_unchecked"
-            else ["call", "plan", "explain", "raw", "models"]
+            else ["call", "plan", "explain", "models"]
         )
         if list(case) != expected:
             raise ValueError(f"{path}: {name} steps must be {expected}")
@@ -46,46 +46,19 @@ def normalize(value: Any) -> Any:
     return visit(value)
 
 
-MANAGER_CASES = {
-    "insert",
-    "put",
-    "typed_iid",
-    "filtered_fetch",
-    "update",
-    "insert_many",
-    "delete_returning",
-}
-RAW_SEAM = "raw documents: not exposed by manager result"
-
-
 def compare(transcripts: dict[str, dict[str, dict[str, Any]]]) -> None:
     first = next(iter(transcripts.values()))
     for sdk, cases in transcripts.items():
         if list(cases) != list(first):
             raise ValueError(f"{sdk}: cases or their order differ")
         for name, case in cases.items():
-            if name == "raw_unchecked":
-                continue
-            for step in ("plan", "explain", "models"):
+            steps = ("raw",) if name == "raw_unchecked" else ("plan", "explain", "models")
+            for step in steps:
                 actual, expected = case[step], first[name][step]
-                if step == "models":
+                if step in ("raw", "models"):
                     actual, expected = normalize(actual), normalize(expected)
                 if actual != expected:
                     raise ValueError(f"{sdk}: {name}/{step} differs")
-    for name in first:
-        exposed = {}
-        for sdk, cases in transcripts.items():
-            raw = cases[name]["raw"]
-            if raw == RAW_SEAM:
-                if name not in MANAGER_CASES:
-                    raise ValueError(f"{sdk}: {name}/raw must expose typed-plan documents")
-                continue
-            exposed[sdk] = normalize(raw)
-        if exposed:
-            expected = next(iter(exposed.values()))
-            for sdk, actual in exposed.items():
-                if actual != expected:
-                    raise ValueError(f"{sdk}: {name}/raw differs")
 
 
 def pretty(value: Any) -> str:
@@ -103,23 +76,12 @@ def page_blocks(
             blocks[f"{name}:call:{sdk}"] = (sdk, cases[name]["call"])
         if name != "raw_unchecked":
             blocks[f"{name}:plan"] = ("json", pretty(case["plan"]))
-            explanations = case["explain"].get("plans", [case["explain"]])
-            statements = [statement for plan in explanations for statement in plan["statements"]]
-            blocks[f"{name}:typeql"] = ("typeql", "\n\n".join(statements))
-            inputs = [
-                {"given": plan["given"], "inputs": plan["inputs"]}
-                for plan in explanations
-                if "given" in plan
-            ]
-            if inputs:
-                blocks[f"{name}:inputs"] = ("json", pretty(inputs))
-        for step in ("raw", "models"):
-            if step not in case:
-                continue
-            value = normalize(case[step])
-            if isinstance(value, list) and len(value) > 10:
-                value = {"count": len(value), "first": value[:2], "last": value[-1:]}
-            blocks[f"{name}:{step}"] = ("json", pretty(value))
+            blocks[f"{name}:typeql"] = ("typeql", "\n\n".join(case["explain"]))
+        step = "raw" if name == "raw_unchecked" else "models"
+        value = normalize(case[step])
+        if isinstance(value, list) and len(value) > 10:
+            value = {"count": len(value), "first": value[:2], "last": value[-1:]}
+        blocks[f"{name}:{step}"] = ("json", pretty(value))
     return blocks
 
 
@@ -129,13 +91,12 @@ def check_page(path: Path, transcripts: dict[str, dict[str, dict[str, Any]]]) ->
     record = "../development/walkthrough-python.md"
     if f"({record})" in page:
         page += "\n" + (path.parent / record).read_bytes().decode("utf-8")
-    # A missing Rust step spelling is printed as one line of prose.
-    pattern = r"<!-- walkthrough:([^\n]+) -->\n(?:```([^\n]+)\n(.*?)\n```|(Rust [^\n]+))"
+    pattern = r"<!-- walkthrough:([^\n]+) -->\n```([^\n]+)\n(.*?)\n```"
     found = {}
-    for marker, language, content, note in re.findall(pattern, page, flags=re.DOTALL):
+    for marker, language, content in re.findall(pattern, page, flags=re.DOTALL):
         if marker in found:
             raise ValueError(f"{path}: duplicate page block {marker}")
-        found[marker] = ("rust", note) if note else (language, content)
+        found[marker] = (language, content)
     expected = page_blocks(transcripts)
     # A focused --sdk run still checks every shared block and its own call.
     for marker, block in expected.items():

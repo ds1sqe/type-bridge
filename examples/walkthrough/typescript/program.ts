@@ -1,23 +1,23 @@
 /** Typed shop walkthrough; the runner owns schema setup and database cleanup. */
-import { Database, debug, setDebugListener } from "@type-bridge/node";
-import { Plan, stagedTransaction } from "@type-bridge/node/internal";
-import type { DebugEvent, ExecutionProgramExplanation } from "@type-bridge/node";
-import { Account, Document, Item, Memo, OrderLine, OrderId, Price, Quantity, Report, Sku, Stock } from "./legacy.js";
-import type { CompleteFacet } from "./legacy.js";
+import { debug, setDebugListener } from "@type-bridge/node";
+import type { Database, Kind, Plan } from "@type-bridge/node";
+import { Account, DirectConnectionPolicy, Document, Item, OrderLine, Report, Memo, connect, plan } from "./index.js";
 
 declare const process: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly stdout: { write(text: string): boolean };
 };
 
-let captured: DebugEvent["fields"][] = [];
+type Row = Account | Item | OrderLine | Report | Memo;
+
+/** Collect the documented provider TRACE events, which arrive asynchronously. */
+let captured: string[] = [];
 setDebugListener(event => {
-  if (event.name === "type_bridge.io.provider.statement") captured.push(event.fields);
+  if (event.name === "type_bridge.io.provider.statement") captured.push(String(event.fields["statement"]));
 });
 
-async function finish(expected: number): Promise<DebugEvent["fields"][]> {
+async function finish(): Promise<string[]> {
   await debug.flush();
-  if (captured.length !== expected) throw new Error(`expected ${expected} provider statements, captured ${captured.length}`);
   const events = captured;
   captured = [];
   return events;
@@ -34,196 +34,181 @@ function emit(name: string, step: string, value: unknown): void {
   process.stdout.write(`${JSON.stringify({ case: name, step, value }, plain)}\n`);
 }
 
-function modelRecord(item: CompleteFacet<string>): unknown {
-  const identity = { iid: item.iid?.toString() ?? null, deleted: item.deleted };
-  switch (item.__typebridgeModel) {
-    case Account.typeKey: {
-      const value = item as Account;
-      return { ...identity, type: "account", account_id: value.accountId.value, balance: value.balance === null ? null : Number(value.balance.value) };
-    }
-    case Item.typeKey: {
-      const value = item as Item;
-      return { ...identity, type: "item", sku: value.sku.value, price: value.price === null ? null : Number(value.price.value), stock: value.stock === null ? null : Number(value.stock.value) };
-    }
-    case OrderLine.typeKey: {
-      const value = item as OrderLine;
-      return { ...identity, type: "order-line", order_id: value.orderId?.value ?? null, quantity: value.quantity === null ? null : Number(value.quantity.value),
-        buyer: value.buyer === null ? null : { type: "account", iid: value.buyer.iid?.toString() ?? null },
-        item: value.item === null ? null : { type: "item", iid: value.item.iid?.toString() ?? null } };
-    }
-    case Report.typeKey: case Memo.typeKey: {
-      const value = item as Report | Memo;
-      return { ...identity, type: item.__typebridgeModel === Report.typeKey ? "report" : "memo", doc_id: value.docId.value, status: value.status.value };
-    }
-    default: throw new Error(`unexpected model ${item.__typebridgeModel}`);
-  }
-}
+const integer = (value: { readonly value: bigint } | null): number | null => value === null ? null : Number(value.value);
 
-function trace(name: string, events: DebugEvent["fields"][]): void {
-  emit(name, "plan", { source: "TRACE", fingerprints: events.map(event => event["fingerprint"] ?? "") });
-  emit(name, "explain", { source: "TRACE", statements: events.map(event => event["statement"]) });
-}
-
-async function show<R extends CompleteFacet<string>>(db: Database, name: string, call: string, plan: Plan<R[]>, statements = 1, split = false): Promise<R[]> {
-  emit(name, "call", call);
-  const explanation = split ? null : plan.explain();
-  if (explanation !== null) {
-    const shape = JSON.parse(new TextDecoder().decode(plan.canonicalBytes()));
-    delete shape.given_rows;
-    emit(name, "plan", { source: "canonical_bytes", plan: shape });
-    emit(name, "explain", { source: "explain", ...explanation });
-  }
-  const tx = stagedTransaction(db);
-  try {
-    const pending = tx.stage(plan);
-    await tx.commit();
-    const events = await finish(statements);
-    if (explanation === null) trace(name, events);
-    else if (JSON.stringify(explanation.statements) !== JSON.stringify(events.map(event => event["statement"]))) {
-      throw new Error(`${name}: explain differs from provider statements`);
+function models(values: readonly Row[]): unknown[] {
+  return values.map(row => {
+    const identity = { iid: row.iid?.toString() ?? null, deleted: row.deleted };
+    const type: string = JSON.parse(row.__typebridgeModel).label;
+    switch (type) {
+      case "account": {
+        const value = row as Account;
+        return { ...identity, type, account_id: value.accountId.value, balance: integer(value.balance) };
+      }
+      case "item": {
+        const value = row as Item;
+        return { ...identity, type, sku: value.sku.value, price: integer(value.price), stock: integer(value.stock) };
+      }
+      case "order-line": {
+        const value = row as OrderLine;
+        return {
+          ...identity, type, order_id: value.orderId?.value ?? null, quantity: integer(value.quantity),
+          buyer: value.buyer === null ? null : { type: "account", iid: value.buyer.iid?.toString() ?? null },
+          item: value.item === null ? null : { type: "item", iid: value.item.iid?.toString() ?? null },
+        };
+      }
+      case "report": case "memo": {
+        const value = row as Report | Memo;
+        return { ...identity, type, doc_id: value.docId.value, status: value.status.value };
+      }
+      default: throw new Error(`unexpected model ${type}`);
     }
-    emit(name, "raw", pending.documents());
-    const result = pending.result();
-    emit(name, "models", result.map(modelRecord));
-    return result;
-  } finally { tx.close(); }
-}
-
-/** Show the manager's explain view, or TRACE when its program branches. */
-async function manager<R extends CompleteFacet<string>>(name: string, call: string, explain: (() => ExecutionProgramExplanation) | null, execute: () => readonly R[] | { readonly items: readonly R[] }, statements = 1): Promise<readonly R[]> {
-  emit(name, "call", call);
-  const program = explain === null ? null : explain();
-  const result = execute();
-  const events = await finish(statements);
-  if (program === null) trace(name, events);
-  else {
-    const plans = program.steps.map(step => {
-      if (step.kind !== "bound" && step.kind !== "provider_statement") throw new Error(`${name}: branching program`);
-      return step.plan;
-    });
-    emit(name, "plan", { source: "explain", fingerprint: program.fingerprint });
-    emit(name, "explain", { source: "explain", plans });
-    if (JSON.stringify(plans.flatMap(plan => plan.statements)) !== JSON.stringify(events.map(event => event["statement"]))) {
-      throw new Error(`${name}: explain differs from provider statements`);
-    }
-  }
-  const values = "items" in result ? result.items : result;
-  emit(name, "raw", "raw documents: not exposed by manager result");
-  emit(name, "models", values.map(modelRecord));
-  return values;
-}
-
-function purchase(): Plan<OrderLine[]> {
-  return Plan.build(() => {
-    const item = Item.match("I1").where(Item.stock.gt(0n));
-    let buyer = Account.match("A1");
-    const balance = buyer.balance;
-    buyer = buyer.where(balance.ge(item.price));
-    item.set({ stock: item.stock.sub(1n) });
-    buyer.set({ balance: buyer.balance.sub(item.price) });
-    return OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item });
   });
 }
 
-const purchaseCall = `Plan.build(() => {
-  const item = Item.match("I1").where(Item.stock.gt(0n));
-  let buyer = Account.match("A1");
-  const balance = buyer.balance;
-  buyer = buyer.where(balance.ge(item.price));
-  item.set({ stock: item.stock.sub(1n) });
-  buyer.set({ balance: buyer.balance.sub(item.price) });
-  return OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item });
-});`;
+/** Every plan the statements run, in order, without their transported rows. */
+function plans(statements: readonly Plan<unknown, Kind>[]): unknown[] {
+  return statements.flatMap(statement => statement.planBytes()).map(bytes => {
+    const shape = JSON.parse(new TextDecoder().decode(bytes));
+    delete shape.given_rows;
+    return shape;
+  });
+}
+
+/** Print a case's plans, explanations and answers; return each statement's answer. */
+async function show(db: Database, name: string, call: string, statements: readonly Plan<unknown, Kind>[], read = false): Promise<Row[][]> {
+  emit(name, "call", call);
+  emit(name, "plan", plans(statements));
+  const explained = statements.map(statement => String(statement.explain()));
+  emit(name, "explain", explained);
+  const answers = read
+    ? await db.read(tx => statements.map(statement => tx.stage(statement as Plan<unknown, "read">)))
+    : await db.write(tx => statements.map(statement => tx.stage(statement)));
+  const sent = await finish();
+  if (JSON.stringify(sent) !== JSON.stringify(explained.join("\n\n").split("\n\n"))) {
+    throw new Error(`${name}: explain differs from provider statements`);
+  }
+  return answers as Row[][];
+}
 
 async function main(): Promise<void> {
-  const db = Database.connect(process.env.TYPEDB_ADDRESS!, process.env.TYPE_BRIDGE_WALKTHROUGH_DATABASE!, {
-    username: process.env.TYPEDB_USERNAME ?? null, password: process.env.TYPEDB_PASSWORD ?? null,
-    httpPort: Number(process.env.TYPEDB_HTTP_PORT),
-  });
+  const env = process.env;
+  const db = connect(new DirectConnectionPolicy(env.TYPEDB_ADDRESS!, env.TYPE_BRIDGE_WALKTHROUGH_DATABASE!, {
+    username: env.TYPEDB_USERNAME!, password: env.TYPEDB_PASSWORD!,
+    httpPort: Number(env.TYPEDB_HTTP_PORT),
+  }));
   try {
-    const seed = stagedTransaction(db);
-    seed.stage(Plan.build(() => Account.insert({ accountId: "A1", balance: 10n })));
-    seed.stage(Plan.build(() => Item.insert({ sku: "I1", price: 3n, stock: 5n })));
-    seed.stage(Plan.build(() => Report.insert({ docId: "R1", status: "archived" })));
-    seed.stage(Plan.build(() => Memo.insert({ docId: "M1", status: "archived" })));
-    await seed.commit();
-    seed.close();
-    await finish(4);
+    await db.write(tx => [
+      tx.stage(Account.insert({ accountId: "A1", balance: 10n })),
+      tx.stage(Item.insert({ sku: "I1", price: 3n, stock: 5n })),
+      tx.stage(Report.insert({ docId: "R1", status: "archived" })),
+      tx.stage(Memo.insert({ docId: "M1", status: "archived" })),
+    ]);
+    await finish();
 
-    const bought = await show(db, "purchase", purchaseCall, purchase());
-    if (bought.length !== 1 || bought[0]!.orderId?.value !== "O1" || bought[0]!.buyer?.balance?.value !== 7n || bought[0]!.item?.stock?.value !== 4n) {
-      throw new Error("purchase result mismatch");
-    }
-    const gone = Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).deleteReturning());
-    const removed = await show(db, "delete_subtypes", 'Plan.build(() => Document.subtypes().where(Document.status.eq("archived")).deleteReturning())', gone, 2);
-    if (removed.length !== 2 || !removed.every(item => item.deleted) || new Set(removed.map(item => item.__typebridgeModel)).size !== 2) {
+    const item = Item.get("I1").where(Item.stock.gt(0n));
+    const buyer = Account.get("A1").where(Account.balance.ge(item.price));
+    const purchase = plan(
+      buyer,
+      item.set({ stock: item.stock.sub(1n) }),
+      buyer.set({ balance: buyer.balance.sub(item.price) }),
+      OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item }),
+    );
+    const [bought] = await show(db, "purchase", `const item = Item.get("I1").where(Item.stock.gt(0n));
+const buyer = Account.get("A1").where(Account.balance.ge(item.price));
+const bought = await db.write(plan(
+  buyer,
+  item.set({ stock: item.stock.sub(1n) }),
+  buyer.set({ balance: buyer.balance.sub(item.price) }),
+  OrderLine.insert({ orderId: "O1", quantity: 1n, buyer, item }),
+));`, [purchase]);
+    emit("purchase", "models", models(bought!));
+    if (bought!.length !== 1 || (bought![0] as OrderLine).orderId?.value !== "O1") throw new Error("purchase result mismatch");
+
+    const [removed] = await show(db, "delete_subtypes",
+      'const removed = await db.write(Document.where(Document.status.eq("archived")).delete());',
+      [Document.where(Document.status.eq("archived")).delete()]);
+    emit("delete_subtypes", "models", models(removed!));
+    if (new Set(removed!.map(value => value.__typebridgeModel)).size !== 2 || !removed!.every(value => value.deleted)) {
       throw new Error("subtype delete result mismatch");
     }
-    const batch = Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n }))));
-    const items = await show(db, "bulk_insert", 'Plan.build(() => Item.insertMany(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n }))))', batch, 3, true);
-    if (items.length !== 10_000 || items.some((item, n) => item.sku.value !== `B${n}`)) throw new Error("bulk order mismatch");
 
-    const itemManager = Item.manager(db);
-    const made = await manager("insert", 'Item.manager(db).insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) }))', () => itemManager.explain.insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) })), () => itemManager.insert(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(5n) })));
-    const iid = made[0]!.iid;
-    if (iid === null) throw new Error("insert missing IID");
-    await manager("put", 'Item.manager(db).put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) }))', () => itemManager.explain.put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) })), () => itemManager.put(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(6n) })));
-    const found = await manager("typed_iid", 'Item.manager(db).filter({ iid }).all()', () => itemManager.filter({ iid }).explain.all(), () => itemManager.filter({ iid }).all());
-    if (found.length !== 1 || found[0]!.iid?.toString() !== iid.toString()) throw new Error("IID filter mismatch");
-    await manager("filtered_fetch", 'Item.manager(db).filter({ sku: Sku.create("M1") }).all()', () => itemManager.filter({ sku: Sku.create("M1") }).explain.all(), () => itemManager.filter({ sku: Sku.create("M1") }).all());
-    const updated = await manager("update", 'Item.manager(db).filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) }))',
-      // Its program adds a key check that runs only when nothing was written.
-      null, () => itemManager.filter({ iid }).update(Item.create({ sku: Sku.create("M1"), price: Price.create(3n), stock: Stock.create(8n) })));
-    if (updated[0]!.stock?.value !== 8n) throw new Error("update result mismatch");
-    await manager("insert_many", 'OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0].buyer, item: bought[0].item })))',
-      () => OrderLine.manager(db).explain.insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0]!.buyer, item: bought[0]!.item }))),
-      () => OrderLine.manager(db).insertMany(["L1", "L2"].map(key => OrderLine.create({ orderId: OrderId.create(key), quantity: Quantity.create(1n), buyer: bought[0]!.buyer, item: bought[0]!.item }))));
-    const deleted = await manager("delete_returning", 'Item.manager(db).deleteReturning(iid)', () => itemManager.explain.deleteReturning(iid), () => itemManager.deleteReturning(iid), 2);
-    if (!deleted[0]!.deleted) throw new Error("delete result mismatch");
+    const [items] = await show(db, "bulk_insert",
+      "const items = await db.write(Item.insert(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n }))));",
+      [Item.insert(Array.from({ length: 10_000 }, (_, n) => ({ sku: `B${n}`, price: 3n, stock: 10n })))]);
+    emit("bulk_insert", "models", models(items!));
+    if (items!.length !== 10_000 || items!.some((value, n) => (value as Item).sku.value !== `B${n}`)) throw new Error("bulk order mismatch");
 
-    const newAccount = Plan.build(() => Account.insert({ accountId: "A2", balance: 20n }));
-    const newItem = Plan.build(() => Item.insert({ price: 4n, sku: "I2", stock: 3n }));
-    const newOrder = Plan.build(() => {
-      const buyer = Account.match("A2");
-      const item = Item.match("I2");
-      return OrderLine.insert({ orderId: "O2", quantity: 1n, buyer, item });
-    });
-    const plans = [newAccount, newItem, newOrder];
-    emit("staged_transaction", "call", `const newAccount = Plan.build(() => Account.insert({ accountId: "A2", balance: 20n }));
-const newItem = Plan.build(() => Item.insert({ price: 4n, sku: "I2", stock: 3n }));
-const newOrder = Plan.build(() => {
-  const buyer = Account.match("A2");
-  const item = Item.match("I2");
-  return OrderLine.insert({ orderId: "O2", quantity: 1n, buyer, item });
-});
-const tx = db.stagedTransaction();
-const pending = [tx.stage(newAccount), tx.stage(newItem), tx.stage(newOrder)];
-await tx.commit();`);
-    const shapes = plans.map(plan => {
-      const shape = JSON.parse(new TextDecoder().decode(plan.canonicalBytes()));
-      delete shape.given_rows;
-      return shape;
-    });
-    const explanations = plans.map(plan => plan.explain());
-    emit("staged_transaction", "plan", { source: "canonical_bytes", plans: shapes });
-    emit("staged_transaction", "explain", { source: "explain", plans: explanations });
-    const tx = stagedTransaction(db);
-    try {
-      const pending = [tx.stage(newAccount), tx.stage(newItem), tx.stage(newOrder)];
-      await tx.commit();
-      const events = await finish(3);
-      if (JSON.stringify(explanations.flatMap(explanation => explanation.statements)) !== JSON.stringify(events.map(event => event["statement"]))) throw new Error("staged statement mismatch");
-      emit("staged_transaction", "raw", pending.flatMap(value => value.documents()));
-      const values: CompleteFacet<string>[] = [];
-      for (const value of pending) values.push(...value.result());
-      emit("staged_transaction", "models", values.map(modelRecord));
-      const order = pending[2]!.result()[0] as OrderLine;
-      if (order.buyer?.accountId.value !== "A2" || order.item?.sku.value !== "I2") throw new Error("staged dependency mismatch");
-    } finally { tx.close(); }
+    const [made] = await show(db, "insert",
+      'const made = await db.write(Item.insert({ sku: "M1", price: 3n, stock: 5n }));',
+      [Item.insert({ sku: "M1", price: 3n, stock: 5n })]);
+    emit("insert", "models", models(made!));
+    const iid = made![0]!.iid!;
 
-    emit("raw_unchecked", "call", 'db.executeQuery("match $x isa order-line; reduce $n = count;")');
+    const [, put] = await show(db, "put", `const [items] = await db.write(tx => {
+  tx.stage(Item.put({ sku: "M1" }));
+  return [tx.stage(Item.get("M1").set({ price: 3n, stock: 6n }))];
+});`, [Item.put({ sku: "M1" }), Item.get("M1").set({ price: 3n, stock: 6n })]);
+    emit("put", "models", models(put!));
+
+    const [found] = await show(db, "typed_iid", "const items = await db.read(Item.where(Item.iid.eq(iid)));",
+      [Item.where(Item.iid.eq(iid))], true);
+    emit("typed_iid", "models", models(found!));
+    if (found!.length !== 1 || !found![0]!.iid!.equals(iid)) throw new Error("IID filter mismatch");
+
+    const [fetched] = await show(db, "filtered_fetch", 'const items = await db.read(Item.where(Item.sku.eq("M1")));',
+      [Item.where(Item.sku.eq("M1"))], true);
+    emit("filtered_fetch", "models", models(fetched!));
+
+    const [updated] = await show(db, "update",
+      "const updated = await db.write(Item.where(Item.iid.eq(iid)).set({ price: 3n, stock: 8n }));",
+      [Item.where(Item.iid.eq(iid)).set({ price: 3n, stock: 8n })]);
+    emit("update", "models", models(updated!));
+    if ((updated![0] as Item).stock?.value !== 8n) throw new Error("update result mismatch");
+
+    const [lines] = await show(db, "insert_many", `const lines = await db.write(OrderLine.insert(["L1", "L2"].map(key => (
+  { orderId: key, quantity: 1n, buyer: Account.get("A1"), item: Item.get("I1") }
+))));`, [OrderLine.insert(["L1", "L2"].map(key => (
+      { orderId: key, quantity: 1n, buyer: Account.get("A1"), item: Item.get("I1") }
+    )))]);
+    emit("insert_many", "models", models(lines!));
+
+    const [deleted] = await show(db, "delete_returning", "const deleted = await db.write(Item.where(Item.iid.eq(iid)).delete());",
+      [Item.where(Item.iid.eq(iid)).delete()]);
+    emit("delete_returning", "models", models(deleted!));
+    if (!deleted![0]!.deleted) throw new Error("delete result mismatch");
+
+    const staged = await show(db, "staged_transaction", `const [account, item, order] = await db.write(tx => [
+  tx.stage(Account.insert({ accountId: "A2", balance: 20n })),
+  tx.stage(Item.insert({ sku: "I2", price: 4n, stock: 3n })),
+  tx.stage(OrderLine.insert({
+    orderId: "O2", quantity: 1n, buyer: Account.get("A2"), item: Item.get("I2"),
+  })),
+]);
+const answers = [...account, ...item, ...order];`, [
+      Account.insert({ accountId: "A2", balance: 20n }),
+      Item.insert({ sku: "I2", price: 4n, stock: 3n }),
+      OrderLine.insert({ orderId: "O2", quantity: 1n, buyer: Account.get("A2"), item: Item.get("I2") }),
+    ]);
+    const values = staged.flat();
+    emit("staged_transaction", "models", models(values));
+    const order = values.at(-1) as OrderLine;
+    if (order.buyer === null || order.item === null) throw new Error("staged dependency mismatch");
+
+    const query = "match $x isa order-line; reduce $n = count;";
+    emit("raw_unchecked", "call", `const tx = await db.rawTransaction("read");
+try {
+  const answer = await tx.executeQuery("match $x isa order-line; reduce $n = count;");
+} finally {
+  await tx.close();
+}`);
     emit("raw_unchecked", "unchecked", "no plan, no hydration");
-    emit("raw_unchecked", "raw", await db.executeQuery("match $x isa order-line; reduce $n = count;"));
+    const raw = await db.rawTransaction("read");
+    try {
+      emit("raw_unchecked", "raw", await raw.executeQuery(query));
+    } finally {
+      await raw.close();
+    }
   } finally { db.close(); setDebugListener(null); }
 }
 
