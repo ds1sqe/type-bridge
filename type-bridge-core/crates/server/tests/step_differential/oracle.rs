@@ -160,8 +160,15 @@ fn candidates<'a>(db: &'a Db, c: &'a Case, v: Var) -> impl Iterator<Item = usize
         if v == Var::Named {
             return matches!(m,Model::NamedNote(k,_) if k=="alpha").then_some(idx);
         }
-        let k = v.key_literal(c).or((v.pin(c) == Pin::Iid).then_some(1));
-        k.is_none_or(|k| numbers(m, v.key().1).contains(&k))
+        // A lookup on price, which is no key, matches every item of 4.
+        let pinned = if v.pin(c) == Pin::NonKey {
+            Some(("price", 4))
+        } else {
+            let k = v.key_literal(c).or((v.pin(c) == Pin::Iid).then_some(1));
+            k.map(|k| (v.key().1, k))
+        };
+        pinned
+            .is_none_or(|(field, k)| numbers(m, field).contains(&k))
             .then_some(idx)
     })
 }
