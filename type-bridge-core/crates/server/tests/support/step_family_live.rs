@@ -3878,7 +3878,10 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
 /// as the raw write block does, and both count five rows: the four orders
 /// have a total of 0; taken off, the orders are left with no player and
 /// are gone; each order has a Pen line, eight lines then link an order,
-/// and Alice's row adds a line with only the Pen. The line is not sent to 3.14: its `try` form attaches a
+/// and Alice's row adds a line with only the Pen. A line whose only player
+/// is the order is inserted in all five rows too: Alice's is left with no
+/// player, and TypeDB drops it at commit, so eight lines are stored, each
+/// linking an order. The line is not sent to 3.14: its `try` form attaches a
 /// player absent in some rows, which these tests never send. On 3.16, the
 /// orders kept with their totals are the same five rows: the total is read
 /// in the order's `try`. Zeroing only an order under 20, adding one to each
@@ -3924,6 +3927,11 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     (RoleId::new("line", "product").unwrap(), pen),
                 ],
             );
+            let (order_line, _) = insert(
+                relation("line"),
+                vec![],
+                vec![(RoleId::new("line", "order").unwrap(), order.clone())],
+            );
             let rows = "match $a isa account; try { $o isa order, links (buyer: $a); };";
             // Each write: the step, the raw plain statement, the raw write
             // block per server, and what is stored after it.
@@ -3959,6 +3967,14 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                      insert $l isa line, links (product: $pen); \
                      if { isset $o; } then { $l links (order: $o); };",
                     (4, 0, 9, 8),
+                ),
+                (
+                    plan(&[orders.clone(), order_line]),
+                    "select $a, $o; insert $l isa line, links (order: $o);",
+                    "",
+                    "select $a, $o; insert $l isa line; \
+                     if { isset $o; } then { $l links (order: $o); };",
+                    (4, 0, 8, 8),
                 ),
             ];
             let reset = async || {

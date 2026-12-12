@@ -2048,6 +2048,32 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
     assert_eq!(roles, [&buyer_role()]);
 }
 
+/// A purchase whose only player is an item that may be absent: under
+/// `optional(..)` it is inserted and the item attached where present, as
+/// TypeDB runs `insert $b isa purchase; if { isset $i; } then { $b links
+/// (item: $i); };`. On 3.16 a row without the item inserts a purchase with
+/// no player, which TypeDB drops at commit. Fails if the library refuses
+/// it (`query_plan_insert_relation_players`).
+#[test]
+fn a_purchase_of_only_an_item_that_may_be_absent_is_inserted_optionally() {
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let low = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Less, &long(3)),
+    );
+    let rows = select(vec![Column::Model(account), Column::Optional(low.clone())]);
+    let purchase_id = vec![(
+        owns(purchase_type(), "purchase-id"),
+        Value::literal(text("restock")),
+    )];
+    let (buy, _) = insert(purchase_type(), purchase_id, vec![(item_role(), low)]);
+    writes_only_optionally(
+        &plan(&[rows, buy]).count(),
+        &["match", "select", "insert", "attach"],
+    );
+}
+
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's
 /// `reduce $n = count, $most = max($stock) groupby $account;` it keeps the
 /// buyer and the two outputs, and every other handle ends there.

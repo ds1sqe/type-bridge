@@ -1495,7 +1495,9 @@ optional: each runs only in the rows where the values and things it
 reads are set, and the other rows go on unwritten. A `set` is an
 optional update, an `unset` and an unlink optional deletions, a `link` an
 optional attach, an `insert` attaches its fields after it, each in
-an optional item, and so a player that may be absent. Every write of an
+an optional item, and so a player that may be absent. A relation whose
+only player may be absent is inserted in every row, as TypeDB inserts
+it; TypeDB drops one left without players at commit. Every write of an
 optional column's thing (a `set`, `unset`, `link`, unlink or `delete` of
 it, or an `insert` with it as a player) writes it as it is bound, only
 where it is present (`update try { $o has total 0; };`, `delete try {

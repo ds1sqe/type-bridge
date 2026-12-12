@@ -46,8 +46,6 @@ pub const CAP_QUERY_INPUT_WIDE_STRINGS: &str = "query.input.wide-strings";
 mod document;
 #[path = "query_plan_expr.rs"]
 mod expression;
-#[path = "query_plan_seed.rs"]
-mod seed;
 pub use document::FetchDocumentShape;
 pub use expression::{ArithOp, Builtin, Expr};
 use expression::{ExprWire, numeric, operand_type};
@@ -1769,13 +1767,15 @@ fn validate_stages(
                         ));
                     }
                     if thing.type_id.kind() == TypeKind::Relation && thing.players.is_empty() {
-                        let deferred_players = seed::players_proven(
-                            spec,
-                            stage_index,
-                            thing.binding,
-                            &mandatory,
-                            &optional,
-                        );
+                        // A later stage attaches its players. Where an
+                        // optional player is absent, TypeDB inserts the
+                        // relation without players and drops it at commit,
+                        // as it does any relation left without players.
+                        let deferred_players = spec.pipeline[stage_index + 1..].iter().any(|stage| {
+                            matches!(stage, Stage::Attach { items } if items.iter().any(|item| {
+                                matches!(item, AttachItem::Links { relation, .. } if *relation == thing.binding)
+                            }))
+                        });
                         let keyed_seed = matches!(stage, Stage::Put { .. })
                             && !thing.fields.is_empty()
                             && thing.fields.iter().all(|(field, _)| {
@@ -1789,7 +1789,7 @@ fn validate_stages(
                         if !keyed_seed && !insert_seed {
                             return Err(invalid(
                                 ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
-                                "relation insert and put require players, or a keyed put followed by player attachment",
+                                "relation insert and put require players, or a later stage attaching them",
                             ));
                         }
                     }
