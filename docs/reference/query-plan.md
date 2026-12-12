@@ -332,8 +332,8 @@ that leaves two things with one key is refused by TypeDB. Targets, scalar domain
 are checked against the declared ownership and plays facts. An attach adds
 `query.write.attach`.
 
-An update `field` set, an attach `has` or `links` item and a delete `has`,
-`has_value` or `links` item may carry `optional:true`. An optional item lowers
+An update `field` set, an attach `has` or `links` item and a delete `thing`,
+`has`, `has_value` or `links` item may carry `optional:true`. An optional item lowers
 inside a TypeQL write block and runs only in the rows where the optional
 bindings it reads are present; in the other rows it writes nothing and the
 row goes on. Only an optional item may read an optional
@@ -1487,10 +1487,13 @@ optional: each runs only in the rows where the values and things it
 reads are set, and the other rows go on unwritten. A `set` is an
 optional update, an `unset` and an unlink optional deletions, a `link` an
 optional attach, an `insert` attaches its fields after it, each in
-an optional item, and the delete of an optional column's thing deletes
-it where it is present (`delete try { $o; };`; plain, it is refused, as
-TypeDB refuses `delete $o;` with `REP252`, and its rows answer is too,
-since a deletion snapshot needs a present thing: count it); a `put` has
+an optional item, and so a player that may be absent. Every write of an
+optional column's thing (a `set`, `unset`, `link`, unlink or `delete` of
+it, or an `insert` with it as a player) writes it as it is bound, only
+where it is present (`update try { $o has total 0; };`, `delete try {
+$o; };`); plain, it is refused, as TypeDB refuses each such write of an
+optional `$o` with `REP252`. A delete's rows answer is refused too,
+since a deletion snapshot needs a present thing: count it. A `put` has
 none and stays as it is. The ORM spells the item for the server: `if { isset $m; }
 then { .. }` on TypeDB 3.15 and newer, `try { .. }` before. On the shop,
 each account's smallest order total (Danial 30, Jack 12; Mina's order
@@ -1830,7 +1833,7 @@ collected column adds a `distinct`.
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |
 | `.exists()` | a read's exists; a writing statement's count above zero |
 | `value.required()` | `let $v = $value;` at the top level of a match after the stage that may leave the value absent, keeping the rows where it is set |
-| `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields attached after it, one block each |
+| `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields, and a player that may be absent, attached after it, one block each |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
 | `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per run of consecutive rows of one field shape and chunk; a relation's rows, players and all, one statement per run of consecutive plans that differ only in their given rows |
