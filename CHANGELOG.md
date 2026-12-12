@@ -1924,6 +1924,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Rust step expressions take `*`, `/` and `%`, like the Python,
+  TypeScript and C step APIs. As in TypeDB, `/` gives a double, and
+  `%` gives an integer for two integers and a double otherwise.
 - Lints: a statement TypeDB runs but whose answer the caller may not
   mean gets a lint, with a code and a level the caller sets: `allow`,
   `warn` (the default) or `deny`. Rust sets levels with
@@ -2412,6 +2415,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- The perf drivers run only step statements: `staged_mixed` stages
+  the purchase, a touch of every doctor and 50 orders (one
+  `insert_many` of relation rows with their players) on one write
+  transaction, each counted, with the same plan bytes in Rust, Python,
+  TypeScript and C; `batch_given_rows_1k` counts its 1000 rows with
+  `count()` instead of fetching them. Both series break here.
 - The worked examples run on step statements in Python, TypeScript,
   Rust and C: each case shows its statement's canonical plans,
   `explain()` text and typed models, checked byte for byte across the
