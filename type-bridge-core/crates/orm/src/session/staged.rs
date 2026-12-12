@@ -2876,17 +2876,35 @@ impl Transaction {
                 CommitError::new(error.into(), Some(index), Default::default())
             }
         };
+        // A read has no outcome to lose: its caller's cancellation is the
+        // answer. A cancelled write stays unknown, since it may have landed.
+        let tokens = limits
+            .into_iter()
+            .chain(execution.0.iter().filter_map(|item| match &item.slot {
+                Slot::Program(program) => program.remote_limits(),
+                _ => None,
+            }))
+            .map(|limits| limits.cancellation().clone())
+            .collect::<Vec<_>>();
+        let read_cancelled = || {
+            (!writes && tokens.iter().any(super::backend::AnswerCancellation::is_cancelled)).then(|| {
+                CommitError::new(
+                    OrmError::ExecutionDiagnostic(Box::new(
+                        SdkExecutionDiagnostic::data_operation_cancelled(),
+                    ))
+                    .into(),
+                    None,
+                    Default::default(),
+                )
+            })
+        };
         // Unknown from before the first byte is sent: a cancelled commit
         // leaves its handles unknown.
         execution.fail(unverified("the proxy commit outcome is not known").pending());
         let sent = {
-            let mut cancellations = limits
-                .into_iter()
-                .chain(execution.0.iter().filter_map(|item| match &item.slot {
-                    Slot::Program(program) => program.remote_limits(),
-                    _ => None,
-                }))
-                .map(|limits| Box::pin(limits.cancellation().cancelled()))
+            let mut cancellations = tokens
+                .iter()
+                .map(|token| Box::pin(token.cancelled()))
                 .collect::<Vec<_>>();
             let cancelled = std::future::poll_fn(|context| {
                 for cancellation in &mut cancellations {
@@ -2987,6 +3005,10 @@ impl Transaction {
                     }
                 },
             },
+        };
+        let outcome = match read_cancelled() {
+            Some(cancelled) => Err(cancelled),
+            None => outcome,
         };
         let outcome = outcome.and_then(|answers| {
             if limits.is_some_and(|limits| {
@@ -3773,6 +3795,31 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn proxy_read_cancelled_while_its_reply_is_pending_reports_the_cancellation() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let (mut tx, registry, committed) = proxy_match_fixture(
+            TransactionOptions::default().with_kind(TransactionKind::Read),
+            false,
+            Some(Arc::clone(&entered)),
+        );
+        let cancellation = super::super::backend::AnswerCancellation::default();
+        let limits = MatchExecutionLimits::from_policy(
+            crate::QueryExecutionResourceLimits::default(),
+            cancellation.clone(),
+        );
+        let pending = tx
+            .stage_match_with_limits(&registry, proxy_count_request(&registry), limits)
+            .unwrap();
+        let execution = tokio::spawn(async move { tx.commit().await });
+        entered.notified().await;
+        assert_eq!(*committed.lock().unwrap(), 1);
+        cancellation.cancel();
+        let error = execution.await.unwrap().unwrap_err();
+        assert_eq!(error.diagnostic().code().as_str(), "provider_cancelled");
+        assert!(pending.get().is_err());
     }
 
     #[tokio::test]

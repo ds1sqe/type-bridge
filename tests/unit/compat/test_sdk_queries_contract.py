@@ -95,10 +95,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
         "python": {
             "python.generated_remote_acceptance": {
                 "sources": [
-                    "type-bridge-core/crates/python/src/match_runtime.rs",
-                    "type-bridge-core/crates/python/src/plan_model_remote_runtime.rs",
-                    "type-bridge-core/crates/schema-codegen/src/python/query.py",
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
+                    "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
                     "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+                    "type_bridge/_step_connection.py",
                 ],
                 "results": {
                     ("cancellation_remote", "remote_runtime"): (

@@ -1139,11 +1139,11 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
               "anchors": [
-                "generated_remote_session = QuerySession(",
-                "except TypeBridgeError as error:",
-                "assert error.code == \"remote_application_failure\"",
-                "\"kind\": \"text_list\"",
-                "assert generated_remote_exchanges == 1"
+                "remote_db = generated_package.connect_proxy(",
+                "remote_failure = _refused_remote_read(remote_db)",
+                "\"code\": \"remote_application_failure\",",
+                "\"kind\": \"query_identity_list\"",
+                "assert len(staged_server.requests) == 1"
               ]
             }
           ]

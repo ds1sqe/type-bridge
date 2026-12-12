@@ -6,10 +6,10 @@
       {
         "id": "python.generated_remote_acceptance",
         "sources": [
-          "type-bridge-core/crates/python/src/match_runtime.rs",
-          "type-bridge-core/crates/python/src/plan_model_remote_runtime.rs",
-          "type-bridge-core/crates/schema-codegen/src/python/query.py",
-          "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py"
+          "type-bridge-core/crates/orm/src/session/staged.rs",
+          "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
+          "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+          "type_bridge/_step_connection.py"
         ],
         "results": [
           {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "python.generated_remote_cancellation"},

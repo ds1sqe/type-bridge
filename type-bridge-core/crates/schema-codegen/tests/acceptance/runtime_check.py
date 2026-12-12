@@ -1,20 +1,21 @@
-import asyncio
 import hashlib
 import importlib.util
 import json
 import os
 import struct
 import sys
+import threading
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import generated_identical._legacy as identical
 import generated_identical.models as identical_inputs
-import generated_package._query as generated_query_module
+import generated_package
 import generated_variant._legacy as variant
 import generated_variant.models as variant_inputs
 import type_bridge_core
@@ -37,7 +38,6 @@ from generated_package._legacy import (
     Employment,
     Event,
     EventRef,
-    ExchangeConnection,
     FieldToken,
     FooBar,
     Identifier,
@@ -52,7 +52,6 @@ from generated_package._legacy import (
     QueryCancellation,
     QueryExecutionResourceLimits,
     QueryLimits,
-    QuerySession,
     Robot,
     RobotId,
     RoleToken,
@@ -65,16 +64,13 @@ from generated_package._legacy import (
     ValDecimal,
     ValDouble,
     ValDuration,
-    count,
-    integer_input,
-    qualifying_score,
-    sum_,
 )
-from generated_package._legacy._adapters import Database, blocking
+from generated_package._legacy._adapters import Database
 from generated_variant._legacy import Person as VariantPerson
 from type_bridge_core import TypeBridgeError
 
 from type_bridge import Iid
+from type_bridge.steps import StepConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -944,9 +940,9 @@ def _ed_sign(message: bytes) -> bytes:
 def _remote_fingerprint(domain: bytes, canonicalization: bytes, payload: bytes) -> str:
     digest = hashlib.sha256()
     digest.update(b"typebridge.fingerprint/v1\0")
-    for field in (domain, canonicalization):
-        digest.update(struct.pack(">Q", len(field)))
-        digest.update(field)
+    for part in (domain, canonicalization):
+        digest.update(struct.pack(">Q", len(part)))
+        digest.update(part)
     digest.update(b"\0")
     digest.update(struct.pack(">Q", len(payload)))
     digest.update(payload)
@@ -1012,35 +1008,6 @@ def _remote_advertisement() -> bytes:
 
 
 def _remote_signed_reply(payload: dict[str, object], advertisement: bytes) -> bytes:
-    if payload.get("format") == "typebridge.query-remote-failure/v2":
-        kinds = {"long": "signed", "text_list": "query_identity_list", "text": "query_identity"}
-        details = {
-            name: {
-                "kind": kinds.get(value["kind"], value["kind"]),
-                "value": value["value"],
-            }
-            for name, value in payload["details"].items()
-        }
-        path_kinds = {"field": "contract_field", "identifier": "contract_identity"}
-        # The SDK form carries the code's table category.
-        diagnostic = {
-            "version": 1,
-            "category": "provider",
-            "code": payload["code"],
-            "message": "Typed query evidence does not match the validated request invocation",
-            "path": [
-                {"kind": path_kinds.get(item["kind"], item["kind"]), "value": item["value"]}
-                for item in payload["path"]
-            ],
-            "details": details,
-        }
-        payload = {
-            "answers": [],
-            "format": "typebridge.query-remote-response/v3",
-            "nonce": payload["nonce"],
-            "outcome": {"kind": "failed", "diagnostic": diagnostic},
-            "request": payload["request"],
-        }
     payload_bytes = _canonical(payload)
     advertisement_fingerprint = _remote_fingerprint(
         b"typebridge.query.remote-capabilities",
@@ -1059,125 +1026,8 @@ def _remote_signed_reply(payload: dict[str, object], advertisement: bytes) -> by
     return prefix + payload_bytes + b',"signature":"' + _ed_sign(digest).hex().encode() + b'"}'
 
 
-generated_advertisement = _remote_advertisement()
-generated_remote_exchanges = 0
-generated_failure_reply: bytes | None = None
-
-
-async def generated_failure_exchange(request: bytes) -> bytes:
-    global generated_failure_reply, generated_remote_exchanges
-    generated_remote_exchanges += 1
-    decoded = json.loads(request)
-    assert _canonical(decoded) == request
-    generated_failure_reply = _remote_signed_reply(
-        {
-            "category": "integrity",
-            "code": "remote_application_failure",
-            "details": {
-                "attempt": {"kind": "long", "value": "-7"},
-                "expected": {"kind": "text_list", "value": ["person", "employee"]},
-                "retryable": {"kind": "boolean", "value": False},
-                "subject": {"kind": "text", "value": "person"},
-            },
-            "format": "typebridge.query-remote-failure/v2",
-            "message": "the remote application rejected this query",
-            "nonce": decoded["nonce"],
-            "path": [
-                {"kind": "field", "value": "plan"},
-                {"kind": "index", "value": 2},
-                {"kind": "identifier", "value": "person"},
-            ],
-            "request": _remote_fingerprint(
-                b"typebridge.query.remote-request",
-                b"typebridge.query-remote-request/v3",
-                request,
-            ),
-        },
-        generated_advertisement,
-    )
-    return generated_failure_reply
-
-
-generated_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, generated_failure_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-)
-generated_remote_person = generated_remote_session.exact(Person)
-captured_failure_pending: list[object] = []
-fetch_rows_terminal = getattr(generated_query_module, "_FETCH_ROWS")
-original_prepare_remote_rows = fetch_rows_terminal.prepare
-
-
-def capture_failure_pending(*args: object, **kwargs: object) -> object:
-    pending = original_prepare_remote_rows(*args, **kwargs)
-    captured_failure_pending.append(pending)
-    return pending
-
-
-fetch_rows_terminal.prepare = capture_failure_pending
-remote_diagnostic_observation: dict[str, object]
-try:
-    asyncio.run(generated_remote_session.select(generated_remote_person).one())
-except TypeBridgeError as error:
-    assert error.category == "provider"
-    assert error.code == "remote_application_failure"
-    assert error.message == "The application's remote transport failed"
-    assert error.path == [
-        {"kind": "contract_field", "value": "plan"},
-        {"kind": "index", "value": 2},
-        {"kind": "contract_identity", "value": "person"},
-    ]
-    assert error.details == {
-        "attempt": {"kind": "signed", "value": -7},
-        "expected": {"kind": "query_identity_list", "value": ["person", "employee"]},
-        "retryable": {"kind": "boolean", "value": False},
-        "subject": {"kind": "query_identity", "value": "person"},
-    }
-    attempt_detail = error.details["attempt"]
-    assert isinstance(attempt_detail, dict)
-    attempt_value = attempt_detail["value"]
-    assert type(attempt_value) is int
-    diagnostic_serialized = json.dumps(
-        {"message": error.message, "path": error.path, "details": error.details},
-        sort_keys=True,
-    )
-    remote_diagnostic_observation = {
-        "category": error.category,
-        "code": error.code,
-        "message": error.message,
-        "path": error.path,
-        "details": {
-            "attempt": {"kind": "signed", "value": str(attempt_value)},
-            "expected": error.details["expected"],
-            "retryable": error.details["retryable"],
-            "subject": error.details["subject"],
-        },
-        "redacted": all(
-            secret not in diagnostic_serialized
-            for secret in (
-                "the remote application rejected this query",
-                "localhost",
-                "password",
-            )
-        ),
-    }
-else:
-    raise AssertionError("generated remote query accepted an authenticated application failure")
-finally:
-    fetch_rows_terminal.prepare = original_prepare_remote_rows
-assert generated_remote_exchanges == 1
-assert len(captured_failure_pending) == 1
-
-# Query limits belong to the session. Rust admits them, and a lowered
-# boolean-term ceiling refuses a two-clause query before any exchange, naming
-# the limit it enforced and that the caller configured it.
+# Query limits are configuration the caller can read back: unknown names and
+# out-of-range values are refused.
 assert "boolean_terms" in QueryLimits.names()
 assert QueryLimits().get("boolean_terms") == 256
 assert QueryLimits(boolean_terms=1).get("boolean_terms") == 1
@@ -1188,557 +1038,176 @@ for rejected_query_limits in ({"made_up": 1}, {"canonical_depth": 1000}, {"boole
         pass
     else:
         raise AssertionError("unknown or unsupported query limits must be refused")
-limited_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, generated_failure_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-    query_limits=QueryLimits(boolean_terms=1),
-)
-limited_remote_person = limited_remote_session.exact(Person)
-try:
-    asyncio.run(
-        limited_remote_session.select(limited_remote_person)
-        .where(
-            limited_remote_person.field(Person.score).ge(Score(1)),
-            limited_remote_person.field(Person.score).ge(Score(2)),
-        )
-        .rows(limit=1)
-    )
-except TypeBridgeError as error:
-    assert error.category == "resource_limit"
-    assert error.code == "structural_limit_exceeded"
-    assert "boolean_terms" in repr(error.details["limit"])
-    assert "configured" in repr(error.details["source"])
-else:
-    raise AssertionError("a lowered session limit must refuse the wider query")
-assert generated_remote_exchanges == 1
-limited_remote_session.close()
 
 
-# Windows, selection and aggregate caps, group-by keys, and reachability
-# depth are core rules: the generated host only marshals, and every refusal
-# is the core's structured diagnostic, at the same call as before.
-core_rule_exchanges: list[bytes] = []
+# A remote read over the step proxy, against an in-process staged server that
+# signs its replies with a test key and only refuses: every read ends in the
+# server's signed application failure unless the caller cancels it first.
+@dataclass
+class _StagedServerState:
+    requests: list[bytes] = field(default_factory=list[bytes])
+    replies: list[bytes] = field(default_factory=list[bytes])
+    replay: bytes | None = None
+    before_reply: Callable[[], object] = lambda: None
 
 
-async def core_rule_exchange(request: bytes) -> bytes:
-    core_rule_exchanges.append(request)
-    return b"{}"
+staged_server = _StagedServerState()
+staged_advertisement = _remote_advertisement()
 
 
-def expect_core_refusal(
-    action: Callable[[], object],
-    code: str,
-    maximum: int | None = None,
-    category: str = "invalid_plan",
-) -> None:
-    try:
-        outcome = action()
-        if asyncio.iscoroutine(outcome):
-            asyncio.run(outcome)
-    except TypeBridgeError as error:
-        assert (error.category, error.code) == (category, code), (error.category, error.code)
-        # 2.2 raised ValueError for these refusals; 3.0 raises TypeBridgeError.
-        assert not isinstance(error, ValueError), type(error)
-        assert type(error).__name__ == "TypeBridgeError", type(error)
-        if maximum is not None:
-            assert error.details["maximum"] == {"kind": "count", "value": maximum}, error.details
-            assert error.details["limit"] == {
-                "kind": "query_identity",
-                "value": "selected_slots",
-            }, error.details
-    else:
-        raise AssertionError(f"expected the core refusal {code}")
-
-
-shape_session = QuerySession(ExchangeConnection(generated_advertisement, core_rule_exchange))
-shape_person = shape_session.exact(Person)
-shape_other = shape_session.exact(Person)
-shape_extra = shape_session.exact(Person)
-shape_score = shape_person.field(Person.score)
-
-
-def closed_code(action: Callable[[], object]) -> str | None:
-    try:
-        action()
-    except Exception as error:  # the closed-resource diagnostic is coded
-        return getattr(error, "code", None)
-    return None
-
-
-# sort forks the native handle: closing either query leaves the other usable,
-# and sorting a closed query is refused like where/match.
-for close_parent in (True, False):
-    parent = shape_session.select(shape_person)
-    child = parent.sort(shape_score.asc())
-    (parent if close_parent else child).close()
-    survivor = child if close_parent else parent
-    closed = parent if close_parent else child
-    assert not survivor.is_closed and closed.is_closed
-    survivor.where(shape_score.ge(1)).sort(shape_score.desc())
-    assert closed_code(lambda: closed.sort(shape_score.asc())) == "query_resource_closed"
-# The fork lowers to the same plan as the sorted parent.
-sorted_parent = shape_session.select(shape_person).sort(shape_score.asc())
-order = [shape_score.asc().native_handle()]
-assert sorted_parent.native_handle().fetch_rows_diagnostic(
-    order, 0, 5, "bounded_many"
-) == shape_session.select(shape_person).native_handle().fetch_rows_diagnostic(
-    order, 0, 5, "bounded_many"
-)
-
-# group_by attaches an unselected group binding after the explicit matches,
-# exactly as a trailing match(...) does (and as Rust does).
-root_handle = shape_person.native_handle()
-base = shape_session.select(shape_person).match(shape_extra)
-other_field = shape_other.field(Person.score)
-other_identifier = shape_other.field(Person.identifier)
-for automatic, explicit, diagnostic in (
-    (
-        base.group_by(shape_other),
-        base.match(shape_other).group_by(shape_other),
-        lambda handle: handle.reduce_by_diagnostic(
-            root_handle, shape_other.native_handle(), ["count"], [None]
-        ),
-    ),
-    (
-        base.group_by(other_field),
-        base.match(shape_other).group_by(other_field),
-        lambda handle: handle.reduce_by_field_diagnostic(
-            root_handle, other_field.native_handle(), ["count"], [None]
-        ),
-    ),
-    (
-        base.group_by(other_field, other_identifier),
-        base.match(shape_other).group_by(other_field, other_identifier),
-        lambda handle: handle.reduce_by_fields_diagnostic(
-            root_handle,
-            [other_field.native_handle(), other_identifier.native_handle()],
-            ["count"],
-            [None],
-        ),
-    ),
-):
-    assert diagnostic(automatic.native_handle()) == diagnostic(explicit.native_handle())
-# An already attached group binding is not matched twice.
-base.match(shape_other).group_by(shape_other).native_handle()
-
-# count must name the root; the core refuses it with the coded diagnostic.
-try:
-    asyncio.run(shape_session.select(shape_person).reduce(count(shape_other)))
-except TypeBridgeError as error:
-    assert error.code == "reduce_count_binding_mismatch", error.code
-    assert error.category == "invalid_plan", error.category
-else:
-    raise AssertionError("a count of another binding was accepted")
-
-# The explain view mirrors every terminal on the query's own connection and
-# sends nothing: the caller transport is never reached.
-explain_exchanges: list[bytes] = []
-
-
-async def explain_exchange(request: bytes) -> bytes:
-    explain_exchanges.append(request)
-    raise AssertionError("an explained terminal reached the caller transport")
-
-
-explain_session = QuerySession(ExchangeConnection(generated_advertisement, explain_exchange))
-explain_person = explain_session.exact(Person)
-explain_other = explain_session.exact(Person)
-explain_score = explain_person.field(Person.score)
-explain_query = explain_session.select(explain_person).sort(explain_score.desc())
-explain_view = explain_query.explain
-explained_programs = [
-    explain_view.one(),
-    explain_view.first(),
-    explain_view.rows(limit=10, offset=2),
-    explain_view.page_by(explain_person, limit=5, include_total=True),
-    explain_view.count_by(explain_person),
-    explain_view.exists_by(explain_person),
-    explain_view.count(),
-    explain_view.exists(),
-    explain_view.reduce(count(explain_person), sum_(explain_score)),
-    explain_query.match(explain_other)
-    .allow_cross_join(explain_person, explain_other)
-    .group_by(explain_other)
-    .explain.reduce(count(explain_person)),
-    explain_query.group_by(explain_score).explain.reduce(count(explain_person)),
-]
-for program in explained_programs:
-    assert program.format == "typebridge.execution-program-explanation/v1", program
-    assert program.steps, program
-    assert program.read_statements["min"] > 0, program
-    assert program.write_statements == {"min": 0, "max": 0}, program
-assert explain_exchanges == []
-# The view exposes only the terminals, never its explaining query.
-assert not hasattr(explain_view, "query")
-# The sort comes from the query: rows explained on the sorted and the unsorted
-# query differ, and an equal request explains to an equal program.
-assert explain_view.rows(limit=10) == explain_query.explain.rows(limit=10)
-assert (
-    explain_session.select(explain_person).explain.rows(limit=10).fingerprint
-    != explain_view.rows(limit=10).fingerprint
-)
-# The terminal's own refusals, before any work.
-for explain_refusal, explain_code in (
-    (lambda: explain_view.rows(limit=0), "zero_window_limit"),
-    (lambda: explain_view.reduce(count(explain_other)), "reduce_count_binding_mismatch"),
-):
-    try:
-        explain_refusal()
-    except TypeBridgeError as error:
-        assert error.code == explain_code, (error.code, explain_code)
-    else:
-        raise AssertionError(f"explain accepted what its terminal refuses: {explain_code}")
-explain_query.close()
-assert closed_code(lambda: explain_view.rows(limit=1)) == "query_resource_closed"
-assert explain_exchanges == []
-explain_session.close()
-
-
-for session_slots in (None, 4):
-    core_rule_session = QuerySession(
-        ExchangeConnection(generated_advertisement, core_rule_exchange),
-        query_limits=None if session_slots is None else QueryLimits(selected_slots=session_slots),
-    )
-    slots = 16 if session_slots is None else session_slots
-    core_person = core_rule_session.exact(Person)
-    core_score = core_person.field(Person.score)
-    core_query = core_rule_session.select(core_person)
-    expect_core_refusal(
-        lambda: core_rule_session.select(
-            *(core_rule_session.exact(Person) for _ in range(slots + 1))
-        ),
-        "selection_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(
-        lambda: core_query.group_by(*(core_score for _ in range(slots + 1))),
-        "field_group_tuple_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(
-        lambda: core_query.reduce(*(count(core_person) for _ in range(slots + 1))),
-        "reducer_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(lambda: core_query.reduce(), "empty_reducers")
-    expect_core_refusal(lambda: core_query.rows(limit=0), "zero_window_limit")
-    expect_core_refusal(lambda: core_query.page_by(core_person, limit=0), "zero_window_limit")
-    expect_core_refusal(lambda: core_query.rows(offset=2**64 - 2, limit=2), "window_overflow")
-    core_other = core_rule_session.exact(Person)
-    for min_depth, max_depth, code, category in (
-        (3, 2, "reachable_bounds", "invalid_plan"),
-        (0, 65, "reachable_depth_limit", "resource_limit"),
-    ):
-        expect_core_refusal(
-            lambda: core_rule_session.reachable(
-                core_person,
-                core_other,
-                Event,
-                Event.subject,
-                Event.subject,
-                min_depth=min_depth,
-                max_depth=max_depth,
-            ),
-            code,
-            category=category,
-        )
-    # Marshalling stays a host error with the 2.2 classes: a bool is not an
-    # int (TypeError), and a depth outside 0..255 is a ValueError.
-    for hostile, error_type in ((True, TypeError), (-1, ValueError), (256, ValueError)):
-        try:
-            core_rule_session.reachable(
-                core_person,
-                core_other,
-                Event,
-                Event.subject,
-                Event.subject,
-                min_depth=0,
-                max_depth=hostile,
-            )
-        except error_type:
-            pass
-        else:
-            raise AssertionError(f"reachable depth {hostile!r} must raise {error_type.__name__}")
-    core_rule_session.close()
-assert core_rule_exchanges == []
-
-# Repeated where clauses are one flat conjunction, so a wide query adapts
-# under the default limits. Thirty-eight clauses used to nest past the
-# canonical encoding depth and were refused as a resource limit during
-# adaptation. This fixture's advertisement omits the field-comparison
-# capability, so preparation now ends one step later, at capability
-# negotiation, which only an adapted plan reaches.
-wide_remote_requests: list[int] = []
-
-
-async def wide_remote_exchange(request: bytes) -> bytes:
-    wide_remote_requests.append(len(request))
-    return b"{}"
-
-
-wide_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, wide_remote_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-)
-wide_remote_person = wide_remote_session.exact(Person)
-try:
-    asyncio.run(
-        wide_remote_session.select(wide_remote_person)
-        .where(*(wide_remote_person.field(Person.score).ge(Score(1)) for _ in range(38)))
-        .rows(limit=1)
-    )
-except TypeBridgeError as error:
-    assert error.category == "unsupported_capability", (error.category, error.code)
-else:
-    raise AssertionError("the fixture advertisement cannot execute a field comparison")
-assert wide_remote_requests == []
-
-# Measured default encoding boundary for this alternating AND/OR terminal.
-native_predicate_depth = QueryLimits().get("predicate_depth")
-
-
-def nested_predicate(binding, nesting):
-    predicate = binding.field(Person.score).ge(Score(1))
-    for depth in range(1, nesting):
-        term = binding.field(Person.score).ge(Score(1))
-        predicate = predicate.and_(term) if depth % 2 == 0 else predicate.or_(term)
-    return predicate
-
-
-for nesting in (38, 39, 40):
-    try:
-        asyncio.run(
-            wide_remote_session.select(wide_remote_person)
-            .where(nested_predicate(wide_remote_person, nesting))
-            .rows(limit=1)
-        )
-    except TypeBridgeError as error:
-        expected = (
-            ("unsupported_capability", "unsupported_required_capability")
-            if nesting <= 39
-            else ("resource_limit", "canonical_json_too_deep")
-        )
-        assert (error.category, error.code) == expected, (nesting, error.category, error.code)
-    else:
-        raise AssertionError("fixture comparison capability is intentionally absent")
-    assert wide_remote_requests == []
-
-# Raise only this fixture's codec ceiling to isolate the native structural bound.
-raised_canonical_depth = 2 * native_predicate_depth - 2
-raised_advertisement = json.loads(generated_advertisement)
-raised_advertisement["query_limits"] = {"canonical_depth": raised_canonical_depth}
-raised_session = QuerySession(
-    ExchangeConnection(_canonical(raised_advertisement), wide_remote_exchange),
-    query_limits=QueryLimits(canonical_depth=raised_canonical_depth),
-)
-raised_person = raised_session.exact(Person)
-for nesting in (native_predicate_depth, native_predicate_depth + 1):
-    try:
-        asyncio.run(
-            raised_session.select(raised_person)
-            .where(nested_predicate(raised_person, nesting))
-            .rows(limit=1)
-        )
-    except TypeBridgeError as error:
-        expected = (
-            ("unsupported_capability", "unsupported_required_capability")
-            if nesting == native_predicate_depth
-            else ("resource_limit", "predicate_limit_exceeded")
-        )
-        assert (error.category, error.code) == expected, (nesting, error.category, error.code)
-    else:
-        raise AssertionError("fixture comparison capability is intentionally absent")
-    assert wide_remote_requests == []
-raised_session.close()
-wide_remote_session.close()
-assert generated_failure_reply is not None
-try:
-    getattr(captured_failure_pending[0], "decode_reply")(generated_failure_reply)
-except TypeBridgeError as error:
-    assert error.code == "query_remote_reply_replayed", error.code
-else:
-    raise AssertionError("authenticated remote application failure did not consume its claim")
-remote_diagnostic_observation["claim_consumed"] = True
-
-
-async def _cancelled_before_remote_exchange() -> tuple[int, str, str]:
-    cancellation = QueryCancellation()
-    cancellation.cancel()
-    exchanges = 0
-
-    async def unexpected_exchange(_request: bytes) -> bytes:
-        nonlocal exchanges
-        exchanges += 1
-        raise AssertionError("pre-cancelled remote query reached caller transport")
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, unexpected_exchange),
-        cancellation=cancellation,
-    )
-    person = session.exact(Person)
-    try:
-        await session.select(person).one()
-    except TypeBridgeError as error:
-        session.close()
-        return exchanges, error.category, error.code
-    raise AssertionError("pre-cancelled Python remote query returned a result")
-
-
-async def _cancelled_after_remote_exchange() -> tuple[int, bool, str, str]:
-    cancellation = QueryCancellation()
-    exchanges = 0
-    exchange_cancelled_after_send = False
-
-    async def completed_exchange(request: bytes) -> bytes:
-        nonlocal exchanges
-        exchanges += 1
-        decoded = json.loads(request)
-        reply = _remote_signed_reply(
-            {
-                "category": "integrity",
-                "code": "remote_application_failure",
-                "details": {},
-                "format": "typebridge.query-remote-failure/v2",
-                "message": "provider text must be redacted",
-                "nonce": decoded["nonce"],
-                "path": [],
-                "request": _remote_fingerprint(
-                    b"typebridge.query.remote-request",
-                    b"typebridge.query-remote-request/v3",
-                    request,
-                ),
+def _signed_application_failure(request: bytes) -> bytes:
+    """The staged reply refusing `request`, with a typed path and details."""
+    return _remote_signed_reply(
+        {
+            "answers": [],
+            "format": "typebridge.query-remote-response/v3",
+            "nonce": json.loads(request)["nonce"],
+            "outcome": {
+                "kind": "failed",
+                "diagnostic": {
+                    "version": 1,
+                    "category": "provider",
+                    "code": "remote_application_failure",
+                    "message": "the remote application rejected this query",
+                    "path": [
+                        {"kind": "contract_field", "value": "plan"},
+                        {"kind": "index", "value": 2},
+                        {"kind": "contract_identity", "value": "person"},
+                    ],
+                    "details": {
+                        "attempt": {"kind": "signed", "value": "-7"},
+                        "expected": {
+                            "kind": "query_identity_list",
+                            "value": ["person", "employee"],
+                        },
+                        "retryable": {"kind": "boolean", "value": False},
+                        "subject": {"kind": "query_identity", "value": "person"},
+                    },
+                },
             },
-            generated_advertisement,
-        )
-        asyncio.get_running_loop().call_soon(cancellation.cancel)
-        return reply
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, completed_exchange),
-        cancellation=cancellation,
+            "request": _remote_fingerprint(
+                b"typebridge.query.remote-request",
+                b"typebridge.query-remote-request/v3",
+                request,
+            ),
+        },
+        staged_advertisement,
     )
-    person = session.exact(Person)
-    try:
-        await session.select(person).one()
-    except TypeBridgeError as error:
-        session.close()
-        return exchanges, exchange_cancelled_after_send, error.category, error.code
-    raise AssertionError("cancelled Python remote decode returned a result")
 
 
-async def _cancelled_remote_transport() -> tuple[bool, str, str]:
-    cancellation = QueryCancellation()
-    exchange_started = asyncio.Event()
-    exchange_cancelled = False
-
-    async def blocked_exchange(_request: bytes) -> bytes:
-        nonlocal exchange_cancelled
-        exchange_started.set()
-        try:
-            await asyncio.Future()
-        except asyncio.CancelledError:
-            exchange_cancelled = True
-            raise
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, blocked_exchange),
-        cancellation=cancellation,
-    )
-    person = session.exact(Person)
-    execution = asyncio.create_task(session.select(person).one())
-    await exchange_started.wait()
-    cancellation.cancel()
-    try:
-        await execution
-    except TypeBridgeError as error:
-        return exchange_cancelled, error.category, error.code
-    raise AssertionError("cancelled Python remote transport returned a result")
-
-
-transport_cancelled, cancellation_category, cancellation_code = asyncio.run(
-    _cancelled_remote_transport()
-)
-assert transport_cancelled
-assert cancellation_category == "cancelled"
-assert cancellation_code == "provider_cancelled"
-before_exchange_count, before_exchange_category, before_exchange_code = asyncio.run(
-    _cancelled_before_remote_exchange()
-)
-assert before_exchange_count == 0
-assert before_exchange_category == "cancelled"
-assert before_exchange_code == "provider_cancelled"
-(
-    after_exchange_count,
-    exchange_cancelled_after_send,
-    after_exchange_category,
-    after_exchange_code,
-) = asyncio.run(_cancelled_after_remote_exchange())
-assert after_exchange_count == 1
-assert not exchange_cancelled_after_send
-assert after_exchange_category == "cancelled"
-assert after_exchange_code == "provider_cancelled"
-
-
-# An exchange connection given no answer limits is a proxy connection at the
-# wire defaults: a session given no resources sends the proxy defaults, not
-# the direct defaults its own `QueryExecutionResourceLimits()` holds.
-async def _default_exchange_request_limits() -> dict[str, int]:
-    sent: list[dict[str, int]] = []
-
-    async def capturing_exchange(request: bytes) -> bytes:
-        sent.append(json.loads(request)["limits"])
-        return b"{}"
-
-    session = QuerySession(ExchangeConnection(generated_advertisement, capturing_exchange))
-    try:
-        await session.select(session.exact(Person)).rows(limit=1)
-    except TypeBridgeError:
+class _StagedHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
         pass
-    session.close()
-    assert len(sent) == 1, sent
-    return sent[0]
+
+    def _answer(self, body: bytes) -> None:
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.path == "/v3/capabilities":
+            self._answer(staged_advertisement)
+        else:
+            self.send_error(404)
+
+    def do_POST(self) -> None:
+        if self.path != "/v3/staged":
+            self.send_error(404)
+            return
+        request = self.rfile.read(int(self.headers["content-length"]))
+        staged_server.requests.append(request)
+        reply = staged_server.replay or _signed_application_failure(request)
+        staged_server.replies.append(reply)
+        staged_server.before_reply()
+        self._answer(reply)
 
 
-default_exchange_limits = asyncio.run(_default_exchange_request_limits())
-assert default_exchange_limits["max_items"] == type_bridge_core.DEFAULT_PROXY_QUERY_ITEMS, (
-    default_exchange_limits
+staged_http = ThreadingHTTPServer(("127.0.0.1", 0), _StagedHandler)
+threading.Thread(target=staged_http.serve_forever, daemon=True).start()
+remote_db = generated_package.connect_proxy(f"http://127.0.0.1:{staged_http.server_port}")
+remote_count = generated_package.Person.all().count()
+
+
+def _refused_remote_read(db: StepConnection) -> TypeBridgeError:
+    try:
+        db.read(remote_count)
+    except TypeBridgeError as error:
+        return error
+    raise AssertionError("the staged server answered a read it only refuses")
+
+
+# The signed failure arrives as its structured diagnostic, with the table's
+# message instead of the server's text. The request carries the proxy
+# defaults as its answer limits.
+remote_failure = _refused_remote_read(remote_db)
+assert len(staged_server.requests) == 1
+remote_request_limits = json.loads(staged_server.requests[0])["limits"]
+assert remote_request_limits["max_items"] == type_bridge_core.DEFAULT_PROXY_QUERY_ITEMS
+assert remote_request_limits["max_bytes"] == type_bridge_core.DEFAULT_PROXY_QUERY_BYTES
+assert remote_request_limits["max_graph_nodes"] == type_bridge_core.DEFAULT_PROXY_QUERY_GRAPH_NODES
+remote_attempt = remote_failure.details["attempt"]
+assert isinstance(remote_attempt, dict) and type(remote_attempt["value"]) is int
+remote_diagnostic_observation: dict[str, object] = {
+    "category": remote_failure.category,
+    "code": remote_failure.code,
+    "message": remote_failure.message,
+    "path": remote_failure.path,
+    "details": remote_failure.details
+    | {"attempt": {"kind": "signed", "value": str(remote_attempt["value"])}},
+    "redacted": "the remote application rejected this query"
+    not in json.dumps([remote_failure.message, remote_failure.path, remote_failure.details]),
+}
+# A signed reply answers its own request only: the same bytes sent back for
+# the next read are refused.
+staged_server.replay = staged_server.replies[0]
+remote_replayed = _refused_remote_read(remote_db)
+remote_diagnostic_observation["claim_consumed"] = (
+    remote_replayed.code == "provider_operation_failed"
 )
-assert default_exchange_limits["max_bytes"] == type_bridge_core.DEFAULT_PROXY_QUERY_BYTES
-assert (
-    default_exchange_limits["max_graph_nodes"] == type_bridge_core.DEFAULT_PROXY_QUERY_GRAPH_NODES
-)
-assert QueryExecutionResourceLimits().items == type_bridge_core.DEFAULT_DIRECT_QUERY_ITEMS
+staged_server.replay = None
 
+# A cancellation ends the read wherever it lands: before the request is sent
+# (nothing reaches the server), after the server has answered, or while the
+# server is still working (the caller does not wait for it). Nothing more is
+# sent to the server once a sent read is cancelled.
+staged_server.requests.clear()
+before_exchange = QueryCancellation()
+before_exchange.cancel()
+before_exchange_error = _refused_remote_read(remote_db.with_cancellation(before_exchange))
+before_exchange_count = len(staged_server.requests)
+
+after_exchange = QueryCancellation()
+staged_server.before_reply = after_exchange.cancel
+after_exchange_error = _refused_remote_read(remote_db.with_cancellation(after_exchange))
+after_exchange_count = len(staged_server.requests) - before_exchange_count
+
+server_working = QueryCancellation()
+server_released = threading.Event()
+staged_server.before_reply = lambda: (server_working.cancel(), server_released.wait(30))
+server_working_error = _refused_remote_read(remote_db.with_cancellation(server_working))
+caller_did_not_wait = not server_released.is_set()
+server_released.set()
+staged_server.before_reply = lambda: None
+assert server_working_error.code == "provider_cancelled", server_working_error.code
+staged_http.shutdown()
 
 remote_cancellation_observation = {
     "before_exchange": {
-        "category": before_exchange_category,
-        "code": before_exchange_code,
+        "category": before_exchange_error.category,
+        "code": before_exchange_error.code,
         "exchange_count": before_exchange_count,
         "partial_result": False,
     },
     "during_decode": {
-        "category": after_exchange_category,
-        "code": after_exchange_code,
+        "category": after_exchange_error.category,
+        "code": after_exchange_error.code,
         "exchange_count": after_exchange_count,
         "partial_result": False,
     },
-    "caller_transport_abort_supported": transport_cancelled,
-    "server_exchange_cancelled_after_send": exchange_cancelled_after_send,
+    "caller_transport_abort_supported": caller_did_not_wait,
+    "server_exchange_cancelled_after_send": len(staged_server.requests) != 2,
 }
 
 
@@ -1805,10 +1274,10 @@ def _emit_sdk_queries_remote_proof_fragment() -> None:
     }
     producer_paths = sorted(
         (
-            "type-bridge-core/crates/python/src/match_runtime.rs",
-            "type-bridge-core/crates/python/src/plan_model_remote_runtime.rs",
-            "type-bridge-core/crates/schema-codegen/src/python/query.py",
+            "type-bridge-core/crates/orm/src/session/staged.rs",
+            "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
             "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+            "type_bridge/_step_connection.py",
         )
     )
     fragment = {
@@ -2039,214 +1508,6 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         output.write(payload)
         output.flush()
         os.fsync(output.fileno())
-
-
-remote_lifecycle = generated_remote_session.select(generated_remote_person)
-remote_lifecycle_clone = remote_lifecycle.clone()
-remote_lifecycle_derived = remote_lifecycle.where(
-    generated_remote_person.field(Person.score).ge(Score(1))
-)
-remote_lifecycle.close()
-remote_lifecycle.close()
-assert remote_lifecycle.is_closed
-assert not remote_lifecycle_clone.is_closed
-assert not remote_lifecycle_derived.is_closed
-remote_lifecycle_exchange_count = generated_remote_exchanges
-try:
-    asyncio.run(remote_lifecycle.one())
-except TypeBridgeError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("closed Python remote query reached its terminal")
-assert generated_remote_exchanges == remote_lifecycle_exchange_count
-remote_lifecycle_derived.close()
-assert not remote_lifecycle_clone.is_closed
-generated_remote_session.close()
-generated_remote_session.close()
-assert generated_remote_session.is_closed
-assert remote_lifecycle_clone.is_closed
-try:
-    asyncio.run(remote_lifecycle_clone.one())
-except TypeBridgeError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("Python remote query remained usable after session close")
-assert generated_remote_exchanges == remote_lifecycle_exchange_count
-
-
-class FakeRow:
-    pass
-
-
-class FakeRemoteResult:
-    def row_count(self) -> int:
-        return 1
-
-    def row(self, index: int) -> FakeRow:
-        assert index == 0
-        return FakeRow()
-
-    def page_entry_count(self) -> int:
-        return 1
-
-    def page_entry(self, index: int) -> FakeRow:
-        return self.row(index)
-
-    def page_offset(self) -> int:
-        return 0
-
-    def page_limit(self) -> int:
-        return 1
-
-    def page_total(self) -> int:
-        return 1
-
-    def count_value(self) -> int:
-        return 1
-
-    def exists_value(self) -> bool:
-        return True
-
-
-class FakePending:
-    def request_bytes(self) -> bytes:
-        return b"generated-remote-request"
-
-    def decode_reply(self, response: bytes) -> FakeRemoteResult:
-        assert response == b"generated-remote-response"
-        return FakeRemoteResult()
-
-
-async def fake_exchange(request: bytes) -> bytes:
-    assert request == b"generated-remote-request"
-    return b"generated-remote-response"
-
-
-for rejected_connection in (object(), "localhost:1729", None):
-    try:
-        QuerySession(rejected_connection)
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("generated QuerySession accepted an unknown connection kind")
-for rejected_exchange in (
-    lambda: ExchangeConnection(bytearray(b"advertisement"), fake_exchange),
-    lambda: ExchangeConnection(b"advertisement", object()),
-):
-    try:
-        rejected_exchange()
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("generated ExchangeConnection accepted an invalid argument")
-
-
-remote_terminals = {
-    name: getattr(generated_query_module, name)
-    for name in ("_FETCH_ROWS", "_PAGE_BY", "_COUNT_BY", "_EXISTS_BY", "_REDUCE_BY")
-}
-saved_prepare = {name: terminal.prepare for name, terminal in remote_terminals.items()}
-saved_context = generated_query_module.plan_remote_model_context_with_resources
-saved_row_materializer = generated_query_module.Query.materialize_row
-saved_page_materializer = generated_query_module.Query.materialize_page
-saved_reduction_materializer = generated_query_module.Query.materialize_reduction
-reduce_calls: list[tuple[object, ...]] = []
-try:
-    generated_query_module.plan_remote_model_context_with_resources = (
-        lambda *arguments, **keywords: object()
-    )
-    for terminal_name in ("_FETCH_ROWS", "_PAGE_BY", "_COUNT_BY", "_EXISTS_BY"):
-        remote_terminals[terminal_name].prepare = lambda *arguments: FakePending()
-    remote_terminals["_REDUCE_BY"].prepare = lambda *arguments: (
-        reduce_calls.append(arguments),
-        FakePending(),
-    )[1]
-    generated_query_module.Query.materialize_row = lambda self, row: person
-    generated_query_module.Query.materialize_page = lambda self, result: (
-        generated_query_module.Page(
-            (person,),
-            offset=0,
-            limit=1,
-            total=1,
-        )
-    )
-    generated_query_module.Query.materialize_reduction = lambda self, result, term_count, *, group: (
-        ((person, tuple(range(1, term_count + 1))),)
-        if group is not None
-        else tuple(range(1, term_count + 1))
-    )
-    remote_session = QuerySession(
-        ExchangeConnection(b"generated-advertisement", fake_exchange),
-        resources=QueryExecutionResourceLimits(
-            items=10,
-            bytes=1 << 20,
-            collection_members=10,
-            graph_nodes=10,
-            attribute_values=10,
-            role_players=10,
-        ),
-    )
-    remote_person = remote_session.exact(Person)
-    remote_minimum = integer_input(remote_session, Score(18))
-    remote_call = qualifying_score(remote_session, remote_person, remote_minimum)
-    remote_nested_call = qualifying_score(remote_session, remote_person, remote_call)
-    assert remote_call.ge_call(remote_nested_call) is not None
-    remote_query = remote_session.select(remote_person)
-    assert asyncio.run(remote_query.one()) is person
-    assert asyncio.run(remote_query.first()) is person
-    assert asyncio.run(remote_query.rows(limit=1)) == [person]
-    assert asyncio.run(remote_query.count_by(remote_person)) == 1
-    assert asyncio.run(remote_query.exists_by(remote_person)) is True
-    assert asyncio.run(remote_query.count()) == 1
-    assert asyncio.run(remote_query.exists()) is True
-    remote_page = asyncio.run(remote_query.page_by(remote_person, limit=1, include_total=True))
-    assert remote_page.items == (person,)
-    assert remote_page.total == 1
-    remote_score = remote_person.field(Person.score)
-    assert asyncio.run(
-        remote_query.reduce(
-            count(remote_person),
-            sum_(remote_score),
-        )
-    ) == (1, 2)
-    assert asyncio.run(remote_query.group_by(remote_person).reduce(count(remote_person))) == (
-        (person, (1,)),
-    )
-    # count names the selected root; another binding and wider selections
-    # are refused before any exchange.
-    calls_before = len(reduce_calls)
-    for refused in (
-        lambda: remote_query.reduce(count(remote_session.exact(Person))),
-        lambda: remote_session.select(remote_person, remote_session.exact(Person)).count(),
-    ):
-        try:
-            asyncio.run(refused())
-        except (TypeError, TypeBridgeError):
-            pass
-        else:
-            raise AssertionError("terminal accepted a count outside its selected root")
-    assert len(reduce_calls) == calls_before
-    assert reduce_calls[0][3] is None
-    assert reduce_calls[0][4] == ["count", "sum"]
-    assert reduce_calls[1][3] is not None
-    # The host forwards any term count; the core refuses it (checked with a
-    # real native prepare above).
-    for invalid_terms in ((), tuple(count(remote_person) for _ in range(17))):
-        asyncio.run(remote_query.reduce(*invalid_terms))
-        assert len(reduce_calls[-1][4]) == len(invalid_terms)
-    # The blocking facade runs the same coroutine terminals to completion.
-    blocking_query = blocking(remote_session).select(remote_person)
-    assert blocking_query.one() is person
-    assert blocking_query.rows(limit=1) == [person]
-    assert blocking_query.count_by(remote_person) == 1
-    assert blocking_query.group_by(remote_person).reduce(count(remote_person)) == ((person, (1,)),)
-finally:
-    for name, prepare in saved_prepare.items():
-        remote_terminals[name].prepare = prepare
-    generated_query_module.plan_remote_model_context_with_resources = saved_context
-    generated_query_module.Query.materialize_row = saved_row_materializer
-    generated_query_module.Query.materialize_page = saved_page_materializer
-    generated_query_module.Query.materialize_reduction = saved_reduction_materializer
 
 
 # A generated package exposes its embedded authority for the plan builder,
