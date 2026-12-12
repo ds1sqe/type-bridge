@@ -1237,7 +1237,7 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
   "fingerprint": {
     "algorithm": "sha256",
     "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "d651736a7a9bc0ab6a6799567401759aacbea950c5ba6417c93a9a09c909fb0d",
+    "digest": "8cf8f96c46be0cc655570c639028cd0f4a008af64517493b371d387a5a63773d",
     "domain": "typebridge.execution-program-shape"
   },
   "source": "explain"
@@ -1248,7 +1248,7 @@ type_bridge_database_manager_all(database, selected, NULL, NULL, &result, &diagn
 
 <!-- walkthrough:typed_iid:typeql -->
 ```typeql
-given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = iid($item); select $item, $item_iid; distinct; sort $item_iid asc; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
+given $iid: string; match $item isa! item; $item_iid == $iid; let $item_iid = iid($item); select $item; distinct; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Input counts and columns
@@ -1329,7 +1329,7 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
   "fingerprint": {
     "algorithm": "sha256",
     "canonicalization": "typebridge.canonical-json/v1",
-    "digest": "679cd2e6f9dcb9a862c99b674bf0eb8e7890d26e75359b973b4ac34532b570d0",
+    "digest": "f2a5ae2e6adb018fa9b509266bc6257e2a8a8bc9603b149f4bb7fb10175e9a3f",
     "domain": "typebridge.execution-program-shape"
   },
   "source": "explain"
@@ -1340,7 +1340,7 @@ type_bridge_database_manager_all(database, filtered, NULL, NULL, &result, &diagn
 
 <!-- walkthrough:filtered_fetch:typeql -->
 ```typeql
-given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku == $sku; let $item_iid = iid($item); select $item, $item_iid; distinct; sort $item_iid asc; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
+given $sku: string; match $item isa! item; $item has sku $item_sku; $item_sku == $sku; select $item; distinct; limit 100001; match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
 ```
 
 ### Input counts and columns
