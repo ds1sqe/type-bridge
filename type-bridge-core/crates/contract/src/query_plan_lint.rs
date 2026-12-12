@@ -197,6 +197,30 @@ pub fn plan_lints(
     Ok(lints)
 }
 
+/// The lints of `bound`, a plan carrying `lints` given other rows. Only
+/// `lint_window_order` reads the given rows, so it is judged again and
+/// every other lint is kept. A plan is given rows after it is built only
+/// as a builder's template, whose every window is its caller's.
+///
+/// # Errors
+///
+/// Returns a plan whose managed semantics name no profile.
+pub(crate) fn rebound_lints(
+    lints: &[Lint],
+    bound: &QueryPlan,
+    schema: &DeclaredSchema,
+) -> Result<Vec<Lint>, Diagnostic> {
+    let window = |lint: &Lint| lint.code == ErrorCode::LINT_WINDOW_ORDER;
+    let mut rebound: Vec<Lint> = lints.iter().filter(|lint| !window(lint)).copied().collect();
+    rebound.extend(
+        plan_lints(bound, schema, false, &BTreeSet::new())?
+            .into_iter()
+            .filter(window),
+    );
+    rebound.sort_by_key(|lint| (lint.stage, lint.code));
+    Ok(rebound)
+}
+
 /// The lints of `built`, a deletion snapshot's plan, judged on `written`,
 /// the same statement built without its snapshot. The snapshot orders each
 /// window before its capture by IID, so its capture and its delete cut the

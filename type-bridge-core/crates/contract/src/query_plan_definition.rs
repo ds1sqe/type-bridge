@@ -626,10 +626,10 @@ pub struct QueryPlan {
     remote_inspection: bool,
     #[serde(skip)]
     inspection_domains: Option<Box<parameters::InspectionDomains>>,
-    /// The statement's lints, found where it was built; empty on the
-    /// plans the library derives from it.
+    /// The statement's lints, found where it was built; absent on the
+    /// plans the library derives from it, which report none.
     #[serde(skip)]
-    lints: Box<[lint::Lint]>,
+    lints: Option<Box<[lint::Lint]>>,
 }
 
 impl PartialEq for QueryPlan {
@@ -707,12 +707,12 @@ impl QueryPlan {
     /// (a step program, a builder, a decoded wire plan), empty on the plans
     /// the library derives from it.
     pub fn lints(&self) -> &[lint::Lint] {
-        &self.lints
+        self.lints.as_deref().unwrap_or_default()
     }
 
     /// Carry `lints`, found on the statement this plan runs.
     pub fn set_lints(&mut self, lints: Vec<lint::Lint>) {
-        self.lints = lints.into_boxed_slice();
+        self.lints = Some(lints.into_boxed_slice());
     }
 
     /// Schema-derived possible types observed for a binding across the pipeline.
@@ -1042,7 +1042,7 @@ impl QueryPlan {
             literal_parameters: BTreeMap::new(),
             remote_inspection: false,
             inspection_domains: None,
-            lints: Box::default(),
+            lints: None,
         };
         plan.canonical_bytes()?;
         Ok(plan)
@@ -1148,8 +1148,10 @@ impl QueryPlan {
         let mut spec = self.spec();
         spec.given_rows = Some(rows);
         let mut bound = self.rebuild_keeping_parameters(spec, schema)?;
-        // The same statement on its rows.
-        bound.lints.clone_from(&self.lints);
+        // A derived plan stays unlinted: its statement reports once.
+        if let Some(lints) = &self.lints {
+            bound.set_lints(lint::rebound_lints(lints, &bound, schema)?);
+        }
         Ok(bound)
     }
     /// Candidate types of selected things after the last pipeline stage.

@@ -833,6 +833,53 @@ fn every_account_with_every_item_from_a_builder_lints_unless_crossed() {
 }
 
 #[test]
+fn the_first_card_stocked_is_cut_from_as_many_rows_as_the_plan_is_given() {
+    use type_bridge_contract::query_plan::InputRow;
+    // Stock a card per given code, and answer the first.
+    let mut plan = PlanBuilder::new();
+    let code = plan.input("code", ValueTypeTag::String, false);
+    let card = plan.insert(entity("item"));
+    plan.thing_field(
+        card,
+        field_of("item", "item-id"),
+        QueryOperand::Input { column: code },
+    );
+    plan.limit(1).returning(vec![card]);
+    let template = plan
+        .build_selected_plans(
+            &schema(),
+            semantics(),
+            BuildSelection::Recorded,
+            SplitLimits::CANONICAL,
+        )
+        .unwrap()
+        .plans()[0]
+        .clone();
+    let given = |codes: &[&str]| {
+        codes
+            .iter()
+            .map(|code| {
+                InputRow::new(vec![Some(CanonicalValue::String(
+                    CanonicalString::new(*code).unwrap(),
+                ))])
+            })
+            .collect::<Vec<_>>()
+    };
+    // One code is one card; three are three cards, and which comes first
+    // is TypeDB's.
+    let gift = template
+        .with_given_rows(given(&["gift"]), &schema())
+        .unwrap();
+    assert_eq!(carried(&gift), [] as [&str; 0]);
+    let three = gift
+        .with_given_rows(given(&["gift", "loyalty", "promo"]), &schema())
+        .unwrap();
+    assert_eq!(carried(&three), [WINDOW]);
+    let again = three.with_given_rows(given(&["gift"]), &schema()).unwrap();
+    assert_eq!(carried(&again), [] as [&str; 0]);
+}
+
+#[test]
 fn a_buyer_set_to_one_account_found_by_its_key_is_not_linted() {
     let ada = |plan: &mut PlanBuilder, _, account| {
         let id = plan.field(account, attribute("id"));
