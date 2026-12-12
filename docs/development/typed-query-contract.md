@@ -455,9 +455,10 @@ Concept IID determines identity and provides the final stable order tie breaker.
   selected tuple.
 - Every incomplete root page requires total stable order on the root.
 - Every collection requires deterministic binding-local order.
-- The canonical validator extends public order with present, schema-declared
-  unique scalar keys when available, followed by concept IID tie breakers.
-  Keyless entities and relations use IID order.
+- The typed-query adapter extends public order with concept IID tie
+  breakers, one per selected binding that a present unique scalar order
+  field does not already order. Keyless entities and relations use IID
+  order.
 - Public order fields must be single-valued and required, or the predicate
   must guarantee their presence in every matching branch. Filter optional
   fields to present values before sorting. Missing-value placement options
