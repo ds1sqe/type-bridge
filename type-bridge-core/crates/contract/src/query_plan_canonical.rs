@@ -794,11 +794,12 @@ impl ReadPlan {
     }
 
     /// Append to the sort at `sort` the IID of every thing in scope that
-    /// no term identifies and no key or IID condition pins, then every
-    /// value a row can hold several of that is not a term: what
-    /// `lint_window_order` asks of a sort that orders rows totally. The IIDs are bound by a match right before the
-    /// sort, an optional thing's in a `try` (absent, it sorts first
-    /// ascending). Returns the sort's index after it.
+    /// no term identifies, no key or IID condition pins and no delete
+    /// removed, then every value a row can hold several of that is not a
+    /// term: what `lint_window_order` asks of a sort that orders rows
+    /// totally. The IIDs are bound by a match right before the sort, an
+    /// optional thing's in a `try` (absent, it sorts first ascending).
+    /// Returns the sort's index after it.
     fn tie_break(&mut self, sort: usize, facts: &super::lint::Facts<'_>) -> usize {
         let mut before = Vec::with_capacity(sort + 1);
         before.push(Stage::Match {
@@ -814,12 +815,20 @@ impl ReadPlan {
             .filter_map(|term| scope.identifies.get(&term.binding()).copied())
             .collect();
         identified.extend(&scope.pinned);
+        // A deleted thing has no IID left to read.
+        let deleted = |thing: &BindingId| {
+            self.stages[..sort].iter().any(|stage| {
+                matches!(stage, Stage::Delete { items } if items.iter().any(|item| {
+                    matches!(item, DeleteItem::Thing { binding, .. } if binding == thing)
+                }))
+            })
+        };
         let mut lets = Vec::new();
         let mut added = Vec::new();
         for thing in scope
             .things
             .keys()
-            .filter(|thing| !identified.contains(thing))
+            .filter(|thing| !identified.contains(thing) && !deleted(thing))
         {
             let iid = id(self.bindings.len());
             self.bindings.push(AssertionBinding::new(

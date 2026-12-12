@@ -1663,7 +1663,8 @@ A window before deletion limits which things are deleted; the capture and
 the delete cut the same rows because the snapshot orders that window by
 IID after the caller's sort, and it still lints unless the caller orders
 it totally (`sort(price).tie_break().limit(2).delete()`). A limit alone
-after deletion bounds the returned snapshots while all matched things are deleted.
+after deletion bounds the returned snapshots while all matched things are deleted,
+and lints like any window unless a sort before the delete orders it totally.
 A delete drops its thing from the rows: a later step that names it matches
 the name afresh, as TypeQL does. `plan([b.delete(), b.step()])` and
 `plan([b.delete(), select([Model(b)])])` answer no rows and count 0, and

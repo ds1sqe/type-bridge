@@ -241,6 +241,7 @@ pub fn snapshot_lints(
 /// step appends to one.
 #[derive(Default)]
 pub(super) struct Scope {
+    /// The things a row differs by. A deleted thing stays: its rows do.
     pub(super) things: BTreeMap<BindingId, Option<TypeId>>,
     /// Things bound only in a `try` or an `or` branch: a row may lack them.
     pub(super) optional: BTreeSet<BindingId>,
@@ -344,14 +345,6 @@ impl Facts<'_> {
                         scope.optional.remove(&thing.binding);
                     }
                     scope.one_row &= matches!(stage, Stage::Insert { .. });
-                }
-                Stage::Delete { items } => {
-                    for item in items {
-                        if let DeleteItem::Thing { binding, .. } = item {
-                            scope.things.remove(binding);
-                            scope.optional.remove(binding);
-                        }
-                    }
                 }
                 Stage::Select { bindings } => {
                     scope.things.retain(|thing, _| bindings.contains(thing));

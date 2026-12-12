@@ -240,6 +240,7 @@ fn snapshot_lints_of(step: &Step) -> Vec<&'static str> {
     .into_iter()
     .map(|lint| match built.pipeline()[lint.stage()] {
         Stage::Limit { .. } => "limit",
+        Stage::Offset { .. } => "offset",
         _ => "other",
     })
     .collect()
@@ -264,13 +265,24 @@ fn only_a_window_the_caller_wrote_is_judged_without_the_snapshot() {
     let by_price = item.step().sort(price);
     // The caller cut the items: the delete is built once more without its
     // snapshot, to lint the cut as written.
-    for cut in [
-        by_price.limit(2).delete(&item),
-        by_price.delete(&item).first(),
-        by_price.offset(1).delete(&item).one(),
+    // Tied prices leave the cut to TypeDB, before the delete or after it.
+    for (cut, window) in [
+        (by_price.limit(2).delete(&item), "limit"),
+        (by_price.delete(&item).first(), "limit"),
+        (by_price.offset(1).delete(&item).one(), "offset"),
     ] {
         assert!(cut.record().unwrap().caller_window());
+        assert_eq!(snapshot_lints_of(&cut), [window]);
     }
+    // The first item deleted, by key, is one item.
+    let by_key = item.step().sort(vec![(
+        item.field(attribute("item-id")),
+        OrderDirection::Ascending,
+    )]);
+    assert_eq!(
+        snapshot_lints_of(&by_key.delete(&item).first()),
+        Vec::<&str>::new()
+    );
     // Every item, or `one()`'s own `limit 2`: nothing the caller cut, so
     // nothing to lint and one build.
     for whole in [by_price.delete(&item), by_price.delete(&item).one()] {
@@ -372,6 +384,14 @@ fn a_gift_card_written_after_the_purchases_is_written_once_per_purchase() {
     let (copied, _) = insert(entity("item"), priced, vec![]);
     assert_eq!(
         lints(&plan(&[purchase.step(), copied])),
+        [(PER_ROW, "insert")]
+    );
+    // The shelf is cleared, then a gift card stocked: the delete leaves a
+    // row per item cleared, so a gift card per item.
+    let item = Thing::exact(entity("item"));
+    let (restocked, _) = insert(entity("item"), gift_card(), vec![]);
+    assert_eq!(
+        lints(&plan(&[item.step().delete(&item), restocked])),
         [(PER_ROW, "insert")]
     );
 }
