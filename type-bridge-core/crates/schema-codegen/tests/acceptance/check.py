@@ -94,7 +94,7 @@ def check_negative(report: dict[str, object], path: Path) -> None:
 
 
 def check_root_surface() -> None:
-    # Check the same retired names against the imported module and its stub.
+    # The root neither imports nor types a retired name.
     retired = """
         Aggregate BatchWriteResult BoundField BoundRole BoundVar Collected ExchangeConnection
         FieldToken FilterExplain FunctionCall FunctionInput FunctionRef GroupedQuery
@@ -103,16 +103,6 @@ def check_root_surface() -> None:
         Query QueryConnection QueryExplain QueryLimits QueryOrder QuerySession RoleToken
         SubtypeBoundVar WriteResult find_events qualifying_score IntegerCall IntegerInput integer_input query
     """.split()
-    handles = command(
-        [
-            sys.executable,
-            "-c",
-            "import generated_package._legacy as old; "
-            "print(' '.join(n for n in old.__all__ if n.endswith('Handle')))",
-        ],
-        cwd=STAGE,
-    ).stdout.split()
-    retired.extend(handles)
     members = [
         "manager",
         "query",
@@ -144,15 +134,13 @@ def check_root_surface() -> None:
             "-c",
             (
                 "import generated_package as api\n"
-                "from generated_package import models, _legacy\n"
+                "from generated_package import models\n"
                 "from input_models import Purchase, Basket\n"
                 "assert all(not hasattr(cls, 'decode_create') for cls in (Purchase, Basket))\n"
-                "assert api.Person is not _legacy.Person and api.connect is not _legacy.connect\n"
                 "names = {n for n in vars(models) if not n.startswith('_')}\n"
                 "assert all(getattr(api, n) is getattr(models, n) for n in names)\n"
                 f"assert set(api.__all__) == names.union({resources!r})\n"
-                f"assert all(getattr(api, n) is getattr(_legacy, n) for n in {resources!r})\n"
-                f"assert all(hasattr(_legacy, n) and not hasattr(api, n) for n in {retired!r})\n"
+                f"assert not any(hasattr(api, n) for n in {retired!r})\n"
                 f"assert not any(hasattr(api.Person, n) for n in {members!r})\n"
             ),
         ],
@@ -169,11 +157,7 @@ def check_root_surface() -> None:
         f"except ImportError:\n    pass\nelse:\n    raise AssertionError({name!r})\n"
         for module, name in [
             *(("generated_package", n) for n in retired),
-            *(
-                (module, name)
-                for module in ("generated_package", "generated_package._legacy")
-                for name in ("CrudEvent", "CrudHook", "HookCancelled")
-            ),
+            *(("generated_package", n) for n in ("CrudEvent", "CrudHook", "HookCancelled")),
             ("input_models", "PurchaseDecodedCreate"),
             ("input_models.models", "PurchaseDecodedCreate"),
             ("type_bridge.model_values", "DecodedCreate"),

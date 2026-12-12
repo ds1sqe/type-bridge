@@ -468,10 +468,10 @@
           "evidence": [
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/check.py",
               "anchors": [
-                "assert not hasattr(explicit_manager, \"update_with\")",
-                "assert explicit_native.selection.deletes == 1"
+                "\"manager\",",
+                "assert not any(hasattr(api.Person, n) for n in {members!r})"
               ]
             }
           ]
@@ -518,10 +518,10 @@
           "evidence": [
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/check.py",
               "anchors": [
-                "assert not hasattr(OrderedProjectedModelManager, \"_resolve_instance_iid\")",
-                "assert not hasattr(type_bridge_core.PyProjectedModelManager, \"resolve_iid\")"
+                "\"manager\",",
+                "\"get_by_iid\","
               ]
             }
           ]
@@ -1438,9 +1438,9 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
               "anchors": [
-                "projection match session accepted an unprojected type",
-                "generated query accepted a foreign-package model",
-                "generated query accepted a foreign-package field token"
+                "lambda: Employment(employee=foreign_person),",
+                "connect requires this generated package's DirectConnectionPolicy",
+                "step accepted an operand from another registry"
               ]
             }
           ]

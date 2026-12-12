@@ -1596,7 +1596,7 @@ jobs:
           raise SystemExit(
               pytest.main(
                   [
-                      f"{test}::test_generated_package_preserves_application_operation_outcomes_live",
+                      f"{test}::test_generated_delete_answers_stored_values_and_players_live",
                       f"{test}::test_generated_projection_round_trips_live_models",
                       "--rootdir",
                       str(workspace),
@@ -1632,7 +1632,7 @@ jobs:
               for key in ("tests", "failures", "errors", "skipped")
           }
           expected = {
-              "test_generated_package_preserves_application_operation_outcomes_live",
+              "test_generated_delete_answers_stored_values_and_players_live",
               "test_generated_projection_round_trips_live_models",
           }
           names = {case.get("name") for case in root.iter("testcase")}

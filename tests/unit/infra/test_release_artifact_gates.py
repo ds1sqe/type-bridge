@@ -1061,7 +1061,7 @@ def test_generated_queries_are_required_in_the_tls_lane() -> None:
 
     assert (
         "tests/integration/schema/test_generated_projection_live.py"
-        "::test_generated_package_preserves_application_operation_outcomes_live"
+        "::test_generated_delete_answers_stored_values_and_players_live"
     ) in tls_lane
     assert 'npm --prefix "$NODE_DIR" run test:projection-integration' in tls_lane
     node_parity = tls_lane.split('run_step "TLS generated Node application parity"', 1)[1]
@@ -1117,12 +1117,9 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert "leaked to the source checkout" in acceptance
     assert "escaped the exact-wheel environment" in acceptance
     assert "test_generated_projection_live.py" in acceptance
-    assert "test_generated_package_preserves_application_operation_outcomes_live" in acceptance
+    assert "test_generated_delete_answers_stored_values_and_players_live" in acceptance
     assert "test_generated_projection_round_trips_live_models" in acceptance
-    assert (
-        'f"{test}::test_generated_package_preserves_application_operation_outcomes_live"'
-        in acceptance
-    )
+    assert 'f"{test}::test_generated_delete_answers_stored_values_and_players_live"' in acceptance
     assert 'f"{test}::test_generated_projection_round_trips_live_models"' in acceptance
     assert "generated-package-live.test.js" in acceptance
     assert "--import-mode=importlib" in acceptance

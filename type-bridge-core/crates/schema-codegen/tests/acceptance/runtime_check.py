@@ -13,48 +13,28 @@ from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import generated_identical._legacy as identical
 import generated_identical.models as identical_inputs
+import generated_ordered
 import generated_package
-import generated_variant._legacy as variant
+import generated_variant
 import generated_variant.models as variant_inputs
 import type_bridge_core
-from generated_ordered._legacy import DirectConnectionPolicy as OrderedDirectConnectionPolicy
-from generated_ordered._legacy import Membership as OrderedMembership
-from generated_ordered._legacy import MembershipRef as OrderedMembershipRef
-from generated_ordered._legacy import Person as OrderedPerson
-from generated_ordered._legacy import PersonRef as OrderedPersonRef
-from generated_ordered._legacy import ProjectedModelManager as OrderedProjectedModelManager
-from generated_ordered._legacy import Tag as OrderedTag
-from generated_ordered._legacy import connect as ordered_connect
-from generated_package._legacy import (
+from generated_ordered import Tag as OrderedTag
+from generated_package import (
     PLAYING_FACTS,
     PROJECTION_FINGERPRINT_JSON,
     RUNTIME_PROJECTION_JSON,
     SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-    Actor,
-    Aliases,
-    Container,
+    DirectConnectionPolicy,
     Employment,
     Event,
-    EventRef,
-    FieldToken,
     FooBar,
     Identifier,
     Interaction,
-    Nickname,
-    Party,
     Person,
-    PersonRef,
-    ProjectedManagerComparison,
-    ProjectedModelFilter,
-    ProjectedModelManager,
     QueryCancellation,
-    QueryExecutionResourceLimits,
-    QueryLimits,
     Robot,
     RobotId,
-    RoleToken,
     Score,
     ValBool,
     ValConstrained,
@@ -64,45 +44,14 @@ from generated_package._legacy import (
     ValDecimal,
     ValDouble,
     ValDuration,
+    connect,
+    schema_authority,
 )
-from generated_package._legacy._adapters import Database
-from generated_variant._legacy import Person as VariantPerson
-from type_bridge_core import TypeBridgeError
+from type_bridge_core import QueryLimits, TypeBridgeError
 
-from type_bridge import Iid
 from type_bridge.steps import StepConnection
 
-
-@dataclass(frozen=True, slots=True)
-class EmploymentRow:
-    person: Person
-    employment: Employment
-
-
-@dataclass
-class MutableRow:
-    person: Person
-
-
-def make_person(identifier: str, **values: object) -> Person:
-    fields: dict[str, object] = {
-        "identifier": Identifier(identifier),
-        "score": Score(3),
-        "foo__bar": FooBar(7),
-        "val_bool": ValBool(True),
-        "val_constrained": ValConstrained(20),
-        "val_date": ValDate(date(2026, 7, 29)),
-        "val_datetime": ValDatetime(datetime(2026, 7, 29)),
-        "val_datetime_tz": ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
-        "val_decimal": ValDecimal(Decimal("3.5")),
-        "val_double": ValDouble(3.5),
-        "val_duration": ValDuration(timedelta(seconds=3)),
-    }
-    fields.update(values)
-    return Person(**fields)
-
-
-raw_inputs = {
+RAW_INPUTS: dict[str, object] = {
     "score": 3,
     "foo__bar": 7,
     "val_bool": True,
@@ -114,10 +63,37 @@ raw_inputs = {
     "val_double": 3.5,
     "val_duration": timedelta(seconds=3),
 }
-assert (
-    make_person("raw-host-types", **raw_inputs).encode_create()
-    == make_person("raw-host-types").encode_create()
+
+
+def make_person(identifier: str | Identifier, **values: object) -> Person:
+    return Person(identifier=identifier, **(RAW_INPUTS | values))
+
+
+def refused(operation: Callable[[], object], code: str) -> TypeBridgeError:
+    try:
+        operation()
+    except TypeBridgeError as error:
+        assert error.code == code, (error.code, code)
+        return error
+    raise AssertionError(f"accepted what {code} refuses")
+
+
+# Host values and the generated wrappers build the same create record; a
+# Python int is an exact Double only while it stays exact.
+wrapped = make_person(
+    Identifier("raw-host-types"),
+    score=Score(3),
+    foo__bar=FooBar(7),
+    val_bool=ValBool(True),
+    val_constrained=ValConstrained(20),
+    val_date=ValDate(date(2026, 7, 29)),
+    val_datetime=ValDatetime(datetime(2026, 7, 29)),
+    val_datetime_tz=ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
+    val_decimal=ValDecimal(Decimal("3.5")),
+    val_double=ValDouble(3.5),
+    val_duration=ValDuration(timedelta(seconds=3)),
 )
+assert make_person("raw-host-types").encode_create() == wrapped.encode_create()
 assert (
     make_person("exact", val_double=3).encode_create()
     == make_person("exact", val_double=3.0).encode_create()
@@ -132,23 +108,101 @@ for field_name, wrong_input in (
     ("val_datetime", datetime(2026, 7, 29, tzinfo=UTC)),
     ("val_datetime_tz", datetime(2026, 7, 29)),
 ):
+    refused(
+        lambda: make_person("invalid-host-type", **{field_name: wrong_input}), "wrong_scalar_domain"
+    )
+for invalid_scalar_value in (
+    lambda: Score(2**63),
+    lambda: ValDouble(float("inf")),
+    lambda: ValDouble(float("nan")),
+):
+    refused(invalid_scalar_value, "wrong_scalar_domain")
+
+# An owned value's range holds on construction and on assignment; a refused
+# assignment keeps the old value.
+person = make_person("person-1", nickname="alice", aliases=["a", "b"])
+for invalid_owner_value in (
+    lambda: make_person("person-range-low", val_constrained=ValConstrained(19)),
+    lambda: make_person("person-range-high", val_constrained=ValConstrained(81)),
+    lambda: Robot(robot_id=RobotId(1), val_constrained=ValConstrained(51)),
+):
     try:
-        make_person("invalid-host-type", **{field_name: wrong_input})
-    except TypeError as error:
-        assert f"Person.{field_name}" in str(error)
-        assert type(wrong_input).__name__ in str(error) and "expected" in str(error)
+        invalid_owner_value()
+    except TypeBridgeError as error:
+        assert error.category == "invalid_input"
+        assert error.code == "range_constraint_violation"
     else:
-        raise AssertionError(f"{field_name} accepted an incompatible host type")
+        raise AssertionError("generated ownership range was not enforced")
+assert make_person("person-range-valid", val_constrained=51).val_constrained.value == 51
+try:
+    person.val_constrained = ValConstrained(81)
+except TypeBridgeError as error:
+    assert error.category == "invalid_input"
+    assert error.code == "range_constraint_violation"
+else:
+    raise AssertionError("generated assignment bypassed its ownership range")
+assert person.val_constrained.value == 20
+assert [alias.value for alias in person.aliases] == ["a", "b"]
+assert weakref.ref(person)() is person
 
+# A role takes only its declared player, from this package, under its own name;
+# a many-valued field takes a list, never a string.
+event = Event(subject=person)
+assert event.subject is person
+assert Employment(employee=person).employee is person
+interaction = Interaction(identifier="interaction-1", actor=person, target=person)
+assert interaction.actor is person and interaction.target is person
+foreign_person = generated_variant.Person(identifier="foreign-person", **RAW_INPUTS)
+for invalid_construction in (
+    lambda: Employment(employee=event),
+    lambda: Employment(employee=person, member=person),
+    lambda: Employment(employee=foreign_person),
+    lambda: make_person("person-1", aliases="not-a-sequence-value"),
+):
+    try:
+        invalid_construction()
+    except ValueError:  # Pydantic's ValidationError
+        pass
+    else:
+        raise AssertionError("a model accepted a value its field does not declare")
 
-descriptor = Employment.__dict__["employee"]
-assert descriptor.name == "employee"
-assert isinstance(Employment.employee, RoleToken)
-assert isinstance(Person.identifier, FieldToken)
-assert Person.identifier.fact["key"] is True
-assert Person.aliases.fact["unique"] is True
+# Temporal values keep their fraction and their zone.
+fractional_datetime = datetime(2026, 7, 29, 1, 2, 3, 120000)
+fractional_utc = datetime(2026, 7, 29, 1, 2, 3, 120000, tzinfo=UTC)
+fractional_fixed = fractional_datetime.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+utc_person = make_person(
+    "person-temporal-utc", val_datetime=fractional_datetime, val_datetime_tz=fractional_utc
+)
+fixed_person = make_person("person-temporal-fixed", val_datetime_tz=fractional_fixed)
+assert utc_person.val_datetime.value == fractional_datetime
+assert utc_person.val_datetime_tz.value == fractional_utc
+assert fixed_person.val_datetime_tz.value == fractional_fixed
 
-direct_policy = OrderedDirectConnectionPolicy(
+# An ordered, distinct list keeps its order and refuses a duplicate on
+# construction and on assignment; a refused assignment keeps the old list.
+ordered_person = generated_ordered.Person(tag=["first", OrderedTag("second")])
+assert [tag.value for tag in ordered_person.tag] == ["first", "second"]
+assert (
+    ordered_person.encode_create()
+    == generated_ordered.Person(tag=[OrderedTag("first"), OrderedTag("second")]).encode_create()
+)
+refused(
+    lambda: generated_ordered.Person(tag=["duplicate", "duplicate"]), "ordered_distinct_duplicate"
+)
+ordered_person.tag = [OrderedTag("third"), OrderedTag("fourth")]
+previous_ordered_tags = ordered_person.tag
+duplicate_error = refused(
+    lambda: setattr(ordered_person, "tag", ["duplicate", "duplicate"]), "ordered_distinct_duplicate"
+)
+assert duplicate_error.details == {
+    "duplicate_index": {"kind": "count", "value": 1},
+    "first_index": {"kind": "count", "value": 0},
+}
+assert ordered_person.tag is previous_ordered_tags
+
+# A direct connection policy never prints its secrets, a connection takes only
+# this package's policy, and its query limits are checked before any I/O.
+direct_policy = DirectConnectionPolicy(
     "hostile-endpoint:1729",
     "hostile-database",
     username="hostile-user",
@@ -165,503 +219,20 @@ for secret in (
 ):
     assert secret not in repr(direct_policy)
 try:
-    ordered_connect(object())
+    connect(object())
 except TypeError as error:
     assert str(error) == "connect requires this generated package's DirectConnectionPolicy"
 else:
     raise AssertionError("connect accepted a foreign direct connection policy")
-
-
 try:
-    ordered_connect(
-        OrderedDirectConnectionPolicy("127.0.0.1:1", "app", query_limits=QueryLimits(bindings=8))
-    )
+    connect(DirectConnectionPolicy("127.0.0.1:1", "app", query_limits=QueryLimits(bindings=8)))
 except ValueError as error:
     assert "selected_slots" in str(error)
 else:
     raise AssertionError("generated direct policy did not forward staged query limits before I/O")
 
-
-class FakeCanonicalFilterNative:
-    def __init__(
-        self,
-        calls: tuple[tuple[object, str, str, str, object], ...] = (),
-        *,
-        rejected: bool = False,
-    ) -> None:
-        self.calls = calls
-        self.rejected = rejected
-        self.deletes = 0
-
-    def where_field(
-        self,
-        owner: object,
-        field_name: str,
-        metadata_json: str,
-        comparison: str,
-        value: object,
-    ) -> "FakeCanonicalFilterNative":
-        return FakeCanonicalFilterNative(
-            (*self.calls, (owner, field_name, metadata_json, comparison, value))
-        )
-
-    def reject_unissued_field(self) -> "FakeCanonicalFilterNative":
-        return FakeCanonicalFilterNative(self.calls, rejected=True)
-
-    def update(self, instance: object) -> object:
-        return instance
-
-    def delete(self) -> None:
-        self.deletes += 1
-
-    def all(self) -> list[object]:
-        return []
-
-    def first(self) -> object | None:
-        return None
-
-    def count(self) -> int:
-        return 0
-
-    def exists(self) -> bool:
-        return False
-
-
-class FakeCanonicalManagerNative:
-    def canonical_filter(self) -> FakeCanonicalFilterNative:
-        return FakeCanonicalFilterNative()
-
-
-canonical_manager = ProjectedModelManager.__new__(ProjectedModelManager)
-object.__setattr__(canonical_manager, "_model", Person)
-object.__setattr__(canonical_manager, "_native", FakeCanonicalManagerNative())
-object.__setattr__(canonical_manager, "_filtered", False)
-issued_foo = Person.foo__bar
-object.__setattr__(issued_foo, "owner", Employment)
-object.__setattr__(issued_foo, "fact", {})
-canonical_filter = canonical_manager.where(
-    issued_foo,
-    ProjectedManagerComparison.GE,
-    FooBar(7),
-)
-assert isinstance(canonical_filter, ProjectedModelFilter)
-assert canonical_filter._native.calls[0][0:2] == (Person, "foo__bar")
-assert canonical_filter._native.calls[0][3] == "ge"
-canonical_filter.delete()
-replacement_sentinel = object()
-assert canonical_filter.update(replacement_sentinel) is replacement_sentinel
-assert canonical_filter._native.deletes == 1
-object.__setattr__(canonical_manager, "_filtered", True)
-assert canonical_manager.update(replacement_sentinel) is replacement_sentinel
-canonical_manager.delete()
-object.__setattr__(canonical_manager, "_filtered", False)
-try:
-    canonical_manager.delete()
-except TypeError as error:
-    assert str(error) == "delete() without an instance requires filter(...)"
-else:
-    raise AssertionError("unfiltered no-argument delete was accepted")
-assert (
-    canonical_filter.where(
-        Person.identifier,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-1"),
-    )._native.calls[:1]
-    == canonical_filter._native.calls
-)
-
-
-class SpoofManagerComparison:
-    value = "eq"
-
-
-prior_canonical_calls = canonical_filter._native.calls
-try:
-    canonical_filter.where(
-        Person.identifier,
-        SpoofManagerComparison(),
-        Identifier("person-spoof"),
-    )
-except TypeError as error:
-    assert str(error) == "canonical manager comparison must use ProjectedManagerComparison"
-else:
-    raise AssertionError("a spoof canonical manager comparison was accepted")
-assert canonical_filter._native.calls == prior_canonical_calls
-assert (
-    canonical_filter.where(
-        Person.identifier,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-sibling"),
-    )._native.calls[:1]
-    == canonical_filter._native.calls
-)
-forged_field = FieldToken.__new__(FieldToken)
-forged_field.owner = Person
-forged_field.fact = Person.identifier.fact
-equality_target = Person.identifier
-
-
-class EqualityForgedField(FieldToken):
-    def __hash__(self) -> int:
-        return hash(equality_target)
-
-    def __eq__(self, other: object) -> bool:
-        return other is equality_target
-
-
-equality_forged_field = EqualityForgedField(Person, equality_target.fact)
-for unissued in (
-    forged_field,
-    equality_forged_field,
-    identical.Person.identifier,
-    variant.Person.identifier,
-):
-    rejected = canonical_manager.where(
-        unissued,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-1"),
-    )
-    assert rejected._native.rejected is True
-
-person = make_person(
-    "person-1",
-    nickname=Nickname("alice"),
-    aliases=[Aliases("a"), Aliases("b")],
-)
-assert isinstance(person.identifier, Identifier)
-assert isinstance(person.nickname, Nickname)
-assert len(person.aliases) == 2
-assert all(isinstance(alias, Aliases) for alias in person.aliases)
-for invalid_owner_value in (
-    lambda: make_person("person-range-low", val_constrained=ValConstrained(19)),
-    lambda: make_person("person-range-high", val_constrained=ValConstrained(81)),
-    lambda: Robot(robot_id=RobotId(1), val_constrained=ValConstrained(51)),
-):
-    try:
-        invalid_owner_value()
-    except TypeBridgeError as error:
-        assert error.category == "invalid_input"
-        assert error.code == "range_constraint_violation"
-    else:
-        raise AssertionError("generated ownership range was not enforced")
-
-assert (
-    make_person("person-range-valid", val_constrained=ValConstrained(51)).val_constrained.value
-    == 51
-)
-try:
-    person.val_constrained = ValConstrained(81)
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "range_constraint_violation"
-else:
-    raise AssertionError("generated assignment bypassed its ownership range")
-assert person.val_constrained.value == 20
-event = Event(subject=person)
-assert event.subject is person
-employment = Employment(employee=person)
-assert employment.employee is person
-interaction = Interaction(
-    identifier=Identifier("interaction-1"),
-    actor=person,
-    target=person,
-)
-assert interaction.actor is person
-assert interaction.target is person
-
-fractional_datetime = datetime(2026, 7, 29, 1, 2, 3, 120000)
-fractional_utc = datetime(2026, 7, 29, 1, 2, 3, 120000, tzinfo=UTC)
-fractional_fixed = datetime(
-    2026,
-    7,
-    29,
-    1,
-    2,
-    3,
-    120000,
-    tzinfo=timezone(timedelta(hours=5, minutes=30)),
-)
-utc_person = make_person(
-    "person-temporal-utc",
-    val_datetime=ValDatetime(fractional_datetime),
-    val_datetime_tz=ValDatetimeTz(fractional_utc),
-)
-fixed_person = make_person(
-    "person-temporal-fixed",
-    val_datetime_tz=ValDatetimeTz(fractional_fixed),
-)
-assert utc_person.val_datetime.value == fractional_datetime
-assert utc_person.val_datetime_tz.value == fractional_utc
-assert fixed_person.val_datetime_tz.value == fractional_fixed
-
-for invalid_scalar_value in (
-    lambda: Score(2**63),
-    lambda: ValDouble(float("inf")),
-    lambda: ValDouble(float("nan")),
-):
-    try:
-        invalid_scalar_value()
-    except TypeBridgeError as error:
-        assert error.category == "invalid_input"
-        assert error.code == "wrong_scalar_domain"
-    else:
-        raise AssertionError("unconstrained scalar bypassed canonical conversion")
-
-container = Container(item=[EventRef(Iid("0xe0"))])
-assert len(container.item) == 1
-assert container.item[0].iid == Iid("0xe0")
-
-try:
-    Container(
-        item=[
-            EventRef(Iid("0xe1")),
-            EventRef(Iid("0xe2")),
-            EventRef(Iid("0xe3")),
-        ]
-    )
-except TypeBridgeError as error:
-    # The core's refusal.
-    assert type(error).__name__ == "TypeBridgeError"
-    assert getattr(error, "code", None) == "role_cardinality_violation"
-    assert getattr(error, "details", {}).get("actual_count") == {"kind": "count", "value": 3}
-else:
-    raise AssertionError("role maximum cardinality was not enforced")
-
-try:
-    Employment(employee=event)
-except TypeError:
-    pass
-else:
-    raise AssertionError("wrong role-player type was not rejected")
-
-try:
-    Employment(
-        employee=make_person("person-1"),
-        member=make_person("person-2"),
-    )
-except TypeError:
-    pass
-else:
-    raise AssertionError("specialized-away keyword was accepted")
-
-reference_iid = Iid("0xa1")
-reference = PersonRef(reference_iid, identifier=Identifier("person-1"))
-assert reference.iid is reference_iid
-assert reference.iid is reference.iid
-assert reference.iid == Iid("0xa1")
-assert reference.__model_form__ == "reference"
-assert person.iid is None
-for invalid_identity in ["0xa1", "not-an-iid"]:
-    try:
-        person.attach_runtime_iid(invalid_identity)
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("model accepted a string IID")
-    try:
-        PersonRef(invalid_identity, identifier=Identifier("person-1"))
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("reference accepted a string IID")
-assert person.identifier.value == "person-1"
-assert weakref.ref(person)() is person
-
-ordered_person = OrderedPerson(tag=["first", OrderedTag("second")])
-assert [tag.value for tag in ordered_person.tag] == ["first", "second"]
-assert (
-    ordered_person.encode_create()
-    == OrderedPerson(tag=[OrderedTag("first"), OrderedTag("second")]).encode_create()
-)
-ordered_person_weak = weakref.ref(ordered_person)
-assert ordered_person_weak() is ordered_person
-ordered_person_ref = OrderedPersonRef(Iid("0xa1"))
-assert weakref.ref(ordered_person_ref)() is ordered_person_ref
-ordered_membership_ref = OrderedMembershipRef(Iid("0xb1"))
-assert weakref.ref(ordered_membership_ref)() is ordered_membership_ref
-try:
-    OrderedPerson(tag=[OrderedTag("duplicate"), OrderedTag("duplicate")])
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered create ownership accepted a duplicate scalar")
-ordered_person.tag = [OrderedTag("third"), OrderedTag("fourth")]
-assert [tag.value for tag in ordered_person.tag] == ["third", "fourth"]
-previous_ordered_tags = ordered_person.tag
-try:
-    duplicate_tag = OrderedTag("duplicate")
-    ordered_person.tag = [duplicate_tag, duplicate_tag]
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-    assert error.details == {
-        "duplicate_index": {"kind": "count", "value": 1},
-        "first_index": {"kind": "count", "value": 0},
-    }
-else:
-    raise AssertionError("ordered ownership reassignment accepted a duplicate scalar")
-assert ordered_person.tag is previous_ordered_tags
-
-ordered_person.attach_runtime_iid(Iid("0xa"))
-try:
-    OrderedMembership(member=[ordered_person, ordered_person])
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered create role accepted a duplicate identity")
-other_ordered_person = OrderedPerson(tag=[OrderedTag("other")])
-other_ordered_person.attach_runtime_iid(Iid("0xc"))
-ordered_membership = OrderedMembership(member=[ordered_person, other_ordered_person])
-previous_ordered_members = ordered_membership.member
-try:
-    ordered_membership.member = [ordered_person, ordered_person]
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered role reassignment accepted a duplicate identity")
-assert ordered_membership.member is previous_ordered_members
-
-foreign_person = variant.Person(
-    identifier=variant.Identifier("foreign-person"),
-    score=variant.Score(3),
-    foo__bar=variant.FooBar(7),
-    val_bool=variant.ValBool(True),
-    val_constrained=variant.ValConstrained(20),
-    val_date=variant.ValDate(date(2026, 7, 29)),
-    val_datetime=variant.ValDatetime(datetime(2026, 7, 29)),
-    val_datetime_tz=variant.ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
-    val_decimal=variant.ValDecimal(Decimal("3.5")),
-    val_double=variant.ValDouble(3.5),
-    val_duration=variant.ValDuration(timedelta(seconds=3)),
-)
-foreign_person.attach_runtime_iid(Iid("0xb"))
-try:
-    OrderedMembership(member=[foreign_person])
-except TypeBridgeError as error:
-    assert error.category == "integrity"
-    assert error.code == "generated_token_package_mismatch"
-    assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
-else:
-    raise AssertionError("ordered create accepted a foreign-package role player")
-try:
-    ordered_membership.member = [foreign_person]
-except TypeBridgeError as error:
-    assert error.category == "integrity"
-    assert error.code == "generated_token_package_mismatch"
-    assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
-    assert error.path[-1] == {"kind": "index", "value": 0}
-else:
-    raise AssertionError("ordered role reassignment accepted a foreign-package role player")
-assert ordered_membership.member is previous_ordered_members
-
-
-class FakeOrderedUpdateNative:
-    def __init__(self) -> None:
-        self.resolve_iid_calls = 0
-        self.update_calls = 0
-
-    def resolve_iid(self, instance: OrderedPerson) -> str | None:
-        assert isinstance(instance, OrderedPerson)
-        self.resolve_iid_calls += 1
-        return "0xd"
-
-    def update(self, instance: OrderedPerson) -> OrderedPerson:
-        self.update_calls += 1
-        return instance
-
-
-detached_ordered_person = OrderedPerson(tag=[OrderedTag("detached")])
-duplicate = OrderedTag("duplicate")
-detached_ordered_person.runtime_values()["tag"] = (duplicate, duplicate)
-fake_ordered_native = FakeOrderedUpdateNative()
-ordered_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
-object.__setattr__(ordered_manager, "_model", OrderedPerson)
-object.__setattr__(ordered_manager, "_native", fake_ordered_native)
-object.__setattr__(ordered_manager, "_filtered", False)
-try:
-    ordered_manager.update(detached_ordered_person)
-except TypeBridgeError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered detached update resolved before whole-create validation")
-assert fake_ordered_native.resolve_iid_calls == 0
-assert fake_ordered_native.update_calls == 0
-
-
-class FakeExplicitIidBatchNative:
-    def __init__(self) -> None:
-        self.inputs: list[OrderedPerson] = []
-        self.deleted_iids: list[Iid] = []
-        self.selection = FakeCanonicalFilterNative()
-
-    def canonical_filter(self) -> FakeCanonicalFilterNative:
-        return self.selection
-
-    def update_many(
-        self, instances: list[OrderedPerson]
-    ) -> type_bridge_core.BatchWriteResult[OrderedPerson]:
-        self.inputs = instances
-        return type_bridge_core.BatchWriteResult(instances[1:], [1])
-
-    def delete_many(self, iids: list[Iid]) -> None:
-        self.deleted_iids = iids
-
-
-explicit_first = OrderedPerson(tag=[OrderedTag("first")])
-explicit_second = OrderedPerson(tag=[OrderedTag("second")])
-explicit_first.attach_runtime_iid(Iid("0x10"))
-explicit_second.attach_runtime_iid(Iid("0x20"))
-explicit_native = FakeExplicitIidBatchNative()
-explicit_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
-object.__setattr__(explicit_manager, "_model", OrderedPerson)
-object.__setattr__(explicit_manager, "_native", explicit_native)
-object.__setattr__(explicit_manager, "_filtered", True)
-explicit_result = explicit_manager.update_many([explicit_first, explicit_second])
-assert explicit_result.count == 1
-assert explicit_result.items == [explicit_second]
-assert explicit_result.input_indexes == [1]
-assert explicit_native.inputs == [explicit_first, explicit_second]
-assert explicit_manager.delete_many([explicit_first, explicit_second]) == [
-    explicit_first,
-    explicit_second,
-]
-assert explicit_native.deleted_iids == [Iid("0x10"), Iid("0x20")]
-assert not hasattr(explicit_manager, "add_hook")
-assert not hasattr(explicit_manager, "remove_hook")
-assert not hasattr(explicit_manager, "update_with")
-assert not hasattr(OrderedProjectedModelManager, "_resolve_instance_iid")
-assert not hasattr(type_bridge_core.PyProjectedModelManager, "resolve_iid")
-explicit_manager.delete()
-assert explicit_native.selection.deletes == 1
-assert explicit_native.deleted_iids == [Iid("0x10"), Iid("0x20")]
-
-
-class InstanceDeleteNative:
-    def delete(self, instance: OrderedPerson) -> None:
-        deleted_instances.append(instance)
-
-
-# Native selection coverage checks both matching and excluded instances by IID.
-for instance in [explicit_first, explicit_second]:
-    deleted_instances: list[OrderedPerson] = []
-    instance_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
-    object.__setattr__(instance_manager, "_model", OrderedPerson)
-    object.__setattr__(instance_manager, "_native", InstanceDeleteNative())
-    object.__setattr__(instance_manager, "_filtered", True)
-    assert instance_manager.delete(instance) is instance
-    assert deleted_instances == [instance]
-
-try:
-    make_person("person-1", aliases="not-a-sequence-value")
-except TypeError:
-    pass
-else:
-    raise AssertionError("string was accepted as a multi-cardinality owns value")
-
+# The package's facts: each role's players with their cardinality and docs,
+# and the fingerprints the runtime projection carries.
 assert len(PLAYING_FACTS) == 12
 membership_facts = [
     fact
@@ -675,7 +246,6 @@ assert membership_by_player["person"]["multiplicity"]["cardinality"]["max"] == "
 assert membership_by_player["robot"]["multiplicity"]["cardinality"]["max"] == "2"
 assert "membership player" in json.dumps(membership_by_player["person"])
 assert "robot membership player" in json.dumps(membership_by_player["robot"])
-
 event_subject_facts = [
     fact
     for fact in PLAYING_FACTS.values()
@@ -687,167 +257,11 @@ assert event_subject_fact["id"]["player"]["label"] == "person"
 assert event_subject_fact["multiplicity"]["cardinality"]["max"] == "1"
 assert "event subject player" in json.dumps(event_subject_fact)
 assert event_subject_fact["id"] != membership_by_player["person"]["id"]
-
 projection = json.loads(RUNTIME_PROJECTION_JSON)
 assert json.loads(SEMANTIC_SCHEMA_FINGERPRINT_JSON) == projection["semantic_fingerprint"]
 assert json.loads(PROJECTION_FINGERPRINT_JSON) == projection["projection_fingerprint"]
-
-match_session = Person.__runtime_projection__.match_session_with_resources(
-    QueryExecutionResourceLimits(), QueryCancellation()
-)
-assert match_session.exact("person")
-assert match_session.subtypes("party")
-try:
-    match_session.exact("unprojected-model")
-except Exception:
-    pass
-else:
-    raise AssertionError("projection match session accepted an unprojected type")
-
-query_session = Person.query(Database(address="localhost:1729", database="generated-query"))
-person_var = query_session.exact(Person)
-other_person_var = query_session.exact(Person)
-employment_var = query_session.exact(Employment)
-party_var = query_session.subtypes(Party)
-actor_var = query_session.subtypes(Actor)
-other_actor_var = query_session.subtypes(Actor)
-adult = person_var.field(Person.score).ge(Score(18))
-assert isinstance(person_var.score >= 18, type(adult))
-assert isinstance(person_var.score == 18, type(adult))
-assert isinstance(person_var.score != Score(18), type(adult))
-assert isinstance(hash(person_var.score), int)
-for invalid_score in (None, True, 2**63, "18"):
-    try:
-        person_var.score.eq(invalid_score)
-    except (TypeError, ValueError, OverflowError, TypeBridgeError) as error:
-        assert "score" in str(error), error
-    else:
-        raise AssertionError(f"score accepted {invalid_score!r}")
-query = query_session.select(person_var).where(adult).match(party_var)
-assert query is not None
-employee = employment_var.role(Employment.employee).links(person_var)
-try:
-    query_session.exact(Actor)
-except TypeBridgeError as error:
-    assert error.code == "query_plan_abstract_exact_read", error
-else:
-    raise AssertionError("typed query accepted an exact abstract binding")
-abstract_player = query_session.subtypes(Actor)
-assert employment_var.role(Employment.employee).links(abstract_player) is not None
-named = query_session.query_as(
-    EmploymentRow,
-    person=person_var,
-    employment=employment_var,
-).where(employee)
-assert type(named).__module__ == "generated_package._query"
-reachable = query_session.reachable(
-    person_var,
-    other_person_var,
-    Event,
-    Event.subject,
-    Event.subject,
-    min_depth=0,
-    max_depth=3,
-)
-assert query_session.select(person_var).match(other_person_var).where(reachable) is not None
-actor_reachable = query_session.reachable(
-    actor_var,
-    other_actor_var,
-    Interaction,
-    Interaction.actor,
-    Interaction.actor,
-    min_depth=0,
-    max_depth=3,
-)
-assert query_session.select(actor_var).match(other_actor_var).where(actor_reachable) is not None
-assert (
-    query_session.select(person_var, employment_var.collect()).where(employee).page_by is not None
-)
-
-lifecycle_session = Person.query(Database(address="localhost:1729", database="lifecycle-only"))
-lifecycle_person = lifecycle_session.exact(Person)
-lifecycle_predicate = lifecycle_person.field(Person.score).ge(Score(1))
-try:
-    bool(lifecycle_predicate)
-except TypeError as error:
-    assert "pass it to where()" in str(error)
-else:
-    raise AssertionError("a query predicate was accepted as a Python condition")
-lifecycle_source = lifecycle_session.select(lifecycle_person)
-lifecycle_clone = lifecycle_source.clone()
-lifecycle_derived = lifecycle_source.where(lifecycle_predicate)
-lifecycle_source.close()
-lifecycle_source.close()
-assert lifecycle_source.is_closed
-assert not lifecycle_clone.is_closed
-assert not lifecycle_derived.is_closed
-try:
-    lifecycle_source.where(lifecycle_predicate)
-except TypeBridgeError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("closed Python query remained composable")
-assert lifecycle_clone.clone() is not None
-lifecycle_derived.close()
-assert not lifecycle_clone.is_closed
-lifecycle_session.close()
-lifecycle_session.close()
-assert lifecycle_session.is_closed
-assert lifecycle_clone.is_closed
-try:
-    lifecycle_clone.where(lifecycle_predicate)
-except TypeBridgeError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("query remained composable after its session closed")
-for immutable in (query_session, person_var, employee, query, named):
-    try:
-        immutable.projection = object()
-    except AttributeError:
-        pass
-    else:
-        raise AssertionError("generated query wrapper was mutable")
-for rejected_same_package_query in (
-    lambda: person_var.field(Employment.employee),
-    lambda: person_var.field(Person.score).ge(Identifier("wrong-wrapper")),
-    lambda: (
-        query_session.exact(Employment).role(Employment.employee).links(query_session.exact(Event))
-    ),
-    lambda: query_session.query_as(MutableRow, person=person_var),
-    lambda: query_session.query_as(
-        EmploymentRow,
-        employment=employment_var,
-        person=person_var,
-    ),
-    lambda: query_session.reachable(
-        person_var,
-        other_person_var,
-        Event,
-        Event.subject,
-        Event.subject,
-        min_depth=True,
-        max_depth=3,
-    ),
-):
-    try:
-        rejected_same_package_query()
-    except (TypeError, ValueError):
-        pass
-    else:
-        raise AssertionError("generated query accepted an invalid package-local token or value")
-try:
-    query_session.exact(VariantPerson)
-except TypeError:
-    pass
-else:
-    raise AssertionError("generated query accepted a foreign-package model")
-try:
-    person_var.field(VariantPerson.score)
-except TypeError:
-    pass
-else:
-    raise AssertionError("generated query accepted a foreign-package field token")
-
+assert schema_authority() is schema_authority()
+assert generated_ordered.schema_authority() is generated_ordered.schema_authority()
 
 _ED_FIELD = 2**255 - 19
 _ED_ORDER = 2**252 + 27742317777372353535851937790883648493
@@ -1510,43 +924,9 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         os.fsync(output.fileno())
 
 
-# A generated package exposes its embedded authority for the plan builder,
-# in both runtime resource variants; the package's own tokens build a plan.
-from generated_ordered._legacy import schema_authority as ordered_schema_authority  # noqa: E402
-from generated_package._legacy import Person as PlanPerson  # noqa: E402
-from generated_package._legacy import schema_authority  # noqa: E402
-from generated_package._legacy._adapters import Plan  # noqa: E402
-
-from type_bridge import TypeBridgeError  # noqa: E402
-
-assert schema_authority() is schema_authority()
-assert ordered_schema_authority() is ordered_schema_authority()
-_plan = Plan.builder()
-_planned = _plan.exact(PlanPerson)
-_score = _plan.field(_planned, PlanPerson.score)
-_plan.where(_score.ge(20)).update(_planned, PlanPerson.score, _plan.let("next_score", _score + 1))
-_built = _plan.build(schema_authority())
-assert _built.writes()
-assert json.loads(_built.canonical_bytes())["bindings"][0]["variable"] == "person"
-
-# Cross-attribute numeric comparisons build; scalar-domain mismatches still fail.
-for _other_token, _valid_domains in ((PlanPerson.foo__bar, True), (PlanPerson.identifier, False)):
-    _comparison = Plan.builder()
-    _owner = _comparison.exact(PlanPerson)
-    _left = _comparison.field(_owner, PlanPerson.score)
-    _right = _comparison.field(_owner, _other_token)
-    _comparison.where(_left.ge(_right)).count()
-    try:
-        _comparison.build(schema_authority())
-    except TypeBridgeError as _error:
-        assert not _valid_domains
-        assert _error.code == "query_plan_value_type_mismatch"
-    else:
-        assert _valid_domains
-
 _emit_sdk_models_package_proof_fragment()
 
-# Temporal wrappers retain canonical text independently of the native view.
+# Temporal wrappers keep canonical text the native view cannot hold, and say so.
 for attribute_class, text in (
     (ValDate, "-0001-01-01"),
     (ValDatetime, "2024-01-01T00:00:00.123456789"),
@@ -1562,16 +942,15 @@ for attribute_class, text in (
         assert "canonical" in str(error)
     else:
         raise AssertionError("unrepresentable temporal native view must be explicit")
-    decoded = attribute_class.decode_attribute(attribute.encode_attribute())
-    assert decoded.canonical == text
+    assert attribute_class.decode_attribute(attribute.encode_attribute()).canonical == text
 precision_person = make_person(
     "temporal-precision",
     val_datetime=ValDatetime("2024-01-01T00:00:00.123456789"),
     val_datetime_tz=ValDatetimeTz("2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]"),
 )
-precision_decoded = Person.decode_create(precision_person.encode_create())
-assert precision_decoded.val_datetime.canonical == precision_person.val_datetime.canonical
-assert precision_decoded.val_datetime_tz.canonical == precision_person.val_datetime_tz.canonical
+assert precision_person.val_datetime_tz.canonical.endswith(".123456789+09:00[Asia/Seoul]")
+precision_record = precision_person.encode_create().decode()
+assert precision_record.count(".123456789") == 2 and "Asia/Seoul" in precision_record
 
 for duration_text in ("PT0S", "P1M", "P2M3DT4.123456789S", "-PT1S"):
     assert ValDuration(duration_text).canonical == duration_text

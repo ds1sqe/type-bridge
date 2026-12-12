@@ -1350,7 +1350,7 @@ run_tls_transport_steps() {
             SMOKE_TLS_KEY="$fixture_server_key" \
             SMOKE_TLS_ROOT_CA="$fixture_root_ca" \
         uv run pytest \
-            tests/integration/schema/test_generated_projection_live.py::test_generated_package_preserves_application_operation_outcomes_live \
+            tests/integration/schema/test_generated_projection_live.py::test_generated_delete_answers_stored_values_and_players_live \
             -m integration --tb=short -q
 
     run_step "TLS generated Node application parity" \
