@@ -4531,9 +4531,8 @@ async fn step_programs_execute_in_the_callers_transaction_context() {
 
 /// `insert_many` answers one model per row, in row order, with one
 /// statement per field shape. A put runs every row as TypeDB does: an
-/// item two equal rows match is answered once, as TypeDB's match after the
-/// put keeps one of equal rows, and a new key put twice fails as the raw
-/// statement fails (`CNT9`). Empty inputs answer no models and send
+/// item two equal rows match is answered once per row, and a new key put
+/// twice fails as the raw statement fails (`CNT9`). Empty inputs answer no models and send
 /// nothing. Alike directly, borrowed and over the proxy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
@@ -4656,12 +4655,12 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
             assert_eq!(row_count(db, new_items).await, 3);
         }
     }
-    // Raw `given $name, $stock; put $item isa item, has name == $name, has
-    // stock == $stock; select $item;` over (Pen, 3), (Pen, 3), (Ink, 1)
-    // with Pen stored answers a row per given row (Pen twice, Ink) and
-    // stores one Ink on 3.16; over (Ink, 1), (Ink, 1) it fails `CNT9`, as
-    // each row's put inserts (3.16 and 3.14.0). The models follow the
-    // rows: a match after the put would see the two equal Pen rows once.
+    // TypeDB's `put $item isa item, has item-id == $id, ..; select $item;`
+    // over the given rows (N1, 5), (N1, 5), (D1, none) with N1 stored
+    // answers a row per given row (N1 twice, D1) and stores one D1; over
+    // (D2, none), (D2, none) it fails `CNT9`, as each row's put inserts.
+    // The models follow the rows: a match after the put would see the
+    // two equal N1 rows once.
     let n1_twice = program(put_many(
         item.clone(),
         vec![row("N1", Some(5)), row("N1", Some(5)), row("D1", None)],
