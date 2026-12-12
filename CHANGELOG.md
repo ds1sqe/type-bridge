@@ -10,6 +10,21 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- A `limit` or `offset` the caller writes keeps TypeDB's order. The
+  library no longer adds IID sort terms to a sort or to an unsorted
+  window, and `query_plan_unordered_truncation` is gone;
+  `lint_window_order` warns when the cut rows are not fixed. Write
+  `Step::tie_break()` right after `sort` to order tied rows by the IIDs
+  of the row's things, or sort by a key or an IID yourself. A delete's
+  snapshot window is still ordered by IID so the delete answers what
+  it deleted. The `query.order.stable-*` capabilities are removed.
+- Matched things that no pattern connects are no longer refused
+  (`query_plan_disconnected` in plans, `disconnected_plan` in typed
+  match requests, `migration_assertion_disconnected_topology` in
+  migration assertions). The statement runs as TypeDB runs it,
+  answering every combination of the things' matches, and reports
+  `lint_disconnected`; `cross(left, right)` says the product is meant
+  and silences it. The three codes are removed.
 - C: `type_bridge_plan_step_insert_rows` takes each row's role
   players: `(builder, type, put, fields, field_count, values, roles,
   role_count, players, row_count, out_step)`. Pass `NULL` and `0`
@@ -1894,6 +1909,27 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Lints: a statement TypeDB runs but whose answer the caller may not
+  mean gets a lint, with a code and a level the caller sets: `allow`,
+  `warn` (the default) or `deny`. Rust sets levels with
+  `LintLevels::new(..).with(code, level)` on `Database::with_lints` or
+  `TransactionOptions::with_lints` (`unknown_lint_code` for a code that
+  names no lint); the other SDKs stage at `warn`. Every staged plan is
+  linted once, whatever built it (a step, a `PlanBuilder`, a wire
+  plan): `deny` refuses before anything is sent, `warn` emits one
+  `type_bridge.plan.lint` event with the code, and `explain` lists the
+  lints at every level. A proxy server stages its clients' plans at
+  `allow`. Lints never change plan bytes. The codes:
+  `lint_window_order` (a cut whose rows are not fixed),
+  `lint_set_values` (an update whose value or role player differs
+  between rows of one thing; TypeDB keeps the last row's),
+  `lint_write_per_row` (an insert or put after a match that reads
+  nothing from the rows, so it writes once per row),
+  `lint_disconnected` (matched things that no pattern connects),
+  `lint_deleted_value` (a deleted thing's value first read after its
+  delete) and `lint_clear_product` (one statement clearing two
+  multi-valued fields or roles of one thing). The query-plan reference
+  has a Lints section with an example of each.
 - `insert_many` and `put_many` take `count()`. Each statement they run
   ends in `reduce $PlanCount = count;`, as TypeDB counts a given-rows
   insert, and the counts add up; an empty input counts 0 and sends
