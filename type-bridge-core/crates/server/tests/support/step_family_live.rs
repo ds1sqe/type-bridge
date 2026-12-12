@@ -4736,8 +4736,8 @@ async fn every_item_beside_every_store_is_every_pair() {
 /// place, and TypeDB picks one. The delete answers the two it deleted, and
 /// lints: the snapshot orders the tie by IID so its capture and its delete
 /// agree, but which one the caller meant is not fixed. The same read with
-/// the tie-break step answers the same two listings every time and does
-/// not lint.
+/// the tie-break step answers Paperback and the one of Iced tea and
+/// Lemonade whose listing has the lower IID, and does not lint.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn b_bay_clears_its_two_cheapest_sold_out_listings() {
@@ -4796,11 +4796,30 @@ async fn b_bay_clears_its_two_cheapest_sold_out_listings() {
             };
             let read = TransactionKind::Read;
 
+            let mut listed = Vec::new();
+            for name in ["Paperback", "Iced tea", "Lemonade"] {
+                let named = sold_out.and(
+                    item.field(attr("name"))
+                        .compare(Equal, &Value::literal(super::text(name).unwrap())),
+                );
+                listed.extend(iids(&r.run(named.step(), read).await.unwrap()));
+            }
+            let [paperback, iced_tea, lemonade] = <[String; 3]>::try_from(listed).unwrap();
+            // The tie-break's sort ends with the listing's IID, then the
+            // item's; B-bay, found by its key, needs none. TypeDB 3.16
+            // answers these ties in the listings' order even without it, so
+            // the statement shows what the tie-break adds.
             let cheapest = by_price.tie_break().limit(2);
             assert_eq!(lints(&cheapest), Vec::<String>::new());
-            let first = iids(&r.run(cheapest.clone(), read).await.unwrap());
-            assert_eq!(first.len(), 2);
-            assert_eq!(iids(&r.run(cheapest, read).await.unwrap()), first);
+            let typeql = r.typeql(&cheapest);
+            assert!(
+                typeql.contains("sort $item_price asc, $listing_iid asc, $item_iid asc; limit 2;"),
+                "{typeql}"
+            );
+            assert_eq!(
+                iids(&r.run(cheapest, read).await.unwrap()),
+                [paperback, iced_tea.min(lemonade)]
+            );
 
             let shelf = iids(&r.run(sold_out.step(), read).await.unwrap());
             assert_eq!(shelf.len(), 5, "Coke, Iced tea, Paperback, Gift card, Lemonade");
