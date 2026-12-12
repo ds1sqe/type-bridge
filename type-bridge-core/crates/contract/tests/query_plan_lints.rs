@@ -18,7 +18,12 @@ use type_bridge_contract::query_plan::{
 use type_bridge_contract::query_steps::{
     Column, Models, Step, Thing, Value, cross, insert, plan, put, select,
 };
-use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+use type_bridge_contract::schema::{
+    AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, DeclaredSchema,
+    OwnsFact, OwnsFactId, RelatesFactId, SchemaAnnotationValue, SchemaFact, TypeFact, ValueFact,
+    ValueFactId,
+};
+use type_bridge_contract::value::{CanonicalString, CanonicalValue, Cardinality, ValueTypeTag};
 
 fn attribute(name: &str) -> AttributeId {
     AttributeId::new(name).unwrap()
@@ -30,15 +35,20 @@ fn item_id(value: &str) -> Value {
 
 /// The codes of `step`'s lints, each with the kind of stage it was found at.
 fn lints(step: &Step) -> Vec<(&'static str, &'static str)> {
+    lints_in(&schema(), step)
+}
+
+fn lints_in(schema: &DeclaredSchema, step: &Step) -> Vec<(&'static str, &'static str)> {
     let recorded = step.record().unwrap();
     let utility_window = recorded.utility_window();
-    let plan = recorded.builder.build(&schema(), semantics()).unwrap();
-    plan_lints(&plan, &schema(), utility_window, recorded.builder.crosses())
+    let plan = recorded.builder.build(schema, semantics()).unwrap();
+    plan_lints(&plan, schema, utility_window, recorded.builder.crosses())
         .unwrap()
         .into_iter()
         .map(|lint| {
             let stage = match plan.pipeline()[lint.stage()] {
                 Stage::Match { .. } => "match",
+                Stage::Delete { .. } => "delete",
                 Stage::Limit { .. } => "limit",
                 Stage::Offset { .. } => "offset",
                 Stage::Update { .. } => "update",
@@ -293,7 +303,7 @@ fn a_balance_that_is_one_value_per_buyer_is_not_linted() {
     assert_eq!(lints(&per_buyer.set(&buyer, balance(total))), []);
 }
 
-fn gift_card() -> Vec<(type_bridge_contract::schema::OwnsFactId, Value)> {
+fn gift_card() -> Vec<(OwnsFactId, Value)> {
     vec![(field_of("item", "item-id"), item_id("gift-card"))]
 }
 
@@ -481,6 +491,210 @@ fn a_payer_and_a_payee_compared_linked_found_or_crossed_are_not_linted() {
     assert_eq!(payer_and_payee(true, &found), [] as [&str; 0]);
 }
 
+const DELETED: &str = "lint_deleted_value";
+
+/// The lints of a plan that deletes every item, reading its price in a
+/// condition `before` the delete, and answering it `after` it.
+fn items_deleted(before: bool, after: bool) -> Vec<&'static str> {
+    let mut plan = PlanBuilder::new();
+    let item = plan.exact(entity("item"));
+    let price = plan.field(item, attribute("price"));
+    if before {
+        plan.compare(
+            QueryOperand::Binding { binding: price },
+            ValueComparator::Greater,
+            literal(10),
+        );
+    }
+    plan.delete(item);
+    if after {
+        plan.returning(vec![price]);
+    }
+    let built = plan.build(&schema(), semantics()).unwrap();
+    plan_lints(&built, &schema(), false, plan.crosses())
+        .unwrap()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+#[test]
+fn a_price_first_answered_after_its_item_is_deleted_is_the_price_before() {
+    // `match $i isa item, has price $p; delete $i;` answering `$p`: TypeDB
+    // answers the prices its match read before the delete.
+    assert_eq!(items_deleted(false, true), [DELETED]);
+}
+
+#[test]
+fn a_price_read_before_its_item_is_deleted_or_never_is_not_linted() {
+    // The dear items, chosen by their price before the delete.
+    assert_eq!(items_deleted(true, true), [] as [&str; 0]);
+    assert_eq!(items_deleted(false, false), [] as [&str; 0]);
+    // A step that names the item's price after its delete names the item
+    // again: it is matched afresh, and the price is the new match's.
+    let item = Thing::exact(entity("item"));
+    let price = item.field(attribute("price"));
+    assert_eq!(
+        lints(&plan(&[item.delete(), select(vec![Column::Value(price)])])),
+        []
+    );
+}
+
+const CLEARS: &str = "lint_clear_product";
+
+/// The shop with items that carry several tags and several colours, and
+/// purchases of several buyers and several items.
+fn several_of_each() -> DeclaredSchema {
+    let several = || SchemaAnnotationValue::Cardinality(Cardinality::new(0, None).unwrap());
+    let mut facts = schema_facts();
+    let color = AttributeId::new("color").unwrap();
+    facts.push(SchemaFact::Type(
+        TypeFact::new(TypeId::new(TypeKind::Attribute, "color").unwrap()).unwrap(),
+    ));
+    facts.push(SchemaFact::Value(ValueFact::new(
+        ValueFactId::new(color),
+        ValueTypeTag::String,
+    )));
+    facts.push(SchemaFact::Owns(OwnsFact::new(field_of("item", "color"))));
+    for field in ["tag", "color"] {
+        facts.push(SchemaFact::Annotation(
+            AnnotationFact::new(
+                AnnotationFactId::new(
+                    AnnotationSubjectId::Owns(field_of("item", field)),
+                    AnnotationKindId::Card,
+                ),
+                several(),
+            )
+            .unwrap(),
+        ));
+    }
+    for role in ["buyer", "item"] {
+        let relates = RelatesFactId::new(purchase_type(), role_of(role)).unwrap();
+        facts.push(SchemaFact::Annotation(
+            AnnotationFact::new(
+                AnnotationFactId::new(
+                    AnnotationSubjectId::Relates(relates),
+                    AnnotationKindId::Card,
+                ),
+                several(),
+            )
+            .unwrap(),
+        ));
+    }
+    declare(facts)
+}
+
+fn purchase_type() -> TypeId {
+    TypeId::new(TypeKind::Relation, "purchase").unwrap()
+}
+
+/// The lints of a plan that clears `roles` of every purchase.
+fn purchase_cleared_of(roles: &[&str]) -> Vec<&'static str> {
+    use type_bridge_contract::query_plan::{DeleteItem, QueryPlan};
+    let pipeline = vec![
+        Stage::Match {
+            patterns: vec![pat(0, purchase_type())],
+        },
+        Stage::Delete {
+            items: roles
+                .iter()
+                .map(|role| DeleteItem::Players {
+                    relation: id(0),
+                    role: role_of(role),
+                })
+                .collect(),
+        },
+    ];
+    let schema = several_of_each();
+    let plan = QueryPlan::new(spec(pipeline, vec![]), &schema).unwrap();
+    plan_lints(&plan, &schema, false, &Default::default())
+        .unwrap()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+#[test]
+fn clearing_an_item_s_tags_and_colours_is_a_row_per_pair_of_them() {
+    let item = Thing::exact(entity("item"));
+    let both = item.unset(vec![field_of("item", "tag"), field_of("item", "color")]);
+    assert_eq!(lints_in(&several_of_each(), &both), [(CLEARS, "delete")]);
+    // The same in two steps, and a purchase cleared of its buyers and its
+    // items.
+    let one_by_one = plan(&[
+        item.unset(vec![field_of("item", "tag")]),
+        item.unset(vec![field_of("item", "color")]),
+    ]);
+    assert_eq!(
+        lints_in(&several_of_each(), &one_by_one),
+        [(CLEARS, "delete")]
+    );
+    assert_eq!(purchase_cleared_of(&["buyer", "item"]), [CLEARS]);
+}
+
+#[test]
+fn clearing_one_list_of_an_item_or_single_values_is_not_linted() {
+    let item = Thing::exact(entity("item"));
+    for fields in [
+        vec![field_of("item", "tag")],
+        vec![field_of("item", "tag"), field_of("item", "stock")],
+        vec![field_of("item", "stock"), field_of("item", "price")],
+    ] {
+        assert_eq!(lints_in(&several_of_each(), &item.unset(fields)), []);
+    }
+    // A purchase cleared of its buyers alone.
+    assert_eq!(purchase_cleared_of(&["buyer"]), [] as [&str; 0]);
+}
+
+const LINKS: &str = "lint_set_values";
+
+/// The lints of a plan that sets every purchase's buyer to an account
+/// `chosen` picks.
+fn buyer_set_to(chosen: &dyn Fn(&mut PlanBuilder, BindingId, BindingId)) -> Vec<&'static str> {
+    let mut plan = PlanBuilder::new();
+    let purchase = plan.exact(purchase_type());
+    let item = plan.exact(entity("item"));
+    plan.links(purchase, role_of("item"), item);
+    let account = plan.exact(entity("account"));
+    chosen(&mut plan, item, account);
+    plan.update_player(purchase, role_of("buyer"), account);
+    let built = plan.build(&schema(), semantics()).unwrap();
+    plan_lints(&built, &schema(), false, plan.crosses())
+        .unwrap()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+#[test]
+fn a_buyer_set_from_every_account_scoring_the_price_keeps_the_last_row() {
+    // Every account whose score is the item's price is a row of the
+    // purchase: TypeDB links each in turn and the last one stays.
+    let scoring = |plan: &mut PlanBuilder, item, account| {
+        let price = plan.field(item, attribute("price"));
+        let score = plan.field(account, attribute("score"));
+        plan.compare(
+            QueryOperand::Binding { binding: score },
+            ValueComparator::Equal,
+            QueryOperand::Binding { binding: price },
+        );
+    };
+    assert_eq!(buyer_set_to(&scoring), [LINKS]);
+}
+
+#[test]
+fn a_buyer_set_to_one_account_found_by_its_key_is_not_linted() {
+    let ada = |plan: &mut PlanBuilder, _, account| {
+        let id = plan.field(account, attribute("id"));
+        plan.compare(
+            QueryOperand::Binding { binding: id },
+            ValueComparator::Equal,
+            string("ada"),
+        );
+    };
+    assert_eq!(buyer_set_to(&ada), [] as [&str; 0]);
+}
+
 #[test]
 fn a_level_is_set_for_every_lint_or_for_one_code() {
     let levels = LintLevels::new(LintLevel::Allow)
@@ -509,8 +723,8 @@ fn the_error_table_names_exactly_the_lints_of_the_lint_table() {
     assert_eq!(table, lints);
 }
 
-fn field_of(owner: &str, name: &str) -> type_bridge_contract::schema::OwnsFactId {
-    type_bridge_contract::schema::OwnsFactId::new(entity(owner), attribute(name)).unwrap()
+fn field_of(owner: &str, name: &str) -> OwnsFactId {
+    OwnsFactId::new(entity(owner), attribute(name)).unwrap()
 }
 
 fn role_of(name: &str) -> RoleId {

@@ -3077,6 +3077,16 @@
     },
     {
       "category": "invalid_plan",
+      "code": "lint_clear_product",
+      "message": "a statement clears two fields or roles of one thing that it can own or play several of: TypeDB answers a row per combination of their values and runs every later write once per row"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "lint_deleted_value",
+      "message": "a value of a deleted thing is first read after its delete: TypeDB answers the value the match read before the delete"
+    },
+    {
+      "category": "invalid_plan",
       "code": "lint_disconnected",
       "message": "things of the leading match that no pattern connects: TypeDB answers every combination of their matches; cross declares the product meant"
     },

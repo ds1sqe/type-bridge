@@ -3038,6 +3038,37 @@ impl<'a> SchemaIndex<'a> {
         minimum.map(|min| (min, maximum))
     }
 
+    /// The cardinality of `role`: how many players a relation can have in
+    /// it.
+    fn role_cardinality(
+        &self,
+        role: &RoleId,
+        profile: &crate::semantic_profile::SemanticProfile,
+    ) -> crate::value::Cardinality {
+        let explicit = TypeId::new(TypeKind::Relation, role.declaring_relation().as_str())
+            .and_then(|relation| RelatesFactId::new(relation, role.clone()))
+            .ok()
+            .and_then(|relates| {
+                match self
+                    .schema
+                    .fact(&SchemaFactId::Annotation(AnnotationFactId::new(
+                        AnnotationSubjectId::Relates(relates),
+                        AnnotationKindId::Card,
+                    ))) {
+                    Some(SchemaFact::Annotation(annotation)) => match annotation.value() {
+                        crate::schema::SchemaAnnotationValue::Cardinality(value) => Some(*value),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            });
+        profile.effective_cardinality(
+            crate::semantic_profile::InterfaceKind::Relates,
+            explicit,
+            false,
+        )
+    }
+
     fn ownership_cardinality(
         &self,
         field: &OwnsFactId,

@@ -685,6 +685,8 @@ codes! {
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
     LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
     LIFECYCLE_HOOK_REJECTED = "lifecycle_hook_rejected", InvalidInput, "A lifecycle hook rejected the operation";
+    LINT_CLEAR_PRODUCT = "lint_clear_product", InvalidPlan, "a statement clears two fields or roles of one thing that it can own or play several of: TypeDB answers a row per combination of their values and runs every later write once per row";
+    LINT_DELETED_VALUE = "lint_deleted_value", InvalidPlan, "a value of a deleted thing is first read after its delete: TypeDB answers the value the match read before the delete";
     LINT_DISCONNECTED = "lint_disconnected", InvalidPlan, "things of the leading match that no pattern connects: TypeDB answers every combination of their matches; cross declares the product meant";
     LINT_SET_VALUES = "lint_set_values", InvalidPlan, "an update writes a value that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays";
     LINT_WINDOW_ORDER = "lint_window_order", InvalidPlan, "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie";

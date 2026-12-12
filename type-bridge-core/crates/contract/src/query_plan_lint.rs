@@ -122,6 +122,14 @@ pub const LINTS: &[LintEntry] = &[
         detect: window_order,
     },
     LintEntry {
+        code: ErrorCode::LINT_DELETED_VALUE,
+        detect: deleted_value,
+    },
+    LintEntry {
+        code: ErrorCode::LINT_CLEAR_PRODUCT,
+        detect: clear_product,
+    },
+    LintEntry {
         code: ErrorCode::LINT_SET_VALUES,
         detect: set_values,
     },
@@ -282,6 +290,13 @@ impl Scope {
 impl Facts<'_> {
     fn key(&self, owner: Option<&TypeId>, attribute: &AttributeId) -> bool {
         owner.is_some_and(|owner| self.index.type_owns_key(owner, attribute))
+    }
+
+    fn several_players(&self, role: &RoleId) -> bool {
+        self.index
+            .role_cardinality(role, &self.profile)
+            .max()
+            .is_none_or(|maximum| maximum > 1)
     }
 
     fn multi_valued(&self, owner: Option<&TypeId>, attribute: &AttributeId) -> bool {
@@ -793,11 +808,12 @@ fn positive_groups(
     }
 }
 
-/// `lint_set_values`: an update of a thing whose value can differ between
-/// two rows of that thing. TypeDB writes it once per row, so the last
-/// row's value stays. A value read only from literals, plan inputs, the
-/// thing's single-valued fields, single-valued fields of things pinned by
-/// a key or IID, and a reduce grouped by the thing alone is one value.
+/// `lint_set_values`: an update of a thing whose value or role player can
+/// differ between two rows of that thing. TypeDB writes it once per row,
+/// so the last row's stays. A value read only from literals, plan inputs,
+/// the thing's single-valued fields, single-valued fields of things pinned
+/// by a key or IID, and a reduce grouped by the thing alone is one value;
+/// a player is one when it is pinned.
 fn set_values(scan: &Scan<'_>) -> Vec<usize> {
     let pipeline = scan.plan.pipeline();
     pipeline
@@ -814,11 +830,126 @@ fn set_values(scan: &Scan<'_>) -> Vec<usize> {
                     operand: QueryOperand::Binding { binding },
                     ..
                 } => !scope.read_only_from(*binding, Some(*owner)),
-                _ => false,
+                Set::Link {
+                    relation, player, ..
+                } => !scope.read_only_from(*player, Some(*relation)),
+                Set::Field { .. } => false,
             })
         })
         .map(|(index, _)| index)
         .collect()
+}
+
+/// `lint_deleted_value`: a delete of a thing whose field value the
+/// statement first reads after the delete. TypeDB answers the value its
+/// match read before the delete, while the thing named again after it is
+/// matched afresh.
+fn deleted_value(scan: &Scan<'_>) -> Vec<usize> {
+    let pipeline = scan.plan.pipeline();
+    let reads = |stage: &Stage, value: BindingId| {
+        let mut operand = |operand: &QueryOperand| matches!(operand, QueryOperand::Binding { binding } if *binding == value);
+        stage_has_operand(stage, &mut operand) || match stage {
+            Stage::Sort { terms } => terms.iter().any(|term| term.binding() == value),
+            Stage::Reduce {
+                assignments,
+                groups,
+            } => {
+                groups.contains(&value)
+                    || assignments
+                        .iter()
+                        .any(|assignment| assignment.input() == Some(value))
+            }
+            Stage::Delete { items } => items.iter().any(
+                |item| matches!(item, DeleteItem::HasValue { value: read, .. } if *read == value),
+            ),
+            _ => false,
+        }
+    };
+    let answered: &[BindingId] = match scan.plan.output() {
+        QueryOutput::Rows { columns } => columns,
+        QueryOutput::Documents { .. } => &[],
+    };
+    pipeline
+        .iter()
+        .enumerate()
+        .filter(|(index, stage)| {
+            let Stage::Delete { items } = stage else {
+                return false;
+            };
+            let (before, after) = (&pipeline[..*index], &pipeline[index + 1..]);
+            items.iter().any(|item| {
+                let DeleteItem::Thing { binding: thing, .. } = item else {
+                    return false;
+                };
+                let mut values = Vec::new();
+                for stage in before {
+                    let Stage::Match { patterns } = stage else {
+                        continue;
+                    };
+                    for pattern in patterns {
+                        if let Pattern::Read(read) = pattern {
+                            walk_positive(read, &mut |pattern| {
+                                if let QueryPattern::Has {
+                                    owner, attribute, ..
+                                }
+                                | QueryPattern::HasType {
+                                    owner, attribute, ..
+                                } = pattern
+                                    && owner == thing
+                                {
+                                    values.push(*attribute);
+                                }
+                            });
+                        }
+                    }
+                }
+                values.into_iter().any(|value| {
+                    !before.iter().any(|stage| reads(stage, value))
+                        && (after.iter().any(|stage| reads(stage, value))
+                            || answered.contains(&value))
+                })
+            })
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `lint_clear_product`: a statement that clears two fields or roles of
+/// one thing that it can own or play several of. Each clear binds the
+/// values it removes in rows of their own, so the rows after the clears
+/// are the product of their counts, and every later write runs once per
+/// row. Reported at the delete that clears the second.
+fn clear_product(scan: &Scan<'_>) -> Vec<usize> {
+    let mut cleared: BTreeMap<BindingId, usize> = BTreeMap::new();
+    let mut found = Vec::new();
+    for (index, stage) in scan.plan.pipeline().iter().enumerate() {
+        let Stage::Delete { items } = stage else {
+            continue;
+        };
+        let mut product = false;
+        for item in items {
+            let thing = match item {
+                DeleteItem::Has { owner, field, .. }
+                    if scan
+                        .facts
+                        .multi_valued(Some(field.owner()), field.attribute()) =>
+                {
+                    owner
+                }
+                DeleteItem::Players { relation, role } if scan.facts.several_players(role) => {
+                    relation
+                }
+                _ => continue,
+            };
+            let count = cleared.entry(*thing).or_default();
+            *count += 1;
+            product |= *count == 2;
+        }
+        if product {
+            found.push(index);
+        }
+    }
+    found
 }
 
 /// `lint_write_per_row`: an insert or put after a match whose values and

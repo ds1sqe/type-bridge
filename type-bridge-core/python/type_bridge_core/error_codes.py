@@ -635,6 +635,8 @@ type ErrorCode = Literal[
     "legacy_writer_data_plan_shape",
     "lifecycle_hook_failed",
     "lifecycle_hook_rejected",
+    "lint_clear_product",
+    "lint_deleted_value",
     "lint_disconnected",
     "lint_set_values",
     "lint_window_order",
