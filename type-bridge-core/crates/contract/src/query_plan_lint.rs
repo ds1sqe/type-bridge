@@ -274,7 +274,7 @@ pub(super) struct Scope {
     /// order in TypeDB and is not one.
     pub(super) values: BTreeSet<BindingId>,
     /// Things a key or IID condition at the top of a match pins to one
-    /// thing.
+    /// thing, and things inserted into rows of pinned things alone.
     pub(super) pinned: BTreeSet<BindingId>,
     /// A binding that names a thing's IID or key, by the thing.
     pub(super) identifies: BTreeMap<BindingId, BindingId>,
@@ -362,11 +362,24 @@ impl Facts<'_> {
                     }
                 }
                 Stage::Insert { things } | Stage::Put { things, .. } => {
+                    // An insert writes one thing per row: after a match of
+                    // pinned things alone, at most one row, what it writes
+                    // is one thing too. A put can find several.
+                    let pins = matches!(stage, Stage::Insert { .. })
+                        && !scope.one_row
+                        && scope.values.is_empty()
+                        && scope
+                            .things
+                            .keys()
+                            .all(|thing| scope.pinned.contains(thing));
                     for thing in things {
                         scope
                             .things
                             .insert(thing.binding, Some(thing.type_id.clone()));
                         scope.optional.remove(&thing.binding);
+                        if pins {
+                            scope.pinned.insert(thing.binding);
+                        }
                     }
                     scope.one_row &= matches!(stage, Stage::Insert { .. });
                 }

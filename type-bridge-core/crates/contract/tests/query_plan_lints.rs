@@ -167,6 +167,28 @@ fn a_window_the_library_writes_or_that_cuts_one_row_is_not_linted() {
 }
 
 #[test]
+fn ada_buying_the_lamp_is_one_purchase_so_its_first_row_is_fixed() {
+    let lamp = lamp();
+    let bought = |buyer: &Thing| {
+        let players = vec![
+            (role_of("buyer"), buyer.clone()),
+            (role_of("item"), lamp.clone()),
+        ];
+        insert(purchase_type(), vec![], players).0
+    };
+    // Ada and the lamp, each found by its key, are one row, and the insert
+    // writes one purchase per row: `first()` cuts nothing.
+    let ada = Thing::get(entity("account"), attribute("id"), item_id("ada"));
+    let ada_buys = plan(&[lamp.step(), ada.step(), bought(&ada)]);
+    assert_eq!(lints(&ada_buys.first()), []);
+    // Every account buys the lamp: a purchase per account, and `first()`
+    // keeps the one TypeDB answers first.
+    let account = Thing::exact(entity("account"));
+    let everyone_buys = plan(&[lamp.step(), account.step(), bought(&account)]);
+    assert_eq!(lints(&everyone_buys.first()), [(WINDOW, "limit")]);
+}
+
+#[test]
 fn purchases_sorted_by_their_item_still_tie_between_buyers() {
     let buyer = Thing::exact(entity("account"));
     let item = Thing::exact(entity("item"));
