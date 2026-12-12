@@ -1459,7 +1459,8 @@ impl PlanBuilder {
     ///
     /// A plan with write stages is a write: it answers the matched count,
     /// or rows when [`Self::returning`] named columns or [`Self::fetch`] requests documents. A read answers rows,
-    /// or [`Self::count`] / [`Self::exists`].
+    /// or [`Self::count`] / [`Self::exists`]. The plan carries its lints,
+    /// every window judged as the caller's.
     ///
     /// # Errors
     ///
@@ -1470,7 +1471,14 @@ impl PlanBuilder {
         schema: &DeclaredSchema,
         semantics: ManagedSemanticSchemaFingerprint,
     ) -> Result<QueryPlan, Diagnostic> {
-        self.build_selected(schema, semantics, BuildSelection::Recorded)
+        let mut plan = self.build_selected(schema, semantics, BuildSelection::Recorded)?;
+        plan.set_lints(super::lint::plan_lints(
+            &plan,
+            schema,
+            false,
+            &self.crosses,
+        )?);
+        Ok(plan)
     }
 
     /// Build one staged entry through the ordinary plan validator.
@@ -1485,13 +1493,7 @@ impl PlanBuilder {
         rows: Vec<InputRow>,
         result_refs: Vec<crate::query_remote::StagedResultRef>,
     ) -> Result<crate::query_remote::StagedPlan, Diagnostic> {
-        let mut plan = self.build(schema, semantics)?;
-        plan.set_lints(super::lint::plan_lints(
-            &plan,
-            schema,
-            false,
-            &self.crosses,
-        )?);
+        let plan = self.build(schema, semantics)?;
         // A read's literals travel in its own given rows; a caller that
         // brings no rows runs it on them.
         let rows = match plan.given_rows() {
@@ -1501,8 +1503,9 @@ impl PlanBuilder {
         crate::query_remote::StagedPlan::new_with_result_refs(&plan, rows, result_refs, schema)
     }
 
-    /// Build one selected terminal without copying the recording first.
-    /// Bulk programs use [`Self::build_selected_plans`] instead.
+    /// Build one selected terminal without copying the recording first,
+    /// without lints: its caller lints the statement once. Bulk programs
+    /// use [`Self::build_selected_plans`] instead.
     pub fn build_selected(
         &self,
         schema: &DeclaredSchema,

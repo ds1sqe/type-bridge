@@ -845,6 +845,45 @@ async fn direct_transaction_stages_until_commit_and_rollback_keeps_it() {
     );
 }
 
+/// The shop opens its restock fund after matching the sold-out items:
+/// TypeDB inserts the fund once per sold-out item. A plan from the
+/// builder or from a typed recording carries that lint, so a transaction
+/// that denies it refuses the plan before anything opens.
+#[tokio::test]
+async fn a_fund_opened_per_sold_out_item_is_refused_when_its_lint_is_denied() {
+    use super::recording::Recording;
+    use type_bridge_contract::query_plan::lint::{LintLevel, LintLevels};
+    let mut built = Plan::<PlanAnswer, Shop>::builder();
+    let item = built.exact::<Item>();
+    let stock = built.field(item, ItemType::stock);
+    built.where_(stock.eq(0_i64));
+    built
+        .insert::<Account>()
+        .field(AccountType::account_id, "restock-fund".to_owned());
+    let built = built.build(&package()).unwrap();
+
+    let recording = Recording::<Shop>::new(Default::default());
+    let item = recording.matching::<Item>(false, None);
+    recording.require(item.value::<i64>(ItemType::stock.owns_id_json()).eq(0_i64));
+    let fund = recording.create::<Account>(false);
+    fund.field::<String>(
+        &recording,
+        AccountType::account_id.owns_id_json(),
+        "restock-fund".to_owned(),
+    );
+    let recorded = recording.build(&package()).unwrap();
+
+    for plan in [built, recorded] {
+        let (db, log) = database();
+        let mut tx = db.transaction(
+            TransactionOptions::default().with_lints(LintLevels::new(LintLevel::Deny)),
+        );
+        assert_eq!(tx.stage(&plan).unwrap_err().code(), "lint_write_per_row");
+        tx.commit().await.unwrap();
+        assert!(log.lock().unwrap().0.is_empty(), "nothing opens");
+    }
+}
+
 #[tokio::test]
 async fn transaction_kinds_refuse_plans_they_cannot_run() {
     let (db, _) = database();

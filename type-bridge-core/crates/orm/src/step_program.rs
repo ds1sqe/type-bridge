@@ -18,7 +18,9 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::lint::{Lint, plan_lints, snapshot_lints};
-use type_bridge_contract::query_plan::{Operation, QueryOutput, QueryPlan, Stage, WriteReturns};
+use type_bridge_contract::query_plan::{
+    BuildSelection, Operation, QueryOutput, QueryPlan, Stage, WriteReturns,
+};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
 
@@ -122,6 +124,15 @@ impl StepProgram {
             matches_nothing,
         } = recorded;
         let rows = answer_rows(&result);
+        // Built unlinted: the statement is linted here once, knowing which
+        // window is the library's.
+        let build = |builder: &type_bridge_contract::query_plan::PlanBuilder| {
+            builder.build_selected(
+                authority.declared(),
+                semantics.clone(),
+                BuildSelection::Recorded,
+            )
+        };
         let lints =
             |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window, &crosses);
         let body = match models {
@@ -129,14 +140,14 @@ impl StepProgram {
                 let plans = built(
                     &builder,
                     authority.declared(),
-                    semantics,
+                    semantics.clone(),
                     utility_window,
                     &mut result,
                 )?;
                 Body::Plans(plans)
             }
             Models::Columns => {
-                let plan = builder.build(authority.declared(), semantics)?;
+                let plan = build(&builder)?;
                 let found = lints(&plan)?;
                 let QueryOutput::Rows { columns } = plan.output() else {
                     return Err(Diagnostic::new(
@@ -193,11 +204,9 @@ impl StepProgram {
                 // whose windows are linted as the caller wrote them: the
                 // statement is built a second time without it only when
                 // the caller wrote a window.
-                let written = caller_window
-                    .then(|| builder.build(authority.declared(), semantics.clone()))
-                    .transpose()?;
+                let written = caller_window.then(|| build(&builder)).transpose()?;
                 builder.fetch_held(thing, roles);
-                let plan = builder.build(authority.declared(), semantics)?;
+                let plan = build(&builder)?;
                 let found = match &written {
                     Some(written) => snapshot_lints(
                         written,
@@ -221,8 +230,12 @@ impl StepProgram {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
-                let mut plans =
-                    builder.build_step_row_models(authority.declared(), semantics, thing, roles)?;
+                let mut plans = builder.build_step_row_models(
+                    authority.declared(),
+                    semantics.clone(),
+                    thing,
+                    roles,
+                )?;
                 // Rows recorded one by one fetch the thing each creates.
                 let thing = plans.projection_plan().fetched_thing().unwrap_or(thing);
                 // Every split statement has the projection plan's stages.
@@ -712,7 +725,8 @@ fn plan_outcome(mut answers: Vec<Arc<PlanAnswer>>) -> Result<StepOutcome, Diagno
 
 /// The plans of a statement that answers no models, its value columns'
 /// optionality read from its one plan. The first carries the statement's
-/// lints, found once on it, as every split statement has its stages.
+/// lints, found on it, as every split statement has its stages; they
+/// replace the builder's, which judge every window as the caller's.
 fn built(
     builder: &type_bridge_contract::query_plan::PlanBuilder,
     declared: &type_bridge_contract::schema::DeclaredSchema,
