@@ -209,14 +209,13 @@ fn build_decisions_match_the_oracle() {
     let mut refusals = BTreeSet::new();
     let mut overlapping = BTreeSet::new();
     for case in cases::cases(3) {
-        let actual = build(
+        let built = build(
             &case,
             &registry,
             "0x1e00000000000000000001",
             "0x1e00000000000000000002",
-        )
-        .err()
-        .map(|d| d.code().as_str());
+        );
+        let actual = built.as_ref().err().map(|d| d.code().as_str());
         match oracle::evaluate(&case, |_| "") {
             Decision::Refuse { points, code } => {
                 if points.len() == 1 {
@@ -234,7 +233,19 @@ fn build_decisions_match_the_oracle() {
                 );
                 overlapping.extend(rules);
             }
-            Decision::Run(_) | Decision::AnyRow(_) => assert_eq!(actual, None, "{}", case.name),
+            Decision::Run(states) | Decision::AnyRow(states) => {
+                assert_eq!(actual, None, "{}", case.name);
+                // Where TypeDB's row order decides the outcome, the
+                // library says so.
+                let lints = built.as_ref().unwrap().lints();
+                assert!(
+                    states.len() == 1
+                        || lints.iter().any(|l| l.code().as_str() == "lint_set_values"),
+                    "{} writes one of {} states without lint_set_values",
+                    case.name,
+                    states.len()
+                );
+            }
         }
     }
     assert!(
@@ -270,7 +281,7 @@ fn a_tie_broken_window_follows_iid_order_even_when_item_keys_run_backwards() {
             panic!("the tied value selection builds");
         };
         assert_eq!(
-            want.answer,
+            want[0].answer,
             Ok(Answer::AggregateRows(vec![vec![Some(first)]]))
         );
     }
@@ -327,8 +338,8 @@ impl Actual {
     fn agrees_with(&self, expected: &Decision) -> bool {
         match (self, expected) {
             (Self::Build(actual), Decision::Refuse { code, .. }) => actual == code,
-            (Self::Live(observed), Decision::Run(want) | Decision::AnyRow(want)) => {
-                observed == want
+            (Self::Live(observed), Decision::Run(states) | Decision::AnyRow(states)) => {
+                states.contains(observed)
             }
             _ => false,
         }
@@ -370,28 +381,33 @@ impl Runner<'_> {
                 }),
             )
             .map_err(|e| e.code().as_str().to_owned())?;
-            if let Decision::AnyRow(want) = expected {
-                let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
+            if let Decision::AnyRow(states) = expected {
                 let deleting = c.ops.last() == Some(&cases::Op::Delete);
                 let inserting = matches!(c.ops.last(), Some(cases::Op::Insert(_)));
                 let eligible = if deleting { &self.before } else { &after };
                 // Each route gets fresh provider IIDs: the reply's IID names
                 // the row TypeDB chose, which must be one of the oracle's.
-                let chosen = rows["rows"][0][0][1]
+                let model = rows["rows"][0][0][1]
                     .as_str()
                     .filter(|iid| !(inserting && self.before.0.contains_key(*iid)))
-                    .and_then(|iid| eligible.0.get(iid))
-                    .and_then(|model| {
+                    .and_then(|iid| eligible.0.get(iid));
+                states.retain_mut(|want| {
+                    let Ok(Answer::Models(candidates)) = &mut want.answer else { unreachable!() };
+                    let chosen = model.and_then(|model| {
                         candidates.iter().find(|row| {
                             let (answer, _) = &row[0];
                             if deleting {
                                 matches!((answer, model), (Model::Item {id:a,..}, Model::Item {id:b,..}) if a==b)
                             } else { answer == model }
                         })
-                    })
-                    .cloned()
-                    .ok_or_else(|| "first() answered a row the oracle does not".to_owned())?;
-                *candidates = vec![chosen];
+                    });
+                    let Some(chosen) = chosen.cloned() else { return false };
+                    *candidates = vec![chosen];
+                    true
+                });
+                if states.is_empty() {
+                    return Err("first() answered a row the oracle does not".to_owned());
+                }
             }
             decode(rows, &self.before, &after, program.result())
         });
@@ -482,9 +498,10 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
             Decision::Refuse { .. } | Decision::OverlappingRules(_)
         ));
         built += usize::from(matches!(direct, Actual::Live(_)));
-        // Each route has its own IIDs, so a row TypeDB or the IIDs choose
-        // may differ between them.
-        let chosen = matches!(expected_direct, Decision::AnyRow(_))
+        // Each route has its own IIDs, so a row TypeDB or the IIDs choose,
+        // or the last row of a `set`, may differ between them.
+        let chosen = matches!(&expected_direct, Decision::AnyRow(_))
+            || matches!(&expected_direct, Decision::Run(states) if states.len() > 1)
             || c.describe().before.tie_break
             || c.describe().after.tie_break;
         disagreements += usize::from(differs == Some(true));

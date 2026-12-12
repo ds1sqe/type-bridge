@@ -19,10 +19,44 @@ pub enum Decision {
     },
     // The specification gives no diagnostic precedence across independent faults.
     OverlappingRules(BTreeSet<(&'static str, &'static str)>),
-    Run(Observation),
-    /// One of the answer's rows, which TypeDB picks: `first()` over
-    /// several unsorted rows.
-    AnyRow(Observation),
+    /// TypeDB's outcome. Several where a `set` meets one thing in rows of
+    /// different values: TypeDB keeps the last row's, and their order is
+    /// not fixed, so each is possible and the library reports
+    /// `lint_set_values`.
+    Run(Vec<Observation>),
+    /// As `Run`, answering one of the rows, which TypeDB picks: `first()`
+    /// over several unsorted rows.
+    AnyRow(Vec<Observation>),
+}
+
+/// Which row a `set` writes last, for each thing it meets in rows of
+/// different values. Each run of the statement takes the next
+/// combination, until every one is taken.
+#[derive(Default)]
+struct Lasts {
+    taken: Vec<(usize, usize)>,
+    next: usize,
+}
+impl Lasts {
+    /// Which of `n` values is written last in this run.
+    fn pick(&mut self, n: usize) -> usize {
+        if self.next == self.taken.len() {
+            self.taken.push((0, n));
+        }
+        self.next += 1;
+        self.taken[self.next - 1].0
+    }
+    /// Move to the next combination; false when none is left.
+    fn advance(&mut self) -> bool {
+        self.next = 0;
+        while let Some((k, n)) = self.taken.pop() {
+            if k + 1 < n {
+                self.taken.push((k + 1, n));
+                return true;
+            }
+        }
+        false
+    }
 }
 
 fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
@@ -119,6 +153,33 @@ fn numbers(m: &Model, k: &str) -> Vec<i64> {
         (Model::Sale { ticket, .. }, "ticket") => vec![*ticket],
         _ => panic!("unknown fixture field {}.{k}", ty(m)),
     }
+}
+/// TypeDB's put matches a thing of its type (or a subtype, with
+/// `subtypes`) that has its field value and its players, whatever other
+/// players or values the thing has.
+fn put_matches(old: &Model, new: &Model, subtypes: bool) -> bool {
+    let typed = if subtypes {
+        schema::is_a(ty(old), ty(new))
+    } else {
+        ty(old) == ty(new)
+    };
+    typed
+        && match (old, new) {
+            (Model::Note(a) | Model::NamedNote(_, a), Model::Note(b)) => a == b,
+            (
+                Model::Sale {
+                    ticket,
+                    buyer,
+                    goods,
+                },
+                Model::Sale {
+                    ticket: t,
+                    buyer: b,
+                    goods: g,
+                },
+            ) => ticket == t && buyer == b && g.iter().all(|k| goods.contains(k)),
+            _ => false,
+        }
 }
 fn candidates<'a>(db: &'a Db, c: &'a Case, v: Var) -> impl Iterator<Item = usize> + 'a {
     db.iter().enumerate().filter_map(move |(idx, m)| {
@@ -353,15 +414,41 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
     if let Some(d) = refusal(c, &s) {
         return d;
     }
+    let (mut states, mut any_row, mut lasts) = (vec![], false, Lasts::default());
+    loop {
+        let (o, any) = run(c, &s, &iid, &mut lasts);
+        any_row |= any;
+        if !states.contains(&o) {
+            states.push(o);
+        }
+        if !lasts.advance() {
+            break;
+        }
+    }
+    if any_row {
+        Decision::AnyRow(states)
+    } else {
+        Decision::Run(states)
+    }
+}
+
+/// One run of the statement, with the rows each `set` writes last taken
+/// from `lasts`; true where `first()` picks one of several rows.
+fn run<'a>(
+    c: &Case,
+    s: &Statement,
+    iid: &impl Fn(&Model) -> &'a str,
+    lasts: &mut Lasts,
+) -> (Observation, bool) {
     let initial = seed();
     // A thing keeps its IID when a write changes it; a created one has none
     // the caller knows.
-    let iid = |i: usize| initial.get(i).map_or("", &iid);
+    let iid = |i: usize| initial.get(i).map_or("", iid);
     let mut db: Db = initial.iter().cloned().map(Some).collect();
     let mut rows = vec![Row::new()];
     let mut scope = BTreeSet::new();
     let mut deleted = BTreeMap::new();
-    join(c, &s, &db, &deleted, 0, false, &mut scope, &mut rows);
+    join(c, s, &db, &deleted, 0, false, &mut scope, &mut rows);
     // A window between writes is the statement's `before` slice, placed
     // after its first write.
     let between = c.window == Window::Between;
@@ -377,7 +464,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             Value::Kept(..) => false,
             v => v.input_fields().is_none_or(|f| !f.is_empty()),
         });
-        join(c, &s, &db, &deleted, i + 1, reads, &mut scope, &mut rows);
+        join(c, s, &db, &deleted, i + 1, reads, &mut scope, &mut rows);
         matched.push(db.clone());
         if let Some(v) = w.value() {
             rows = bind_values(&db, c, rows, &multi_reads(v), false);
@@ -392,17 +479,39 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             _ => &matched[i],
         };
         rows.retain(|r| w.value().is_none_or(|v| scalar(read, c, r, v).is_some()));
+        // TypeDB writes a `set` once per row and keeps the last row's
+        // value. The rows of one thing come in no fixed order, so where
+        // they differ each value is possible.
+        let mut last = BTreeMap::new();
+        if let Write::Set(f, v) = w {
+            let mut written = BTreeMap::<usize, BTreeSet<i64>>::new();
+            for r in &rows {
+                let val = scalar(read, c, r, *v).expect("bound write input");
+                written.entry(r[&Slot::Thing(f.0)]).or_default().insert(val);
+            }
+            for (thing, vals) in written {
+                let vals: Vec<_> = vals.into_iter().collect();
+                let k = if vals.len() > 1 {
+                    lasts.pick(vals.len())
+                } else {
+                    0
+                };
+                last.insert(thing, vals[k]);
+            }
+        }
         // A put finds what was there before its stage, not what the same
-        // stage put for an earlier row.
+        // stage put for an earlier row (measured on 3.16: two rows putting
+        // one note insert two).
         let staged = db.clone();
-        for r in &mut rows {
+        for r in std::mem::take(&mut rows) {
             let val = w
                 .value()
-                .map(|v| scalar(read, c, r, v).expect("bound write input"));
-            let put = matches!(w, Write::Create { put: true, .. });
+                .map(|v| scalar(read, c, &r, v).expect("bound write input"));
             match w {
                 Write::Set(f, _) | Write::Clear(f) => {
-                    match (db[r[&Slot::Thing(f.0)]].as_mut().unwrap(), f.1) {
+                    let thing = r[&Slot::Thing(f.0)];
+                    let val = last.get(&thing).copied().or(val);
+                    match (db[thing].as_mut().unwrap(), f.1) {
                         (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
                             *stock = val
                         }
@@ -415,6 +524,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     result,
                     field,
                     players,
+                    put,
                     ..
                 } => {
                     let n = val.unwrap();
@@ -423,7 +533,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                         "ticket" => {
                             let key = |role| {
                                 let v = players.iter().find(|(k, _)| *k == role).unwrap().1;
-                                values(&db, c, r, v.key())[0]
+                                values(&db, c, &r, v.key())[0]
                             };
                             Model::Sale {
                                 ticket: n,
@@ -433,26 +543,38 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                         }
                         _ => unreachable!(),
                     };
-                    let idx = staged
+                    // A put binds every thing it matches, one row each, and
+                    // inserts only where it matches none.
+                    let mut found: Vec<usize> = staged
                         .iter()
-                        .position(|v| put && v.as_ref() == Some(&m))
-                        .unwrap_or_else(|| {
-                            db.push(Some(m));
-                            db.len() - 1
-                        });
-                    r.insert(Slot::Thing(*result), idx);
+                        .enumerate()
+                        .filter(|(_, old)| {
+                            old.as_ref()
+                                .is_some_and(|old| put.is_some_and(|sub| put_matches(old, &m, sub)))
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if found.is_empty() {
+                        db.push(Some(m));
+                        found.push(db.len() - 1);
+                    }
+                    for idx in found {
+                        let mut r = r.clone();
+                        r.insert(Slot::Thing(*result), idx);
+                        rows.push(r);
+                    }
+                    continue;
                 }
                 Write::Delete(v) => {
                     let idx = r[&Slot::Thing(*v)];
                     // A thing in two rows is deleted once.
-                    let Some(m) = db[idx].take() else {
-                        continue;
-                    };
-                    let id = numbers(&m, v.key().1)[0];
-                    deleted.insert(idx, m);
-                    for m in db.iter_mut().flatten() {
-                        if let Model::Sale { goods, .. } = m {
-                            goods.retain(|i| *i != id);
+                    if let Some(m) = db[idx].take() {
+                        let id = numbers(&m, v.key().1)[0];
+                        deleted.insert(idx, m);
+                        for m in db.iter_mut().flatten() {
+                            if let Model::Sale { goods, .. } = m {
+                                goods.retain(|i| *i != id);
+                            }
                         }
                     }
                 }
@@ -461,7 +583,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     player,
                     unlink,
                 } => {
-                    let k = values(&db, c, r, player.key())[0];
+                    let k = values(&db, c, &r, player.key())[0];
                     let Some(Model::Sale { goods, .. }) = &mut db[r[&Slot::Thing(*relation)]]
                     else {
                         unreachable!()
@@ -475,6 +597,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
                     }
                 }
             }
+            rows.push(r);
         }
         // A delete drops its thing: a later mention matches it afresh.
         match w {
@@ -515,12 +638,13 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         .flatten()
         .any(|m| matches!(m, Model::Sale { ticket, .. } if !tickets.insert(*ticket)))
     {
-        return Decision::Run(Observation {
+        let failed = Observation {
             state: initial,
             removed_from_seed: vec![],
             answer: Err("provider_operation_failed".into()),
             committed: false,
-        });
+        };
+        return (failed, false);
     }
     // The answer's match reads its values and sort keys afresh.
     let reads = s
@@ -531,7 +655,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         .any(|v| v.input_fields().is_none_or(|f| !f.is_empty()))
         || matches!(&s.answer, spec::Answer::Reduce(groups, _) if !groups.is_empty());
     let w = s.writes.len();
-    join(c, &s, &db, &deleted, w + 1, reads, &mut scope, &mut rows);
+    join(c, s, &db, &deleted, w + 1, reads, &mut scope, &mut rows);
     for &v in &s.optional {
         rows = rows
             .into_iter()
@@ -552,7 +676,7 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
             .collect();
     }
     window(&mut rows, &s.after, &s.optional, &db, c, &iid);
-    join(c, &s, &db, &deleted, w + 2, false, &mut scope, &mut rows);
+    join(c, s, &db, &deleted, w + 2, false, &mut scope, &mut rows);
     // The answer reads its values after the window, each in a `try`.
     let answer_reads: Vec<Field> = s
         .answer
@@ -562,12 +686,13 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         .collect();
     rows = bind_values(&db, c, rows, &answer_reads, true);
     if c.end == End::One && rows.len() != 1 {
-        return Decision::Run(Observation {
+        let failed = Observation {
             state: initial,
             removed_from_seed: vec![],
             answer: Err("query_model_exactly_one".into()),
             committed: false,
-        });
+        };
+        return (failed, false);
     }
     let any_row = c.end == End::First && rows.len() > 1;
     // 14.2, 14.7 and 14.8: cells preserve the fixed rows. Only group keys select groups.
@@ -687,9 +812,5 @@ pub fn evaluate<'a>(c: &Case, iid: impl Fn(&Model) -> &'a str) -> Decision {
         answer: Ok(answer),
         committed: true,
     };
-    if any_row {
-        Decision::AnyRow(o)
-    } else {
-        Decision::Run(o)
-    }
+    (o, any_row)
 }

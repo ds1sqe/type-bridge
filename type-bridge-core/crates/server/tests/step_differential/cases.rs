@@ -26,6 +26,8 @@ pub enum Op {
     Charge,
     Purchase,
     PutSale,
+    /// Put sale 0 again: ticket 0, with the buyer and the item as players.
+    PutSeededSale,
     /// Read a field of the separately keyed item 2.
     CopyStockToPrice,
     CopyIdToPrice,
@@ -139,7 +141,11 @@ pub fn cases(n: usize) -> Vec<Case> {
     let named = [
         Witness("p4", &[Set(Increment), Insert(Literal)], (All, All), Option::None, None, Models),
         Witness("purchase", &[Set(Decrement), Charge, Purchase], (Key, Key), Option::None, None, First),
-        // The literal amount also exists on a named-note; the put creates an exact note.
+        // Claim: the two buyers' rows each put a note of 70, and a put does
+        // not see what its own stage put for an earlier row, so two notes
+        // are inserted; the named-note of 70 is a subtype, which the exact
+        // put does not match. Fails if the put matches the named-note or
+        // the first row's note (one note, or none).
         Witness("B1", &[Put(Literal)], (All, All), Some(0), None, Models),
         Witness("B2", &[Set(Literal)], (Key, All), Option::None, After, One),
         Witness("B2-keyed-select", &[Link], (All, All), Option::None, None, Select),
@@ -153,9 +159,37 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("S1-after-written-operand", &[Insert(Own)], (All, All), Option::None, AfterInput, Models),
         Witness("S4", &[Set(Multi)], (Key, All), Option::None, None, Models),
         Witness("S6", &[Insert(Both)], (Key, All), Option::None, None, SelectItem),
+        // Claim: items 1 and 2 both cost 4; each row puts a note of 4 and
+        // neither sees the other's, so two notes and two rows. Fails if
+        // the rows are deduplicated on the value or the put sees the
+        // earlier row's note (one note).
         Witness("put-equal-values", &[Put(Own)], (All, All), Option::None, None, Count),
+        // Claim: two gate buyers by items 1 and 2 put each item's sale
+        // (ticket 10 + its id) in two rows; neither sees the other's, so
+        // ticket 11 is inserted twice and breaks its key: the statement
+        // fails and writes nothing. Fails if the put runs once per
+        // distinct players or sees its stage's earlier insert.
         Witness("put-players", &[PutSale], (All, Key), Some(0), None, Models),
+        // Claim: a put of the buyers' balances matches the seeded note of
+        // 200 for buyer 2 and inserts a note of 100 for buyer 1. Fails if
+        // a matching put inserts.
         Witness("put-existing", &[Put(Other)], (All, All), Option::None, None, Models),
+        // Claim: sale 0 links buyer 1 and both items; putting it again for
+        // each item matches it although it has another goods player, so
+        // both rows bind sale 0 and nothing is inserted. Fails if the put
+        // matches only a sale with exactly its players (a second ticket 0
+        // breaks the key).
+        Witness("put-extra-player", &[PutSeededSale], (All, Key), Option::None, None, Models),
+        // Claim: two notes of 4 are inserted, then each row's put of 4
+        // matches both and binds each, one row apiece: four rows and no
+        // third note. Fails if a put binds only one match.
+        Witness("put-matches-two", &[Insert(Own), Put(Own)], (All, All), Option::None, None, Count),
+        // Claim: item 1 meets both buyers, so a `set` of its stock to the
+        // buyer's balance runs twice; TypeDB keeps the last row's, and the
+        // rows' order is not fixed: 100 or 200, and the library reports
+        // `lint_set_values`. Fails if the stock is another value or the
+        // lint is missing.
+        Witness("stock-from-either-buyer", &[Set(Other)], (Key, All), Option::None, None, Models),
         Witness("joined-set-pinned", &[Set(Other)], (All, Key), Option::None, None, Models),
         Witness("different-unpinned-reads", &[Insert(Own), Insert(Other)], (All, All), Option::None, None, Count),
         Witness("literal-before-unpinned", &[Insert(Literal), Set(Own)], (All, All), Option::None, None, Count),

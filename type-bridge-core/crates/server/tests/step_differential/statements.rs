@@ -87,6 +87,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 | CopyStockToBalance
                 | Purchase
                 | PutSale
+                | PutSeededSale
                 | Set(Read::Other)
                 | Insert(Read::Both | Read::Other)
                 | Put(Read::Other)
@@ -278,8 +279,12 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 b.clone(),
                 "buyer-id",
             ),
-            PutSale => {
-                let ticket = Value::arith(ArithOp::Add, number(10), a.field(attr("item-id")));
+            PutSale | PutSeededSale => {
+                let ticket = if matches!(op, PutSale) {
+                    Value::arith(ArithOp::Add, number(10), a.field(attr("item-id")))
+                } else {
+                    number(0)
+                };
                 let (s, t) = put(
                     ty("sale"),
                     vec![(owns("sale", "ticket"), ticket)],

@@ -143,7 +143,9 @@ pub enum Write {
         field: Field,
         value: Value,
         players: Vec<(&'static str, Var)>,
-        put: bool,
+        /// `Some` for a put: whether it also matches a subtype's things
+        /// (the plan format's `include_subtypes`).
+        put: Option<bool>,
     },
 }
 impl Write {
@@ -353,22 +355,22 @@ impl Case {
                         field: result.key(),
                         value: value(r),
                         players: vec![],
-                        put: matches!(op, Op::Put(_)),
+                        // The step API's put matches its exact type.
+                        put: matches!(op, Op::Put(_)).then_some(false),
                     }
                 }
-                Op::Purchase | Op::PutSale => {
+                Op::Purchase | Op::PutSale | Op::PutSeededSale => {
                     let result = Created(i, "sale");
-                    let put = *op == Op::PutSale;
                     Write::Create {
                         result,
                         field: result.key(),
-                        value: if put {
-                            Value::Add(Item.key(), 10)
-                        } else {
-                            Value::Literal(9)
+                        value: match op {
+                            Op::PutSale => Value::Add(Item.key(), 10),
+                            Op::PutSeededSale => Value::Literal(0),
+                            _ => Value::Literal(9),
                         },
                         players: vec![("buyer", Buyer), ("goods", Item)],
-                        put,
+                        put: (*op != Op::Purchase).then_some(false),
                     }
                 }
             })
