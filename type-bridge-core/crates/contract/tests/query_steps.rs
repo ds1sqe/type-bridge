@@ -2487,6 +2487,42 @@ fn two_sorts_on_an_optional_thing_read_their_keys_in_its_try() {
     assert_eq!(stage_kinds(&two), ["match", "sort", "sort", "limit"]);
 }
 
+/// Every account with its purchase and the purchase's id, a `select` that a
+/// later `distinct` reads, counted. The id is read in the purchase's `try`,
+/// as the answer reads it, so the purchase stays optional: an account
+/// without one is still a row, as in TypeQL's `match $a isa account; try {
+/// $p isa purchase, links (buyer: $a); try { $p has purchase-id $id; }; };
+/// select $a, $p, $id;`. In whichever order the columns are written, the
+/// patterns are the same.
+#[test]
+fn a_purchase_id_beside_a_purchase_that_may_be_absent_is_read_in_its_try() {
+    let (account, purchase) = account_purchases();
+    let id = purchase.field(attribute("purchase-id"));
+    let counted = |columns| build(&select(columns).distinct().count());
+    let rows = counted(vec![
+        Column::Model(account.clone()),
+        Column::Optional(purchase.clone()),
+        Column::Value(id.clone()),
+    ]);
+    assert_eq!(stage_kinds(&rows), ["match", "select", "distinct"]);
+    let depths: Vec<usize> = patterns(&rows)
+        .into_iter()
+        .filter(|(_, pattern)| match pattern {
+            QueryPattern::Has { attribute_id, .. } => attribute_id == &attribute("purchase-id"),
+            QueryPattern::Isa { type_id, .. } => type_id == &purchase_type(),
+            _ => false,
+        })
+        .map(|(depth, _)| depth)
+        .collect();
+    assert_eq!(depths, [1, 2]);
+    let id_first = counted(vec![
+        Column::Value(id),
+        Column::Model(account),
+        Column::Optional(purchase),
+    ]);
+    assert_eq!(patterns(&id_first), patterns(&rows));
+}
+
 /// A count, an exists or a reduce of a read counts the rows the read
 /// answers: a `select` followed only by sorts stays the read's answer, so
 /// the sort key on the optional purchase is read in its `try`, as for the

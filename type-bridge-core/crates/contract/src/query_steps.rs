@@ -1664,6 +1664,17 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
     }
 }
 
+/// Whether a `select` of `columns` reads `value` in `thing`'s `try`: the
+/// value reads `thing`, an optional column there, and does not require a
+/// field.
+fn tried_in(columns: &[Column], value: &Value, thing: &Thing) -> bool {
+    !requires(value)
+        && reads_thing(value, identity(thing))
+        && columns
+            .iter()
+            .any(|column| matches!(column, Column::Optional(optional) if optional.same(thing)))
+}
+
 /// Whether `value` is read through [`Value::required`], directly or through
 /// the values it is computed from.
 fn requires(value: &Value) -> bool {
@@ -2864,7 +2875,16 @@ impl StepNode {
                     for column in columns {
                         match column {
                             Column::Model(thing) => things.push(thing.clone()),
-                            Column::Value(value) => flatten.unread_owners(value, &mut things),
+                            // A field of an optional column's thing is read in
+                            // that column's `try` below, as the answer reads it.
+                            Column::Value(value) => {
+                                let mut read = Vec::new();
+                                flatten.unread_owners(value, &mut read);
+                                things.extend(read.into_iter().filter(|owner| {
+                                    !tried_in(columns, value, owner)
+                                        || flatten.things.contains_key(&identity(owner))
+                                }));
+                            }
                             // Matched in its `try` below, or by the answer.
                             Column::Optional(_) | Column::Collect(_) => {}
                         }
@@ -2914,17 +2934,36 @@ impl StepNode {
             match stage {
                 Stage::Match(_) => {}
                 Stage::Select(columns) => {
+                    let values: Vec<Value> = columns
+                        .iter()
+                        .filter_map(|column| match column {
+                            Column::Value(value) if !requires(value) => Some(value.clone()),
+                            _ => None,
+                        })
+                        .collect();
                     let mut selected = Vec::with_capacity(columns.len());
                     for column in columns {
                         match column {
                             Column::Model(thing) => selected.push(flatten.thing(thing)?),
                             Column::Optional(thing) => {
                                 if !flatten.things.contains_key(&identity(thing)) {
-                                    flatten.optional(thing, &[])?;
+                                    flatten.optional(thing, &values)?;
                                 }
                                 selected.push(flatten.thing(thing)?);
                             }
-                            Column::Value(value) => selected.push(flatten.binding(value)?),
+                            Column::Value(value) => {
+                                // Its optional column's `try`, if that column
+                                // comes after it.
+                                for column in columns {
+                                    if let Column::Optional(thing) = column
+                                        && tried_in(columns, value, thing)
+                                        && !flatten.things.contains_key(&identity(thing))
+                                    {
+                                        flatten.optional(thing, &values)?;
+                                    }
+                                }
+                                selected.push(flatten.binding(value)?)
+                            }
                             // Read after the answer's window: rows are the
                             // other columns'.
                             Column::Collect(_) => {}

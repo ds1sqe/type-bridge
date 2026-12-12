@@ -3879,7 +3879,9 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
 /// have a total of 0; taken off, the orders are left with no player and
 /// are gone; each order has a Pen line, eight lines then link an order,
 /// and Alice's row adds a line with only the Pen. The line is not sent to 3.14: its `try` form attaches a
-/// player absent in some rows, which these tests never send.
+/// player absent in some rows, which these tests never send. On 3.16, the
+/// orders kept with their totals are the same five rows: the total is read
+/// in the order's `try`.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn every_account_settles_its_orders_as_an_optional_write_does() {
@@ -3968,6 +3970,46 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                 )
             };
             let seeded = (4, 0, 4, 4);
+            // Each account with its order and the order's total, kept
+            // `distinct`: the total is read in the order's `try`, so Alice,
+            // without an order, and Mina, whose order has no total, are rows,
+            // as in the raw TypeQL.
+            let totals = select(vec![
+                Column::Model(account.clone()),
+                Column::Optional(order.clone()),
+                Column::Value(order.field(attr("total"))),
+            ]);
+            if !before_315 {
+                let raw = "match $a isa account; try { $o isa order, links (buyer: $a); \
+                           try { $o has total $t; }; }; select $a, $o, $t; distinct;";
+                assert_eq!(super::row_count(r.db, raw).await, 5);
+                let answer = r
+                    .run(totals.distinct(), TransactionKind::Read)
+                    .await
+                    .unwrap();
+                let mut rows: Vec<(String, Option<String>)> = answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        let code = row[0][3].as_str().unwrap().to_owned();
+                        (code, row[2].as_str().map(str::to_owned))
+                    })
+                    .collect();
+                rows.sort();
+                let row =
+                    |code: &str, total: Option<&str>| (code.to_owned(), total.map(str::to_owned));
+                assert_eq!(
+                    rows,
+                    [
+                        row("alice", None),
+                        row("danial", Some("30")),
+                        row("jack", Some("12")),
+                        row("jack", Some("40")),
+                        row("mina", None),
+                    ]
+                );
+            }
             for (step, plain, tried, guarded, written) in writes {
                 let block = if before_315 { tried } else { guarded };
                 if block.is_empty() {
