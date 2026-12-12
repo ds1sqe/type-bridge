@@ -4657,10 +4657,11 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
         }
     }
     // Raw `given $name, $stock; put $item isa item, has name == $name, has
-    // stock == $stock; match $item isa! $t; select $item;` over (Pen, 3),
-    // (Pen, 3), (Ink, 1) with Pen stored answers Pen and Ink and stores one
-    // Ink, on 3.16 and 3.14.0; over (Ink, 1), (Ink, 1) it fails `CNT9`, as
-    // each row's put inserts.
+    // stock == $stock; select $item;` over (Pen, 3), (Pen, 3), (Ink, 1)
+    // with Pen stored answers a row per given row (Pen twice, Ink) and
+    // stores one Ink on 3.16; over (Ink, 1), (Ink, 1) it fails `CNT9`, as
+    // each row's put inserts (3.16 and 3.14.0). The models follow the
+    // rows: a match after the put would see the two equal Pen rows once.
     let n1_twice = program(put_many(
         item.clone(),
         vec![row("N1", Some(5)), row("N1", Some(5)), row("D1", None)],
@@ -4670,7 +4671,7 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
         vec![row("D2", None), row("D2", None)],
     ));
     let counted = |id: &str| format!(r#"match $i isa item, has item-id "{id}"; select $i;"#);
-    let answered = ["D1", "N1"];
+    let answered = ["D1", "N1", "N1"];
     let outcome = direct
         .write_step(&n1_twice, limits())
         .await
