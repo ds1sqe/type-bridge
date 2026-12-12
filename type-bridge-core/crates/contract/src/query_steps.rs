@@ -784,7 +784,11 @@ impl Step {
     }
 
     /// Write `fields` on `thing` once per row; the plan answers the models
-    /// it wrote.
+    /// it wrote. An optional column's thing is written as it is bound, by
+    /// this and every other write ([`Step::unset`], [`Step::delete`],
+    /// [`Step::link`], an [`insert`]'s players): only under [`optional`],
+    /// as TypeDB refuses `update $o has ..;` of an optional `$o` (`REP252`,
+    /// `WCP14` before 3.15).
     #[must_use]
     pub fn set(&self, thing: &Thing, fields: Vec<(OwnsFactId, Value)>) -> Self {
         self.staged().replaced(
@@ -809,8 +813,8 @@ impl Step {
     /// read-only prefix, the deleted snapshots; its count counts the rows it
     /// ran on. A later step that names `thing` again matches it afresh, as
     /// TypeQL does, for rows, a count or a reduce alike. An optional
-    /// column's thing is deleted as it is bound: only under [`optional`],
-    /// as TypeDB refuses `delete $o;` of an optional `$o` (`REP252`).
+    /// column's thing is deleted as it is bound, as every write writes it:
+    /// see [`Step::set`].
     #[must_use]
     pub fn delete(&self, thing: &Thing) -> Self {
         self.staged().replaced(
@@ -1116,8 +1120,9 @@ pub fn plan(steps: &[Step]) -> Step {
 /// built (`query_plan_write_optional_operand`), as TypeDB refuses it
 /// (`REP252`, `WCP14` before 3.15). A `set`, `unset`, `link` and unlink is
 /// each such an item; an `insert` attaches its fields after it, each in
-/// one (`insert $n isa memo; try { $n has low == $m; };`). The delete of an
-/// optional column's thing deletes it where it is present (`delete try {
+/// one (`insert $n isa memo; try { $n has low == $m; };`), and so a player
+/// that may be absent. Each write of an optional column's thing writes it
+/// where it is present (`update try { $o has total 0; };`, `delete try {
 /// $o; };`). A `put` has no optional item and stays as it is.
 #[must_use]
 pub fn optional(write: &Step) -> Step {
@@ -2896,13 +2901,6 @@ impl StepNode {
                         .retain(|thing| !flatten.in_try.contains(&identity(thing)));
                     things.splice(0..0, reads.things);
                 }
-                // A delete reads an optional column's thing as it is bound,
-                // as TypeQL's `delete $o;` reads `$o`: plain, it is refused
-                // as TypeDB refuses it (`REP252`); under `optional(..)` it
-                // deletes the thing where it is present.
-                Stage::Delete(_) => {
-                    things.retain(|thing| !flatten.in_try.contains(&identity(thing)));
-                }
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
                         let mut read = Vec::new();
@@ -2917,6 +2915,15 @@ impl StepNode {
                 }
                 _ => {}
             }
+            // A write reads an optional column's thing it writes as it is
+            // bound, as TypeQL's write stage reads `$o`: plain, it is refused
+            // as TypeDB refuses it (`REP252`, `WCP14` before 3.15); under
+            // `optional(..)` it writes where the thing is present.
+            let written = stage.written();
+            things.retain(|thing| {
+                !(flatten.in_try.contains(&identity(thing))
+                    && written.iter().any(|w| identity(w) == identity(thing)))
+            });
             flatten.join(&things)?;
             if !matches!(stage, Stage::Match(_)) {
                 flatten.end_conditions();
@@ -2998,7 +3005,10 @@ impl StepNode {
                     let operands = flatten.bind_values(None, fields, &anchors)?;
                     let players = players
                         .iter()
-                        .map(|(role, player)| Ok((role.clone(), flatten.thing(player)?)))
+                        .map(|(role, player)| {
+                            let may_be_absent = flatten.in_try.contains(&identity(player));
+                            Ok((role.clone(), flatten.thing(player)?, may_be_absent))
+                        })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
                     let binding = if *put {
                         flatten.builder.put(thing.type_id().clone())
@@ -3022,8 +3032,20 @@ impl StepNode {
                             flatten.builder.thing_field(binding, field.clone(), operand);
                         }
                     }
-                    for (role, player) in players {
-                        flatten.builder.thing_player(binding, role, player);
+                    for (role, player, may_be_absent) in players {
+                        // An optional insert attaches a player that may be
+                        // absent after it, in an optional item (TypeQL's
+                        // `insert $l isa line; try { $l links (order: $o); };`).
+                        if optional && may_be_absent {
+                            flatten.builder.push_attach(AttachItem::Links {
+                                optional,
+                                relation: binding,
+                                role,
+                                player,
+                            });
+                        } else {
+                            flatten.builder.thing_player(binding, role, player);
+                        }
                     }
                 }
                 Stage::Link {
@@ -3347,6 +3369,19 @@ impl Reads {
 }
 
 impl Stage {
+    /// The things a write writes: its target, a link's relation and
+    /// player, an insert's players.
+    fn written(&self) -> Vec<&Thing> {
+        match self {
+            Stage::Set(thing, _) | Stage::Unset(thing, _) | Stage::Delete(thing) => vec![thing],
+            Stage::Link {
+                relation, player, ..
+            } => vec![relation, player],
+            Stage::Create { players, .. } => players.iter().map(|(_, player)| player).collect(),
+            _ => vec![],
+        }
+    }
+
     fn writes(&self) -> bool {
         !matches!(
             self,

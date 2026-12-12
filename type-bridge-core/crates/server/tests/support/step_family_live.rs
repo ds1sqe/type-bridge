@@ -3869,6 +3869,147 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
     .await;
 }
 
+/// Every account settles its orders. Each account is a row with its order
+/// in a `try`: Alice has none, Danial one, Jack two and Mina one, five
+/// rows. Writing the order (its total set to 0, its buyer taken off it, a
+/// Pen line added to it) is refused plainly, as TypeDB refuses each raw
+/// statement of an optional `$o` (`REP252`; `WCP14` on 3.14). Under
+/// `optional(..)` each runs only in the rows where the order is present,
+/// as the raw write block does, and both count five rows: the four orders
+/// have a total of 0; taken off, the orders are left with no player and
+/// are gone; each order has a Pen line, and Alice's row adds a line with
+/// only the Pen. The line is not sent to 3.14: its `try` form attaches a
+/// player absent in some rows, which these tests never send.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn every_account_settles_its_orders_as_an_optional_write_does() {
+    use type_bridge_contract::{
+        query_steps::{Value, insert, optional, plan},
+        schema::OwnsFactId,
+        value::CanonicalValue,
+    };
+    use type_bridge_orm::session::backend::QueryResult;
+    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let relation = |name: &str| TypeId::new(TypeKind::Relation, name).unwrap();
+            let account = Thing::exact(ty("account"));
+            let order = Thing::exact(relation("order"));
+            let order = order.and(order.links(RoleId::new("order", "buyer").unwrap(), &account));
+            let pen = Thing::get(
+                ty("item"),
+                attr("name"),
+                Value::literal(super::text("Pen").unwrap()),
+            );
+            let orders = select(vec![
+                Column::Model(account.clone()),
+                Column::Optional(order.clone()),
+            ]);
+            let zero = OwnsFactId::new(relation("order"), attr("total")).unwrap();
+            let (line, _) = insert(
+                relation("line"),
+                vec![],
+                vec![
+                    (RoleId::new("line", "order").unwrap(), order.clone()),
+                    (RoleId::new("line", "product").unwrap(), pen),
+                ],
+            );
+            let rows = "match $a isa account; try { $o isa order, links (buyer: $a); };";
+            // Each write: the step, the raw plain statement, the raw write
+            // block per server, and what is stored after it.
+            let writes = [
+                (
+                    orders.set(
+                        &order,
+                        vec![(zero, Value::literal(CanonicalValue::Long(0)))],
+                    ),
+                    "update $o has total 0;",
+                    "update try { $o has total 0; };",
+                    "update if { isset $o; } then { $o has total 0; };",
+                    (4, 4, 4),
+                ),
+                (
+                    orders.link(
+                        &order,
+                        RoleId::new("order", "buyer").unwrap(),
+                        &account,
+                        true,
+                    ),
+                    "delete links (buyer: $a) of $o;",
+                    "delete try { links (buyer: $a) of $o; };",
+                    "delete if { isset $o; } then { links (buyer: $a) of $o; };",
+                    (0, 0, 4),
+                ),
+                (
+                    plan(&[orders.clone(), line]),
+                    "select $a, $o; match $pen isa item, has name \"Pen\"; \
+                     insert $l isa line, links (order: $o, product: $pen);",
+                    "",
+                    "select $a, $o; match $pen isa item, has name \"Pen\"; \
+                     insert $l isa line, links (product: $pen); \
+                     if { isset $o; } then { $l links (order: $o); };",
+                    (4, 0, 9),
+                ),
+            ];
+            let reset = async || {
+                r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
+                r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
+            };
+            // Orders, totals of 0 and lines.
+            let stored = async || {
+                (
+                    super::row_count(r.db, "match $o isa order; select $o;").await,
+                    super::row_count(r.db, "match $o isa order, has total 0; select $o;").await,
+                    super::row_count(r.db, "match $l isa line; select $l;").await,
+                )
+            };
+            let seeded = (4, 0, 4);
+            for (step, plain, tried, guarded, written) in writes {
+                let block = if before_315 { tried } else { guarded };
+                if block.is_empty() {
+                    continue;
+                }
+                let refused =
+                    r.db.execute_raw(&format!("{rows} {plain}"), TxType::Write)
+                        .await
+                        .unwrap_err()
+                        .to_string();
+                let code = if before_315 { "WCP14" } else { "REP252" };
+                assert!(refused.contains(code), "{refused}");
+                assert_eq!(
+                    r.run(step.count(), TransactionKind::Write)
+                        .await
+                        .unwrap_err(),
+                    "query_plan_write_unbound_target"
+                );
+                assert_eq!(stored().await, seeded);
+
+                let QueryResult::Rows(raw) =
+                    r.db.execute_raw(&format!("{rows} {block} reduce $n = count;"), TxType::Write)
+                        .await
+                        .unwrap()
+                else {
+                    panic!("a count")
+                };
+                assert_eq!(raw[0]["n"]["value"], 5, "{block}");
+                assert_eq!(stored().await, written, "{block}");
+                reset().await;
+
+                let library = r
+                    .run(optional(&step).count(), TransactionKind::Write)
+                    .await
+                    .unwrap();
+                assert_eq!(library["value"], 5, "{block}");
+                assert_eq!(stored().await, written, "{block}");
+                reset().await;
+            }
+        },
+    )
+    .await;
+}
+
 /// A grouped count counts the rows that reach it. Per account, its order
 /// lines joined with their items' tags are Jack's Pen (red, blue), Mug
 /// (red) and Pen again: five rows; Danial's Coke has no tag and no row.

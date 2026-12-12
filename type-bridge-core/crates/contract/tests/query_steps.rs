@@ -1858,40 +1858,115 @@ fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_w
     );
 }
 
-/// Every account closes its orders: the order is matched in a `try`, so an
-/// account without one is still a row. A plain delete of it is refused, as
-/// TypeDB refuses `delete $o;` of an optional `$o` (`REP252`, `WCP14`
-/// before 3.15). Under `optional(..)` the delete reads the column's own
-/// binding and runs only in the rows where the order is present, as
-/// TypeQL's `delete try { $o; };` does.
-#[test]
-fn closing_orders_deletes_an_optional_order_only_in_an_optional_delete() {
-    use type_bridge_contract::query_plan::{DeleteItem, decode_query_plan};
+/// A write of an optional column's thing in its plain form and under
+/// `optional(..)`: plain it is refused and nothing is built; optional, its
+/// stages are `stages` and its last stage's items are each optional, a
+/// flag the wire keeps.
+fn writes_only_optionally(write: &Step, stages: &[&str]) {
+    use type_bridge_contract::query_plan::decode_query_plan;
     use type_bridge_contract::query_steps::optional;
-    let account = Thing::exact(entity("account"));
-    let order = Thing::exact(purchase_type());
-    let order = order.and(order.links(buyer_role(), &account));
-    let closing = select(vec![
-        Column::Model(account.clone()),
-        Column::Optional(order.clone()),
-    ]);
-    let close = closing.delete(&order).count();
-    assert_eq!(refusal(&close), "query_plan_write_unbound_target");
-
-    let closed = build(&optional(&close));
-    assert_eq!(stage_kinds(&closed), ["match", "select", "delete"]);
-    let Some(Stage::Delete { items }) = closed.pipeline().last() else {
-        panic!("a delete")
-    };
-    assert!(matches!(
-        items.as_slice(),
-        [DeleteItem::Thing { optional: true, .. }]
-    ));
-    // The flag is on the wire and comes back from it.
-    let bytes = closed.canonical_bytes().unwrap();
+    assert_eq!(refusal(write), "query_plan_write_unbound_target");
+    let written = build(&optional(write));
+    assert_eq!(stage_kinds(&written), stages);
+    let items = format!("{:?}", written.pipeline().last().unwrap());
+    assert_eq!(
+        items.matches("optional: true").count(),
+        items.matches("optional: ").count(),
+        "{items}"
+    );
+    let bytes = written.canonical_bytes().unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains(r#""optional":true"#));
     let decoded = decode_query_plan(&bytes, &schema()).unwrap();
     assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+}
+
+/// Every account with its order, matched in a `try`, so an account
+/// without one is still a row. Closing the order, adding the pen to it and
+/// taking the buyer off it each write the column's own binding: plain,
+/// each is refused, as TypeDB refuses `delete $o;`, `insert $o links
+/// (item: $pen);` and `delete links (buyer: $a) of $o;` of an optional
+/// `$o` (`REP252`, `WCP14` before 3.15). Under `optional(..)` each runs
+/// only in the rows where the order is present, as TypeQL's `delete try
+/// { $o; };` does; the pen is matched after the `select`, required.
+#[test]
+fn an_order_that_may_be_absent_is_closed_and_relinked_only_optionally() {
+    let account = Thing::exact(entity("account"));
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &account));
+    let pen = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("pen")),
+    );
+    let orders = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(order.clone()),
+    ]);
+    writes_only_optionally(
+        &orders.delete(&order).count(),
+        &["match", "select", "delete"],
+    );
+    writes_only_optionally(
+        &orders.link(&order, item_role(), &pen, false).count(),
+        &["match", "select", "match", "attach"],
+    );
+    writes_only_optionally(
+        &orders.link(&order, buyer_role(), &account, true).count(),
+        &["match", "select", "delete"],
+    );
+}
+
+/// Every account beside an item low on stock, which there may be none
+/// of. Restocking it, clearing its price and buying it each write the
+/// column's own binding: plain, each is refused, as TypeDB refuses
+/// `update $i has stock 10;`, `delete has $p of $i;` and `insert $b isa
+/// purchase, links (item: $i);` of an optional `$i`. Under `optional(..)`
+/// the purchase is inserted with its buyer, and the item that may be
+/// absent is attached after it, as TypeQL's `insert $b isa purchase,
+/// links (buyer: $a); try { $b links (item: $i); };` does.
+#[test]
+fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally() {
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let low = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Less, &long(3)),
+    );
+    let rows = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(low.clone()),
+    ]);
+    let stock = owns(entity("item"), "stock");
+    writes_only_optionally(
+        &rows.set(&low, vec![(stock, long(10))]).count(),
+        &["match", "select", "update"],
+    );
+    writes_only_optionally(
+        &rows
+            .unset(&low, vec![owns(entity("item"), "price")])
+            .count(),
+        &["match", "select", "delete"],
+    );
+    let (buy, _) = insert(
+        purchase_type(),
+        vec![(
+            owns(purchase_type(), "purchase-id"),
+            Value::literal(text("restock")),
+        )],
+        vec![(buyer_role(), account), (item_role(), low)],
+    );
+    let bought = plan(&[rows, buy]);
+    writes_only_optionally(&bought.count(), &["match", "select", "insert", "attach"]);
+    // Only the item is attached: the buyer stays in the insert.
+    let Some(Stage::Insert { things }) = build(&type_bridge_contract::query_steps::optional(
+        &bought.count(),
+    ))
+    .pipeline()
+    .get(2)
+    .cloned() else {
+        panic!("an insert")
+    };
+    assert_eq!(things[0].players.len(), 1);
 }
 
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's
