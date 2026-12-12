@@ -2412,6 +2412,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- The worked examples run on step statements in Python, TypeScript,
+  Rust and C: each case shows its statement's canonical plans,
+  `explain()` text and typed models, checked byte for byte across the
+  four SDKs. The page no longer shows raw answer documents, except for
+  the unchecked raw query, because step results do not keep them.
+- A set of one IID is that IID's lookup: it is sent as `$x iid A;` in
+  every SDK (C `type_bridge_plan_step_iid_in(.., &iid, 1)`, Rust
+  `where_iids`, Python `iid.in_`, TypeScript `iid.in`), and a delete
+  through it keeps its IID snapshot.
 - `put_many` sends every row as TypeDB runs it: equal rows of a new
   key fail with `CNT9`, and the models are what TypeDB's match after
   the put answers. `insert_many` and `put_many` run their rows in the
