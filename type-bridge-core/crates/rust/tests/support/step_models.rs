@@ -82,6 +82,10 @@ read_model!(Account, Entity, r#"{"kind":"entity","label":"account"}"#, {
 read_model!(Purchase, Relation, r#"{"kind":"relation","label":"purchase"}"#, {
     order_id: String = ORDER_ID via as_string,
 });
+read_model!(Doctor, Entity, r#"{"kind":"entity","label":"doctor"}"#, {
+    name: String = NAME via as_string,
+    on_call: bool = ON_CALL via as_boolean,
+});
 
 // Every field of the race schema is optional: no keys, no cardinalities.
 impl FieldKind<Item> for String {
@@ -97,6 +101,12 @@ impl FieldKind<Account> for i64 {
     type Kind = Optional;
 }
 impl FieldKind<Purchase> for String {
+    type Kind = Optional;
+}
+impl FieldKind<Doctor> for String {
+    type Kind = Optional;
+}
+impl FieldKind<Doctor> for bool {
     type Kind = Optional;
 }
 
@@ -245,6 +255,13 @@ impl Purchase {
     pub fn insert() -> Insert<Purchase> {
         Insert::__new()
     }
+    /// Rows built with [`Self::insert`], players included, as one
+    /// standalone write answering the inserted purchases.
+    pub fn insert_many(
+        rows: impl IntoIterator<Item = Insert<Purchase>>,
+    ) -> Plan<Vec<Purchase>, Write, Shop> {
+        Insert::__many(rows)
+    }
 }
 pub trait PurchaseInsert<C: Card, V> {
     fn order_id<A: Arg<String, Shop>>(self, value: A) -> Insert<Purchase, C::Join<A::Card>, V>;
@@ -279,5 +296,47 @@ impl<C: Card, V: Verb> PurchaseInsert<C, V> for Insert<Purchase, C, V> {
         PurchaseItem: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>,
     {
         self.__player(Purchase::ITEM, player)
+    }
+}
+
+impl Doctor {
+    pub const NAME: FieldToken<Doctor, String> = FieldToken::new(
+        r#"{"attribute":"name","owner":{"kind":"entity","label":"doctor"}}"#,
+        "{}",
+    );
+    pub const ON_CALL: FieldToken<Doctor, bool> = FieldToken::new(
+        r#"{"attribute":"on-call","owner":{"kind":"entity","label":"doctor"}}"#,
+        "{}",
+    );
+    pub fn all() -> Binding<Doctor> {
+        Binding::__all()
+    }
+    pub fn insert() -> Insert<Doctor> {
+        Insert::__new()
+    }
+    pub fn insert_many(
+        rows: impl IntoIterator<Item = Insert<Doctor>>,
+    ) -> Plan<Vec<Doctor>, Write, Shop> {
+        Insert::__many(rows)
+    }
+}
+pub trait DoctorFields {
+    fn on_call(&self) -> Expr<Option<bool>, Shop>;
+}
+impl DoctorFields for Binding<Doctor> {
+    fn on_call(&self) -> Expr<Option<bool>, Shop> {
+        self.__field(Doctor::ON_CALL).into()
+    }
+}
+pub trait DoctorInsert<C: Card, V> {
+    fn name<A: Arg<String, Shop>>(self, value: A) -> Insert<Doctor, C::Join<A::Card>, V>;
+    fn on_call<A: Arg<bool, Shop>>(self, value: A) -> Insert<Doctor, C::Join<A::Card>, V>;
+}
+impl<C: Card, V: Verb> DoctorInsert<C, V> for Insert<Doctor, C, V> {
+    fn name<A: Arg<String, Shop>>(self, value: A) -> Insert<Doctor, C::Join<A::Card>, V> {
+        self.__field(Doctor::NAME, value)
+    }
+    fn on_call<A: Arg<bool, Shop>>(self, value: A) -> Insert<Doctor, C::Join<A::Card>, V> {
+        self.__field(Doctor::ON_CALL, value)
     }
 }

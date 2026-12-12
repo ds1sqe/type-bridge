@@ -84,27 +84,32 @@ runners sit above the comparison noise threshold.
 | `fetch_filtered` | read the 100 of 1,000 items with stock of at least 900 |
 | `update` | add one to one item's stock |
 | `delete` | delete one item by key |
-| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, answering the items |
+| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, counted |
 | `staged_mixed` | the purchase, a touch of 10 doctors and 50 orders in one transaction |
 | `migration_apply` | apply the one-migration chain to a fresh database (in-process CLI) |
 
 Each iteration builds its statements, sends them and checks the answers.
 Every driver sends the same step statements (the Rust purchase package's
 step layer, and the Python, TypeScript and C packages the perf workspace
-generates), each fired on its own with the database's `read` or `write`.
-`staged_mixed` still builds legacy plans with the plan builder and stages
-its three on one transaction: its orders insert given rows with role
-players, which have no step spelling yet.
+generates). `staged_mixed` stages its three on one write transaction; every
+other statement is fired on its own with the database's `read` or `write`.
+The writes answer counts, so no pipeline fetches the things it writes.
 
-The move to step statements changed what three pipelines send, so their
+The move to step statements changed what four pipelines send, so their
 results are not comparable with runs before it (the Node driver moved
-after the other three):
+after the other three, and `staged_mixed` last):
 
 - `fetch_by_key` and `fetch_filtered` read the same columns, but the step
   read adds an iid sort and a row cap (`limit 100001`) and reads the
   optional stock and price in `try` blocks or a second match.
-- `batch_given_rows_1k` inserts the same rows but answers the 1,000 inserted
-  items instead of a count, so its time includes fetching and decoding them.
+- `batch_given_rows_1k` inserts the same rows and counts them with
+  `reduce $PlanCount = count;`. Between the move and `staged_mixed`'s move
+  it answered the 1,000 inserted items, so runs of that time include
+  fetching and decoding them.
+- `staged_mixed` sends the step purchase, a touch that matches `isa doctor`,
+  and its 50 orders as one statement whose given rows each carry the order
+  id and the buyer's and item's keys, matched per row; each of the three
+  ends in a count.
 
 `insert_one`, `update` and `delete` send the same statements as before, with
 `isa item` for `isa! item` (`item` has no subtypes). The `perf-result/v1`
@@ -191,7 +196,8 @@ The C driver compiles against the C schema package that `create` generates
 into `DIR/workspace/generated/c`, links a `type-bridge-c` built with
 `--features perf-stages`, builds each statement with the package's
 generated step functions on one plan per pipeline, and fires it with
-`type_bridge_database_read` or `type_bridge_database_write`:
+`type_bridge_database_read` or `type_bridge_database_write` (`staged_mixed`
+stages its three with `type_bridge_staged_transaction_stage_step`):
 
 ```bash
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \

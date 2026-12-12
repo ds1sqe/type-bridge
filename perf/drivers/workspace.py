@@ -18,8 +18,7 @@ driver compiles against it), the Python one into
 ``DIR/workspace/generated/perf_models`` (the Python driver fires its steps,
 and ``drop`` deletes through it) and the TypeScript one into
 ``DIR/workspace/generated/typescript`` (``perf.drivers.build`` compiles it
-for the Node driver's binding ops), and writes ``declared-schema.json``
-there.
+for the Node driver).
 TypeDB comes from the same ``TYPEDB_*`` variables the drivers read.
 """
 
@@ -118,11 +117,6 @@ class Workspace:
         self.point_at(database)
         self.run("migration", "apply", "--environment", "perf")
 
-    def declared(self) -> bytes:
-        """The canonical declared schema used by the SDK plan authorities."""
-        self.run("schema", "export-declared")
-        return (self.root / "declared-schema.json").read_bytes()
-
     def models(self) -> ModuleType:
         """The generated Python package of the purchase schema."""
         return load_module(self.root / "generated/perf_models")
@@ -153,7 +147,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] = os.environ)
     address = env.get("TYPEDB_ADDRESS") or "localhost:1729"
     http_port = int(env.get("TYPEDB_HTTP_PORT") or "8000")
     if arguments.action == "create":
-        Workspace.create(arguments.root, arguments.cli, address, http_port).declared()
+        Workspace.create(arguments.root, arguments.cli, address, http_port)
         return 0
     if not arguments.database:
         parser.error(f"{arguments.action} needs a DATABASE")

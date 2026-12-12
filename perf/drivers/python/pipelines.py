@@ -11,8 +11,7 @@ The same data pipelines, seeds and statements as the Rust driver
 operation with no Python SDK entry, so only the Rust report has it.
 
 The pipelines fire step values of the workspace's generated ``perf_models``
-package through its ``connect``. ``staged_mixed`` still builds legacy plans;
-see ``LEGACY_PIPELINES``.
+package through its ``connect``.
 
 Each iteration is timed from the Python call that starts building its
 statements to the last decoded answer. Stage times come from the private recorder
@@ -28,7 +27,6 @@ package) and writes a ``type-bridge-perf-binding/v1`` report.
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import os
 import sys
@@ -38,25 +36,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any
 
 import type_bridge_core
-from type_bridge_core import (
-    Count,
-    Matched,
-    PlanAuthority,
-    PyDatabase,
-    Rows,
-    plan_authority,
-)
 
-from perf.drivers.workspace import PROFILE, SCOPE, Workspace
+from perf.drivers.workspace import Workspace
 
 if TYPE_CHECKING:
-    from type_bridge.plan import Plan, PlanBuilder
     from type_bridge.steps import StepConnection
-
-_builder: Callable[[], PlanBuilder]
 
 FORMAT = "type-bridge-perf-pipelines/v1"
 BINDING_FORMAT = "type-bridge-perf-binding/v1"
@@ -75,10 +62,6 @@ PIPELINES: dict[str, int] = {
     "batch_given_rows_1k": BATCH_ROWS,
     "staged_mixed": 1,
 }
-# Its orders statement inserts given rows with role players, which have no
-# step spelling yet; its three statements share one transaction, so the
-# pipeline stays on legacy plans until they have one.
-LEGACY_PIPELINES = ("staged_mixed",)
 # The offline ``--binding`` ops, in report order (perf/harness/binding.py).
 BINDING_OPS = ("build_purchase", "build_rows_1k", "encode_rows_1k")
 
@@ -127,122 +110,32 @@ def buy(m: ModuleType, order: str) -> Any:
     )
 
 
-# ------------------------------------------------------------------ tokens
-# The generated token shapes for the purchase schema, hand-made for the
-# legacy plans of ``staged_mixed``.
+def touch(m: ModuleType) -> Any:
+    """Rewrite every doctor's on-call value with itself, taking its lock."""
+    doctor = m.Doctor.all()
+    return doctor.set(on_call=doctor.on_call).count()
 
 
-def _model(kind: str, label: str) -> type[Any]:
-    name = label.title().replace("-", "")
-    return type(name, (), {"__type_id__": json.dumps({"kind": kind, "label": label})})
-
-
-Item = _model("entity", "item")
-Account = _model("entity", "account")
-Doctor = _model("entity", "doctor")
-Purchase = _model("relation", "purchase")
-
-
-@dataclass(frozen=True)
-class _Token:
-    owner: type[Any]
-    fact: dict[str, object]
-
-
-def _field(owner: type[Any], attribute: str) -> _Token:
-    return _Token(owner, {"id": {"owner": json.loads(owner.__type_id__), "attribute": attribute}})
-
-
-def _role(owner: type[Any], label: str) -> _Token:
-    return _Token(owner, {"role": {"declaring_relation": "purchase", "label": label}})
-
-
-ITEM_ID, STOCK, PRICE = (_field(Item, name) for name in ("item-id", "stock", "price"))
-ACCOUNT_ID, BALANCE = _field(Account, "account-id"), _field(Account, "balance")
-NAME, ON_CALL = _field(Doctor, "name"), _field(Doctor, "on-call")
-ORDER_ID = _field(Purchase, "order-id")
-BUYER, BOUGHT = _role(Purchase, "buyer"), _role(Purchase, "item")
-
-
-# ------------------------------------------------------------------- plans
-
-
-def owners(authority: PlanAuthority) -> Plan:
-    plan = _builder()
-    plan.insert(Item).field(ITEM_ID, "I1").field(STOCK, 1_000_000).field(PRICE, 1)
-    plan.insert(Account).field(ACCOUNT_ID, "A1").field(BALANCE, 1_000_000_000)
-    return plan.build(authority)
-
-
-def doctors(authority: PlanAuthority) -> Plan:
-    plan = _builder()
-    name = plan.input("name", "string")
-    plan.insert(Doctor).field(NAME, name).field(ON_CALL, True)
-    for number in range(DOCTORS):
-        plan.row([name.value(f"D{number}")])
-    return plan.build(authority)
-
-
-def purchase(authority: PlanAuthority, order: str) -> Plan:
-    plan = _builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    order_id = plan.input("order_id", "string")
-    stock, price = plan.field(item, STOCK), plan.field(item, PRICE)
-    balance = plan.field(buyer, BALANCE)
-    plan.where(plan.field(item, ITEM_ID).eq("I1"))
-    plan.where(plan.field(buyer, ACCOUNT_ID).eq("A1"))
-    plan.where(stock.gt(0)).where(balance.ge(price))
-    plan.update(item, STOCK, plan.let("next_stock", stock - 1))
-    plan.update(buyer, BALANCE, plan.let("next_balance", balance - price))
-    plan.insert(Purchase).field(ORDER_ID, order_id).player(BUYER, buyer).player(BOUGHT, item)
-    plan.row([order_id.value(order)])
-    return plan.build(authority)
-
-
-def touch(authority: PlanAuthority) -> Plan:
-    plan = _builder()
-    doctor = plan.exact(Doctor)
-    plan.update(doctor, ON_CALL, plan.field(doctor, ON_CALL))
-    return plan.build(authority)
-
-
-def orders(authority: PlanAuthority, prefix: str, rows: int) -> Plan:
-    plan = _builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    order_id = plan.input("order_id", "string")
-    plan.where(plan.field(item, ITEM_ID).eq("I1"))
-    plan.where(plan.field(buyer, ACCOUNT_ID).eq("A1"))
-    plan.insert(Purchase).field(ORDER_ID, order_id).player(BUYER, buyer).player(BOUGHT, item)
-    for number in range(rows):
-        plan.row([order_id.value(f"{prefix}{number}")])
-    return plan.build(authority)
+def orders(m: ModuleType, prefix: str, rows: int) -> Any:
+    """Orders ``{prefix}{n}`` of ``I1`` by ``A1``: one statement over given rows with players."""
+    return m.Purchase.insert(
+        [
+            m.Purchase.insert(
+                order_id=f"{prefix}{n}", buyer=m.Account.get("A1"), item=m.Item.get("I1")
+            )
+            for n in range(rows)
+        ]
+    ).count()
 
 
 # --------------------------------------------------------------- iterations
-
-
-def commit(db: PyDatabase, kind: Literal["read", "write"], plans: Sequence[Plan]) -> list[object]:
-    """Stage legacy ``plans`` in one transaction, commit, and decode their answers."""
-    tx = db.staged_transaction(kind)
-    try:
-        pending = [tx.stage(plan) for plan in plans]
-        tx.commit()
-    finally:
-        tx.close()
-    return [answer.result() for answer in pending]
 
 
 def expect(answer: object, rows: int) -> None:
     if isinstance(answer, int):
         actual = answer
     elif isinstance(answer, list):
-        actual = len(cast(list[object], answer))
-    elif isinstance(answer, (Matched, Count)):
-        actual = answer.count
-    elif isinstance(answer, Rows):
-        actual = len(answer.rows)
+        actual = len(answer)  # pyright: ignore[reportUnknownArgumentType]
     else:
         raise AssertionError(f"unexpected answer {answer!r}")
     if actual != rows:
@@ -254,6 +147,14 @@ def seed(name: str, db: StepConnection, m: ModuleType, iterations: int) -> None:
         db.write(insert_rows(m, "item-", range(SEEDED_ITEMS)))
     elif name == "delete":
         db.write(insert_rows(m, "doomed-", range(iterations)))
+    elif name == "staged_mixed":
+        # One stocked item and one funded account, enough for every purchase,
+        # and the on-call doctors the touch rewrites.
+        db.write(m.Item.insert(item_id="I1", stock=1_000_000, price=1))
+        db.write(m.Account.insert(account_id="A1", balance=1_000_000_000))
+        db.write(
+            m.Doctor.insert([m.Doctor.insert(name=f"D{n}", on_call=True) for n in range(DOCTORS)])
+        )
 
 
 def iteration(name: str, db: StepConnection, m: ModuleType, number: int) -> None:
@@ -269,25 +170,17 @@ def iteration(name: str, db: StepConnection, m: ModuleType, number: int) -> None
     elif name == "delete":
         expect(db.write(delete_key(m, f"doomed-{number}")), 1)
     elif name == "batch_given_rows_1k":
-        expect(db.write(insert_rows(m, f"batch-{number}-", range(BATCH_ROWS))), BATCH_ROWS)
+        expect(db.write(insert_rows(m, f"batch-{number}-", range(BATCH_ROWS)).count()), BATCH_ROWS)
+    elif name == "staged_mixed":
+        with db.write() as tx:
+            bought = tx.stage(buy(m, f"O{number}").count())
+            touched = tx.stage(touch(m))
+            batch = tx.stage(orders(m, f"B{number}-", MIXED_BATCH_ROWS))
+        expect(bought.result(), 1)
+        expect(touched.result(), DOCTORS)
+        expect(batch.result(), MIXED_BATCH_ROWS)
     else:
         raise ValueError(f"{name} is not a step data pipeline")
-
-
-def legacy_seed(db: PyDatabase, authority: PlanAuthority) -> None:
-    commit(db, "write", [owners(authority), doctors(authority)])
-
-
-def legacy_iteration(db: PyDatabase, authority: PlanAuthority, number: int) -> None:
-    plans = [
-        purchase(authority, f"O{number}"),
-        touch(authority),
-        orders(authority, f"B{number}-", MIXED_BATCH_ROWS),
-    ]
-    bought, touched, batch = commit(db, "write", plans)
-    expect(bought, 1)
-    expect(touched, DOCTORS)
-    expect(batch, MIXED_BATCH_ROWS)
 
 
 # ------------------------------------------------------------------- driver
@@ -318,16 +211,6 @@ def _stage_reader() -> Callable[[], dict[str, int]]:
     return reader
 
 
-def connect(config: Config, database: str) -> PyDatabase:
-    return PyDatabase.connect(
-        config.address,
-        database,
-        username=config.username,
-        password=config.password,
-        http_port=config.http_port,
-    )
-
-
 def connect_steps(config: Config, m: ModuleType, database: str) -> StepConnection:
     policy = m.DirectConnectionPolicy(
         config.address, database, config.username, config.password, config.http_port
@@ -355,22 +238,11 @@ def run_pipeline(
     config: Config,
     workspace: Workspace,
     m: ModuleType,
-    declared: bytes,
     stages: Callable[[], dict[str, int]],
 ) -> list[dict[str, object]]:
     database = f"tb_perf_py_{os.getpid()}_{name}"
     try:
         workspace.apply(database)
-        if name in LEGACY_PIPELINES:
-            legacy = connect(config, database)
-            try:
-                authority = plan_authority(declared, SCOPE, PROFILE)
-                legacy_seed(legacy, authority)
-                return measure(
-                    config, stages, lambda number: legacy_iteration(legacy, authority, number)
-                )
-            finally:
-                legacy.close()
         db = connect_steps(config, m, database)
         try:
             seed(name, db, m, config.warmup + config.iterations)
@@ -442,21 +314,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = parse(argv, dict(os.environ))
     stages = _stage_reader()
     workspace = Workspace.create(config.work_dir, config.cli, config.address, config.http_port)
-    global _builder
     package = workspace.models()
-    _builder = importlib.import_module("._legacy", package.__name__)._adapters.Plan.builder
     if config.binding:
         config.out.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(binding(config, package), indent=2) + "\n"
         config.out.write_text(text, encoding="utf-8")
         return 0
-    declared = workspace.declared()
     pipelines = []
     for name, operations in PIPELINES.items():
         if config.only and name not in config.only:
             continue
         print(f"pipeline {name}", file=sys.stderr)
-        samples = run_pipeline(name, config, workspace, package, declared, stages)
+        samples = run_pipeline(name, config, workspace, package, stages)
         pipelines.append({"name": name, "operations": operations, "samples": samples})
     report = {
         "format": FORMAT,

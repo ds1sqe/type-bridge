@@ -15,8 +15,7 @@
 //! Every pipeline gets a fresh database whose schema the in-process CLI
 //! migration applies, then runs warmup plus measured iterations one at a
 //! time. The pipelines fire typed step values (`type_bridge::step`) of the
-//! purchase package's step layer; `staged_mixed` still builds legacy plans
-//! (see `LEGACY_PIPELINE`). The report holds each measured iteration's wall time and the
+//! purchase package's step layer. The report holds each measured iteration's wall time and the
 //! exclusive time of every stage span inside it (see
 //! `type_bridge_perf::stages`); `python -m perf.harness.pipeline` derives
 //! the percentiles. Databases are deleted when their pipeline ends.
@@ -36,15 +35,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use purchase_models::{
-    Account, AccountType, Doctor, DoctorType, Item, ItemType, Purchase, PurchaseType, Shop,
-};
+use purchase_models::Shop;
 use serde_json::{Value as Json, json};
-use step_models::{AccountFields, ItemFields, ItemInsert, PurchaseInsert};
-use type_bridge::__legacy::plan::Plan;
-use type_bridge::__legacy::staged::{PlanAnswer, TransactionKind, TransactionOptions};
+use step_models::{
+    AccountFields, AccountInsert, Doctor, DoctorFields, DoctorInsert, ItemFields, ItemInsert,
+    PurchaseInsert,
+};
 use type_bridge::step::{self, IntoPlan, RowStage, Rows, Selected, Write};
-use type_bridge::{ConnectionOptions, Database, SchemaPackage};
+use type_bridge::{ConnectionOptions, Database};
 use type_bridge_perf::stages::{self, StageTimes};
 
 /// The report format `perf.harness.pipeline` reads.
@@ -75,10 +73,6 @@ const PIPELINES: [(&str, usize); 8] = [
     ("staged_mixed", 1),
     ("migration_apply", 1),
 ];
-/// Its orders statement inserts given rows with role players, which have
-/// no step spelling yet, and its three statements share one transaction,
-/// so it stays on legacy plans until they have one.
-const LEGACY_PIPELINE: &str = "staged_mixed";
 
 #[derive(Debug)]
 enum Failure {
@@ -377,46 +371,8 @@ fn buy(order: &str) -> Rows<step_models::Purchase, Write, Shop> {
     ))
 }
 
-/// The connected SDK database and the package plans build against.
-struct Target {
-    db: Database<Shop>,
-    package: SchemaPackage<Shop>,
-}
-
-type Built = Plan<PlanAnswer, Shop>;
-
-fn write_kind() -> TransactionOptions {
-    TransactionOptions::default().with_kind(TransactionKind::Write)
-}
-
-/// Stage `plans` in one transaction, commit, and return their answers.
-async fn commit(
-    target: &Target,
-    options: TransactionOptions,
-    plans: &[&Built],
-) -> Result<Vec<PlanAnswer>> {
-    let mut tx = target.db.transaction(options);
-    let pending = plans
-        .iter()
-        .map(|plan| tx.stage(plan))
-        .collect::<Result<Vec<_>, _>>()?;
-    tx.commit().await?;
-    pending
-        .iter()
-        .map(|answer| Ok((*answer.get()?).clone()))
-        .collect()
-}
-
 fn counted(count: u64) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
-}
-
-fn expect_answer(answer: &PlanAnswer, rows: usize) -> Result<()> {
-    match answer {
-        PlanAnswer::Matched(count) | PlanAnswer::Count(count) => expect(counted(*count), rows),
-        PlanAnswer::Rows(found) => expect(found.len(), rows),
-        other => Err(Failure::Answer(format!("{other:?}"))),
-    }
 }
 
 fn expect(actual: usize, rows: usize) -> Result<()> {
@@ -427,108 +383,49 @@ fn expect(actual: usize, rows: usize) -> Result<()> {
     }
 }
 
-/// One stocked item and one funded account, enough for every purchase.
-fn owners(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    plan.insert::<Item>()
-        .field(ItemType::item_id, "I1".to_owned())
-        .field(ItemType::stock, 1_000_000_i64)
-        .field(ItemType::price, 1_i64);
-    plan.insert::<Account>()
-        .field(AccountType::account_id, "A1".to_owned())
-        .field(AccountType::balance, 1_000_000_000_i64);
-    Ok(plan.build(package)?)
-}
-
-/// The on-call doctors the touch rewrites.
-fn doctors(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let name = plan.input::<String>("name");
-    plan.insert::<Doctor>()
-        .field(DoctorType::name, name)
-        .field(DoctorType::on_call, true);
-    for number in 0..DOCTORS {
-        plan.row([name.value(format!("D{number}"))]);
-    }
-    Ok(plan.build(package)?)
-}
-
-/// The one-query purchase of `I1` by `A1`.
-fn purchase(package: &SchemaPackage<Shop>, order: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    let balance = plan.field(buyer, AccountType::balance);
-    plan.where_(item_key.eq("I1".to_owned()))
-        .where_(buyer_key.eq("A1".to_owned()))
-        .where_(stock.gt(0_i64))
-        .where_(balance.ge(price));
-    let next_stock = plan.let_("next_stock", stock - 1_i64);
-    let next_balance = plan.let_("next_balance", balance - price);
-    plan.update(item, ItemType::stock, next_stock).update(
-        buyer,
-        AccountType::balance,
-        next_balance,
-    );
-    plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
-    plan.row([order_input.value(order)]);
-    Ok(plan.build(package)?)
-}
-
 /// Rewrite every doctor's on-call value with itself, taking its lock.
-fn touch(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let doctor = plan.exact::<Doctor>();
-    let on_call = plan.field(doctor, DoctorType::on_call);
-    plan.update(doctor, DoctorType::on_call, on_call);
-    Ok(plan.build(package)?)
+fn touch() -> step::Plan<u64, Write, Shop> {
+    let doctor = Doctor::all();
+    doctor.set(Doctor::ON_CALL, doctor.on_call()).count()
 }
 
-/// Orders `{prefix}{n}` of `I1` by `A1`, one given row each.
-fn orders(package: &SchemaPackage<Shop>, prefix: &str, rows: usize) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    plan.where_(item_key.eq("I1".to_owned()));
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    plan.where_(buyer_key.eq("A1".to_owned()));
-    plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
-    for number in 0..rows {
-        plan.row([order_input.value(format!("{prefix}{number}"))]);
-    }
-    Ok(plan.build(package)?)
+/// Orders `{prefix}{n}` of `I1` by `A1`: one statement over given rows
+/// with their players.
+fn orders(prefix: &str, rows: usize) -> step::Plan<u64, Write, Shop> {
+    step_models::Purchase::insert_many((0..rows).map(|number| {
+        step_models::Purchase::insert()
+            .order_id(format!("{prefix}{number}"))
+            .buyer(&step_models::Account::get("A1"))
+            .item(&step_models::Item::get("I1"))
+    }))
+    .count()
 }
 
 /// Seed what the pipeline's iterations read, change or delete.
-async fn seed(name: &str, target: &Target, iterations: usize) -> Result<()> {
+async fn seed(name: &str, db: &Database<Shop>, iterations: usize) -> Result<()> {
     match name {
         "fetch_by_key" | "fetch_filtered" | "update" => {
-            target
-                .db
-                .write(insert_rows("item-", 0..SEEDED_ITEMS))
-                .await?;
+            db.write(insert_rows("item-", 0..SEEDED_ITEMS)).await?;
         }
         "delete" => {
             let count = i64::try_from(iterations).unwrap_or(i64::MAX);
-            target.db.write(insert_rows("doomed-", 0..count)).await?;
+            db.write(insert_rows("doomed-", 0..count)).await?;
         }
-        LEGACY_PIPELINE => {
-            let owners = owners(&target.package)?;
-            let doctors = doctors(&target.package)?;
-            commit(target, write_kind(), &[&owners, &doctors]).await?;
+        "staged_mixed" => {
+            // One stocked item and one funded account, enough for every
+            // purchase, and the on-call doctors the touch rewrites.
+            let item = step_models::Item::insert()
+                .item_id("I1")
+                .price(1_i64)
+                .stock(1_000_000_i64);
+            db.write(item).await?;
+            let account = step_models::Account::insert()
+                .account_id("A1")
+                .balance(1_000_000_000_i64);
+            db.write(account).await?;
+            let doctors = (0..DOCTORS)
+                .map(|number| Doctor::insert().name(format!("D{number}")).on_call(true));
+            db.write(Doctor::insert_many(doctors)).await?;
         }
         _ => {}
     }
@@ -537,8 +434,7 @@ async fn seed(name: &str, target: &Target, iterations: usize) -> Result<()> {
 
 /// One iteration of a data pipeline: build its statements, fire them and
 /// check the answers. Iteration numbers are unique within a pipeline.
-async fn iteration(name: &str, target: &Target, number: usize) -> Result<()> {
-    let db = &target.db;
+async fn iteration(name: &str, db: &Database<Shop>, number: usize) -> Result<()> {
     let key = |prefix: &str| {
         let seeded = usize::try_from(SEEDED_ITEMS).unwrap_or(usize::MAX);
         format!("{prefix}{}", number % seeded)
@@ -558,20 +454,20 @@ async fn iteration(name: &str, target: &Target, number: usize) -> Result<()> {
         ),
         "batch_given_rows_1k" => {
             let rows = i64::try_from(BATCH_ROWS).unwrap_or(i64::MAX);
-            let items = db
-                .write(insert_rows(&format!("batch-{number}-"), 0..rows))
+            let written = db
+                .write(insert_rows(&format!("batch-{number}-"), 0..rows).count())
                 .await?;
-            expect(items.len(), BATCH_ROWS)
+            expect(counted(written), BATCH_ROWS)
         }
-        LEGACY_PIPELINE => {
-            let package = &target.package;
-            let bought = purchase(package, format!("O{number}"))?;
-            let touched = touch(package)?;
-            let batch = orders(package, &format!("B{number}-"), MIXED_BATCH_ROWS)?;
-            let answers = commit(target, write_kind(), &[&bought, &touched, &batch]).await?;
-            expect_answer(&answers[0], 1)?;
-            expect_answer(&answers[1], DOCTORS)?;
-            expect_answer(&answers[2], MIXED_BATCH_ROWS)
+        "staged_mixed" => {
+            let mut tx = db.write_transaction().await?;
+            let bought = tx.stage(buy(&format!("O{number}")).count())?;
+            let touched = tx.stage(touch())?;
+            let batch = tx.stage(orders(&format!("B{number}-"), MIXED_BATCH_ROWS))?;
+            tx.commit().await?;
+            expect(counted(bought.result()?), 1)?;
+            expect(counted(touched.result()?), DOCTORS)?;
+            expect(counted(batch.result()?), MIXED_BATCH_ROWS)
         }
         other => Err(Failure::Usage(format!("{other} is not a data pipeline"))),
     }
@@ -622,17 +518,14 @@ fn data_pipeline(
 ) -> Result<Vec<Sample>> {
     let database = database_name(name);
     let measured = async {
-        let target = Target {
-            db: Database::connect(connect_options(config, &database))
-                .await?
-                .with_schema(purchase_models::package())?,
-            package: purchase_models::package(),
-        };
-        seed(name, &target, config.warmup + config.iterations).await?;
+        let db = Database::connect(connect_options(config, &database))
+            .await?
+            .with_schema(purchase_models::package())?;
+        seed(name, &db, config.warmup + config.iterations).await?;
         let mut iterations = Iterations::new(times, config.warmup);
         for number in 0..config.warmup + config.iterations {
             let started = iterations.begin();
-            iteration(name, &target, number).await?;
+            iteration(name, &db, number).await?;
             iterations.end(number, started);
         }
         Ok::<_, Failure>(iterations.samples)

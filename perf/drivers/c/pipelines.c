@@ -15,9 +15,8 @@
  *
  * Statements are the generated step functions of <tb_perf/models.h>, the C
  * package `python -m perf.drivers.workspace create` generates into
- * DIR/workspace/generated/c, fired with type_bridge_database_read/write.
- * `staged_mixed` still builds legacy plans with the ABI 1.7 plan builder
- * (see LEGACY_PIPELINE). Stage times come from `tb_perf_stages_json`, which only a
+ * DIR/workspace/generated/c, fired with type_bridge_database_read/write or
+ * staged together on one write transaction. Stage times come from `tb_perf_stages_json`, which only a
  * `type-bridge-c` built with `--features perf-stages` exports; it is no part
  * of the C ABI, so it is declared here and in no header. Build:
  *
@@ -46,10 +45,6 @@
 
 #include <typebridge/type_bridge.h>
 #include <tb_perf/models.h>
-/* The legacy plan builder of the runtime, for staged_mixed only. It is
- * included after the package header, so the package keeps its step
- * functions and no legacy ones. */
-#include <typebridge/type_bridge_legacy.h>
 
 /* The private recorder of a `perf-stages` build; see the header comment. */
 size_t tb_perf_stages_json(char *buffer, size_t capacity);
@@ -60,7 +55,6 @@ size_t tb_perf_stages_json(char *buffer, size_t capacity);
 #define MIXED_BATCH_ROWS 50
 #define DOCTORS 10
 
-#define MAX_PLANS 3u
 #define MAX_ARGS 32u
 
 typedef struct pipeline_spec {
@@ -78,10 +72,6 @@ static const pipeline_spec_t PIPELINES[] = {
     {"staged_mixed", 1},
 };
 #define PIPELINE_COUNT (sizeof(PIPELINES) / sizeof(PIPELINES[0]))
-/* Its orders statement inserts given rows with role players, which have no
- * step spelling yet, and its three statements share one transaction, so it
- * stays on legacy plans until they have one. */
-#define LEGACY_PIPELINE "staged_mixed"
 
 #define CHECK(call)                                                            \
   do {                                                                         \
@@ -103,247 +93,16 @@ static type_bridge_byte_view_t view(const char *text) {
   return value;
 }
 
-/* ---------------------------------------------------------------- tokens */
-
-/* The package's types, fields and roles, registered once per builder. */
-typedef struct identities {
-  uint32_t item, account, doctor, purchase;
-  uint32_t item_id, stock, price, account_id, balance, name, on_call, order_id;
-  uint32_t buyer, bought;
-} identities_t;
-
-static type_bridge_status_t identify(type_bridge_plan_builder_t *plan, identities_t *id) {
-  type_bridge_status_t status;
-  CHECK(type_bridge_plan_builder_type(plan, TYPE_BRIDGE_PLAN_THING_ENTITY, view("item"), &id->item));
-  CHECK(type_bridge_plan_builder_type(plan, TYPE_BRIDGE_PLAN_THING_ENTITY, view("account"),
-                                      &id->account));
-  CHECK(type_bridge_plan_builder_type(plan, TYPE_BRIDGE_PLAN_THING_ENTITY, view("doctor"),
-                                      &id->doctor));
-  CHECK(type_bridge_plan_builder_type(plan, TYPE_BRIDGE_PLAN_THING_RELATION, view("purchase"),
-                                      &id->purchase));
-  CHECK(type_bridge_plan_builder_owns(plan, id->item, view("item-id"), &id->item_id));
-  CHECK(type_bridge_plan_builder_owns(plan, id->item, view("stock"), &id->stock));
-  CHECK(type_bridge_plan_builder_owns(plan, id->item, view("price"), &id->price));
-  CHECK(type_bridge_plan_builder_owns(plan, id->account, view("account-id"), &id->account_id));
-  CHECK(type_bridge_plan_builder_owns(plan, id->account, view("balance"), &id->balance));
-  CHECK(type_bridge_plan_builder_owns(plan, id->doctor, view("name"), &id->name));
-  CHECK(type_bridge_plan_builder_owns(plan, id->doctor, view("on-call"), &id->on_call));
-  CHECK(type_bridge_plan_builder_owns(plan, id->purchase, view("order-id"), &id->order_id));
-  CHECK(type_bridge_plan_builder_role(plan, id->purchase, view("buyer"), &id->buyer));
-  CHECK(type_bridge_plan_builder_role(plan, id->purchase, view("item"), &id->bought));
-done:
-  return status;
-}
-
-static type_bridge_status_t input(type_bridge_plan_builder_t *plan, const char *name,
-                                  type_bridge_projected_value_kind_t kind, uint32_t *out) {
-  return type_bridge_plan_builder_input(plan, view(name), kind, 0u, out);
-}
-
-static type_bridge_status_t compare(type_bridge_plan_builder_t *plan, uint32_t binding,
-                                    uint32_t op, uint32_t kind,
-                                    uint32_t operand) {
-  return type_bridge_plan_builder_compare(plan, TYPE_BRIDGE_PLAN_OPERAND_BINDING, binding, op,
-                                          kind, operand);
-}
-
-/* `thing.field == literal`, binding the field. */
-static type_bridge_status_t key_is(type_bridge_plan_builder_t *plan, uint32_t thing,
-                                   uint32_t field, const char *key) {
-  type_bridge_status_t status;
-  uint32_t binding, value;
-  CHECK(type_bridge_plan_builder_field(plan, thing, field, &binding));
-  CHECK(type_bridge_plan_builder_value_string(plan, view(key), &value));
-  CHECK(compare(plan, binding, TYPE_BRIDGE_PLAN_COMPARE_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_VALUE,
-                value));
-done:
-  return status;
-}
-
-static type_bridge_status_t string_row(type_bridge_plan_builder_t *plan, const char *text) {
-  type_bridge_status_t status;
-  uint32_t value;
-  CHECK(type_bridge_plan_builder_value_string(plan, view(text), &value));
-  CHECK(type_bridge_plan_builder_row(plan, &value, 1u));
-done:
-  return status;
-}
-
-static type_bridge_status_t set_long(type_bridge_plan_builder_t *plan, uint32_t thing,
-                                     uint32_t field, int64_t literal) {
-  type_bridge_status_t status;
-  uint32_t value;
-  CHECK(type_bridge_plan_builder_value_integer_64(plan, literal, &value));
-  CHECK(type_bridge_plan_builder_thing_field(plan, thing, field, TYPE_BRIDGE_PLAN_OPERAND_VALUE,
-                                             value));
-done:
-  return status;
-}
-
-static type_bridge_status_t set_string(type_bridge_plan_builder_t *plan, uint32_t thing,
-                                       uint32_t field, const char *literal) {
-  type_bridge_status_t status;
-  uint32_t value;
-  CHECK(type_bridge_plan_builder_value_string(plan, view(literal), &value));
-  CHECK(type_bridge_plan_builder_thing_field(plan, thing, field, TYPE_BRIDGE_PLAN_OPERAND_VALUE,
-                                             value));
-done:
-  return status;
-}
-
-/* ----------------------------------------------------------------- plans */
-
-/* What one plan builds: the builder, its parameters, and its rows. */
+/* What one statement builds: its parameters and its rows. */
 typedef struct plan_args {
   const char *prefix;
   const char *key;
   unsigned from, to;
 } plan_args_t;
 
-typedef type_bridge_status_t (*plan_fn)(type_bridge_plan_builder_t *, const identities_t *,
-                                        const plan_args_t *);
-
-static type_bridge_status_t owners(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                   const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t item, account;
-  (void)args;
-  CHECK(type_bridge_plan_builder_insert(plan, id->item, &item));
-  CHECK(set_string(plan, item, id->item_id, "I1"));
-  CHECK(set_long(plan, item, id->stock, 1000000));
-  CHECK(set_long(plan, item, id->price, 1));
-  CHECK(type_bridge_plan_builder_insert(plan, id->account, &account));
-  CHECK(set_string(plan, account, id->account_id, "A1"));
-  CHECK(set_long(plan, account, id->balance, 1000000000));
-done:
-  return status;
-}
-
-static type_bridge_status_t doctors(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                    const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t name, doctor, yes;
-  unsigned number;
-  char text[16];
-  (void)args;
-  CHECK(input(plan, "name", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &name));
-  CHECK(type_bridge_plan_builder_insert(plan, id->doctor, &doctor));
-  CHECK(type_bridge_plan_builder_thing_field(plan, doctor, id->name,
-                                             TYPE_BRIDGE_PLAN_OPERAND_INPUT, name));
-  CHECK(type_bridge_plan_builder_value_boolean(plan, 1u, &yes));
-  CHECK(type_bridge_plan_builder_thing_field(plan, doctor, id->on_call,
-                                             TYPE_BRIDGE_PLAN_OPERAND_VALUE, yes));
-  for (number = 0u; number < DOCTORS; ++number) {
-    snprintf(text, sizeof(text), "D%u", number);
-    CHECK(string_row(plan, text));
-  }
-done:
-  return status;
-}
-
-/* The one-query purchase: take one item and its price, record the order. */
-static type_bridge_status_t purchase(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                     const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t item, buyer, order_id, stock, price, balance, zero, one;
-  uint32_t stock_expr, balance_expr, next_stock, next_balance, order;
-  CHECK(type_bridge_plan_builder_exact(plan, id->item, &item));
-  CHECK(type_bridge_plan_builder_exact(plan, id->account, &buyer));
-  CHECK(input(plan, "order_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &order_id));
-  CHECK(type_bridge_plan_builder_field(plan, item, id->stock, &stock));
-  CHECK(type_bridge_plan_builder_field(plan, item, id->price, &price));
-  CHECK(type_bridge_plan_builder_field(plan, buyer, id->balance, &balance));
-  CHECK(key_is(plan, item, id->item_id, "I1"));
-  CHECK(key_is(plan, buyer, id->account_id, "A1"));
-  CHECK(type_bridge_plan_builder_value_integer_64(plan, 0, &zero));
-  CHECK(compare(plan, stock, TYPE_BRIDGE_PLAN_COMPARE_GREATER, TYPE_BRIDGE_PLAN_OPERAND_VALUE,
-                zero));
-  CHECK(compare(plan, balance, TYPE_BRIDGE_PLAN_COMPARE_GE,
-                TYPE_BRIDGE_PLAN_OPERAND_BINDING, price));
-  CHECK(type_bridge_plan_builder_value_integer_64(plan, 1, &one));
-  CHECK(type_bridge_plan_builder_expr_arith(plan, TYPE_BRIDGE_PLAN_ARITH_SUB,
-                                            TYPE_BRIDGE_PLAN_OPERAND_BINDING, stock,
-                                            TYPE_BRIDGE_PLAN_OPERAND_VALUE, one, &stock_expr));
-  CHECK(type_bridge_plan_builder_let(plan, view("next_stock"), TYPE_BRIDGE_PLAN_OPERAND_EXPR,
-                                     stock_expr, &next_stock));
-  CHECK(type_bridge_plan_builder_update(plan, item, id->stock, TYPE_BRIDGE_PLAN_OPERAND_BINDING,
-                                        next_stock));
-  CHECK(type_bridge_plan_builder_expr_arith(plan, TYPE_BRIDGE_PLAN_ARITH_SUB,
-                                            TYPE_BRIDGE_PLAN_OPERAND_BINDING, balance,
-                                            TYPE_BRIDGE_PLAN_OPERAND_BINDING, price,
-                                            &balance_expr));
-  CHECK(type_bridge_plan_builder_let(plan, view("next_balance"), TYPE_BRIDGE_PLAN_OPERAND_EXPR,
-                                     balance_expr, &next_balance));
-  CHECK(type_bridge_plan_builder_update(plan, buyer, id->balance,
-                                        TYPE_BRIDGE_PLAN_OPERAND_BINDING, next_balance));
-  CHECK(type_bridge_plan_builder_insert(plan, id->purchase, &order));
-  CHECK(type_bridge_plan_builder_thing_field(plan, order, id->order_id,
-                                             TYPE_BRIDGE_PLAN_OPERAND_INPUT, order_id));
-  CHECK(type_bridge_plan_builder_thing_player(plan, order, id->buyer, buyer));
-  CHECK(type_bridge_plan_builder_thing_player(plan, order, id->bought, item));
-  CHECK(string_row(plan, args->key));
-done:
-  return status;
-}
-
-/* Rewrite every doctor's on-call value with itself, taking its lock. */
-static type_bridge_status_t touch(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                  const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t doctor, on_call;
-  (void)args;
-  CHECK(type_bridge_plan_builder_exact(plan, id->doctor, &doctor));
-  CHECK(type_bridge_plan_builder_field(plan, doctor, id->on_call, &on_call));
-  CHECK(type_bridge_plan_builder_update(plan, doctor, id->on_call,
-                                        TYPE_BRIDGE_PLAN_OPERAND_BINDING, on_call));
-done:
-  return status;
-}
-
-/* `to` orders of the item by the account, one given row each. */
-static type_bridge_status_t orders(type_bridge_plan_builder_t *plan, const identities_t *id,
-                                   const plan_args_t *args) {
-  type_bridge_status_t status;
-  uint32_t item, buyer, order_id, order;
-  unsigned number;
-  char text[64];
-  CHECK(type_bridge_plan_builder_exact(plan, id->item, &item));
-  CHECK(type_bridge_plan_builder_exact(plan, id->account, &buyer));
-  CHECK(input(plan, "order_id", TYPE_BRIDGE_PROJECTED_VALUE_STRING, &order_id));
-  CHECK(key_is(plan, item, id->item_id, "I1"));
-  CHECK(key_is(plan, buyer, id->account_id, "A1"));
-  CHECK(type_bridge_plan_builder_insert(plan, id->purchase, &order));
-  CHECK(type_bridge_plan_builder_thing_field(plan, order, id->order_id,
-                                             TYPE_BRIDGE_PLAN_OPERAND_INPUT, order_id));
-  CHECK(type_bridge_plan_builder_thing_player(plan, order, id->buyer, buyer));
-  CHECK(type_bridge_plan_builder_thing_player(plan, order, id->bought, item));
-  for (number = 0u; number < args->to; ++number) {
-    snprintf(text, sizeof(text), "%s%u", args->prefix, number);
-    CHECK(string_row(plan, text));
-  }
-done:
-  return status;
-}
-
-static type_bridge_status_t build(const type_bridge_schema_package_t *package, plan_fn builder,
-                                  const plan_args_t *args, type_bridge_plan_t **out) {
-  type_bridge_status_t status;
-  type_bridge_plan_builder_t *plan = NULL;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  identities_t id;
-  CHECK(type_bridge_plan_builder_new(&plan));
-  CHECK(identify(plan, &id));
-  CHECK(builder(plan, &id, args));
-  CHECK(type_bridge_plan_builder_build(plan, package, out, &diagnostics));
-done:
-  type_bridge_plan_builder_free(&plan);
-  (void)type_bridge_execution_diagnostics_close(&diagnostics);
-  return status;
-}
-
 /* ------------------------------------------------------------ statements */
 
-/* One step statement on plan `p`; `args` as for the legacy plans. */
+/* One step statement on plan `p`. */
 typedef type_bridge_status_t (*step_fn)(type_bridge_plan_builder_t *, const plan_args_t *,
                                         tb_step_t *);
 
@@ -487,59 +246,129 @@ done:
   return status;
 }
 
+/* Rewrite every doctor's on-call value with itself, taking its lock. */
+static type_bridge_status_t touch(type_bridge_plan_builder_t *p, tb_step_t *step) {
+  type_bridge_status_t status;
+  tb_perf_doctor_handle_t doctor;
+  tb_perf_doctor_set_t values;
+  CHECK(tb_perf_doctor_all(p, &doctor));
+  memset(&values, 0, sizeof(values));
+  values.on_call = tb_perf_doctor_plan_on_call(p, doctor);
+  CHECK(tb_perf_doctor_set(p, doctor, &values, step));
+done:
+  return status;
+}
+
+/* `count` orders `{prefix}{n}` of I1 by A1: one statement over given rows
+ * with their players. */
+static type_bridge_status_t orders(type_bridge_plan_builder_t *p, const char *prefix,
+                                   size_t count, tb_step_t *step) {
+  type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
+  tb_perf_purchase_values_t *rows = calloc(count == 0u ? 1u : count, sizeof(*rows));
+  char(*keys)[96] = calloc(count == 0u ? 1u : count, sizeof(*keys));
+  size_t index;
+  if (rows == NULL || keys == NULL) fail("out of memory");
+  for (index = 0u; index < count; ++index) {
+    snprintf(keys[index], sizeof(keys[index]), "%s%zu", prefix, index);
+    rows[index].order_id = keys[index];
+    rows[index].has_order_id = true;
+    CHECK(tb_perf_account_get(p, "A1", &rows[index].buyer));
+    CHECK(tb_perf_item_get(p, "I1", &rows[index].item));
+  }
+  CHECK(tb_perf_purchase_insert_many(p, rows, count, step));
+done:
+  free(keys);
+  free(rows);
+  return status;
+}
+
+/* One stocked item and one funded account, enough for every purchase, and
+ * the on-call doctors the touch rewrites: three statements. */
+static type_bridge_status_t owners(type_bridge_plan_builder_t *p, tb_step_t steps[3]) {
+  type_bridge_status_t status;
+  tb_perf_item_values_t item;
+  tb_perf_account_values_t account;
+  tb_perf_doctor_values_t doctors[DOCTORS];
+  char names[DOCTORS][16];
+  tb_perf_item_handle_t created_item;
+  tb_perf_account_handle_t created_account;
+  unsigned number;
+  memset(&item, 0, sizeof(item));
+  item.item_id = "I1";
+  item.price = 1;
+  item.has_price = true;
+  item.stock = 1000000;
+  item.has_stock = true;
+  CHECK(tb_perf_item_insert(p, &item, &steps[0], &created_item));
+  memset(&account, 0, sizeof(account));
+  account.account_id = "A1";
+  account.balance = 1000000000;
+  account.has_balance = true;
+  CHECK(tb_perf_account_insert(p, &account, &steps[1], &created_account));
+  memset(doctors, 0, sizeof(doctors));
+  for (number = 0u; number < DOCTORS; ++number) {
+    snprintf(names[number], sizeof(names[number]), "D%u", number);
+    doctors[number].name = names[number];
+    doctors[number].has_name = true;
+    doctors[number].on_call = true;
+    doctors[number].has_on_call = true;
+  }
+  CHECK(tb_perf_doctor_insert_many(p, doctors, DOCTORS, &steps[2]));
+done:
+  return status;
+}
+
 /* ------------------------------------------------------------ iterations */
 
 typedef struct context {
   const type_bridge_schema_package_t *package;
   const type_bridge_database_t *database;
-  /* The pipeline's step plan: every statement is built on it, as the
-   * legacy plans were built against the one package. */
+  /* The pipeline's step plan: every statement is built on it. */
   type_bridge_plan_builder_t *plan;
 } context_t;
 
-typedef struct staged {
-  plan_fn builder;
-  plan_args_t args;
-  unsigned rows; /* the expected answer; 0 skips the check (seeding) */
-} staged_t;
+#define MAX_STATEMENTS 3u
 
-/* Build `plans`, stage them in one transaction, commit, check the answers. */
-static type_bridge_status_t commit(const context_t *context, uint32_t kind, const staged_t *plans,
+/* A statement built on the pipeline's plan: its steps, and the count it
+ * must answer (0 skips the check, for seeding). */
+typedef struct statement {
+  const tb_step_t *steps;
+  size_t count;
+  unsigned rows;
+} statement_t;
+
+/* Stage `statements` counted on one write transaction, commit, and check
+ * each count. */
+static type_bridge_status_t commit(const context_t *context, const statement_t *statements,
                                    size_t count) {
   type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_staged_transaction_t *transaction = NULL;
-  type_bridge_plan_t *built[MAX_PLANS] = {NULL, NULL, NULL};
-  type_bridge_pending_t *pending[MAX_PLANS] = {NULL, NULL, NULL};
+  type_bridge_staged_step_t *staged[MAX_STATEMENTS] = {NULL, NULL, NULL};
+  type_bridge_rows_result_t *answer = NULL;
   size_t index;
+  CHECK(type_bridge_database_transaction(context->database, TYPE_BRIDGE_TRANSACTION_WRITE,
+                                         &transaction, &diagnostics));
   for (index = 0u; index < count; ++index)
-    CHECK(build(context->package, plans[index].builder, &plans[index].args, &built[index]));
-  CHECK(type_bridge_database_transaction(context->database, kind, &transaction, &diagnostics));
-  for (index = 0u; index < count; ++index)
-    CHECK(type_bridge_staged_transaction_stage(transaction, built[index], &pending[index],
-                                               &diagnostics));
+    CHECK(type_bridge_staged_transaction_stage_step(
+        transaction, context->plan, statements[index].steps, statements[index].count,
+        TYPE_BRIDGE_PLAN_STEP_COUNT, &staged[index], &diagnostics));
   CHECK(type_bridge_staged_transaction_commit(transaction, &diagnostics));
   for (index = 0u; index < count; ++index) {
-    type_bridge_plan_answer_kind_t answer = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-    uint64_t value = 0u;
-    CHECK(type_bridge_pending_answer(pending[index], &answer, &value));
-    if (plans[index].rows == 0u) continue;
-    if ((answer != TYPE_BRIDGE_PLAN_ANSWER_ROWS && answer != TYPE_BRIDGE_PLAN_ANSWER_MATCHED &&
-         answer != TYPE_BRIDGE_PLAN_ANSWER_COUNT) ||
-        value != plans[index].rows) {
-      fprintf(stderr, "unexpected answer kind %d value %llu, expected %u rows\n", (int)answer,
-              (unsigned long long)value, plans[index].rows);
+    int64_t value = 0;
+    CHECK(type_bridge_staged_step_rows(staged[index], &answer, &diagnostics));
+    CHECK(type_bridge_rows_result_integer_64(answer, 0u, 0u, &value, &diagnostics));
+    type_bridge_rows_result_free(&answer);
+    if (statements[index].rows != 0u && value != (int64_t)statements[index].rows) {
+      fprintf(stderr, "%lld rows, expected %u\n", (long long)value, statements[index].rows);
       status = TYPE_BRIDGE_STATUS_EXECUTION_FAILED;
       goto done;
     }
   }
 done:
-  /* ABI 1.7: commit keeps the handle; close releases it. */
+  type_bridge_rows_result_free(&answer);
   type_bridge_staged_transaction_close(&transaction);
-  for (index = 0u; index < MAX_PLANS; ++index) {
-    type_bridge_pending_free(&pending[index]);
-    type_bridge_plan_free(&built[index]);
-  }
+  for (index = 0u; index < MAX_STATEMENTS; ++index) type_bridge_staged_step_free(&staged[index]);
   (void)type_bridge_execution_diagnostics_close(&diagnostics);
   return status;
 }
@@ -587,9 +416,12 @@ static type_bridge_status_t seed(const char *name, const context_t *context, uns
     plan_args_t args = {"doomed-", NULL, 0u, iterations};
     return fire(context, 1, insert_rows, &args, rows, 0u);
   }
-  if (!strcmp(name, LEGACY_PIPELINE)) {
-    staged_t plans[] = {{owners, {NULL, NULL, 0u, 0u}, 0u}, {doctors, {NULL, NULL, 0u, 0u}, 0u}};
-    return commit(context, TYPE_BRIDGE_TRANSACTION_WRITE, plans, 2u);
+  if (!strcmp(name, "staged_mixed")) {
+    type_bridge_status_t status;
+    tb_step_t steps[3];
+    statement_t statements[] = {{&steps[0], 1u, 0u}, {&steps[1], 1u, 0u}, {&steps[2], 1u, 0u}};
+    if ((status = owners(context->plan, steps)) != TYPE_BRIDGE_STATUS_OK) return status;
+    return commit(context, statements, 3u);
   }
   return TYPE_BRIDGE_STATUS_OK;
 }
@@ -623,15 +455,21 @@ static type_bridge_status_t iteration(const char *name, const context_t *context
   if (!strcmp(name, "batch_given_rows_1k")) {
     snprintf(prefix, sizeof(prefix), "batch-%u-", number);
     plan_args_t args = {prefix, NULL, 0u, BATCH_ROWS};
-    return fire(context, 1, insert_rows, &args, rows, BATCH_ROWS);
+    return fire(context, 1, insert_rows, &args, count, BATCH_ROWS);
   }
-  if (!strcmp(name, LEGACY_PIPELINE)) {
+  if (!strcmp(name, "staged_mixed")) {
+    type_bridge_status_t status;
+    tb_step_t bought[4], touched, batch;
+    statement_t statements[] = {
+        {bought, 4u, 1u}, {&touched, 1u, DOCTORS}, {&batch, 1u, MIXED_BATCH_ROWS}};
     snprintf(key, sizeof(key), "O%u", number);
     snprintf(prefix, sizeof(prefix), "B%u-", number);
-    staged_t plans[] = {{purchase, {NULL, key, 0u, 0u}, 1u},
-                        {touch, {NULL, NULL, 0u, 0u}, DOCTORS},
-                        {orders, {prefix, NULL, 0u, MIXED_BATCH_ROWS}, MIXED_BATCH_ROWS}};
-    return commit(context, TYPE_BRIDGE_TRANSACTION_WRITE, plans, 3u);
+    CHECK(buy(context->plan, key, bought));
+    CHECK(touch(context->plan, &touched));
+    CHECK(orders(context->plan, prefix, MIXED_BATCH_ROWS, &batch));
+    return commit(context, statements, 3u);
+  done:
+    return status;
   }
   fprintf(stderr, "%s is not a data pipeline\n", name);
   return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;

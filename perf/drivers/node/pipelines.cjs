@@ -12,8 +12,7 @@
  *
  * The pipelines fire step values of the workspace's generated TypeScript
  * package (compiled by `perf.drivers.build`) through its `connect`, the
- * same statements as the Rust, Python and C drivers. `staged_mixed` still
- * builds legacy plans; see `LEGACY_PIPELINES`.
+ * same statements as the Rust, Python and C drivers.
  *
  * The package is the built `@type-bridge/node` at TYPE_BRIDGE_NODE_PACKAGE_ROOT;
  * its native module (TYPE_BRIDGE_NODE_NATIVE_PATH) must be built with
@@ -38,8 +37,6 @@ const { pathToFileURL } = require("node:url");
 
 const FORMAT = "type-bridge-perf-pipelines/v1";
 const BINDING_FORMAT = "type-bridge-perf-binding/v1";
-const SCOPE = "rust-plan-purchase";
-const PROFILE = "typedb-3.13.6/v1";
 const SEEDED_ITEMS = 1000;
 const FILTER_STOCK = 900;
 const BATCH_ROWS = 1000;
@@ -54,10 +51,6 @@ const PIPELINES = [
   ["batch_given_rows_1k", BATCH_ROWS],
   ["staged_mixed", 1],
 ];
-// Its orders statement inserts given rows with role players, which have no
-// step spelling yet; its three statements share one transaction, so the
-// pipeline stays on legacy plans until they have one.
-const LEGACY_PIPELINES = ["staged_mixed"];
 // The offline `--binding` ops, in report order (perf/harness/binding.py).
 const BINDING_OPS = ["build_purchase", "build_rows_1k", "encode_rows_1k"];
 
@@ -65,10 +58,6 @@ const packageRoot = process.env.TYPE_BRIDGE_NODE_PACKAGE_ROOT;
 if (!packageRoot) {
   throw new Error("set TYPE_BRIDGE_NODE_PACKAGE_ROOT to the built @type-bridge/node package");
 }
-const { PlanAuthority, Database } = require(packageRoot);
-// The legacy plans of `staged_mixed` and their staged transactions live
-// behind the internal entry.
-const { Plan, stagedTransaction } = require(path.join(packageRoot, "dist/internal/index.js"));
 const native = require(process.env.TYPE_BRIDGE_NODE_NATIVE_PATH);
 if (typeof native._perfStages !== "function") {
   throw new Error("the native module has no _perfStages(); build it with --features perf-stages");
@@ -118,117 +107,25 @@ function buy(m, order) {
   );
 }
 
-// ---------------------------------------------------------------- tokens
-// The generated token shapes for the purchase schema, hand-made for the
-// legacy plans of `staged_mixed`.
-
-const model = (kind, label) => ({ typeKey: JSON.stringify({ kind, label }) });
-const field = (owner, attribute) => ({
-  kind: "field",
-  owner: owner.typeKey,
-  metadata: { declaring_id: { attribute, owner: JSON.parse(owner.typeKey) } },
-});
-const role = (owner, label) => ({
-  kind: "role",
-  owner: owner.typeKey,
-  role: JSON.stringify({ declaring_relation: "purchase", label }),
-});
-const Item = model("entity", "item");
-const Account = model("entity", "account");
-const Doctor = model("entity", "doctor");
-const Purchase = model("relation", "purchase");
-const ITEM_ID = field(Item, "item-id");
-const STOCK = field(Item, "stock");
-const PRICE = field(Item, "price");
-const ACCOUNT_ID = field(Account, "account-id");
-const BALANCE = field(Account, "balance");
-const NAME = field(Doctor, "name");
-const ON_CALL = field(Doctor, "on-call");
-const ORDER_ID = field(Purchase, "order-id");
-const BUYER = role(Purchase, "buyer");
-const BOUGHT = role(Purchase, "item");
-
-// ----------------------------------------------------------------- plans
-
-function owners(authority) {
-  const plan = Plan.builder();
-  plan.insert(Item).field(ITEM_ID, "I1").field(STOCK, 1000000n).field(PRICE, 1n);
-  plan.insert(Account).field(ACCOUNT_ID, "A1").field(BALANCE, 1000000000n);
-  return plan.build(authority);
+/** Rewrite every doctor's on-call value with itself, taking its lock. */
+function touch(m) {
+  const doctor = m.Doctor.all();
+  return doctor.set({ onCall: doctor.onCall }).count();
 }
 
-function doctors(authority) {
-  const plan = Plan.builder();
-  const name = plan.input("name", "string");
-  plan.insert(Doctor).field(NAME, name).field(ON_CALL, true);
-  for (let number = 0; number < DOCTORS; number += 1) {
-    plan.row([name.value(`D${number}`)]);
-  }
-  return plan.build(authority);
-}
-
-function purchase(authority, order) {
-  const plan = Plan.builder();
-  const item = plan.exact(Item);
-  const buyer = plan.exact(Account);
-  const orderId = plan.input("order_id", "string");
-  const stock = plan.field(item, STOCK);
-  const price = plan.field(item, PRICE);
-  const balance = plan.field(buyer, BALANCE);
-  plan
-    .where(plan.field(item, ITEM_ID).eq("I1"))
-    .where(plan.field(buyer, ACCOUNT_ID).eq("A1"))
-    .where(stock.gt(0n))
-    .where(balance.ge(price));
-  plan.update(item, STOCK, plan.let("next_stock", stock.sub(1n)));
-  plan.update(buyer, BALANCE, plan.let("next_balance", balance.sub(price)));
-  plan.insert(Purchase).field(ORDER_ID, orderId).player(BUYER, buyer).player(BOUGHT, item);
-  plan.row([orderId.value(order)]);
-  return plan.build(authority);
-}
-
-function touch(authority) {
-  const plan = Plan.builder();
-  const doctor = plan.exact(Doctor);
-  plan.update(doctor, ON_CALL, plan.field(doctor, ON_CALL));
-  return plan.build(authority);
-}
-
-function orders(authority, prefix, rows) {
-  const plan = Plan.builder();
-  const item = plan.exact(Item);
-  const buyer = plan.exact(Account);
-  const orderId = plan.input("order_id", "string");
-  plan.where(plan.field(item, ITEM_ID).eq("I1"));
-  plan.where(plan.field(buyer, ACCOUNT_ID).eq("A1"));
-  plan.insert(Purchase).field(ORDER_ID, orderId).player(BUYER, buyer).player(BOUGHT, item);
-  for (let number = 0; number < rows; number += 1) {
-    plan.row([orderId.value(`${prefix}${number}`)]);
-  }
-  return plan.build(authority);
+/** Orders `{prefix}{n}` of I1 by A1: one statement over given rows with their players. */
+function orders(m, prefix, rows) {
+  return m.Purchase.insert(Array.from({ length: rows }, (_, number) => (
+    { orderId: `${prefix}${number}`, buyer: m.Account.get("A1"), item: m.Item.get("I1") }))).count();
 }
 
 // ------------------------------------------------------------ iterations
-
-/** Stage legacy `plans` in one transaction, commit, and decode their answers. */
-async function commit(db, kind, plans) {
-  const tx = stagedTransaction(db, kind);
-  try {
-    const pending = plans.map((plan) => tx.stage(plan));
-    await tx.commit();
-    return pending.map((answer) => answer.result());
-  } finally {
-    await tx[Symbol.asyncDispose]();
-  }
-}
 
 function expect(answer, rows) {
   let actual;
   if (typeof answer === "bigint") actual = Number(answer);
   else if (Array.isArray(answer)) actual = answer.length;
-  else if (["rows", "matched", "count"].includes(answer?.kind)) {
-    actual = answer.kind === "rows" ? answer.rows.length : Number(answer.value);
-  } else throw new Error(`unexpected answer ${JSON.stringify(answer)}`);
+  else throw new Error(`unexpected answer ${JSON.stringify(answer)}`);
   if (actual !== rows) throw new Error(`${actual} rows, expected ${rows}`);
 }
 
@@ -237,6 +134,13 @@ async function seed(name, db, m, iterations) {
     await db.write(insertRows(m, "item-", SEEDED_ITEMS));
   } else if (name === "delete") {
     await db.write(insertRows(m, "doomed-", iterations));
+  } else if (name === "staged_mixed") {
+    // One stocked item and one funded account, enough for every purchase,
+    // and the on-call doctors the touch rewrites.
+    await db.write(m.Item.insert({ itemId: "I1", price: 1n, stock: 1000000n }));
+    await db.write(m.Account.insert({ accountId: "A1", balance: 1000000000n }));
+    await db.write(m.Doctor.insert(Array.from({ length: DOCTORS }, (_, number) => (
+      { name_: `D${number}`, onCall: true }))));
   }
 }
 
@@ -254,26 +158,20 @@ async function iteration(name, db, m, number) {
     case "delete":
       return expect(await db.write(deleteKey(m, `doomed-${number}`)), 1);
     case "batch_given_rows_1k":
-      return expect(await db.write(insertRows(m, `batch-${number}-`, BATCH_ROWS)), BATCH_ROWS);
+      return expect(await db.write(insertRows(m, `batch-${number}-`, BATCH_ROWS).count()), BATCH_ROWS);
+    case "staged_mixed": {
+      const [bought, touched, batch] = await db.write((tx) => [
+        tx.stage(buy(m, `O${number}`).count()),
+        tx.stage(touch(m)),
+        tx.stage(orders(m, `B${number}-`, MIXED_BATCH_ROWS)),
+      ]);
+      expect(bought, 1);
+      expect(touched, DOCTORS);
+      return expect(batch, MIXED_BATCH_ROWS);
+    }
     default:
       throw new Error(`${name} is not a step data pipeline`);
   }
-}
-
-async function legacySeed(db, authority) {
-  await commit(db, "write", [owners(authority), doctors(authority)]);
-}
-
-async function legacyIteration(db, authority, number) {
-  const plans = [
-    purchase(authority, `O${number}`),
-    touch(authority),
-    orders(authority, `B${number}-`, MIXED_BATCH_ROWS),
-  ];
-  const [bought, touched, batch] = await commit(db, "write", plans);
-  expect(bought, 1);
-  expect(touched, DOCTORS);
-  expect(batch, MIXED_BATCH_ROWS);
 }
 
 // ---------------------------------------------------------------- driver
@@ -312,10 +210,6 @@ function setup(action, database) {
   execFileSync(command, [...prefix, action, database], { stdio: ["ignore", "ignore", "inherit"] });
 }
 
-function connect(database) {
-  return Database.connect(process.env.TYPEDB_ADDRESS ?? "localhost:1729", database, login());
-}
-
 function connectSteps(m, database) {
   const address = process.env.TYPEDB_ADDRESS ?? "localhost:1729";
   return m.connect(new m.DirectConnectionPolicy(address, database, login()));
@@ -349,20 +243,10 @@ async function measure(config, run) {
   return samples;
 }
 
-async function runPipeline(name, config, m, declared) {
+async function runPipeline(name, config, m) {
   const database = `tb_perf_node_${process.pid}_${name}`;
   try {
     setup("apply", database);
-    if (LEGACY_PIPELINES.includes(name)) {
-      const legacy = connect(database);
-      try {
-        const authority = new PlanAuthority(declared, SCOPE, PROFILE);
-        await legacySeed(legacy, authority);
-        return await measure(config, (number) => legacyIteration(legacy, authority, number));
-      } finally {
-        legacy.close();
-      }
-    }
     const db = connectSteps(m, database);
     try {
       await seed(name, db, m, config.warmup + config.iterations);
@@ -415,12 +299,11 @@ async function main() {
   const config = parse(process.argv.slice(2));
   const m = await load(config.workspace);
   if (config.binding) return write(config.out, binding(config, m));
-  const declared = fs.readFileSync(path.join(config.workspace, "declared-schema.json"));
   const pipelines = [];
   for (const [name, operations] of PIPELINES) {
     if (config.only.length && !config.only.includes(name)) continue;
     process.stderr.write(`pipeline ${name}\n`);
-    pipelines.push({ name, operations, samples: await runPipeline(name, config, m, declared) });
+    pipelines.push({ name, operations, samples: await runPipeline(name, config, m) });
   }
   write(config.out, { format: FORMAT, binding: "node", warmup: config.warmup, pipelines });
 }
