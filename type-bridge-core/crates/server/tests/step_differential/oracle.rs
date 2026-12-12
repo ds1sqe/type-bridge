@@ -75,7 +75,6 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     }
     let outputs = s.answer.values();
     let models = s.answer.models();
-    let mut deleted = BTreeSet::new();
     for i in 0..=s.writes.len() {
         let stage = s.writes.get(i);
         let mut values = Vec::new();
@@ -106,9 +105,6 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
                 }
             }
         }
-        if let Some(Write::Delete(v)) = stage {
-            deleted.insert(*v);
-        }
     }
     // TypeDB refuses to answer a thing its pipeline deleted (`match $item
     // isa item; delete $item; fetch { "item": { $item.* } };` is `FER5` on
@@ -120,10 +116,14 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     // run twice. A `select` naming the deleted thing matches it afresh
     // instead.
     let snapshot = matches!(c.end, End::Models | End::First | End::One);
-    if models.iter().any(|v| snapshot && deleted.contains(v)) {
+    let delete = s
+        .writes
+        .iter()
+        .position(|w| matches!(w, Write::Delete(v) if snapshot && models.contains(v)));
+    if let Some(at) = delete {
         if !s.after.sort.is_empty() {
             refuse("FER5:sort-after-delete", "query_plan_fetch_not_last");
-        } else if s.writes.len() > 1 {
+        } else if at > 0 {
             refuse("FER5:write-before-delete", "query_plan_fetch_delete_prefix");
         }
     }
@@ -330,15 +330,14 @@ fn join(
     // count is 6, with `match $q isa company;` after the delete 3; after
     // `select $p` the same). Rows are distinct on their things until a
     // delete drops one; what the statement read from the deleted thing
-    // stays in the row as values, and a window's row IIDs keep it apart.
+    // stays in the row as values.
     if slot > 0 && (!fresh.is_empty() || conditions || reads) {
-        let windowed = !s.before.sort.is_empty();
         let mut seen = BTreeSet::new();
         rows.retain(|r| {
             let key: Vec<_> = r
                 .iter()
                 .map(|(&slot, &i)| match slot {
-                    Slot::Thing(k) if !scope.contains(&k) && !windowed => {
+                    Slot::Thing(k) if !scope.contains(&k) => {
                         let m = deleted.get(&i).expect("a dropped thing is deleted");
                         let read = read_fields(s, k).into_iter().map(|f| numbers(m, f));
                         (slot, Err(read.collect::<Vec<_>>()))
