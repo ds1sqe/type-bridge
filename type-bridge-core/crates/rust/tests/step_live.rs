@@ -251,6 +251,29 @@ async fn clears_optional_fields_on_both_routes() -> type_bridge::Result<()> {
     Ok(())
 }
 
+/// A checkout line of two at price 40 charges the buyer twice the price:
+/// the stored balance is 100 - 40 * 2 = 20.
+#[tokio::test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn a_line_of_two_charges_the_price_times_the_quantity() -> type_bridge::Result<()> {
+    let (name, raw) = seeded("sdk-line-total").await;
+    let db = database(name).await;
+    let quantity = 2;
+    let item = Item::get("I1");
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price() * quantity));
+    let charged = db
+        .write(plan((
+            buyer.clone(),
+            buyer.set(Account::BALANCE, buyer.balance() - item.price() * quantity),
+        )))
+        .await?;
+    let stored = db.read(Account::get("A1").one()).await?;
+    assert_eq!(stored.balance, Some(20));
+    assert_eq!(charged, [stored]);
+    drop_database(raw).await;
+    Ok(())
+}
+
 /// Reads, reductions, selections and writes answer the types the plans
 /// promise, including empty columns and a reduction over no rows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

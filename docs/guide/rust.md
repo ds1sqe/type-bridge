@@ -129,7 +129,8 @@ let any = db.read(Item::all().exists()).await?;
 Field tokens compare with `eq` and `ne`; ordered fields also with `lt`,
 `le`, `gt` and `ge`; text fields with `contains`, `starts_with`,
 `ends_with` and `like`. A comparison takes a literal or another binding's
-single-valued field (`Account::BALANCE.ge(item.price())`), and numbers take `+` and `-`.
+single-valued field (`Account::BALANCE.ge(item.price())`), and numbers take `+`,
+`-`, `*`, `/` and `%`.
 `is_present()` tests that the thing owns a value of the field, and
 `!Item::PRICE.is_present()` that it owns none.
 `sort` takes a token (ascending), `token.desc()`, or a tuple of them.
@@ -236,7 +237,9 @@ to supply their rows.
 
 A single scalar column, such as `select((item.price(),))`, returns one-element
 tuples. A required field has cell type `T`. An optional field or the result
-of `+` or `-` has cell type `Option<T>`. Selecting any `optional(..)` model makes
+of `+`, `-` or `*` has cell type `Option<T>`. As in TypeDB, the result of `/`
+is an optional double, and of `%` an optional integer for two integers and an
+optional double otherwise. Selecting any `optional(..)` model makes
 every scalar cell `Option<T>`. Multi-valued fields are available on the
 hydrated model. A scalar selected after a write is read as its handle was
 bound: a field first read by the selection reads the written value.

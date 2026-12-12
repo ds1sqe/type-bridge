@@ -172,6 +172,70 @@ fn the_purchase_records_one_plan_whatever_order_its_players_are_set_in() {
     }
 }
 
+/// A checkout line of two charges the buyer who can pay the item's price
+/// times the quantity. Rust's `*` records the core's `mul`, the call
+/// Python's `*` and TypeScript's `mul` make; `/` and `%` record `div` and
+/// `mod` the same way. As in TypeDB, a quotient is a double and the
+/// remainder of two integers an integer.
+#[test]
+fn a_line_total_is_the_price_times_the_quantity() {
+    use type_bridge::__codegen::CanonicalDouble;
+    use type_bridge::__steps::{Value, get, plan as native_plan, program};
+    use type_bridge::step::Expr;
+    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::ArithOp;
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+
+    let quantity = 2;
+    let item = Item::get("I1");
+    let _: Expr<Option<CanonicalDouble>, Shop> = item.price() / quantity;
+    let _: Expr<Option<i64>, Shop> = item.price() % quantity;
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price() * quantity));
+    let checkout = plan((
+        buyer.clone(),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price() * quantity),
+    ));
+
+    let attribute = |name| AttributeId::new(name).unwrap();
+    let account = TypeId::new(TypeKind::Entity, "account").unwrap();
+    let text = |value| Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()));
+    let item = get(
+        TypeId::new(TypeKind::Entity, "item").unwrap(),
+        attribute("item-id"),
+        text("I1"),
+    );
+    // Each use reads the price afresh, as each `item.price()` call does.
+    let total = || {
+        Value::arith(
+            ArithOp::Mul,
+            item.field(attribute("price")),
+            Value::literal(CanonicalValue::Long(quantity)),
+        )
+    };
+    let buyer = get(account.clone(), attribute("account-id"), text("A1"));
+    let buyer = buyer.and(
+        buyer
+            .field(attribute("balance"))
+            .compare(ValueComparator::GreaterOrEqual, &total()),
+    );
+    let charge = buyer.set(vec![(
+        OwnsFactId::new(account, attribute("balance")).unwrap(),
+        Value::arith(ArithOp::Sub, buyer.field(attribute("balance")), total()),
+    )]);
+    let native = native_plan(&[buyer.step(), charge]);
+    assert_eq!(
+        checkout.explain().unwrap().canonical_bytes().unwrap(),
+        program::<Shop>(&native)
+            .unwrap()
+            .explain()
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    );
+}
+
 #[test]
 fn clearing_an_optional_field_records_unset_after_assignments() {
     use type_bridge::__steps::{Thing, Value, program};

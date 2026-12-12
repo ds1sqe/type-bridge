@@ -31,7 +31,7 @@ mod decode;
 mod fire;
 
 use std::marker::PhantomData;
-use std::ops::{Add, Sub};
+use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::sync::Arc;
 
 use type_bridge_contract::codec::from_canonical_json;
@@ -410,7 +410,9 @@ impl<S> Arg<String, S> for &str {
     }
 }
 
-/// A numeric field domain. Adding or subtracting its expressions produces an optional cell.
+/// A numeric field domain. `+`, `-`, `*`, `/` and `%` on its expressions
+/// produce an optional cell of the type TypeDB answers: `/` a double, `%` of
+/// two integers an integer and otherwise a double.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a numeric field type",
     label = "expected an integer, double or decimal"
@@ -420,37 +422,47 @@ pub trait Numeric: sealed::Sealed {
     type Summed;
     /// The value inside the `Option` returned by [`mean`] and [`median`].
     type Averaged;
+    /// The domain of `%`.
+    type Remainder;
 }
 impl Numeric for i64 {
     type Summed = i64;
     type Averaged = f64;
+    type Remainder = i64;
 }
 impl Numeric for CanonicalDouble {
     type Summed = f64;
     type Averaged = f64;
+    type Remainder = CanonicalDouble;
 }
 impl Numeric for Decimal {
     type Summed = Decimal;
     type Averaged = Decimal;
+    type Remainder = CanonicalDouble;
 }
 
 macro_rules! arithmetic {
-    ($op:ident, $method:ident) => {
+    ($($op:ident::$method:ident => $arith:ident, $out:ty;)*) => {$(
         impl<C, D: Numeric, S, R: Arg<D, S>> $op<R> for Expr<C, S>
         where
             Self: Col<NullableOut = Option<D>>,
         {
-            type Output = Expr<Option<D>, S>;
+            type Output = Expr<Option<$out>, S>;
             fn $method(self, rhs: R) -> Self::Output {
                 let (rhs, fault) = rhs.__value();
-                let value = Value::arith(ArithOp::$op, self.value, rhs);
+                let value = Value::arith(ArithOp::$arith, self.value, rhs);
                 Expr::new(value, self.fault.and(&fault))
             }
         }
-    };
+    )*};
 }
-arithmetic!(Add, add);
-arithmetic!(Sub, sub);
+arithmetic! {
+    Add::add => Add, D;
+    Sub::sub => Sub, D;
+    Mul::mul => Mul, D;
+    Div::div => Div, CanonicalDouble;
+    Rem::rem => Mod, D::Remainder;
+}
 
 /// What `set` writes into a field of domain `D` and kind `W` of package
 /// `S`. An optional field also accepts `None` to clear it.
