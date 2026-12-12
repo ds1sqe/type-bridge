@@ -261,8 +261,9 @@ These refusals hold in every order, each for TypeDB's reason:
 
 An `offset` or `limit` keeps the rows TypeDB chooses, as TypeDB runs it:
 the format adds no sort term and refuses no unsorted window. A window
-whose cut rows are not fixed is reported as `lint_window_order` (see
-[Statements as steps](#statements-as-steps) for the tie-break step).
+whose cut rows are not fixed is reported as `lint_window_order`
+([Lints](#lints); see [Statements as steps](#statements-as-steps) for the
+tie-break step).
 `select([Value(top_score())])` is
 `match let $top_score = top_score(); limit 100001; select $top_score;`,
 and its column is optional. With nothing to return, TypeDB answers a
@@ -1369,8 +1370,10 @@ plan like any other:
   .limit(2)` ends in `match let $item_iid = iid($item); sort $item_price
   asc, $item_iid asc; limit 2;`. The step is written right after a
   `sort` (`query_plan_step_tie_break_without_sort` otherwise). A window
-  whose cut rows are not fixed by its sort reports `lint_window_order`;
-  sorting by a key or by `thing.iid()` fixes them as well.
+  whose cut rows are not fixed by its sort reports `lint_window_order`
+  ([Lints](#lints)), and the caller chooses: keep TypeDB's order, write
+  `tie_break()`, or sort by a key or by `thing.iid()`. A window right
+  after `sort(..).tie_break()` does not lint.
 - `select(columns)` with nothing but a window after it is the answer's
   columns, and a `count`, `exists` or `reduce` of it is over the rows it
   answers. As the answer it leaves the match's handles in place, so a sort
@@ -1859,6 +1862,55 @@ fails its proof or rows leaves the context rollback-only. `ExecutionProgramExpla
 prints the program's provider statements in dispatch order, separated by
 a blank line, with a hydration as its `{hydration_iids}` template; the
 native layers return the same text.
+
+## Lints
+
+The library refuses only what TypeDB refuses. A lint names a statement
+TypeDB runs whose answer the caller may not mean. Each lint is a code of
+the error table, found in the built plan without reading data or the
+server, with a level the caller sets:
+
+| Level | When the statement is staged |
+| --- | --- |
+| `allow` | nothing |
+| `warn` (default) | one `type_bridge.plan.lint` warning per lint on the `type_bridge.plan` target, with `code`, `stage` (the plan stage it was found at) and `reason` |
+| `deny` | refused with the first denied lint's code before any statement is sent |
+
+Rust builds levels with `LintLevels::new(level)` (every lint) and
+`.with(code, level)` (one code; a code that names no lint is
+`unknown_lint_code`), from `type_bridge_contract::query_plan::lint`.
+`Database::with_lints(levels)` derives a handle whose statements are
+staged under them; `TransactionOptions::with_lints(levels)` sets them for
+one transaction, which otherwise takes its database's. Python, TypeScript
+and C have no level setting yet: their statements stage at `warn`.
+
+A warning reaches the host logger as other plan events do: Python
+`logging` under `type_bridge.plan`, the Node debug listener, the C debug
+listener; a Rust host's own `tracing` subscriber
+([Debugging plans](../guide/debugging.md#send-traces-to-the-host-logger)).
+
+Every staged plan is linted where it is staged, whatever built it: steps,
+the plan builder or a decoded wire plan; a statement that stages several
+plans (model fetches, bulk chunks) reports its lints once. A wire plan
+cannot say which things it crosses, so an unconnected match sent as plan
+bytes reports `lint_disconnected`. A proxy server stages a client's plans
+at `allow`: the client applied its own levels, so a lint is reported
+once. Lints are not part of plan bytes or fingerprints.
+
+`explain` lists every lint, whatever the level: the program explanation's
+`lints` member (Rust, Python and TypeScript), one `{code, stage,
+message}` each and absent when there are none. Its text, which the C
+`type_bridge_plan_step_explain` returns, ends with one
+`# lint <code> at stage <n>: <message>` line per lint.
+
+| Code | Situation | Example |
+| --- | --- | --- |
+| `lint_window_order` | a `limit` or `offset` cuts rows whose order is not fixed: no `sort` since the last match or reduce, or a sort that can tie. A window the library writes itself (`one()`'s `limit 2`, the `limit 100001` cap) is not judged | `match $i isa item, has price $p; sort $p; limit 2;` with two items at one price |
+| `lint_set_values` | an update writes a value or role player that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays | `match $a isa account; $p isa purchase, links (buyer: $a, item: $i); $i has price $c; update $a has balance $c;` for an account with two purchases |
+| `lint_write_per_row` | an insert or put after a match reads nothing the matched rows differ by: it writes the same once per row | `match $p isa purchase; insert $i isa item, has item-id "gift";` (the second row's key fails the commit) |
+| `lint_disconnected` | things of the leading match that no pattern connects: TypeDB answers every combination of their matches. `cross(left, right)` says the product is meant and silences it | `match $payer isa account; $payee isa account;` |
+| `lint_deleted_value` | a value of a deleted thing is first read after its delete: TypeDB answers the value the match read before the delete | `match $i isa item, has price $p; delete $i; select $p;` |
+| `lint_clear_product` | a statement clears two fields or roles of one thing that it can own or play several of: the rows after the clears are a row per combination of their values, and every later write runs once per row | `match $i isa item, has tag $t, has colour $c; delete has $t of $i; has $c of $i;` |
 
 ## IID scalar expressions
 
@@ -2483,7 +2535,8 @@ statement to blanket redaction.
 
 The separate program JSON has `format` equal to
 `typebridge.execution-program-explanation/v1`, a shape `fingerprint`, ordered
-`steps`, and `read_statements` / `write_statements` ranges. A range is
+`steps`, `read_statements` / `write_statements` ranges, and the
+statement's `lints` when it has any ([Lints](#lints)). A range is
 `{"min":0,"max":2}`; a null maximum means no static upper bound. The ranges
 describe the statements sent on successful calls through declared control flow.
 An execution error may stop earlier; error prefixes are outside these bounds.

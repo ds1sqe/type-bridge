@@ -297,6 +297,7 @@ run before the call that emitted the record returns.
 | `type_bridge.plan.execute` | Transport (`direct`, `borrowed`, `proxy_server`) of one typed-query execution |
 | `type_bridge.plan.phase` | Phase name, offset from the anchor, statement index, failing phase |
 | `type_bridge.plan.stage` | Plan-shape fingerprint and execution context |
+| `type_bridge.plan.lint` | A warn-level lint's `code`, plan `stage` and `reason` ([Lints](../reference/query-plan.md#lints)) |
 | `type_bridge.plan.commit` | Plan count, outcome, duration; proxy request nonce |
 | `type_bridge.plan.answer` | Plan-shape fingerprint, item and byte metering, outcome |
 | `type_bridge.plan.hydrate` | Concrete type label, generated model name, counts, refusal code |

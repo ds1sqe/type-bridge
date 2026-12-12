@@ -784,7 +784,7 @@ fn a_level_is_set_for_every_lint_or_for_one_code() {
 }
 
 #[test]
-fn the_error_table_names_exactly_the_lints_of_the_lint_table() {
+fn the_error_table_and_the_reference_name_exactly_the_lints_of_the_lint_table() {
     let mut table: Vec<&str> = ErrorCode::all()
         .map(ErrorCode::as_str)
         .filter(|code| code.starts_with("lint_"))
@@ -793,6 +793,25 @@ fn the_error_table_names_exactly_the_lints_of_the_lint_table() {
     let mut lints: Vec<&str> = LINTS.iter().map(|lint| lint.code().as_str()).collect();
     lints.sort_unstable();
     assert_eq!(table, lints);
+
+    // The reference's "Lints" section has one table row per lint, its
+    // code in the first cell.
+    let reference = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/reference/query-plan.md"),
+    )
+    .unwrap();
+    let (_, section) = reference.split_once("\n## Lints\n").unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    let mut documented: Vec<&str> = section
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|cell| cell.split_once('`'))
+        .map(|(code, _)| code)
+        .filter(|code| code.starts_with("lint_"))
+        .collect();
+    documented.sort_unstable();
+    assert_eq!(documented, lints);
 }
 
 fn field_of(owner: &str, name: &str) -> OwnsFactId {
