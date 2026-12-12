@@ -204,11 +204,6 @@ crate::enum_spellings!(ValueTypeTag, "scalar_domain", canonical {
 });
 
 impl ValueTypeTag {
-    /// Whether equality distinguishes every stored key in this scalar domain.
-    pub(crate) fn equality_is_identity(self) -> bool {
-        !matches!(self, Self::Double | Self::DateTimeTz)
-    }
-
     /// Return the stable contract spelling.
     pub const fn as_str(self) -> &'static str {
         self.spelling()

@@ -4594,6 +4594,58 @@ $o3 isa order, links (buyer: $bo), has total 20;"#;
     .await;
 }
 
+/// Every item beside every store: nothing relates the two, so TypeDB
+/// answers every pair, as many rows as the raw match of both (five items,
+/// two stores). The statement warns once with `lint_disconnected`; written
+/// with `cross`, which says the pairs are meant, it answers the same rows
+/// and does not warn.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn every_item_beside_every_store_is_every_pair() {
+    use super::shop;
+    use type_bridge_contract::query_steps::{Column, cross, select};
+    let reset = "match { $x isa listing; } or { $x isa item; } or { $x isa store; }; delete $x;";
+    each_route_in(
+        (shop::SOURCE, shop::SCHEMA_TYPEQL),
+        (reset, shop::SEED),
+        async |r| {
+            let item = Thing::exact(shop::entity("item"));
+            let store = Thing::exact(shop::entity("store"));
+            let pairs = super::row_count(r.db, "match $i isa item; $s isa store;").await;
+            assert_eq!(pairs, 10);
+            let apart = select(vec![
+                Column::Model(item.clone()),
+                Column::Model(store.clone()),
+            ]);
+            for (step, warned) in [
+                (apart, vec!["lint_disconnected".to_owned()]),
+                (cross(&item, &store), vec![]),
+            ] {
+                let program = StepProgram::new(
+                    r.installed.shared_match_registry().unwrap(),
+                    step.record().unwrap(),
+                )
+                .unwrap();
+                let explained = program.explain().unwrap();
+                let listed: Vec<String> = explained.lints.into_iter().map(|l| l.code).collect();
+                assert_eq!(listed, warned);
+                let options = TransactionOptions::default().with_kind(TransactionKind::Read);
+                let mut tx = match r.proxy {
+                    Some(proxy) => proxy.transaction(options),
+                    None => r.db.transaction(options),
+                };
+                let (staged, codes) = lint_warnings(|| program.stage(&mut tx, Default::default()));
+                assert_eq!(codes, warned);
+                let pending = staged.unwrap();
+                tx.commit().await.unwrap();
+                let answer = pending.outcome().unwrap().to_json();
+                assert_eq!(answer["rows"], pairs, "{answer}");
+            }
+        },
+    )
+    .await;
+}
+
 /// B-bay clears the two cheapest listings of its sold-out shelf. Paperback
 /// (12) is the cheapest; Iced tea and Lemonade tie at 15 for the second
 /// place, and TypeDB picks one. The delete answers the two it deleted, and

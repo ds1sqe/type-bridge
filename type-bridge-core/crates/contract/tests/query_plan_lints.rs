@@ -8,11 +8,16 @@ mod support;
 use support::*;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::lint::{
     LINTS, LintLevel, LintLevels, plan_lints, snapshot_lints,
 };
-use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer, Stage};
-use type_bridge_contract::query_steps::{Models, Step, Thing, Value, insert, plan, put};
+use type_bridge_contract::query_plan::{
+    ArithOp, OrderDirection, PlanBuilder, QueryOperand, Reducer, Stage,
+};
+use type_bridge_contract::query_steps::{
+    Column, Models, Step, Thing, Value, cross, insert, plan, put, select,
+};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 fn attribute(name: &str) -> AttributeId {
@@ -28,11 +33,12 @@ fn lints(step: &Step) -> Vec<(&'static str, &'static str)> {
     let recorded = step.record().unwrap();
     let utility_window = recorded.utility_window();
     let plan = recorded.builder.build(&schema(), semantics()).unwrap();
-    plan_lints(&plan, &schema(), utility_window)
+    plan_lints(&plan, &schema(), utility_window, recorded.builder.crosses())
         .unwrap()
         .into_iter()
         .map(|lint| {
             let stage = match plan.pipeline()[lint.stage()] {
+                Stage::Match { .. } => "match",
                 Stage::Limit { .. } => "limit",
                 Stage::Offset { .. } => "offset",
                 Stage::Update { .. } => "update",
@@ -171,14 +177,20 @@ fn snapshot_lints_of(step: &Step) -> Vec<&'static str> {
             .any(|stage| matches!(stage, Stage::Fetch(_))),
         "the delete captures its rows first"
     );
-    snapshot_lints(&written, &built, &schema(), utility_window)
-        .unwrap()
-        .into_iter()
-        .map(|lint| match built.pipeline()[lint.stage()] {
-            Stage::Limit { .. } => "limit",
-            _ => "other",
-        })
-        .collect()
+    snapshot_lints(
+        &written,
+        &built,
+        &schema(),
+        utility_window,
+        recorded.builder.crosses(),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|lint| match built.pipeline()[lint.stage()] {
+        Stage::Limit { .. } => "limit",
+        _ => "other",
+    })
+    .collect()
 }
 
 #[test]
@@ -338,6 +350,137 @@ fn a_write_that_reads_its_rows_or_follows_one_row_is_not_linted() {
     assert_eq!(lints(&after_lamp), []);
 }
 
+const DISCONNECTED: &str = "lint_disconnected";
+
+/// The lints of a plan over a payer and a payee account that `relate` may
+/// connect; `transfer` writes both scores instead of answering the pair.
+fn payer_and_payee(
+    transfer: bool,
+    relate: &dyn Fn(&mut PlanBuilder, BindingId, BindingId),
+) -> Vec<&'static str> {
+    let mut plan = PlanBuilder::new();
+    let payer = plan.exact(entity("account"));
+    let payee = plan.exact(entity("account"));
+    relate(&mut plan, payer, payee);
+    if transfer {
+        plan.update(payer, field("score"), literal(1))
+            .update(payee, field("score"), literal(2));
+    } else {
+        plan.returning(vec![payer, payee]);
+    }
+    let built = plan.build(&schema(), semantics()).unwrap();
+    plan_lints(&built, &schema(), false, plan.crosses())
+        .unwrap()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+fn scores(plan: &mut PlanBuilder, payer: BindingId, payee: BindingId) -> [QueryOperand; 2] {
+    [payer, payee].map(|account| QueryOperand::Binding {
+        binding: plan.field(account, attribute("score")),
+    })
+}
+
+#[test]
+fn a_payer_and_a_payee_nothing_connects_are_every_pair_of_accounts() {
+    // Every account with every item.
+    let pairs = select(vec![
+        Column::Model(Thing::exact(entity("account"))),
+        Column::Model(Thing::exact(entity("item"))),
+    ]);
+    assert_eq!(lints(&pairs), [(DISCONNECTED, "match")]);
+    // Nothing relates them: TypeDB answers every pair, and a transfer
+    // writes every pair.
+    for transfer in [false, true] {
+        assert_eq!(payer_and_payee(transfer, &|_, _, _| {}), [DISCONNECTED]);
+    }
+    // A membership that must not link them connects nothing.
+    let unlinked = |plan: &mut PlanBuilder, payer, payee| {
+        plan.not();
+        let membership = plan.exact(relation());
+        plan.links(membership, role(), payer)
+            .links(membership, role(), payee)
+            .end();
+    };
+    assert_eq!(payer_and_payee(false, &unlinked), [DISCONNECTED]);
+    // Either the payer scores less than the payee, or the payer scores
+    // above zero: the second branch leaves them apart.
+    let either = |plan: &mut PlanBuilder, payer, payee| {
+        let [payer, payee] = scores(plan, payer, payee);
+        plan.or()
+            .compare(payer.clone(), ValueComparator::Less, payee)
+            .or_branch()
+            .compare(payer, ValueComparator::Greater, literal(0))
+            .end();
+    };
+    assert_eq!(payer_and_payee(false, &either), [DISCONNECTED]);
+    // A score is not a key: many payers can score 3.
+    let scored = |plan: &mut PlanBuilder, payer, _| {
+        let score = QueryOperand::Binding {
+            binding: plan.field(payer, attribute("score")),
+        };
+        plan.compare(score, ValueComparator::Equal, literal(3));
+    };
+    assert_eq!(payer_and_payee(true, &scored), [DISCONNECTED]);
+}
+
+#[test]
+fn a_payer_and_a_payee_compared_linked_found_or_crossed_are_not_linted() {
+    // Every account with every item, as the caller says it means.
+    let (account, item) = (
+        Thing::exact(entity("account")),
+        Thing::exact(entity("item")),
+    );
+    assert_eq!(lints(&cross(&account, &item)), []);
+    let crossed = |plan: &mut PlanBuilder, payer, payee| {
+        plan.cross(payer, payee);
+    };
+    let compared = |plan: &mut PlanBuilder, payer, payee| {
+        let [payer, payee] = scores(plan, payer, payee);
+        plan.compare(payer, ValueComparator::Less, payee);
+    };
+    let members = |plan: &mut PlanBuilder, payer, payee| {
+        let membership = plan.exact(relation());
+        plan.links(membership, role(), payer)
+            .links(membership, role(), payee);
+    };
+    // Both branches compare their scores.
+    let either = |plan: &mut PlanBuilder, payer, payee| {
+        let [payer, payee] = scores(plan, payer, payee);
+        plan.or()
+            .compare(payer.clone(), ValueComparator::Less, payee.clone())
+            .or_branch()
+            .compare(payer, ValueComparator::Greater, payee)
+            .end();
+    };
+    for relate in [
+        &crossed as &dyn Fn(&mut PlanBuilder, BindingId, BindingId),
+        &compared,
+        &members,
+        &either,
+    ] {
+        for transfer in [false, true] {
+            assert_eq!(payer_and_payee(transfer, relate), [] as [&str; 0]);
+        }
+    }
+    // A transfer that makes them members of one membership relates them.
+    let joined = |plan: &mut PlanBuilder, payer, payee| {
+        let membership = plan.insert(relation());
+        plan.thing_player(membership, role(), payer)
+            .thing_player(membership, role(), payee);
+    };
+    assert_eq!(payer_and_payee(true, &joined), [] as [&str; 0]);
+    // The payer found by its key is one account: every payee is one row.
+    let found = |plan: &mut PlanBuilder, payer, _| {
+        let id = QueryOperand::Binding {
+            binding: plan.field(payer, attribute("id")),
+        };
+        plan.compare(id, ValueComparator::Equal, string("ada"));
+    };
+    assert_eq!(payer_and_payee(true, &found), [] as [&str; 0]);
+}
+
 #[test]
 fn a_level_is_set_for_every_lint_or_for_one_code() {
     let levels = LintLevels::new(LintLevel::Allow)
@@ -349,7 +492,7 @@ fn a_level_is_set_for_every_lint_or_for_one_code() {
         LintLevel::Warn
     );
     let refused = LintLevels::default()
-        .with("query_plan_disconnected", LintLevel::Allow)
+        .with("query_plan_stage_unknown_binding", LintLevel::Allow)
         .unwrap_err();
     assert_eq!(refused.code(), ErrorCode::UNKNOWN_LINT_CODE);
 }

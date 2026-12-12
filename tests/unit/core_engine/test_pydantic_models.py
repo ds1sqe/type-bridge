@@ -818,7 +818,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: items.limit(-1), "step_window_range"),
         (lambda: items.offset(1 << 64), "step_window_range"),
         (lambda: m.collect(purchases.limit(1)), "step_scoped_column_window"),
-        (lambda: m.select(items, m.Meter.all()).explain(), "query_plan_disconnected"),
         (
             lambda: m.select(items, m.collect(purchases), m.collect(purchases)).explain(),
             "query_plan_step_collect_scope",
@@ -832,3 +831,7 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         with pytest.raises(TypeBridgeError) as caught:
             make()
         assert caught.value.code == code
+    # Items beside meters that nothing relates are every pair, as TypeDB
+    # answers them: a lint, not a refusal.
+    lints = m.select(items, m.Meter.all()).explain().lints or []
+    assert [lint["code"] for lint in lints] == ["lint_disconnected"]

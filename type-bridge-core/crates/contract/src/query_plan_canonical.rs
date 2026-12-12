@@ -21,7 +21,6 @@
 //!   the rows TypeDB chooses.
 
 use super::*;
-use crate::error_code::ErrorCode;
 use crate::id::FunctionId;
 use crate::limits::MAX_OUTPUT_NAME_BYTES;
 
@@ -303,59 +302,6 @@ fn stage_operands(stage: &mut Stage, f: &mut dyn FnMut(&mut QueryOperand, String
             }
         }
         _ => {}
-    }
-}
-
-/// The created bindings a write stage relates: the players of an inserted
-/// or put thing, and a relation with a player it links or unlinks.
-fn write_groups(
-    stage: &Stage,
-    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
-) -> Vec<BTreeSet<BindingId>> {
-    let pair = |relation: BindingId, player: BindingId| {
-        let mut group = anchors(relation);
-        group.extend(anchors(player));
-        group
-    };
-    match stage {
-        Stage::Insert { things } | Stage::Put { things, .. } => things
-            .iter()
-            .map(|thing| {
-                thing
-                    .players
-                    .iter()
-                    .flat_map(|(_, player)| anchors(*player))
-                    .collect()
-            })
-            .collect(),
-        Stage::Update { sets } => sets
-            .iter()
-            .filter_map(|set| match set {
-                Set::Link {
-                    relation, player, ..
-                } => Some(pair(*relation, *player)),
-                Set::Field { .. } => None,
-            })
-            .collect(),
-        Stage::Attach { items } => items
-            .iter()
-            .filter_map(|item| match item {
-                AttachItem::Links {
-                    relation, player, ..
-                } => Some(pair(*relation, *player)),
-                AttachItem::Has { .. } => None,
-            })
-            .collect(),
-        Stage::Delete { items } => items
-            .iter()
-            .filter_map(|item| match item {
-                DeleteItem::Links {
-                    relation, player, ..
-                } => Some(pair(*relation, *player)),
-                _ => None,
-            })
-            .collect(),
-        _ => vec![],
     }
 }
 
@@ -795,199 +741,6 @@ enum QueryOperandOrBinding {
 }
 
 impl ReadPlan {
-    fn root_things(&self) -> Vec<BindingId> {
-        let mut things: Vec<_> = self
-            .patterns
-            .iter()
-            .filter_map(|pattern| match pattern {
-                Pattern::Read(QueryPattern::Isa { binding, .. })
-                    if matches!(
-                        self.origins.get(usize::from(binding.get())),
-                        Some(Origin::Thing(_))
-                    ) =>
-                {
-                    Some(*binding)
-                }
-                _ => None,
-            })
-            .collect();
-        things.sort();
-        things.dedup();
-        things
-    }
-
-    /// Refuse created bindings of the leading match that no positive
-    /// pattern or write link connects, unless the caller declared their
-    /// cross join. A thing pinned by an IID literal or a key matches at most
-    /// one row, so pairing it with anything multiplies no rows.
-    fn connected(
-        &self,
-        crosses: &BTreeSet<(BindingId, BindingId)>,
-        schema: &DeclaredSchema,
-    ) -> Result<(), Diagnostic> {
-        let index = SchemaIndex::new(schema);
-        let pinned = |thing: &BindingId| {
-            let Some(type_id) = self.patterns.iter().find_map(|pattern| match pattern {
-                Pattern::Read(QueryPattern::Isa {
-                    binding, type_id, ..
-                }) if binding == thing => Some(type_id),
-                _ => None,
-            }) else {
-                return false;
-            };
-            self.patterns.iter().any(|pattern| {
-                if let Pattern::Iid { binding, .. } = pattern {
-                    return binding == thing;
-                }
-                let Pattern::Read(QueryPattern::Has {
-                    owner,
-                    attribute,
-                    attribute_id,
-                }) = pattern
-                else {
-                    return false;
-                };
-                owner == thing
-                    && index.type_owns_key(type_id, attribute_id)
-                    && index.attribute_domain(attribute_id).is_some_and(ValueTypeTag::equality_is_identity)
-                    && self.patterns.iter().any(|pattern| {
-                        let Pattern::Read(QueryPattern::Value {
-                            comparator: crate::migration_assertion::ValueComparator::Equal,
-                            left,
-                            right,
-                        }) = pattern
-                        else {
-                            return false;
-                        };
-                        let value = |operand: &QueryOperand| {
-                            match operand {
-                                QueryOperand::Literal { value } => value.value_type().equality_is_identity(),
-                                QueryOperand::Input { column } => self.inputs.get(usize::from(column.get()))
-                                    .is_some_and(|input| input.value_type().equality_is_identity()),
-                                QueryOperand::Binding { .. } => false,
-                            }
-                        };
-                        let key = |operand: &QueryOperand| {
-                            matches!(operand, QueryOperand::Binding { binding } if binding == attribute)
-                        };
-                        (key(left) && value(right)) || (value(left) && key(right))
-                    })
-            })
-        };
-        // A pinned thing need not be connected (it is at most one row),
-        // but it still connects the things that join it.
-        let roots = self.root_things();
-        let things: Vec<BindingId> = roots
-            .iter()
-            .copied()
-            .filter(|thing| !pinned(thing))
-            .collect();
-        if things.len() < 2 {
-            return Ok(());
-        }
-        let mut lets = BTreeMap::new();
-        let mut calls = BTreeMap::new();
-        for pattern in &self.patterns {
-            match pattern {
-                Pattern::Let { binding, expr } => {
-                    lets.insert(*binding, expr);
-                }
-                Pattern::Read(read) => walk(std::slice::from_ref(read), &mut |pattern| {
-                    if let QueryPattern::FunctionCall {
-                        arguments,
-                        assigned,
-                        ..
-                    } = pattern
-                    {
-                        calls.insert(*assigned, arguments);
-                    }
-                }),
-                Pattern::Iid { .. } => {}
-            }
-        }
-        // The created bindings a binding's value depends on.
-        let anchors = |binding: BindingId| {
-            let mut found = BTreeSet::new();
-            let mut pending = vec![binding];
-            let mut seen = BTreeSet::new();
-            while let Some(next) = pending.pop() {
-                if !seen.insert(next) {
-                    continue;
-                }
-                match self.origins.get(usize::from(next.get())) {
-                    Some(Origin::Thing(_)) => {
-                        found.insert(next);
-                    }
-                    Some(Origin::Field { owner, .. }) => pending.push(*owner),
-                    Some(Origin::Site { .. } | Origin::Named) => {
-                        if let Some(expr) = lets.get(&next) {
-                            expr_bindings(&mut (*expr).clone(), &mut |read| pending.push(*read));
-                        }
-                    }
-                    Some(Origin::Function(_)) => {
-                        for argument in calls.get(&next).into_iter().flat_map(|a| a.iter()) {
-                            if let QueryOperand::Binding { binding } = argument {
-                                pending.push(*binding);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            found
-        };
-        let mut parent: BTreeMap<BindingId, BindingId> =
-            roots.iter().map(|thing| (*thing, *thing)).collect();
-        fn root(parent: &mut BTreeMap<BindingId, BindingId>, binding: BindingId) -> BindingId {
-            let next = parent.get(&binding).copied().unwrap_or(binding);
-            if next == binding {
-                return binding;
-            }
-            let top = root(parent, next);
-            parent.insert(binding, top);
-            top
-        }
-        fn join(parent: &mut BTreeMap<BindingId, BindingId>, group: BTreeSet<BindingId>) {
-            let group: Vec<_> = group
-                .into_iter()
-                .filter(|thing| parent.contains_key(thing))
-                .collect();
-            for other in group.iter().skip(1) {
-                let (left, right) = (root(parent, group[0]), root(parent, *other));
-                parent.insert(left, right);
-            }
-        }
-        for pattern in &self.patterns {
-            if let Pattern::Read(read) = pattern {
-                for group in positive_groups(read, &anchors) {
-                    join(&mut parent, group);
-                }
-            }
-        }
-        for stage in &self.stages {
-            for group in write_groups(stage, &anchors) {
-                join(&mut parent, group);
-            }
-        }
-        for (left, right) in crosses {
-            let mut group = anchors(*left);
-            group.extend(anchors(*right));
-            join(&mut parent, group);
-        }
-        let first = root(&mut parent, things[0]);
-        if things
-            .iter()
-            .all(|thing| root(&mut parent, *thing) == first)
-        {
-            Ok(())
-        } else {
-            Err(invalid(
-                ErrorCode::QUERY_PLAN_DISCONNECTED,
-                "created bindings that no pattern connects need an explicit cross join",
-            ))
-        }
-    }
-
     /// Complete the sorts `tie_breaks` names, and order a deletion
     /// snapshot's windows: its capture and its delete are two statements
     /// over one prefix, which must cut the same rows, so each window
@@ -1504,12 +1257,10 @@ impl ReadPlan {
     /// Put the plan in its canonical form.
     pub(super) fn canonical(
         mut self,
-        crosses: &BTreeSet<(BindingId, BindingId)>,
         schema: &DeclaredSchema,
         semantics: &ManagedSemanticSchemaFingerprint,
         tie_breaks: &BTreeSet<usize>,
     ) -> Result<Self, Diagnostic> {
-        self.connected(crosses, schema)?;
         let facts = super::lint::Facts {
             index: SchemaIndex::new(schema),
             profile: plan_profile(semantics)?,
@@ -1521,85 +1272,6 @@ impl ReadPlan {
         let parameters = self.parameters();
         self.names(&parameters)?;
         Ok(self)
-    }
-}
-
-/// The groups of created bindings a positive pattern definitely connects:
-/// a disjunction connects the pairs every branch connects, each branch
-/// joining transitively through its own things too; `not` and `try`
-/// connect nothing.
-fn positive_groups(
-    pattern: &QueryPattern,
-    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
-) -> Vec<BTreeSet<BindingId>> {
-    let operand = |operand: &QueryOperand| match operand {
-        QueryOperand::Binding { binding } => anchors(*binding),
-        _ => BTreeSet::new(),
-    };
-    match pattern {
-        QueryPattern::Links {
-            players, relation, ..
-        } => {
-            let mut group = anchors(*relation);
-            for player in players {
-                group.extend(anchors(player.player()));
-            }
-            vec![group]
-        }
-        QueryPattern::Value { left, right, .. } => {
-            let mut group = operand(left);
-            group.extend(operand(right));
-            vec![group]
-        }
-        QueryPattern::Reachable { source, target, .. } => {
-            let mut group = anchors(*source);
-            group.extend(anchors(*target));
-            vec![group]
-        }
-        QueryPattern::FunctionCall { arguments, .. } => {
-            vec![arguments.iter().flat_map(operand).collect()]
-        }
-        QueryPattern::Or { branches } => {
-            let pairs = |branch: &Vec<QueryPattern>| {
-                let mut components: Vec<BTreeSet<BindingId>> = Vec::new();
-                for group in branch
-                    .iter()
-                    .flat_map(|pattern| positive_groups(pattern, anchors))
-                {
-                    let (joined, apart): (Vec<_>, Vec<_>) = components
-                        .into_iter()
-                        .partition(|component| !component.is_disjoint(&group));
-                    let mut merged = group;
-                    for component in joined {
-                        merged.extend(component);
-                    }
-                    components = apart;
-                    components.push(merged);
-                }
-                let mut pairs = BTreeSet::new();
-                for component in components {
-                    let members: Vec<_> = component.into_iter().collect();
-                    for (index, left) in members.iter().enumerate() {
-                        for right in &members[index + 1..] {
-                            pairs.insert((*left, *right));
-                        }
-                    }
-                }
-                pairs
-            };
-            let mut branches = branches.iter();
-            let Some(first) = branches.next() else {
-                return vec![];
-            };
-            branches
-                .fold(pairs(first), |common, branch| {
-                    common.intersection(&pairs(branch)).copied().collect()
-                })
-                .into_iter()
-                .map(|(left, right)| BTreeSet::from([left, right]))
-                .collect()
-        }
-        _ => vec![],
     }
 }
 

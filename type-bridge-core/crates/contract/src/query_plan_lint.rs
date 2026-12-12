@@ -114,6 +114,10 @@ impl LintEntry {
 /// The lints, one entry each.
 pub const LINTS: &[LintEntry] = &[
     LintEntry {
+        code: ErrorCode::LINT_DISCONNECTED,
+        detect: disconnected,
+    },
+    LintEntry {
         code: ErrorCode::LINT_WINDOW_ORDER,
         detect: window_order,
     },
@@ -127,12 +131,13 @@ pub const LINTS: &[LintEntry] = &[
     },
 ];
 
-/// What a detector reads: the plan, its schema, and which window the
-/// library wrote itself.
+/// What a detector reads: the plan, its schema, which window the library
+/// wrote itself, and the pairs of things the caller crossed.
 pub struct Scan<'a> {
     plan: &'a QueryPlan,
     facts: Facts<'a>,
     utility_window: Option<usize>,
+    crosses: &'a BTreeSet<(BindingId, BindingId)>,
 }
 
 /// The schema a scope is read against: which fields are keys and which a
@@ -144,7 +149,8 @@ pub(super) struct Facts<'a> {
 
 /// The lints of `plan`, in stage order. `utility_window` says the plan's
 /// last `limit` is the library's own (the default row cap or `one()`'s
-/// `limit 2`), not the caller's.
+/// `limit 2`), not the caller's; `crosses` are the pairs of things the
+/// caller crossed ([`PlanBuilder::crosses`]).
 ///
 /// # Errors
 ///
@@ -153,8 +159,10 @@ pub fn plan_lints(
     plan: &QueryPlan,
     schema: &DeclaredSchema,
     utility_window: bool,
+    crosses: &BTreeSet<(BindingId, BindingId)>,
 ) -> Result<Vec<Lint>, Diagnostic> {
     let scan = Scan {
+        crosses,
         plan,
         facts: Facts {
             index: SchemaIndex::new(schema),
@@ -197,8 +205,9 @@ pub fn snapshot_lints(
     built: &QueryPlan,
     schema: &DeclaredSchema,
     utility_window: bool,
+    crosses: &BTreeSet<(BindingId, BindingId)>,
 ) -> Result<Vec<Lint>, Diagnostic> {
-    Ok(plan_lints(written, schema, utility_window)?
+    Ok(plan_lints(written, schema, utility_window, crosses)?
         .into_iter()
         .map(|lint| {
             let kind = std::mem::discriminant(&written.pipeline()[lint.stage]);
@@ -532,6 +541,256 @@ fn window_order(scan: &Scan<'_>) -> Vec<usize> {
         })
         .map(|(index, _)| index)
         .collect()
+}
+
+/// `lint_disconnected`: things of the leading match (outside `not`, `try`
+/// and `or`) that no positive pattern, write link or cross connects;
+/// TypeDB answers every combination of their matches. `links`,
+/// `reachable`, a function call and a value comparison connect the things
+/// whose fields, IIDs or lets they read; an `or` connects the pairs every
+/// branch connects; the players of an inserted or put thing, and a linked
+/// or unlinked relation and player, are connected. A thing pinned by a key
+/// or IID is at most one row and need not be connected, but it connects
+/// the things that join it.
+fn disconnected(scan: &Scan<'_>) -> Vec<usize> {
+    let pipeline = scan.plan.pipeline();
+    let Some(Stage::Match { patterns }) = pipeline.first() else {
+        return vec![];
+    };
+    let roots: BTreeSet<BindingId> = patterns
+        .iter()
+        .filter_map(|pattern| match pattern {
+            Pattern::Read(QueryPattern::Isa {
+                binding, type_id, ..
+            }) if matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) => Some(*binding),
+            _ => None,
+        })
+        .collect();
+    let pinned = scan.facts.scope(&pipeline[..1]).pinned;
+    // What a binding is derived from: a field from its owner, a `let` and
+    // a function's result from what they read.
+    let mut sources: BTreeMap<BindingId, Vec<BindingId>> = BTreeMap::new();
+    let mut derive = |pattern: &QueryPattern| match pattern {
+        QueryPattern::Has {
+            attribute, owner, ..
+        }
+        | QueryPattern::HasType {
+            attribute, owner, ..
+        } => {
+            sources.insert(*attribute, vec![*owner]);
+        }
+        QueryPattern::Let { binding, expr } => {
+            let mut reads = Vec::new();
+            expr.visit_bindings(&mut |read| reads.push(read));
+            sources.insert(*binding, reads);
+        }
+        QueryPattern::FunctionCall {
+            assigned,
+            arguments,
+            ..
+        } => {
+            let reads = arguments.iter().filter_map(|argument| match argument {
+                QueryOperand::Binding { binding } => Some(*binding),
+                _ => None,
+            });
+            sources.insert(*assigned, reads.collect());
+        }
+        _ => {}
+    };
+    for stage in pipeline {
+        let Stage::Match { patterns } = stage else {
+            continue;
+        };
+        for pattern in patterns {
+            match pattern {
+                Pattern::Read(read) => walk_positive(read, &mut derive),
+                Pattern::Let { binding, expr } => {
+                    derive(&QueryPattern::Let {
+                        binding: *binding,
+                        expr: expr.clone(),
+                    });
+                }
+                Pattern::Iid { .. } => {}
+            }
+        }
+    }
+    // The things a binding's value depends on.
+    let anchors = |binding: BindingId| {
+        let mut found = BTreeSet::new();
+        let mut pending = vec![binding];
+        let mut seen = BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            if seen.insert(next) {
+                match sources.get(&next) {
+                    Some(reads) => pending.extend(reads),
+                    None => {
+                        found.insert(next);
+                    }
+                }
+            }
+        }
+        found
+    };
+    let mut groups: Vec<BTreeSet<BindingId>> = Vec::new();
+    for pattern in patterns {
+        if let Pattern::Read(read) = pattern {
+            groups.extend(positive_groups(read, &anchors));
+        }
+    }
+    for stage in pipeline {
+        groups.extend(write_groups(stage, &anchors));
+    }
+    for (left, right) in scan.crosses {
+        let mut group = anchors(*left);
+        group.extend(anchors(*right));
+        groups.push(group);
+    }
+    let mut components: Vec<BTreeSet<BindingId>> =
+        roots.iter().map(|root| BTreeSet::from([*root])).collect();
+    for group in groups {
+        let (joined, apart): (Vec<_>, Vec<_>) = components
+            .into_iter()
+            .partition(|component| !component.is_disjoint(&group));
+        components = apart;
+        components.push(joined.into_iter().flatten().collect());
+    }
+    let unpinned = components
+        .iter()
+        .filter(|component| component.iter().any(|thing| !pinned.contains(thing)))
+        .count();
+    if unpinned > 1 { vec![0] } else { vec![] }
+}
+
+/// The created bindings a write stage relates: the players of an inserted
+/// or put thing, and a relation with a player it links or unlinks.
+fn write_groups(
+    stage: &Stage,
+    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
+) -> Vec<BTreeSet<BindingId>> {
+    let pair = |relation: BindingId, player: BindingId| {
+        let mut group = anchors(relation);
+        group.extend(anchors(player));
+        group
+    };
+    match stage {
+        Stage::Insert { things } | Stage::Put { things, .. } => things
+            .iter()
+            .map(|thing| {
+                thing
+                    .players
+                    .iter()
+                    .flat_map(|(_, player)| anchors(*player))
+                    .collect()
+            })
+            .collect(),
+        Stage::Update { sets } => sets
+            .iter()
+            .filter_map(|set| match set {
+                Set::Link {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                Set::Field { .. } => None,
+            })
+            .collect(),
+        Stage::Attach { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                AttachItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                AttachItem::Has { .. } => None,
+            })
+            .collect(),
+        Stage::Delete { items } => items
+            .iter()
+            .filter_map(|item| match item {
+                DeleteItem::Links {
+                    relation, player, ..
+                } => Some(pair(*relation, *player)),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// The groups of created bindings a positive pattern definitely connects:
+/// a disjunction connects the pairs every branch connects, each branch
+/// joining transitively through its own things too; `not` and `try`
+/// connect nothing.
+fn positive_groups(
+    pattern: &QueryPattern,
+    anchors: &dyn Fn(BindingId) -> BTreeSet<BindingId>,
+) -> Vec<BTreeSet<BindingId>> {
+    let operand = |operand: &QueryOperand| match operand {
+        QueryOperand::Binding { binding } => anchors(*binding),
+        _ => BTreeSet::new(),
+    };
+    match pattern {
+        QueryPattern::Links {
+            players, relation, ..
+        } => {
+            let mut group = anchors(*relation);
+            for player in players {
+                group.extend(anchors(player.player()));
+            }
+            vec![group]
+        }
+        QueryPattern::Value { left, right, .. } => {
+            let mut group = operand(left);
+            group.extend(operand(right));
+            vec![group]
+        }
+        QueryPattern::Reachable { source, target, .. } => {
+            let mut group = anchors(*source);
+            group.extend(anchors(*target));
+            vec![group]
+        }
+        QueryPattern::FunctionCall { arguments, .. } => {
+            vec![arguments.iter().flat_map(operand).collect()]
+        }
+        QueryPattern::Or { branches } => {
+            let pairs = |branch: &Vec<QueryPattern>| {
+                let mut components: Vec<BTreeSet<BindingId>> = Vec::new();
+                for group in branch
+                    .iter()
+                    .flat_map(|pattern| positive_groups(pattern, anchors))
+                {
+                    let (joined, apart): (Vec<_>, Vec<_>) = components
+                        .into_iter()
+                        .partition(|component| !component.is_disjoint(&group));
+                    let mut merged = group;
+                    for component in joined {
+                        merged.extend(component);
+                    }
+                    components = apart;
+                    components.push(merged);
+                }
+                let mut pairs = BTreeSet::new();
+                for component in components {
+                    let members: Vec<_> = component.into_iter().collect();
+                    for (index, left) in members.iter().enumerate() {
+                        for right in &members[index + 1..] {
+                            pairs.insert((*left, *right));
+                        }
+                    }
+                }
+                pairs
+            };
+            let mut branches = branches.iter();
+            let Some(first) = branches.next() else {
+                return vec![];
+            };
+            branches
+                .fold(pairs(first), |common, branch| {
+                    common.intersection(&pairs(branch)).copied().collect()
+                })
+                .into_iter()
+                .map(|(left, right)| BTreeSet::from([left, right]))
+                .collect()
+        }
+        _ => vec![],
+    }
 }
 
 /// `lint_set_values`: an update of a thing whose value can differ between

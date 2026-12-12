@@ -483,10 +483,10 @@ impl PlanBuilder {
         self
     }
 
-    /// Allow a read to pair `left` and `right` although no pattern relates
-    /// them: every combination of their matches is a row. A read whose
-    /// created bindings no pattern connects is otherwise refused with
-    /// `query_plan_disconnected`.
+    /// Say that a read pairs the things `left` and `right` although no
+    /// pattern relates them: every combination of their matches is a row,
+    /// as TypeDB answers it either way. It is not part of the plan bytes;
+    /// it silences `lint_disconnected` for the pair.
     pub fn cross(&mut self, left: BindingId, right: BindingId) -> &mut Self {
         let known = |binding: BindingId| usize::from(binding.get()) < self.bindings.len();
         if known(left) && known(right) {
@@ -498,6 +498,14 @@ impl PlanBuilder {
             ));
         }
         self
+    }
+
+    /// The pairs [`Self::cross`] named, smaller binding first. A created
+    /// thing keeps its binding in the built plan, so the pairs name the
+    /// plan's things.
+    #[must_use]
+    pub const fn crosses(&self) -> &BTreeSet<(BindingId, BindingId)> {
+        &self.crosses
     }
 
     /// Bind the scalar result of the schema function `function` called with
@@ -1671,7 +1679,7 @@ impl PlanBuilder {
                 rows: self.rows.clone(),
                 implicit: self.implicit_inputs && !self.bulk_inputs,
             }
-            .canonical(&self.crosses, schema, &semantics, &tie_breaks)?;
+            .canonical(schema, &semantics, &tie_breaks)?;
             let mut pipeline = Vec::with_capacity(read.stages.len() + 2);
             if !read.patterns.is_empty() {
                 pipeline.push(Stage::Match {

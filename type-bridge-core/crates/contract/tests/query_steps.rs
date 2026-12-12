@@ -311,53 +311,17 @@ fn refinements_share_one_variable_and_roots_do_not() {
             .fingerprint()
             .unwrap()
     );
-    // Two roots are two variables; nothing connects them, so the plan needs
-    // a cross join.
+    // Two roots are two variables; nothing connects them, so every pair is
+    // a row. A cross says so and is not part of the plan.
     let other = Thing::exact(entity("item"));
     assert!(!other.same(&item));
-    let apart = select(vec![
+    let apart = build(&select(vec![
         Column::Model(item.clone()),
         Column::Model(other.clone()),
-    ]);
-    assert_eq!(refusal(&apart), "query_plan_disconnected");
+    ]));
+    assert_eq!(things(&apart), 2);
     let crossed = build(&cross(&item, &other));
-    assert_eq!(things(&crossed), 2);
-}
-
-#[test]
-fn at_most_one_lookups_need_no_connection() {
-    let item = Thing::get(
-        entity("item"),
-        attribute("item-id"),
-        Value::literal(text("item-1")),
-    );
-    let buyer = Thing::exact(entity("account"));
-    let rows = select(vec![Column::Model(item), Column::Model(buyer)]);
-    assert_eq!(build(&rows).operation(), Operation::Rows);
-
-    let pin = |iid| {
-        let t = Thing::exact(entity("account"));
-        t.and(
-            t.iid()
-                .compare(ValueComparator::Equal, &Value::literal(text(iid))),
-        )
-    };
-    let a = pin("0x1e00000000000000000001");
-    let b = pin("0x1e00000000000000000002");
-    let pair =
-        |x: &Thing, y: &Thing| select(vec![Column::Model(x.clone()), Column::Model(y.clone())]);
-    build(&pair(&a, &b));
-    let source = b.and(b.has(attribute("score")));
-    build(
-        &a.set(vec![(field("score"), source.field(attribute("score")))])
-            .count(),
-    );
-    let apart = select(vec![
-        Column::Model(a),
-        Column::Model(Thing::exact(entity("account"))),
-        Column::Model(Thing::exact(entity("item"))),
-    ]);
-    assert_eq!(refusal(&apart), "query_plan_disconnected");
+    assert_eq!(apart.fingerprint().unwrap(), crossed.fingerprint().unwrap());
 }
 
 #[test]

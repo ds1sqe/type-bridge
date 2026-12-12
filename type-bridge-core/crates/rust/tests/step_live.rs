@@ -162,14 +162,19 @@ async fn joined_writes_return_and_store_their_models_on_both_routes() -> type_br
             [Some(1), Some(5)]
         );
         // A set value read from a second scan of items that no pattern
-        // connects to the first is refused before anything is sent: two
-        // unconnected bindings need an explicit cross join.
-        let refused = db
+        // connects to the first: TypeDB answers every pair of the two items
+        // and sets each item once per pair, so one of the stocks stays.
+        let paired: Vec<Item> = db
             .write(Item::all().set(Item::STOCK, Item::all().stock()))
-            .await
-            .unwrap_err();
-        assert_eq!(refused.code(), "query_plan_disconnected");
-        assert_eq!(db.read(Item::all().sort(Item::ITEM_ID)).await?, stocks);
+            .await?;
+        assert_eq!(paired.len(), 4, "{route}: every pair of two items");
+        let stocks = db.read(Item::all().sort(Item::ITEM_ID)).await?;
+        assert!(
+            stocks
+                .iter()
+                .all(|item| [Some(1), Some(5)].contains(&item.stock)),
+            "{route}: {stocks:?}"
+        );
 
         // TypeDB checks the required account key at commit. The purchase
         // fixture also lets us construct an insert that omits it.

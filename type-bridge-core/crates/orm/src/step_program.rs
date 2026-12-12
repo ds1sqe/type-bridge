@@ -111,6 +111,7 @@ impl StepProgram {
         let authority = MatchRequestAdapterAuthority::from_registry(&registry)?;
         let utility_window = recorded.utility_window();
         let caller_window = recorded.caller_window();
+        let crosses = recorded.builder.crosses().clone();
         let semantics = authority
             .context()
             .managed_state()
@@ -124,7 +125,8 @@ impl StepProgram {
             matches_nothing,
         } = recorded;
         let rows = answer_rows(&result);
-        let lints = |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window);
+        let lints =
+            |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window, &crosses);
         let (body, found) = match models {
             Models::None => {
                 let (plans, found) = built(
@@ -202,9 +204,13 @@ impl StepProgram {
                 builder.fetch_held(thing, roles);
                 let plan = builder.build(authority.declared(), semantics)?;
                 let found = match &written {
-                    Some(written) => {
-                        snapshot_lints(written, &plan, authority.declared(), utility_window)?
-                    }
+                    Some(written) => snapshot_lints(
+                        written,
+                        &plan,
+                        authority.declared(),
+                        utility_window,
+                        &crosses,
+                    )?,
                     None => lints(&plan)?,
                 };
                 let mut stack = crate::match_request::build_plan_fetch_stack(
@@ -768,7 +774,7 @@ fn built(
     )?;
     // An empty list of rows sends no statement, so it has none to lint.
     let lints = match built.plans().first() {
-        Some(plan) => plan_lints(plan, declared, utility_window)?,
+        Some(plan) => plan_lints(plan, declared, utility_window, builder.crosses())?,
         None => Vec::new(),
     };
     let plans = built.plans().to_vec();

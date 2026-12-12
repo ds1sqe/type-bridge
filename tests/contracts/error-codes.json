@@ -3077,6 +3077,11 @@
     },
     {
       "category": "invalid_plan",
+      "code": "lint_disconnected",
+      "message": "things of the leading match that no pattern connects: TypeDB answers every combination of their matches; cross declares the product meant"
+    },
+    {
+      "category": "invalid_plan",
       "code": "lint_set_values",
       "message": "an update writes a value that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays"
     },
@@ -7729,11 +7734,6 @@
       "category": "invalid_plan",
       "code": "query_plan_delete_untyped_thing",
       "message": "thing deletion requires a typed thing binding"
-    },
-    {
-      "category": "invalid_plan",
-      "code": "query_plan_disconnected",
-      "message": "created bindings that no pattern connects need an explicit cross join"
     },
     {
       "category": "resource_limit",

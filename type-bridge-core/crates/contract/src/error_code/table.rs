@@ -685,6 +685,7 @@ codes! {
     LEGACY_WRITER_DATA_PLAN_SHAPE = "legacy_writer_data_plan_shape", InvalidContract, "legacy writer guard contradicts its frozen schema";
     LIFECYCLE_HOOK_FAILED = "lifecycle_hook_failed", Internal, "A lifecycle hook failed";
     LIFECYCLE_HOOK_REJECTED = "lifecycle_hook_rejected", InvalidInput, "A lifecycle hook rejected the operation";
+    LINT_DISCONNECTED = "lint_disconnected", InvalidPlan, "things of the leading match that no pattern connects: TypeDB answers every combination of their matches; cross declares the product meant";
     LINT_SET_VALUES = "lint_set_values", InvalidPlan, "an update writes a value that can differ between two rows of the same thing: TypeDB writes each row in turn and the last row's value stays";
     LINT_WINDOW_ORDER = "lint_window_order", InvalidPlan, "a limit or offset cuts rows whose order is not fixed: no sort since the last match or reduce, or a sort that can tie";
     LINT_WRITE_PER_ROW = "lint_write_per_row", InvalidPlan, "an insert or put after a match reads nothing the matched rows differ by: it writes the same once per row";
@@ -1751,7 +1752,6 @@ codes! {
     QUERY_PLAN_COMPATIBILITY_VALUE_LIMIT = "query_plan_compatibility_value_limit", ResourceLimit, "compatibility value bytes overflow the bounded artifact domain";
     QUERY_PLAN_DELETE_OWNERSHIP_VALUE_TYPE = "query_plan_delete_ownership_value_type", InvalidPlan, "selective ownership deletion requires a bound attribute of the field type or a subtype";
     QUERY_PLAN_DELETE_UNTYPED_THING = "query_plan_delete_untyped_thing", InvalidPlan, "thing deletion requires a typed thing binding";
-    QUERY_PLAN_DISCONNECTED = "query_plan_disconnected", InvalidPlan, "created bindings that no pattern connects need an explicit cross join";
     QUERY_PLAN_DISJUNCTION_TERM_LIMIT = "query_plan_disjunction_term_limit", ResourceLimit, "disjunction branches are empty or exceed the boolean-term ceiling";
     QUERY_PLAN_DUPLICATE_LOCAL_FUNCTION = "query_plan_duplicate_local_function", InvalidPlan, "plan-local function names must be unique";
     // Several sites use this code with different texts.
