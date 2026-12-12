@@ -590,13 +590,10 @@ fn negation_witness_topology_and_caller_limits_fail_closed() {
         AssertionExpectation::NoRows,
     )
     .expect("contract-valid disconnected plan");
-    assert_eq!(
-        validate_migration_assertion_plan(&disconnected, &context, StructuralLimits::CANONICAL,)
-            .expect_err("disconnected topology")
-            .code()
-            .as_str(),
-        "migration_assertion_disconnected_topology"
-    );
+    // TypeDB answers every pair of a person and a company; so does the
+    // assertion.
+    validate_migration_assertion_plan(&disconnected, &context, StructuralLimits::CANONICAL)
+        .expect("a disconnected assertion runs as TypeDB runs it");
 
     let limits = StructuralLimits {
         selected_slots: 0,

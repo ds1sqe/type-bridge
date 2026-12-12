@@ -705,19 +705,10 @@ order:
   step ([Statements as steps](#statements-as-steps)) and a deletion
   snapshot's windows are the IID terms it writes.
 
-A plan refuses bindings created in its leading match (outside `not`,
-`optional` and `or`) that no positive pattern connects:
-`query_plan_disconnected`. `links`, `reachable`, a function call, and a
-value comparison connect the things whose fields, IIDs or lets they read; an
-`or` connects the pairs every branch connects, each branch joining
-transitively, through things of its own too; `not`, `optional` and a `let`
-alone connect nothing. `cross(left, right)` declares a cross join and
-is not part of the plan bytes. In a write, the players of an inserted or put
-thing, and a linked or unlinked relation and player, count as connected. A
-thing pinned by a key lookup (its `@key` attribute equal to a literal or an
-input, in a domain where equality identifies the stored key) multiplies
-rows by at most one and needs no connection, in reads and
-writes.
+A plan runs bindings created in its leading match that no positive
+pattern connects as TypeDB runs them, answering every combination of their
+matches. `cross(left, right)` says the product is meant and is not part of
+the plan bytes.
 
 `optional` is the public form of TypeQL `try`: bindings created inside it
 are optional columns, `null` in a row where the block does not match. They

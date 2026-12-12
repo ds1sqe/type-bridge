@@ -279,7 +279,7 @@ impl ValidatedMigrationAssertionPlan {
     }
 }
 
-/// Validate topology and exact effective schema domains without provider I/O.
+/// Validate scopes and exact effective schema domains without provider I/O.
 pub fn validate_migration_assertion_plan(
     plan: &MigrationAssertionPlan,
     context: &MigrationAssertionValidationContext<'_>,
@@ -313,7 +313,6 @@ pub fn validate_migration_assertion_plan(
         &[],
         schema,
         &BTreeMap::new(),
-        &BTreeSet::new(),
         &ASSERTION_ENGINE_CODES,
     )?;
 
@@ -500,10 +499,6 @@ const ASSERTION_ENGINE_CODES: engine::EngineCodes = engine::EngineCodes {
     nonuniform_value_domain: engine::EngineCode {
         code: ErrorCode::MIGRATION_ASSERTION_NONUNIFORM_VALUE_DOMAIN,
         message: "binding domain mixes incompatible scalar domains",
-    },
-    disconnected_topology: engine::EngineCode {
-        code: ErrorCode::MIGRATION_ASSERTION_DISCONNECTED_TOPOLOGY,
-        message: "positive assertion bindings form a disconnected cross join",
     },
     // Assertion plans cannot express input operands or function calls;
     // these entries never fire.

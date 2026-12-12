@@ -906,7 +906,6 @@ package that embeds those bytes.
 - Schema and projection fingerprints are verified at package installation.
 - Only exact registered generated classes and tokens are accepted.
 - Queries are immutable and package-scoped.
-- Disconnected selections fail unless cross joins are explicit.
 - Result evidence is revalidated before hydration.
 - Remote limits and capability advertisements fail closed.
 - No query reads the live schema or compares authority fingerprints; a

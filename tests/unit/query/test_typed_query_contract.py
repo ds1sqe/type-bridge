@@ -132,7 +132,6 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
     assert actual == {
         "selection.duplicate-handle": ("invalid_plan", "duplicate_selection"),
         "selection.seventeen-slot-rejection": ("invalid_plan", "selection_cap_exceeded"),
-        "topology.disconnected": ("invalid_plan", "disconnected_plan"),
         "boolean.or-definite-binding": ("invalid_plan", "partial_or_binding"),
         "boolean.not-unattached-reference": ("invalid_plan", "unattached_binding"),
         "references.cross-owner-field": ("invalid_plan", "cross_owner_field"),

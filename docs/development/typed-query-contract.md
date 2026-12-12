@@ -159,9 +159,7 @@ async def selection_shapes() -> None:
 
 Fields and roles are bound through their owning variables. Python string
 helpers take the corresponding typed string attribute while TypeScript helpers
-take a string; only `like` interprets that value as a regex. A disconnected
-graph is invalid unless topology-level cross-join permission names its
-components.
+take a string; only `like` interprets that value as a regex.
 
 <!-- typed-query-example: python-topology-and-strings -->
 ```python
@@ -425,9 +423,6 @@ reimplement the identity rules in a fixture interpreter.
 
 ## Graph Topology and Boolean Binding
 
-- All selected and hidden positive bindings form one connected typed graph.
-  Disconnected positive components fail unless `allow_cross_join` explicitly
-  names the component connection.
 - Every predicate binding is selected or attached through `match(...)`.
 - Cycles are valid.
 - Variables exported from `OR` are definitely bound in every branch. One
@@ -836,7 +831,7 @@ provider exception. Rust error categories survive every generated binding
 boundary.
 
 Stable codes are case-specific and are not aliases for broad prose labels. For
-example, disconnected topology is `disconnected_plan`, partial OR export is
+example, partial OR export is
 `partial_or_binding`, missing provider support is
 `missing_provider_capability` with the feature in structured details, and a
 wrong result shape is `result_shape_mismatch`. Cross-owner fields, cross-owner

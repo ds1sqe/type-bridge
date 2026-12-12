@@ -337,7 +337,6 @@ codes! {
     DIRECT_CONNECTION_USERNAME_EMPTY = "direct_connection_username_empty", InvalidInput, "The username is empty";
     DIRECT_CONNECTION_USERNAME_LIMIT_EXCEEDED = "direct_connection_username_limit_exceeded", ResourceLimit, "The username exceeds its stable byte ceiling";
     DIRECT_TLS_CUSTOM_ROOT_PATH_EMPTY = "direct_tls_custom_root_path_empty", InvalidInput, "Custom-root TLS requires a nonempty trust path";
-    DISCONNECTED_PLAN = "disconnected_plan", InvalidPlan, "positive match graph is disconnected without explicit cross-join permission";
     DISTINCT_ON_SINGULAR_SELECTION = "distinct_on_singular_selection", InvalidPlan, "distinctness applies only to collection selections";
     // Several sites use this code with different texts.
     DISTINCT_REQUIRES_ORDERED_COLLECTION = "distinct_requires_ordered_collection", InvalidContract, "Distinct requires ordered collection";
@@ -803,7 +802,6 @@ codes! {
     MIGRATION_ASSERTION_CAPABILITY_MISMATCH = "migration_assertion_capability_mismatch", Integrity, "assertion required capabilities are not syntax-derived";
     // Several sites use this code with different texts.
     MIGRATION_ASSERTION_DECLARED_IDENTITY_MISMATCH = "migration_assertion_declared_identity_mismatch", Integrity, "Migration assertion declared identity mismatch";
-    MIGRATION_ASSERTION_DISCONNECTED_TOPOLOGY = "migration_assertion_disconnected_topology", InvalidContract, "positive assertion bindings form a disconnected cross join";
     MIGRATION_ASSERTION_DUPLICATE_BINDING_SET_MEMBER = "migration_assertion_duplicate_binding_set_member", InvalidContract, "A migration assertion binding set repeats a member";
     MIGRATION_ASSERTION_DUPLICATE_VARIABLE = "migration_assertion_duplicate_variable", InvalidContract, "assertion query variables must be unique";
     MIGRATION_ASSERTION_EMPTY_DOMAIN = "migration_assertion_empty_domain", InvalidContract, "schema validation reduced a binding to an empty runtime domain";

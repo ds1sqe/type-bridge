@@ -5,7 +5,7 @@
 //! structural limits, descriptor ownership, expression topology, result shape,
 //! stable ordering, and the request-relevant schema fingerprint.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use type_bridge_contract::error_code::ErrorCode;
 
@@ -217,7 +217,6 @@ pub fn validate_match_request_with_limits(
     validate_version_and_structure(limits, &request)?;
     let bindings = resolve_bindings(registry, &request)?;
     validate_expression(registry, &request, &bindings)?;
-    validate_topology(&request)?;
     let (stable_order, collection_orders) = validate_operation(registry, &request, &bindings)?;
     let schema_fingerprint = fingerprint_for_request(registry, &request)?;
     let required_capabilities = derive_required_capabilities(&request);
@@ -1249,132 +1248,6 @@ fn validate_or_exports(expression: &MatchExpr) -> Result<BTreeSet<BindingId>, Ma
     }
 }
 
-fn validate_topology(request: &MatchRequest) -> Result<(), MatchError> {
-    if request.plan.bindings.len() <= 1 {
-        return Ok(());
-    }
-    let mut adjacency: BTreeMap<BindingId, BTreeSet<BindingId>> = request
-        .plan
-        .bindings
-        .iter()
-        .map(|binding| (binding.id, BTreeSet::new()))
-        .collect();
-    if let Some(predicate) = &request.plan.predicate {
-        for (left, right) in definite_positive_edges(predicate, false) {
-            adjacency.entry(left).or_default().insert(right);
-            adjacency.entry(right).or_default().insert(left);
-        }
-    }
-    for pair in &request.plan.allowed_cross_joins {
-        adjacency.entry(pair.left).or_default().insert(pair.right);
-        adjacency.entry(pair.right).or_default().insert(pair.left);
-    }
-
-    let start = request.plan.bindings[0].id;
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::from([start]);
-    while let Some(binding) = queue.pop_front() {
-        if visited.insert(binding) {
-            queue.extend(adjacency[&binding].iter().copied());
-        }
-    }
-    if visited.len() != request.plan.bindings.len() {
-        return Err(MatchError::new(
-            ErrorCode::DISCONNECTED_PLAN,
-            "positive match graph is disconnected without explicit cross-join permission",
-        )
-        .at(MatchErrorPathSegment::Plan)
-        .with_detail(
-            "unreachable_bindings",
-            request
-                .plan
-                .bindings
-                .iter()
-                .filter(|binding| !visited.contains(&binding.id))
-                .map(|binding| binding.id.to_string())
-                .collect::<Vec<_>>(),
-        ));
-    }
-    Ok(())
-}
-
-fn definite_positive_edges(
-    expression: &MatchExpr,
-    negated: bool,
-) -> BTreeSet<(BindingId, BindingId)> {
-    if negated {
-        return BTreeSet::new();
-    }
-    match expression {
-        MatchExpr::FieldValue { .. }
-        | MatchExpr::FieldPresence { .. }
-        | MatchExpr::BindingIid { .. } => BTreeSet::new(),
-        MatchExpr::FieldComparison { left, right, .. } => {
-            BTreeSet::from([canonical_edge(left.binding, right.binding)])
-        }
-        MatchExpr::ScalarComparison { left, right, .. } => {
-            let mut bindings = BTreeSet::new();
-            collect_scalar_operand_bindings(left, &mut bindings);
-            collect_scalar_operand_bindings(right, &mut bindings);
-            let bindings = bindings.into_iter().collect::<Vec<_>>();
-            let mut edges = BTreeSet::new();
-            for (index, left) in bindings.iter().enumerate() {
-                for right in &bindings[index + 1..] {
-                    edges.insert(canonical_edge(*left, *right));
-                }
-            }
-            edges
-        }
-        MatchExpr::RoleEdge {
-            relation, player, ..
-        } => BTreeSet::from([canonical_edge(*relation, *player)]),
-        MatchExpr::Reachable { source, target, .. } => {
-            BTreeSet::from([canonical_edge(*source, *target)])
-        }
-        MatchExpr::And { expressions } => expressions
-            .iter()
-            .flat_map(|child| definite_positive_edges(child, false))
-            .collect(),
-        MatchExpr::Or { expressions } => {
-            // A branch connects what its edges join transitively; the
-            // disjunction keeps the pairs every branch connects.
-            let closure = |child: &MatchExpr| {
-                let mut components: Vec<BTreeSet<BindingId>> = Vec::new();
-                for (left, right) in definite_positive_edges(child, false) {
-                    let edge = BTreeSet::from([left, right]);
-                    let (joined, apart): (Vec<_>, Vec<_>) = components
-                        .into_iter()
-                        .partition(|component| !component.is_disjoint(&edge));
-                    let mut merged = edge;
-                    for component in joined {
-                        merged.extend(component);
-                    }
-                    components = apart;
-                    components.push(merged);
-                }
-                let mut pairs = BTreeSet::new();
-                for component in components {
-                    let members: Vec<_> = component.into_iter().collect();
-                    for (index, left) in members.iter().enumerate() {
-                        for right in &members[index + 1..] {
-                            pairs.insert(canonical_edge(*left, *right));
-                        }
-                    }
-                }
-                pairs
-            };
-            let mut children = expressions.iter();
-            let Some(first) = children.next() else {
-                return BTreeSet::new();
-            };
-            children.fold(closure(first), |common, child| {
-                common.intersection(&closure(child)).copied().collect()
-            })
-        }
-        MatchExpr::Not { expression } => definite_positive_edges(expression, true),
-    }
-}
-
 fn collect_scalar_operand_bindings(
     operand: &MatchScalarOperand,
     bindings: &mut BTreeSet<BindingId>,
@@ -2153,14 +2026,6 @@ fn output_slots(output: &FetchShape) -> Box<dyn Iterator<Item = &FetchSlot> + '_
     match output {
         FetchShape::Positional { slots } => Box::new(slots.iter()),
         FetchShape::Named { slots } => Box::new(slots.iter().map(|named| &named.slot)),
-    }
-}
-
-fn canonical_edge(left: BindingId, right: BindingId) -> (BindingId, BindingId) {
-    if left <= right {
-        (left, right)
-    } else {
-        (right, left)
     }
 }
 

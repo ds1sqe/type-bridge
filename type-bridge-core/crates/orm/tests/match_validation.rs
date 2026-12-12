@@ -471,7 +471,8 @@ fn role_player_or_scope_and_positive_connectivity_are_enforced() {
         Some(not_only),
         vec![one(0), one(1), one(2)],
     );
-    assert_eq!(code(request.validate(&registry)), "disconnected_plan");
+    // A person and a company nothing connects: TypeDB answers every pair.
+    assert!(request.validate(&registry).is_ok());
 }
 
 #[test]

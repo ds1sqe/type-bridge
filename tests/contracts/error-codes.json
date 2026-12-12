@@ -1597,11 +1597,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "disconnected_plan",
-      "message": "positive match graph is disconnected without explicit cross-join permission"
-    },
-    {
-      "category": "invalid_plan",
       "code": "distinct_on_singular_selection",
       "message": "distinctness applies only to collection selections"
     },
@@ -3574,11 +3569,6 @@
       "category": "integrity",
       "code": "migration_assertion_declared_identity_mismatch",
       "message": "Migration assertion declared identity mismatch"
-    },
-    {
-      "category": "invalid_contract",
-      "code": "migration_assertion_disconnected_topology",
-      "message": "positive assertion bindings form a disconnected cross join"
     },
     {
       "category": "invalid_contract",

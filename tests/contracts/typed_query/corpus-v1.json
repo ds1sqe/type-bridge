@@ -150,12 +150,12 @@
     },
     {
       "id": "topology.disconnected",
-      "description": "Disconnected positive components without explicit permission fail before execution.",
+      "description": "Disconnected positive components run as TypeDB runs them: every pair of their matches.",
       "features": ["connected_graph"],
-      "operation": "construction",
-      "transaction_mode": "none",
+      "operation": "fetch_rows",
+      "transaction_mode": "owned",
       "input": {"components": [["person"], ["company"]], "allowed_cross_joins": []},
-      "expected": {"outcome": "error", "identity_basis": "none", "multiplicity": "not_applicable", "error_category": "invalid_plan", "error_code": "disconnected_plan", "zero_executor_invocations": true, "zero_data_statements": true},
+      "expected": {"outcome": "success", "identity_basis": "selected_tuple", "multiplicity": "deduplicate_identity", "error_category": null, "error_code": null, "zero_executor_invocations": false, "zero_data_statements": false},
       "examples": {"python": ["python-topology-and-strings"], "typescript": ["typescript-topology-and-strings"]}
     },
     {
