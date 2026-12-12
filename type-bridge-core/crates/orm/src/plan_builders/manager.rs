@@ -2456,13 +2456,13 @@ mod tests {
         let mut historical_rows = ids.clone();
         historical_rows[1] = ids[0].clone();
         let historical = request(&historical_rows);
-        assert_eq!(historical, (219, 110, 2590));
-        assert_eq!(current, (2963, 2854, 0));
+        assert_eq!(historical, (276, 110, 2590));
+        assert_eq!(current, (3020, 2854, 0));
         assert_eq!(
             (historical.0 + historical.1) as u64 + 2 * historical.2,
-            5509
+            5566
         );
-        assert_eq!(current.0 + current.1, 5817);
+        assert_eq!(current.0 + current.1, 5874);
     }
 
     #[test]

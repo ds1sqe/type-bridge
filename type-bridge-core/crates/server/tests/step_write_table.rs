@@ -162,6 +162,20 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
             r#"match $p isa person, has pid "A"; put $n isa note, links (owner: $p); select $p;"#,
             "rows=2 receipts=0 notes=2 updated=0 a-tags=2 n-peers=1 note-x=0",
         ),
+        // A pairs with notes N and M: two rows. The select keeps only A, so
+        // the rows are equal, and the set answers A's model once per row, as
+        // TypeDB answers the statement. Fails if reading the models merges
+        // equal rows (rows=1).
+        (
+            "set-after-select",
+            plan(&[
+                cross(&p, &all_notes),
+                select(vec![Column::Model(p.clone())]),
+                p.set(vec![(field("person", "status"), text("updated"))]),
+            ]),
+            r#"match $p isa person, has pid "A"; $n isa note; select $p; update $p has status "updated";"#,
+            "rows=2 receipts=0 notes=2 updated=1 a-tags=2 n-peers=1 note-x=0",
+        ),
         // One receipt for the one row of A; the put then matches N and M.
         (
             "before-put",

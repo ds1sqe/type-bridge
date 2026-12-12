@@ -2634,21 +2634,36 @@ impl Scope<'_> {
         }
     }
 
-    /// A thing document binds the exact type and each listed role's player
-    /// (optional roles inside `try`) in one match, then fetches the fixed
-    /// keys. Generated names are uppercase, so they cannot collide with
-    /// validated lowercase plan variables.
+    /// A thing document reads the exact type's label in the fetch entry,
+    /// binds each listed role's player (optional roles inside `try`) in one
+    /// match, then fetches the fixed keys. A document without roles or
+    /// computed scalars has no match: a match sees equal rows once, so
+    /// it would merge rows the statement keeps. Generated names are
+    /// uppercase, so they cannot collide with validated lowercase plan
+    /// variables.
     fn fetch(
         &self,
         document: &ThingDocument,
         stages: &mut Vec<tql::Stage>,
     ) -> Result<(), Diagnostic> {
         const TYPE: &str = "PlanFetchType";
+        const LABEL: &str = "PlanFetchLabel";
         let thing = self.name(document.thing)?;
-        let mut patterns = vec![ast(tql::thing(
-            thing,
-            vec![ast(tql::isa(&format!("${TYPE}"), true))?],
-        ))?];
+        let label = ast(tql::fetch_first(
+            vec![tql::match_stage(vec![
+                ast(tql::thing(
+                    thing,
+                    vec![ast(tql::isa(&format!("${TYPE}"), true))?],
+                ))?,
+                ast(tql::let_value(
+                    &[LABEL],
+                    ast(tql::function("label", vec![ast(tql::var(TYPE))?]))?,
+                    false,
+                ))?,
+            ])],
+            LABEL,
+        ))?;
+        let mut patterns = vec![];
         let mut keys = vec![
             "_iid".to_owned(),
             "_type".to_owned(),
@@ -2657,7 +2672,7 @@ impl Scope<'_> {
         let form = self.optional_form;
         let mut values = vec![
             tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(thing))?]))?),
-            tql::fetch_expr(ast(tql::function("label", vec![ast(tql::var(TYPE))?]))?),
+            label,
             ast(tql::fetch_attributes(thing))?,
         ];
         for (index, scalar) in document.scalars.iter().enumerate() {
@@ -2777,7 +2792,9 @@ impl Scope<'_> {
                 ast(tql::fetch_read_attributes(form, &player, optional))?,
             ]);
         }
-        stages.push(self.match_stage(patterns)?);
+        if !patterns.is_empty() {
+            stages.push(self.match_stage(patterns)?);
+        }
         stages.push(ast(tql::fetch(
             keys.iter().map(String::as_str).zip(values).collect(),
         ))?);
@@ -3537,9 +3554,9 @@ mod tests {
             &tql::render(&lowered.query).unwrap(),
             "match $doctor isa! doctor; delete $doctor;",
         );
-        assert_same_ast(&tql::render(&lowered.snapshot.unwrap()).unwrap(),
-            "match $doctor isa! doctor; match $doctor isa! $PlanFetchType;
-             fetch { \"_iid\": iid($doctor), \"_type\": label($PlanFetchType), \"attributes\": { $doctor.* } };"
+        assert_same_ast(
+            &tql::render(&lowered.snapshot.unwrap()).unwrap(),
+            "match $doctor isa! doctor; fetch { \"_iid\": iid($doctor), \"_type\": ( match $doctor isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $doctor.* } };",
         );
     }
 
@@ -3602,7 +3619,7 @@ mod tests {
         assert_same_ast(
             &tql::render(&lowered.snapshot.unwrap()).unwrap(),
             r#"match $purchase isa! purchase;
-               match $purchase isa! $PlanFetchType;
+               match
                  try { $purchase links (buyer: $PlanFetchRole0);
                        $PlanFetchRole0 isa! $PlanFetchRole0Type;
                        let $PlanFetchRole0Iid = iid($PlanFetchRole0);
@@ -3612,7 +3629,7 @@ mod tests {
                        let $PlanFetchRole1Iid = iid($PlanFetchRole1);
                        let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
                fetch {
-                 "_iid": iid($purchase), "_type": label($PlanFetchType),
+                 "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
                  "attributes": { $purchase.* },
                  "_role_0_iid": $PlanFetchRole0Iid?,
                  "_role_0_type": $PlanFetchRole0Label?,
@@ -3709,8 +3726,7 @@ mod tests {
                  try {{ $thing0 has price $PlanHas1x1; $PlanHas1x1 isa! price; }}; \
                  delete {delete} \
                  insert $thing0 has stock == $in0; $thing0 has price == $in1; \
-                 select $thing0; distinct; match $thing0 isa! $PlanFetchType; \
-                 fetch {{ \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \
+                 select $thing0; distinct; fetch {{ \"_iid\": iid($thing0), \"_type\": ( match $thing0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \
                  \"attributes\": {{ $thing0.* }} }};"
             )
         };
@@ -4031,8 +4047,7 @@ mod tests {
         assert_same_ast(
             &touch,
             &format!(
-                "{} match $doctor isa! $PlanFetchType; \
-                 fetch {{ \"_iid\": iid($doctor), \"_type\": label($PlanFetchType), \
+                "{} fetch {{ \"_iid\": iid($doctor), \"_type\": ( match $doctor isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \
                  \"attributes\": {{ $doctor.* }} }};",
                 race::TOUCH_TYPEQL
             ),

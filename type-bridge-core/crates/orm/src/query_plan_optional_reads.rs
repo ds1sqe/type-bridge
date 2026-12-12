@@ -154,8 +154,8 @@ fn a_full_update_replaces_the_key_and_clears_pens_price() {
     // their `try` has no `isset`.
     spelled_exactly(
         &coke_repriced_pen_cleared(),
-        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete try { has $PlanHas1x0 of $root0; }; try { has $PlanHas1x1 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
-        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $root0; }; insert $root0 has name == $field_0_0; if { isset $field_1_0; } then { $root0 has price == $field_1_0; }; select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
+        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete try { has $PlanHas1x0 of $root0; }; try { has $PlanHas1x1 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; distinct; fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
+        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $root0; }; insert $root0 has name == $field_0_0; if { isset $field_1_0; } then { $root0 has price == $field_1_0; }; select $root0, $ordinal1; distinct; fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
     );
 }
 
@@ -258,10 +258,10 @@ fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
         insert $root0 isa listing; \
         insert try { $root0 links (product: $optional_player4); \n}; \
         $root0 links (seller: $player6); select $root0, $ordinal1; distinct; \
-        match $root0 isa! $PlanFetchType; \
+        match \
         try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
         try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
+        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
         "given $ordinal_input: integer, $player_0_0: string?, $player_1_0: string; \
         match try { isset $player_0_0; \n $optional_player4 isa! item; \n $optional_player4 has name $key5; \n $key5 == $player_0_0; \n}; \
         { not { isset $player_0_0; \n}; } or { isset $player_0_0; $guard2 isa! item; \
@@ -270,12 +270,12 @@ fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
         insert $root0 isa listing; insert if { isset $optional_player4; \
         } then { $root0 links (product: $optional_player4); }; \
         $root0 links (seller: $player6); select $root0, $ordinal1; distinct; \
-        match $root0 isa! $PlanFetchType; \
+        match \
         try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n \
         let $PlanFetchRole0Iid = iid($PlanFetchRole0); \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
         try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n \
         let $PlanFetchRole1Iid = iid($PlanFetchRole1); \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \
+        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \
         \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \
         \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
     );
@@ -376,19 +376,19 @@ fn a_listing_document_reads_its_absent_product_with_a_question_mark() {
     // and every product entry reads `?`; the required seller is read bare.
     spelled_exactly(
         &listings_with_their_products(),
-        "match $listing isa! listing; match $listing isa! $PlanFetchType; \
+        "match $listing isa! listing; match \
         $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
         try { $listing links (product: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($listing), \"_type\": label($PlanFetchType), \"attributes\": {  $listing.*}, \
+        fetch { \"_iid\": iid($listing), \"_type\": ( match $listing isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $listing.*}, \
         \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \
         \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
-        "match $listing isa! listing; match $listing isa! $PlanFetchType; \
+        "match $listing isa! listing; match \
         $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
         try { $listing links (product: $PlanFetchRole1); \
         \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
         \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
         \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($listing), \"_type\": label($PlanFetchType), \"attributes\": {  $listing.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
+        fetch { \"_iid\": iid($listing), \"_type\": ( match $listing isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $listing.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
     );
 }
 
@@ -413,16 +413,16 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
     assert_eq!(
         snapshot(tql::OptionalForm::Try),
         "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
-        match $root0 isa! $PlanFetchType; try { $root0 links (product: $PlanFetchRole0); \
+        match try { $root0 links (product: $PlanFetchRole0); \
         \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
         try { $root0 links (seller: $PlanFetchRole1); \
         \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};"
+        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};"
     );
     assert_eq!(
         snapshot(tql::OptionalForm::IsSet),
         "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
-        match $root0 isa! $PlanFetchType; try { $root0 links (product: $PlanFetchRole0); \
+        match try { $root0 links (product: $PlanFetchRole0); \
         \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \
         \n let $PlanFetchRole0Iid = iid($PlanFetchRole0); \
         \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
@@ -430,7 +430,7 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
         \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
         \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
         \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": {  $root0.*}, \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};"
+        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};"
     );
 }
 
@@ -496,12 +496,11 @@ fn an_item_document_reads_the_listing_an_earlier_try_bound() {
     spelled_exactly(
         &items_with_their_listing(),
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-        match $item isa! $PlanFetchType; \
-        fetch { \"_iid\": iid($item), \"_type\": label($PlanFetchType), \"attributes\": {  $item.*}, \"listing\": iid($listing)};",
+        fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": iid($listing)};",
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-        match $item isa! $PlanFetchType; try { isset $listing; \
+        match try { isset $listing; \
         \n let $PlanFetchScalar0 = iid($listing); \n}; \
-        fetch { \"_iid\": iid($item), \"_type\": label($PlanFetchType), \"attributes\": {  $item.*}, \"listing\": $PlanFetchScalar0?};",
+        fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": $PlanFetchScalar0?};",
     );
 }
 

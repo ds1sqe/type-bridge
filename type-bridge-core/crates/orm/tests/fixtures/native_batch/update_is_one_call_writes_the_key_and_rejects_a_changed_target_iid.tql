@@ -5,4 +5,4 @@ given $ordinal_input: integer, $target_iid: string, $field_0_0: string; match $r
 }; try { $root0 has tag $PlanHas1x2; 
  $PlanHas1x2 isa! tag; 
 }; delete try { has $PlanHas1x0 of $root0; }; try { has $PlanHas1x1 of $root0; }; try { has $PlanHas1x2 of $root0; }; insert try { $root0 has identifier == $field_0_0; 
-}; select $root0, $ordinal1; distinct; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}, "ordinal": $ordinal1};
+}; select $root0, $ordinal1; distinct; fetch { "_iid": iid($root0), "_type": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $root0.*}, "ordinal": $ordinal1};

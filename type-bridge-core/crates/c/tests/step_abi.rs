@@ -923,7 +923,7 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
             p.step(|b, out| type_bridge_plan_step_set(b, item, &fields[1], &NO_VALUE, 1, out));
         let inserted = explain_steps(&p, &[insert], STEP_ROWS);
         let cleared = explain_steps(&p, &[unset], STEP_ROWS);
-        let fetch = r#"match $item isa! $PlanFetchType; fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};"#;
+        let fetch = r#"fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};"#;
         let with_price = "given $item_item_id: string, $item_price: integer; \
             insert $item isa item, has item-id == $item_item_id, has price == $item_price;";
         let key_only =

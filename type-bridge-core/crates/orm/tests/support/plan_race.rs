@@ -574,13 +574,12 @@ pub fn purchase_fetch() -> QueryPlan {
 pub const PURCHASE_FETCH_TYPEQL: &str = r#"match
   $purchase isa! purchase;
 match
-  $purchase isa! $PlanFetchType;
   $purchase links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;
   try { $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;
         let $PlanFetchRole1Iid = iid($PlanFetchRole1);
         let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
 fetch {
-  "_iid": iid($purchase), "_type": label($PlanFetchType), "attributes": { $purchase.* },
+  "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": { $purchase.* },
   "_role_0_iid": iid($PlanFetchRole0), "_role_0_type": label($PlanFetchRole0Type),
   "_role_0_attributes": { $PlanFetchRole0.* },
   "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?,

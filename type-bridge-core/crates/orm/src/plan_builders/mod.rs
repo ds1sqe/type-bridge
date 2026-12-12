@@ -1195,11 +1195,11 @@ mod tests {
             OwnsFactId::new(account.clone(), AttributeId::new("account-id").unwrap()).unwrap();
         let first = [(
             key.clone(),
-            CanonicalValue::String(CanonicalString::new("first").unwrap()),
+            CanonicalValue::String(CanonicalString::new("north").unwrap()),
         )];
         let second = [(
             key.clone(),
-            CanonicalValue::String(CanonicalString::new("second").unwrap()),
+            CanonicalValue::String(CanonicalString::new("south").unwrap()),
         )];
         let rows = [
             WriteRow {
@@ -1239,9 +1239,9 @@ mod tests {
         let literal = crate::query_plan_exec::staged_literal_query(plan.local()).unwrap();
         assert!(literal.rows.is_none());
         assert!(!literal.typeql.contains("given "));
-        assert!(literal.typeql.contains("first") && literal.typeql.contains("second"));
+        assert!(literal.typeql.contains("north") && literal.typeql.contains("south"));
         let redacted = literal.redacted_typeql.as_deref().unwrap();
-        assert!(!redacted.contains("first") && !redacted.contains("second"));
+        assert!(!redacted.contains("north") && !redacted.contains("south"));
         tql::parse(&literal.typeql).unwrap();
         assert_eq!(
             plan.local()
@@ -1737,8 +1737,7 @@ match
   $player3 iid 0x1e00000000000000000001;
 insert
   $relation0 isa purchase, links (buyer: $player1, item: $player3), has order-id == $in1;
-match $relation0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attributes\": { $relation0.* } };";
+fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $relation0.* } };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
@@ -1759,8 +1758,7 @@ fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attribute
   $player3 iid 0x1e00000000000000000001;
 insert
   $relation0 isa purchase, links (buyer: $player1, item: $player3), has order-id \"O1\";
-match $relation0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attributes\": { $relation0.* } };";
+fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $relation0.* } };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
@@ -1903,8 +1901,7 @@ fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attribute
 put $thing0 isa! doctor, has name == $in0;
 update $thing0 has on-call == $in1;
 select $thing0; distinct;
-match $thing0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": { $thing0.* } };";
+fetch { \"_iid\": iid($thing0), \"_type\": ( match $thing0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $thing0.* } };";
         assert!(
             tql::equivalent(&updated, expected).unwrap(),
             "lowered:\n{updated}\nexpected:\n{expected}"
@@ -1915,8 +1912,7 @@ put $thing0 isa! doctor, has name == $in0;
 match try { $thing0 has on-call $PlanHas1x0; $PlanHas1x0 isa! on-call; };
 delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $thing0; };
 select $thing0; distinct;
-match $thing0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($thing0), \"_type\": label($PlanFetchType), \"attributes\": { $thing0.* } };";
+fetch { \"_iid\": iid($thing0), \"_type\": ( match $thing0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $thing0.* } };";
         assert!(
             tql::equivalent(&cleared, expected).unwrap(),
             "lowered:\n{cleared}\nexpected:\n{expected}"
@@ -1997,8 +1993,7 @@ match
   $player3 iid 0x1e00000000000000000001;
 put
   $root0 isa! purchase, links (buyer: $player1, item: $player3), has order-id == $in1;
-match $root0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": { $root0.* } };";
+fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $root0.* } };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
@@ -2120,8 +2115,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         let expected = "given $in0: integer, $in1: integer;
 match let $ordinal1 = $in0;
 put $root0 isa! account, has balance == $in1;
-match $root0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": { $root0.* }, \"ordinal\": $ordinal1 };";
+fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $root0.* }, \"ordinal\": $ordinal1 };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
@@ -2254,8 +2248,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
         let expected = "given $in0: integer, $in1: integer;
 match let $ordinal1 = $in1;
 put $root0 isa! account, has balance == $in0;
-match $root0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\": { $root0.* }, \"ordinal\": $ordinal1 };";
+fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $root0.* }, \"ordinal\": $ordinal1 };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"
@@ -2274,8 +2267,7 @@ fetch { \"_iid\": iid($root0), \"_type\": label($PlanFetchType), \"attributes\":
 insert
   $relation0 isa purchase, links (buyer: $player1, item: $player3),
     has order-id \"say \\\"hi\\\" \\\\ back\";
-match $relation0 isa! $PlanFetchType;
-fetch { \"_iid\": iid($relation0), \"_type\": label($PlanFetchType), \"attributes\": { $relation0.* } };";
+fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": { $relation0.* } };";
         assert!(
             tql::equivalent(&typeql, expected).unwrap(),
             "lowered:\n{typeql}\nexpected:\n{expected}"

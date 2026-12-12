@@ -1309,6 +1309,24 @@ pub fn fetch_stream(stages: Vec<Stage>, names: &[&str]) -> Result<FetchValue, Tq
     })
 }
 
+/// A fetch entry `( ..; return first $name; )`: one value read by its own
+/// pipeline for each row. A match stage before the fetch would see equal
+/// rows once; this entry keeps every row.
+pub fn fetch_first(stages: Vec<Stage>, name: &str) -> Result<FetchValue, TqlError> {
+    use typeql::schema::definable::function as f;
+    Ok(FetchValue {
+        inner: fetch::FetchSome::Single(fetch::FetchSingle::FunctionBlock(f::FunctionBlock::new(
+            None,
+            stages.into_iter().map(|stage| stage.inner).collect(),
+            f::ReturnStatement::Single(f::ReturnSingle::new(
+                None,
+                f::SingleSelector::First,
+                vec![variable(name)?],
+            )),
+        ))),
+    })
+}
+
 fn builtin_value_type(domain: ValueTypeTag) -> NamedTypeAny {
     NamedTypeAny::Simple(builtin_named_type(domain))
 }
