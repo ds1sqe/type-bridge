@@ -363,9 +363,10 @@ Reads of an optional binding or input column follow the same line: on
 TypeDB 3.15 and newer each match block that reads one starts with `isset
 $a, $b;`, a presence check is `isset $in;`, and a fetch reads it as `$a?`.
 Its `iid` and `label` are computed by a `let`: in the `try` that binds an
-optional role player, and for a binding of an earlier stage in a new
-`try { isset $x; let .. }` in the fetch's match. 3.14 gets `$in == $in;`
-and the bare variable.
+optional role player, and for a binding of an earlier stage in the fetch
+entry's own `( match isset $x; let $v = iid($x); return first $v; )`, which
+answers null where `$x` is absent. 3.14 gets `$in == $in;` and the bare
+variable.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
@@ -405,10 +406,9 @@ and for the role at position `N`: `_role_N_iid`, `_role_N_type`,
 `_role_N_attributes`. A required role must be filled (an unfilled one drops
 the row); an optional role's keys are absent when it is unfilled; several
 players of a role give one document per player combination. The `_type`
-entry reads the label inside the fetch, so a document without roles is
-one per row, equal rows included; listed roles (and the IID of an optional
-thing scalar) are bound in a match before the fetch, which sees equal rows
-once. A fetch adds `query.fetch.thing`.
+entry and every scalar are read inside the fetch, so a document without
+roles is one per row, equal rows included; listed roles are bound in a
+match before the fetch, which sees equal rows once. A fetch adds `query.fetch.thing`.
 
 A fetch may include `scalars:[{"key":"ordinal","binding":B},...]` under
 `query.fetch.scalar-fields`. A binding may be a present typed scalar or a

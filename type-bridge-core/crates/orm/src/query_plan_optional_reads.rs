@@ -491,16 +491,15 @@ fn items_with_their_listing() -> QueryPlan {
 
 #[test]
 fn an_item_document_reads_the_listing_an_earlier_try_bound() {
-    // 3.15+: the listing's IID is computed in a `try` of the fetch's match
-    // that starts with `isset $listing`, and the field reads it with `?`.
+    // 3.15+: the listing's IID is read in the fetch entry's own match,
+    // which starts with `isset $listing`; a match before the fetch would
+    // merge equal rows.
     spelled_exactly(
         &items_with_their_listing(),
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
         fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": iid($listing)};",
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-        match try { isset $listing; \
-        \n let $PlanFetchScalar0 = iid($listing); \n}; \
-        fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": $PlanFetchScalar0?};",
+        fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": ( match isset $listing; let $PlanFetchScalar0 = iid($listing); return first $PlanFetchScalar0; )};",
     );
 }
 

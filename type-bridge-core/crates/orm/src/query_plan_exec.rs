@@ -2634,11 +2634,11 @@ impl Scope<'_> {
         }
     }
 
-    /// A thing document reads the exact type's label in the fetch entry,
-    /// binds each listed role's player (optional roles inside `try`) in one
-    /// match, then fetches the fixed keys. A document without roles or
-    /// computed scalars has no match: a match sees equal rows once, so
-    /// it would merge rows the statement keeps. Generated names are
+    /// A thing document reads the exact type's label and each scalar in
+    /// the fetch entry, binds each listed role's player (optional roles
+    /// inside `try`) in one match, then fetches the fixed keys. A document
+    /// without roles has no match: a match sees equal rows once, so it
+    /// would merge rows the statement keeps. Generated names are
     /// uppercase, so they cannot collide with validated lowercase plan
     /// variables.
     fn fetch(
@@ -2690,16 +2690,23 @@ impl Scope<'_> {
                             })
                     })
                 {
-                    let (computed, value) = ast(tql::fetch_function(
-                        form,
-                        "iid",
-                        name,
-                        optional,
-                        &format!("PlanFetchScalar{index}"),
-                    ))?;
-                    // The match guards the earlier stage's binding with `isset`.
-                    patterns.extend(computed.map(|computed| tql::optional(vec![computed])));
-                    value
+                    let iid = ast(tql::function("iid", vec![ast(tql::var(name))?]))?;
+                    if optional && form == tql::OptionalForm::IsSet {
+                        // TypeDB 3.15+ warns on `iid($x)` over an optional
+                        // variable; the entry's own match guards it with
+                        // `isset` and answers null where it is absent.
+                        let value = format!("PlanFetchScalar{index}");
+                        ast(tql::fetch_first(
+                            vec![self.match_stage(vec![ast(tql::let_value(
+                                &[&value],
+                                iid,
+                                false,
+                            ))?])?],
+                            &value,
+                        ))?
+                    } else {
+                        tql::fetch_expr(iid)
+                    }
                 } else {
                     // The contract admits only a present value here.
                     tql::fetch_expr(ast(tql::var(name))?)
@@ -3983,11 +3990,11 @@ mod tests {
                 )
                 .unwrap();
             let source = typeql(plan.local()).0;
-            // An optional peer's IID is computed in a `try` guarded by
-            // `isset` and read with `?` (TypeDB 3.15+).
+            // An optional peer's IID is read in the entry's own match,
+            // guarded by `isset` (TypeDB 3.15+).
             assert!(
                 source.contains(if optional {
-                    "\"reference\": $PlanFetchScalar0?"
+                    "\"reference\": ( match isset $peer1; let $PlanFetchScalar0 = iid($peer1); return first $PlanFetchScalar0; )"
                 } else {
                     "\"reference\": iid($peer1)"
                 }),

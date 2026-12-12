@@ -206,7 +206,7 @@ themselves, so both spellings answer the same rows and documents:
 | --- | --- | --- |
 | a match block that reads an optional variable | `isset $a, $b;` first in that block | the block as is |
 | presence / absence of an optional input | `isset $in;` / `not { isset $in; };` | `$in == $in;` / `not { $in == $in; };` |
-| `iid` / `label` of an optional variable in a fetch | `let $x_iid = iid($x);`, read as `$x_iid?`: in the `try` that binds an optional role player `$x`; for a `$x` of an earlier stage, in a new `try { isset $x; let .. }` in the fetch's match | `iid($x)` |
+| `iid` / `label` of an optional variable in a fetch | in the `try` that binds an optional role player `$x`, `let $x_iid = iid($x);`, read as `$x_iid?`; for a `$x` of an earlier stage, the fetch entry `( match isset $x; let $x_iid = iid($x); return first $x_iid; )`, so no match before the fetch merges rows | `iid($x)` |
 | a fetch entry over an optional variable | `"k": $x?`, `{ $x?.* }` | `"k": $x`, `{ $x.* }` |
 
 TypeDB 3.14.0 has neither form and refuses each with a syntax error

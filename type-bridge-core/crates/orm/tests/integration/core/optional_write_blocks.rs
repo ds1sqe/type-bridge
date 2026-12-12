@@ -4,9 +4,10 @@
 //! the first bound and the second empty in some row. The library spells it
 //! `try { .. }` for TypeDB 3.14 and `if { isset .. } then { .. }` for 3.15
 //! and newer; each story runs on either line (`TYPEDB_ADDRESS` /
-//! `TYPEDB_HTTP_PORT`) and asserts the same stored data. The last story
-//! reads relation documents whose optional role is filled in one and
-//! empty in the other, spelled `$v?` on 3.15+ and bare on 3.14.
+//! `TYPEDB_HTTP_PORT`) and asserts the same stored data. Two stories read
+//! documents: relation documents whose optional role is filled in one and
+//! empty in the other, spelled `$v?` on 3.15+ and bare on 3.14, and an
+//! item with its optional listing after a `select`, one document per row.
 
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::migration_assertion::{
@@ -14,8 +15,8 @@ use type_bridge_contract::migration_assertion::{
 };
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::query_plan::{
-    DeleteItem, DocumentRole, Operation, Pattern, PlanSpec, QueryOperand, QueryOutput,
-    QueryPattern, QueryPlan, Stage, WriteReturns,
+    DeleteItem, DocumentRole, DocumentScalar, Operation, Pattern, PlanSpec, QueryOperand,
+    QueryOutput, QueryPattern, QueryPlan, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::schema::DocumentId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -539,6 +540,107 @@ $l2 isa listing, links (seller: $bay);"#,
             }),
         ]
     );
+    database.delete_database().await.unwrap();
+}
+
+/// B-bay lists Coke and the shop has a second store, Corner. Coke read
+/// with its listing's IID, crossed with both stores and then `select $item,
+/// $listing`, answers two equal documents, one per row, as TypeDB answers
+/// the hand-written statement. Fails if the listing's IID is read in a
+/// match before the fetch, which sees the two equal rows once (one
+/// document on 3.15+).
+#[tokio::test]
+#[ignore = "requires a live TypeDB server"]
+async fn coke_with_its_listing_answers_a_document_per_store_live() {
+    let _guard = crate::common::integration_test_guard().await;
+    let database = shop_with(
+        r#"insert
+$bay isa store, has name "B-bay"; $corner isa store, has name "Corner";
+$coke isa item, has name "Coke";
+$l isa listing, links (seller: $bay, product: $coke);"#,
+    )
+    .await;
+    let QueryResult::Documents(by_hand) = database
+        .execute_raw(
+            "match $item isa! item; try { $listing isa! listing, links (product: $item); };
+$store isa! store; select $item, $listing; fetch { \"listing\": iid($listing) };",
+            TxType::Read,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected documents");
+    };
+
+    let id = |n: u16| BindingId::new(n).unwrap();
+    let (item, listing, store) = (id(0), id(1), id(2));
+    let mut document = ThingDocument::new(item, vec![]);
+    document.scalars.push(DocumentScalar {
+        key: QueryVariable::new("listing").unwrap(),
+        binding: listing,
+    });
+    let isa = |binding, name| -> Pattern {
+        QueryPattern::Isa {
+            binding,
+            type_id: shop::entity(name),
+            include_subtypes: false,
+        }
+        .into()
+    };
+    let declared = shop::declared();
+    let plan = QueryPlan::new(
+        PlanSpec {
+            bindings: vec![
+                AssertionBinding::new(item, QueryVariable::new("item").unwrap()),
+                AssertionBinding::new(listing, QueryVariable::new("listing").unwrap()),
+                AssertionBinding::new(store, QueryVariable::new("store").unwrap()),
+            ],
+            inputs: vec![],
+            given_rows: None,
+            operation: Operation::Rows,
+            pipeline: vec![
+                Stage::Match {
+                    patterns: vec![
+                        isa(item, "item"),
+                        QueryPattern::Try {
+                            patterns: vec![QueryPattern::Links {
+                                relation: listing,
+                                relation_id: shop::listing_type(),
+                                include_subtypes: false,
+                                players: vec![AssertionRolePlayer::new(
+                                    shop::role("product"),
+                                    item,
+                                )],
+                            }],
+                        }
+                        .into(),
+                        isa(store, "store"),
+                    ],
+                },
+                Stage::Select {
+                    bindings: vec![item, listing],
+                },
+                Stage::Fetch(document),
+            ],
+            output: QueryOutput::Rows { columns: vec![] },
+            managed_semantics: shop::semantics(&declared),
+            functions: vec![],
+        },
+        &declared,
+    )
+    .unwrap();
+    let mut tx = database.transaction(TransactionOptions::default());
+    let answer = tx.stage_plan(&plan).unwrap();
+    tx.commit().await.unwrap();
+    let PlanAnswer::Documents(documents) = (*answer.get().unwrap()).clone() else {
+        panic!("expected documents");
+    };
+
+    assert_eq!(by_hand.len(), 2, "{by_hand:?}");
+    assert_eq!(documents.len(), by_hand.len(), "{documents:?}");
+    for document in &documents {
+        assert_eq!(document["listing"], by_hand[0]["listing"], "{documents:?}");
+    }
     database.delete_database().await.unwrap();
 }
 
