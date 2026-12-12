@@ -1879,41 +1879,23 @@ impl Flatten {
         }
     }
 
-    /// Stage targets, players and the things write values read, in
-    /// first-mention order.
+    /// The things a write stage writes ([`Stage::written`]) and the things
+    /// its values read, in first-mention order: a set's target before its
+    /// values, an insert's values before its players.
     fn write_inputs(&self, stage: &Stage) -> Vec<Thing> {
-        let mut things = Vec::new();
-        match stage {
-            Stage::Optional(write) => return self.write_inputs(write),
-            Stage::Set(thing, fields) => {
-                things.push(thing.clone());
-                for (_, value) in fields {
-                    self.unread_owners(value, &mut things);
-                }
+        let mut read = Vec::new();
+        if let Stage::Set(_, fields) | Stage::Create { fields, .. } = stage {
+            for (_, value) in fields {
+                self.unread_owners(value, &mut read);
             }
-            Stage::Unset(thing, _) | Stage::Delete(thing) => things.push(thing.clone()),
-            Stage::Create {
-                fields, players, ..
-            } => {
-                for (_, value) in fields {
-                    self.unread_owners(value, &mut things);
-                }
-                things.extend(players.iter().map(|(_, player)| player.clone()));
-            }
-            Stage::Link {
-                relation, player, ..
-            } => things.extend([relation.clone(), player.clone()]),
-            Stage::Match(_)
-            | Stage::Select(_)
-            | Stage::Distinct
-            | Stage::Sort(_)
-            | Stage::TieBreak
-            | Stage::Offset(_)
-            | Stage::Limit(_)
-            | Stage::Reduce(_)
-            | Stage::CreateRows { .. } => {}
         }
-        things
+        let written = stage.written().into_iter().cloned();
+        if matches!(stage, Stage::Create { .. }) {
+            read.extend(written);
+            read
+        } else {
+            written.chain(read).collect()
+        }
     }
 
     /// Before a pattern at the top level: after a write, window or `select`
@@ -3371,7 +3353,8 @@ impl Reads {
 
 impl Stage {
     /// The things a write writes: its target, a link's relation and
-    /// player, an insert's players.
+    /// player, an insert's or a put's players. The one list of them: the
+    /// lowering matches a write's inputs from it.
     fn written(&self) -> Vec<&Thing> {
         match self {
             Stage::Set(thing, _) | Stage::Unset(thing, _) | Stage::Delete(thing) => vec![thing],
