@@ -1494,7 +1494,9 @@ where it is present (`update try { $o has total 0; };`, `delete try {
 $o; };`); plain, it is refused, as TypeDB refuses each such write of an
 optional `$o` with `REP252`. A delete's rows answer is refused too,
 since a deletion snapshot needs a present thing: count it. A `put` has
-none and stays as it is. The ORM spells the item for the server: `if { isset $m; }
+no optional form: one with an optional column's thing as a player is
+refused, plainly and under `optional(..)`, as TypeDB refuses `put $l isa
+line, links (order: $o);` of an optional `$o` (`REP252`). The ORM spells the item for the server: `if { isset $m; }
 then { .. }` on TypeDB 3.15 and newer, `try { .. }` before. On the shop,
 each account's smallest order total (Danial 30, Jack 12; Mina's order
 has no total, so her `min` is absent), kept as its `smallest-total`, with

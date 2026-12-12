@@ -1123,7 +1123,8 @@ pub fn plan(steps: &[Step]) -> Step {
 /// one (`insert $n isa memo; try { $n has low == $m; };`), and so a player
 /// that may be absent. Each write of an optional column's thing writes it
 /// where it is present (`update try { $o has total 0; };`, `delete try {
-/// $o; };`). A `put` has no optional item and stays as it is.
+/// $o; };`). A `put` has no optional item and stays as it is: one with an
+/// optional column's thing as a player is refused, as TypeDB refuses it.
 #[must_use]
 pub fn optional(write: &Step) -> Step {
     let mut node = write.0.as_ref().clone();

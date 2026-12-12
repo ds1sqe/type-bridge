@@ -1923,7 +1923,8 @@ fn an_order_that_may_be_absent_is_closed_and_relinked_only_optionally() {
 /// purchase, links (item: $i);` of an optional `$i`. Under `optional(..)`
 /// the purchase is inserted with its buyer, and the item that may be
 /// absent is attached after it, as TypeQL's `insert $b isa purchase,
-/// links (buyer: $a); try { $b links (item: $i); };` does.
+/// links (buyer: $a); try { $b links (item: $i); };` does. A put of the
+/// purchase is refused either way.
 #[test]
 fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally() {
     let account = Thing::exact(entity("account"));
@@ -1947,14 +1948,24 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
             .count(),
         &["match", "select", "delete"],
     );
-    let (buy, _) = insert(
-        purchase_type(),
+    let purchase_id = || {
         vec![(
             owns(purchase_type(), "purchase-id"),
             Value::literal(text("restock")),
-        )],
-        vec![(buyer_role(), account), (item_role(), low)],
+        )]
+    };
+    let players = vec![(buyer_role(), account), (item_role(), low)];
+    // A put has no optional form: with the item as a player it is refused
+    // plainly and under `optional(..)` alike, as TypeDB refuses `put $b isa
+    // purchase, links (item: $i);` of an optional `$i` (`REP252`).
+    let (put_buy, _) = put(purchase_type(), purchase_id(), players.clone());
+    let put_bought = plan(&[rows.clone(), put_buy]).count();
+    assert_eq!(refusal(&put_bought), "query_plan_write_unbound_target");
+    assert_eq!(
+        refusal(&type_bridge_contract::query_steps::optional(&put_bought)),
+        "query_plan_write_unbound_target"
     );
+    let (buy, _) = insert(purchase_type(), purchase_id(), players);
     let bought = plan(&[rows, buy]);
     writes_only_optionally(&bought.count(), &["match", "select", "insert", "attach"]);
     // Only the item is attached: the buyer stays in the insert.
