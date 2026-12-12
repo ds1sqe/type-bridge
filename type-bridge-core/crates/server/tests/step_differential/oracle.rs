@@ -13,12 +13,14 @@ use std::{
 
 #[derive(Clone, serde::Serialize)]
 pub enum Decision {
+    /// The statement is refused: `label` is TypeDB's reason for refusing
+    /// its raw TypeQL (TypeDB's error code), or `library:<what>` where
+    /// TypeDB runs it and only the library refuses; `code` is the
+    /// library's. One rule, one label, one code.
     Refuse {
-        points: BTreeSet<&'static str>,
+        label: &'static str,
         code: &'static str,
     },
-    // The specification gives no diagnostic precedence across independent faults.
-    OverlappingRules(BTreeSet<(&'static str, &'static str)>),
     /// TypeDB's outcome. Several where a `set` meets one thing in rows of
     /// different values: TypeDB keeps the last row's, and their order is
     /// not fixed, so each is possible and the library reports
@@ -60,14 +62,15 @@ impl Lasts {
 }
 
 fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
-    let mut rules = BTreeSet::new();
-    let mut refuse = |point, code| {
-        rules.insert((point, code));
-    };
+    let mut rules = Vec::new();
+    let mut refuse = |label, code| rules.push((label, code));
     for v in &s.sources {
         if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Some(Cardinality::Key)
         {
-            refuse("13.2", "query_plan_step_get_non_key");
+            // TypeDB runs a lookup on a field that is no key, one row per
+            // thing (`match $item isa item, has price == 4; update $item
+            // has stock == 70;` sets both items on 3.16).
+            refuse("library:get-non-key", "query_plan_step_get_non_key");
         }
     }
     let outputs = s.answer.values();
@@ -91,7 +94,15 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             };
             for f in fields {
                 if schema::cardinality(f.0.ty(), f.1).is_none() {
-                    refuse("binding ownership", "query_plan_undeclared_owns");
+                    // Only a parent narrowed to a type that owns the field
+                    // reaches this: TypeDB types the field through the
+                    // narrowing (`match $o isa stock-owner; $o isa item; $o
+                    // has price $p; select $p;` answers on 3.16) and refuses
+                    // it only without one (`INF11`).
+                    refuse(
+                        "library:owns-through-narrowing",
+                        "query_plan_undeclared_owns",
+                    );
                 }
             }
         }
@@ -99,27 +110,28 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             deleted.insert(*v);
         }
     }
-    // 13.4: the deleted snapshot, the delete's own result, is fetched right
-    // before its delete, after a read-only prefix, with only a window after
-    // the delete. A sort after it reads in a match of its own. A `select`
-    // naming the deleted thing matches it afresh instead.
+    // TypeDB refuses to answer a thing its pipeline deleted (`match $item
+    // isa item; delete $item; fetch { "item": { $item.* } };` is `FER5` on
+    // 3.16, with any stage between). The library answers it from a fetch
+    // taken right before the delete, after a read-only prefix, with only a
+    // window after the delete; it refuses where that fetch cannot be
+    // taken, so TypeDB's `FER5` stands. A sort after the delete reads in a
+    // match of its own, where the thing is gone; a write before it would
+    // run twice. A `select` naming the deleted thing matches it afresh
+    // instead.
     let snapshot = matches!(c.end, End::Models | End::First | End::One);
     if models.iter().any(|v| snapshot && deleted.contains(v)) {
         if !s.after.sort.is_empty() {
-            refuse("13.4", "query_plan_fetch_not_last");
+            refuse("FER5:sort-after-delete", "query_plan_fetch_not_last");
         } else if s.writes.len() > 1 {
-            refuse("13.4", "query_plan_fetch_delete_prefix");
+            refuse("FER5:write-before-delete", "query_plan_fetch_delete_prefix");
         }
     }
-    let &(_, code) = rules.first()?;
-    if rules.iter().all(|&(_, other)| other == code) {
-        Some(Decision::Refuse {
-            points: rules.into_iter().map(|(p, _)| p).collect(),
-            code,
-        })
-    } else {
-        Some(Decision::OverlappingRules(rules))
-    }
+    // No case breaks two rules; one that did would need TypeDB's order
+    // of reasons, which the oracle does not model.
+    assert!(rules.len() <= 1, "{} breaks {rules:?}", c.name);
+    let (label, code) = rules.pop()?;
+    Some(Decision::Refuse { label, code })
 }
 
 /// A row's thing for each variable, and a value for each multi-valued

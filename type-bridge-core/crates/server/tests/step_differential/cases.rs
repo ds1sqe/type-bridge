@@ -252,6 +252,10 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("optional-only-pin", &[], (All, Key), Option::None, None, OptionalModel),
         Witness("selected-optional-stock", &[], (All, All), Option::None, None, StockColumn),
         Witness("nullable-computed-reducer", &[], (All, All), Option::None, None, ComputedStock),
+        // Claim: a key lookup on price, which is no key, is refused with
+        // `query_plan_step_get_non_key`. TypeDB runs the same statement
+        // and sets both items of price 4, so the label is the library's
+        // own. Fails if the library builds it or refuses it otherwise.
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
     ];
     let mut cases: Vec<_> = named
