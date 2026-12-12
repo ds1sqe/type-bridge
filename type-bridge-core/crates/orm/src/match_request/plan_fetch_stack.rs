@@ -199,25 +199,6 @@ impl PlanFetchStack {
             .as_ref()
             .map_or(self.plans.as_slice(), |plans| plans.plans())
     }
-    /// Carry the statement's `lints` on the stack's first plan, the one
-    /// staged first; the plans the stack derives carry none.
-    pub(crate) fn set_lints(&mut self, lints: Vec<type_bridge_contract::query_plan::lint::Lint>) {
-        if let Some(first) = self
-            .prepared
-            .as_mut()
-            .and_then(|prepared| prepared.entries.first_mut())
-        {
-            first.set_lints(lints.clone());
-        }
-        match &mut self.bulk {
-            Some(plans) => plans.set_lints(lints),
-            None => {
-                if let Some(first) = self.plans.first_mut() {
-                    first.set_lints(lints);
-                }
-            }
-        }
-    }
     /// Whether the authored group writes, including an empty model bulk.
     pub fn writes(&self) -> bool {
         self.bulk.as_ref().map_or_else(
@@ -847,7 +828,9 @@ fn build_collected(
             patterns: values.clone(),
         });
     }
-    let selection = rebuild(plan, selection, outer.clone(), authority, None)?;
+    let mut selection = rebuild(plan, selection, outer.clone(), authority, None)?;
+    // The selection is staged first: it carries the statement's lints.
+    selection.set_lints(plan.lints().to_vec());
     let mut stack = build_selected_rows(registry, &selection, &outer_slots, authority)?;
     for (member, descriptor, pattern) in members {
         let mut row = outer.clone();

@@ -2165,7 +2165,9 @@ fn a_role_edge_to_a_relation_with_no_concrete_type_still_connects() {
 
 /// Two people with three and two jobs: the collected stack answers each
 /// person once with their jobs, and only when the collected binding is
-/// named; inferred from the plan's shape alone it is refused.
+/// named; inferred from the plan's shape alone it is refused. Which two
+/// people TypeDB keeps is its own order: the selection, staged first,
+/// carries the statement's lint.
 #[test]
 fn collected_members_resolve_beside_each_row_only_when_named() {
     use crate::query_plan_exec::PlanAnswer;
@@ -2210,6 +2212,17 @@ fn collected_members_resolve_beside_each_row_only_when_named() {
         &[job_column],
     )
     .unwrap();
+    let codes = |plan: &type_bridge_contract::query_plan::QueryPlan| -> Vec<&str> {
+        plan.lints()
+            .iter()
+            .map(|lint| lint.code().as_str())
+            .collect()
+    };
+    assert_eq!(codes(&plan), ["lint_window_order"]);
+    let (entries, _) = stack.hydration_entries().unwrap();
+    let staged: Vec<_> = entries.iter().map(|entry| codes(entry.plan())).collect();
+    assert_eq!(staged[0], ["lint_window_order"]);
+    assert!(staged[1..].iter().all(Vec::is_empty), "{staged:?}");
     let people = [("0x01", "Ann"), ("0x02", "Bo")];
     let jobs = [
         ("0x11", "0x01"),
@@ -2297,6 +2310,57 @@ fn collected_members_resolve_beside_each_row_only_when_named() {
         .map(|row| result.collections()[0].members(row).len())
         .collect();
     assert_eq!(selected, [3, 2]);
+}
+
+/// Two jobs end. Unlinking their workers builds the statement once;
+/// deleting the jobs builds it a second time without the deletion
+/// snapshot, whose capture orders the cut by IID, to lint the cut as the
+/// caller wrote it. Which two jobs TypeDB keeps is its own order either way.
+#[test]
+fn only_a_cut_before_a_delete_is_built_again_without_its_snapshot() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+    use type_bridge_contract::id::RoleId;
+    use type_bridge_contract::query_steps::Thing;
+    /// Counts plan builds: each opens one `tb.orm.plan` span.
+    struct Builds(Arc<AtomicUsize>);
+    impl<S: tracing::Subscriber> Layer<S> for Builds {
+        fn on_new_span(
+            &self,
+            attributes: &tracing::span::Attributes<'_>,
+            _: &tracing::span::Id,
+            _: Context<'_, S>,
+        ) {
+            if attributes.metadata().name() == "tb.orm.plan" {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let registry = registry();
+    let worker = RoleId::new("employment", "worker").unwrap();
+    let person = Thing::exact(TypeId::new(TypeKind::Entity, "person").unwrap());
+    let job = Thing::exact(TypeId::new(TypeKind::Relation, "employment").unwrap());
+    let job = job.and(job.links(worker.clone(), &person));
+    let two_jobs = job.step().limit(2);
+    for (ended, builds) in [
+        (two_jobs.link(&job, worker, &person, true), 1),
+        (two_jobs.delete(&job), 2),
+    ] {
+        let count = Arc::new(AtomicUsize::new(0));
+        let dispatch =
+            crate::debug::scoped(tracing_subscriber::registry().with(Builds(Arc::clone(&count))));
+        let program = tracing::dispatcher::with_default(&dispatch, || {
+            crate::step_program::StepProgram::new(Arc::clone(&registry), ended.record().unwrap())
+        })
+        .unwrap();
+        assert_eq!(count.load(Ordering::Relaxed), builds);
+        let codes: Vec<_> = program
+            .lints()
+            .iter()
+            .map(|lint| lint.code().as_str())
+            .collect();
+        assert_eq!(codes, ["lint_window_order"]);
+    }
 }
 
 /// A page of friendships, each with the parties it links. `party` is

@@ -19,7 +19,7 @@ use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::lint::{Lint, plan_lints, snapshot_lints};
 use type_bridge_contract::query_plan::{
-    BuildSelection, Operation, QueryOutput, QueryPlan, Stage, WriteReturns,
+    BuildSelection, Operation, QueryOutput, QueryPlan, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
@@ -117,7 +117,7 @@ impl StepProgram {
             .managed_semantic_schema()
             .clone();
         let Recorded {
-            mut builder,
+            builder,
             mut result,
             models,
             default_window,
@@ -126,12 +126,8 @@ impl StepProgram {
         let rows = answer_rows(&result);
         // Built unlinted: the statement is linted here once, knowing which
         // window is the library's.
-        let build = |builder: &type_bridge_contract::query_plan::PlanBuilder| {
-            builder.build_selected(
-                authority.declared(),
-                semantics.clone(),
-                BuildSelection::Recorded,
-            )
+        let build = |selection: BuildSelection<'_>| {
+            builder.build_selected(authority.declared(), semantics.clone(), selection)
         };
         let lints =
             |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window, &crosses);
@@ -147,8 +143,8 @@ impl StepProgram {
                 Body::Plans(plans)
             }
             Models::Columns => {
-                let plan = build(&builder)?;
-                let found = lints(&plan)?;
+                let mut plan = build(BuildSelection::Recorded)?;
+                plan.set_lints(lints(&plan)?);
                 let QueryOutput::Rows { columns } = plan.output() else {
                     return Err(Diagnostic::new(
                         ErrorCode::PLAN_RETURNING_MODELS_SHAPE,
@@ -193,37 +189,36 @@ impl StepProgram {
                     })
                     .map(|(binding, _)| *binding)
                     .collect();
-                stack.set_lints(found);
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
-                // Before a delete of the thing, this is its snapshot,
+                let mut plan = build(BuildSelection::Model(&ThingDocument::new(thing, roles)))?;
+                // A fetch before the delete of its thing is a snapshot,
                 // whose windows are linted as the caller wrote them: the
                 // statement is built a second time without it only when
                 // the caller wrote a window.
-                let written = caller_window.then(|| build(&builder)).transpose()?;
-                builder.fetch_held(thing, roles);
-                let plan = build(&builder)?;
-                let found = match &written {
-                    Some(written) => snapshot_lints(
-                        written,
+                let snapshot = !matches!(plan.pipeline().last(), Some(Stage::Fetch(_)));
+                let found = if caller_window && snapshot {
+                    snapshot_lints(
+                        &build(BuildSelection::Recorded)?,
                         &plan,
                         authority.declared(),
                         utility_window,
                         &crosses,
-                    )?,
-                    None => lints(&plan)?,
+                    )?
+                } else {
+                    lints(&plan)?
                 };
+                plan.set_lints(found);
                 let mut stack = crate::match_request::build_plan_fetch_stack(
                     &registry,
                     &plan,
                     &[(thing, descriptor(&type_id))],
                 )?;
                 stack.rows = rows;
-                stack.set_lints(found);
                 Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Rows { thing, type_id } => {
