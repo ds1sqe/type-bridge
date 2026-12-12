@@ -2415,6 +2415,24 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- A statement that answers models no longer merges equal rows: the
+  model's type label, and the IID of an optional thing's document
+  scalar from TypeDB 3.15, are read inside the fetch rather than in a
+  match before it. After a `select` without `distinct`, a write
+  answers one model per row as TypeDB answers the statement (for
+  example 4 rather than 2), and `put_many` over equal given rows
+  answers one model per row. A relation model's listed role players
+  are still read in a match before the fetch. The worked examples
+  show the in-fetch `_type` entry.
+- The step differential's oracle follows TypeDB: a put matches every
+  thing with its type, values and players whatever else it has and
+  binds each; a set over rows in no fixed order accepts any final
+  state, and the library must report `lint_set_values`; each refusal
+  is labelled with TypeDB's reason; the case space covers `select` and
+  `distinct`, a match after a window, write or reduce, a reduce grouped
+  by a thing, reads after a write, puts after any write and writes
+  after a clear. The write table checks TypeDB's own answer beside
+  each shape the library refuses.
 - The perf drivers run only step statements: `staged_mixed` stages
   the purchase, a touch of every doctor and 50 orders (one
   `insert_many` of relation rows with their players) on one write
