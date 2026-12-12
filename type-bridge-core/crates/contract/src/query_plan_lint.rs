@@ -248,7 +248,8 @@ pub(super) struct Scope {
     /// that are values: only a sort term orders them. A duration has no
     /// order in TypeDB and is not one.
     pub(super) values: BTreeSet<BindingId>,
-    /// Things a key or IID condition pins to one thing.
+    /// Things a key or IID condition at the top of a match pins to one
+    /// thing.
     pub(super) pinned: BTreeSet<BindingId>,
     /// A binding that names a thing's IID or key, by the thing.
     pub(super) identifies: BTreeMap<BindingId, BindingId>,
@@ -429,22 +430,12 @@ impl Facts<'_> {
                     _ => {}
                 }
             });
-            walk_positive(pattern, &mut |pattern| match pattern {
+            // Only a key or IID condition every row meets pins a thing:
+            // one in an `or` branch or a `try` admits other things.
+            match pattern {
                 QueryPattern::Iid { binding, .. } => {
                     scope.pinned.insert(*binding);
                 }
-                QueryPattern::Let { binding, expr } => lets.push((*binding, expr)),
-                QueryPattern::Has {
-                    attribute,
-                    attribute_id,
-                    owner,
-                }
-                | QueryPattern::HasType {
-                    attribute,
-                    attribute_id,
-                    owner,
-                    ..
-                } => fields.push((*attribute, attribute_id, *owner)),
                 QueryPattern::Value {
                     comparator: ValueComparator::Equal,
                     left,
@@ -461,6 +452,21 @@ impl Facts<'_> {
                         }
                     }
                 }
+                _ => {}
+            }
+            walk_positive(pattern, &mut |pattern| match pattern {
+                QueryPattern::Let { binding, expr } => lets.push((*binding, expr)),
+                QueryPattern::Has {
+                    attribute,
+                    attribute_id,
+                    owner,
+                }
+                | QueryPattern::HasType {
+                    attribute,
+                    attribute_id,
+                    owner,
+                    ..
+                } => fields.push((*attribute, attribute_id, *owner)),
                 _ => {}
             });
         }

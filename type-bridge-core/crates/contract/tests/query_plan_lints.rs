@@ -13,11 +13,11 @@ use type_bridge_contract::query_plan::lint::{
     LINTS, LintLevel, LintLevels, plan_lints, snapshot_lints,
 };
 use type_bridge_contract::query_plan::{
-    ArithOp, BuildSelection, OrderDirection, PlanBuilder, QueryOperand, QueryPlan, Reducer, Stage,
-    decode_query_plan,
+    ArithOp, BuildSelection, Expr, OrderDirection, OrderTerm, Pattern, PlanBuilder, QueryOperand,
+    QueryPlan, Reducer, Stage, decode_query_plan,
 };
 use type_bridge_contract::query_steps::{
-    Column, Models, Step, Thing, Value, cross, insert, plan, put, select,
+    Column, Condition, Models, Step, Thing, Value, cross, insert, plan, put, select,
 };
 use type_bridge_contract::schema::{
     AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, DeclaredSchema,
@@ -92,6 +92,46 @@ fn the_two_cheapest_items_are_not_fixed_when_prices_tie() {
     assert_eq!(lints(&by_price.offset(1)), [(WINDOW, "offset")]);
     // The tie-break orders the tied items by IID: the cut is fixed.
     assert_eq!(lints(&by_price.tie_break().limit(2)), []);
+}
+
+#[test]
+fn the_lamp_or_the_rug_are_two_items_though_each_is_found_by_its_key() {
+    let item = Thing::exact(entity("item"));
+    let key = item.field(attribute("item-id"));
+    let lamp_or_rug = item.and(Condition::any(vec![
+        key.compare(ValueComparator::Equal, &item_id("lamp")),
+        key.compare(ValueComparator::Equal, &item_id("rug")),
+    ]));
+    // The lamp and the rug cost the same: TypeDB picks which one is cut.
+    assert_eq!(lints(&lamp_or_rug.step().limit(1)), [(WINDOW, "limit")]);
+    let price = vec![(item.field(attribute("price")), OrderDirection::Ascending)];
+    let by_price = lamp_or_rug.step().sort(price);
+    assert_eq!(lints(&by_price.limit(1)), [(WINDOW, "limit")]);
+    // The tie-break's sort ends with the item's IID, the cheaper one by IID.
+    let cheaper = by_price.tie_break().limit(1);
+    assert_eq!(lints(&cheaper), []);
+    let built = cheaper
+        .record()
+        .unwrap()
+        .builder
+        .build(&schema(), semantics())
+        .unwrap();
+    let sort = built
+        .pipeline()
+        .iter()
+        .position(|stage| matches!(stage, Stage::Sort { .. }))
+        .unwrap();
+    let (Stage::Match { patterns }, Stage::Sort { terms }) =
+        (&built.pipeline()[sort - 1], &built.pipeline()[sort])
+    else {
+        panic!("the tie-break's match: {:#?}", built.pipeline());
+    };
+    assert!(
+        matches!(patterns.as_slice(), [Pattern::Let { binding, expr: Expr::Iid { .. } }]
+            if Some(*binding) == terms.last().map(OrderTerm::binding)),
+        "{:#?}",
+        built.pipeline()
+    );
 }
 
 #[test]

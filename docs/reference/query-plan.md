@@ -1362,8 +1362,9 @@ plan like any other:
   is the step with its write items optional (below).
 - A window keeps TypeDB's order of the rows it cuts. Where a sort leaves
   ties, `sort(..).tie_break()` appends the IID of every thing in scope
-  that no sort term identifies and no key or IID condition pins, then
-  every value a row can hold several of (a duration has no order in
+  that no sort term identifies, no key or IID condition pins (one at the
+  top of a match, not in an `or` branch or a `try`) and no delete
+  removed, then every value a row can hold several of (a duration has no order in
   TypeDB and is left out), as the sort's last ascending terms; the IIDs
   are bound by one match right before the sort, an optional thing's in a
   `try`, where an absent one sorts first. `items.sort(price).tie_break()
