@@ -444,6 +444,54 @@ fn a_write_that_reads_its_rows_or_follows_one_row_is_not_linted() {
     assert_eq!(lints(&after_lamp), []);
 }
 
+/// Ada, found by her key, beside each item low on stock, which there may
+/// be none of. Under `optional(..)` her purchase of it is inserted with
+/// her as its buyer, and the item is attached after it in a `try`, as
+/// TypeQL's `insert $p isa purchase, links (buyer: $a); try { $p links
+/// (item: $i); };` does, and so is its count of the low item's stock. Each
+/// row's purchase has its own item and count, so neither is linted, as the
+/// same insert of an item every row has is not.
+#[test]
+fn ada_buying_each_low_item_there_may_be_none_of_is_not_linted() {
+    use type_bridge_contract::query_steps::optional;
+    let ada = Thing::get(entity("account"), attribute("id"), item_id("ada"));
+    let item = Thing::exact(entity("item"));
+    let low = item.and(item.field(attribute("stock")).compare(
+        ValueComparator::Less,
+        &Value::literal(CanonicalValue::Long(3)),
+    ));
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let players = vec![
+        (role_of("buyer"), ada.clone()),
+        (role_of("item"), low.clone()),
+    ];
+    let (bought, _) = insert(purchase, vec![], players);
+    let rows = |low: Column| select(vec![Column::Model(ada.clone()), low]);
+    let optional_rows = rows(Column::Optional(low.clone()));
+    assert_eq!(
+        lints(&optional(&plan(&[optional_rows.clone(), bought.clone()]))),
+        []
+    );
+    assert_eq!(
+        lints(&plan(&[rows(Column::Model(low.clone())), bought])),
+        []
+    );
+    // A card counting its stock, inserted beside each low item, attaches
+    // the count in a `try` too.
+    let stock = low.field(attribute("stock"));
+    let counted = vec![
+        (field_of("item", "item-id"), item_id("restock-card")),
+        (field_of("item", "stock"), stock.clone()),
+    ];
+    let (card, _) = insert(entity("item"), counted, vec![]);
+    let with_stock = select(vec![
+        Column::Model(ada),
+        Column::Optional(low),
+        Column::Value(stock),
+    ]);
+    assert_eq!(lints(&optional(&plan(&[with_stock, card]))), []);
+}
+
 const DISCONNECTED: &str = "lint_disconnected";
 
 /// The lints of a plan over a payer and a payee account that `relate` may

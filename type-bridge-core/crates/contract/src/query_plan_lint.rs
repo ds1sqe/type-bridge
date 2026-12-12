@@ -1011,7 +1011,10 @@ fn clear_product(scan: &Scan<'_>) -> Vec<usize> {
 /// players read nothing the match's rows differ by, so it writes the same
 /// once per row. Things pinned by a key or IID do not differ, and rows of
 /// pinned things alone are at most one. An update, delete or attach names
-/// a matched thing, so it always reads the rows.
+/// a matched thing, so it always reads the rows. An attach right after the
+/// insert that adds to a thing it inserted is read with it: an optional
+/// insert attaches its fields and its players that may be absent so
+/// (`insert $p isa purchase; try { $p links (item: $i); };`).
 fn write_per_row(scan: &Scan<'_>) -> Vec<usize> {
     let pipeline = scan.plan.pipeline();
     pipeline
@@ -1029,17 +1032,34 @@ fn write_per_row(scan: &Scan<'_>) -> Vec<usize> {
                         .keys()
                         .any(|thing| !scope.pinned.contains(thing)));
             let created: BTreeSet<BindingId> = things.iter().map(|thing| thing.binding).collect();
+            let operand = |operand: &QueryOperand| match operand {
+                QueryOperand::Binding { binding } => Some(*binding),
+                _ => None,
+            };
             let reads = things.iter().flat_map(|thing| {
-                let fields = thing
-                    .fields
-                    .iter()
-                    .filter_map(|(_, operand)| match operand {
-                        QueryOperand::Binding { binding } => Some(*binding),
-                        _ => None,
-                    });
+                let fields = thing.fields.iter().filter_map(|(_, value)| operand(value));
                 fields.chain(thing.players.iter().map(|(_, player)| *player))
             });
+            let attached = pipeline[*index + 1..]
+                .iter()
+                .map_while(|stage| match stage {
+                    Stage::Attach { items } => Some(items),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|item| match item {
+                    AttachItem::Has {
+                        owner,
+                        operand: value,
+                        ..
+                    } if created.contains(owner) => operand(value),
+                    AttachItem::Links {
+                        relation, player, ..
+                    } if created.contains(relation) => Some(*player),
+                    _ => None,
+                });
             rows && reads
+                .chain(attached)
                 .filter(|binding| !created.contains(binding))
                 .all(|binding| scope.read_only_from(binding, None))
         })
