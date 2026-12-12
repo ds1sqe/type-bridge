@@ -4,25 +4,24 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
+import struct
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-import generated_ordered._legacy as generated
-import generated_ordered_foreign._legacy as foreign
-
-from type_bridge import Iid
+import generated_ordered as generated
+import generated_ordered_foreign as foreign
 
 FORMAT = "typebridge.sdk-serialization-provider-free-corpus/v1"
 OPERATIONAL_FORMAT = "typebridge.sdk-serialization-operational-evidence/v1"
 
 
-def person(*, aliases: list[generated.Aliases] | None = None) -> generated.Person:
-    values = {} if aliases is None else {"aliases": aliases}
-    value = generated.Person(
-        **values,
+def person() -> generated.Person:
+    return generated.Person(
+        aliases=[],
         identifier=generated.Identifier("person-v5"),
         score=generated.Score(42),
         score__gte=generated.ScoreGte(7),
@@ -35,10 +34,6 @@ def person(*, aliases: list[generated.Aliases] | None = None) -> generated.Perso
         val_double=generated.ValDouble(-0.0),
         val_duration=generated.ValDuration(timedelta(days=1)),
     )
-    if aliases is None:
-        value.runtime_values().pop("foo__bar")
-        value.runtime_values().pop("nickname")
-    return value
 
 
 def canonical_json(value: object) -> bytes:
@@ -49,6 +44,31 @@ def canonical_json(value: object) -> bytes:
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
+
+
+def stored(like: bytes, record: dict[str, object]) -> bytes:
+    """Seal `record` as a store keeps it, under the schema and profile of `like`.
+
+    Python gives a model value an iid only by decoding a stored record; the
+    other SDKs hydrate one from an iid and field values instead.
+    """
+    envelope = json.loads(like)
+    seal = envelope.pop("fingerprint")
+    envelope["record"] = record
+
+    def field(value: bytes) -> bytes:
+        return struct.pack(">Q", len(value)) + value
+
+    digest = hashlib.sha256(
+        b"typebridge.fingerprint/v1\0"
+        + field(seal["domain"].encode())
+        + field(seal["canonicalization"].encode())
+        + b"\1"  # a semantic profile follows
+        + field(seal["semantic_profile"].encode())
+        + field(canonical_json(envelope))
+    )
+    envelope["fingerprint"] = seal | {"digest": digest.hexdigest()}
+    return canonical_json(envelope)
 
 
 def expect_code(operation: object, expected: str) -> Exception:
@@ -83,11 +103,15 @@ def main() -> None:
 
     integer_key = generated.RobotId(9_007_199_254_740_993).encode_attribute()
     stats = generated.PlayerStats(nickname="stable", wins=3).encode()
-    person_create_value = person(aliases=[])
+    person_create_value = person()
     person_create = person_create_value.encode_create()
-    person_snapshot_value = person()
-    person_snapshot_value.attach_runtime_iid(Iid("0x501"))
-    person_snapshot = person_snapshot_value.encode_snapshot()
+    stored_person = json.loads(person_create)["record"] | {
+        "kind": "entity_snapshot",
+        "iid": "0x501",
+    }
+    person_snapshot = generated.Person.decode_snapshot(
+        stored(person_create, stored_person)
+    ).encode_snapshot()
 
     robot = generated.Robot(
         robot_id=generated.RobotId(9_007_199_254_740_993),
@@ -100,13 +124,29 @@ def main() -> None:
         actor=robot,
         target=person_create_value,
     ).encode_create()
-    event = generated.EventRef(Iid("0x700"))
+    event = generated.EventRef.decode_reference(
+        stored(
+            person_create,
+            {
+                "kind": "reference",
+                "reference": {
+                    "iid": "0x700",
+                    "keys": [],
+                    "type": {"kind": "relation", "label": "event"},
+                },
+            },
+        )
+    )
     container = generated.Container(item=[event]).encode_create()
-    employment_player = person()
-    employment_player.attach_runtime_iid(Iid("0x501"))
-    employment_value = generated.Employment(employee=employment_player)
-    employment_value.attach_runtime_iid(Iid("0x801"))
-    employment_snapshot = employment_value.encode_snapshot()
+    # A created relation names its player by key; a stored one embeds its snapshot.
+    employment = json.loads(generated.Employment(employee=person_create_value).encode_create())
+    employment = employment["record"] | {"kind": "relation_snapshot", "iid": "0x801"}
+    (player,) = employment["roles"][0]["member"]["values"]
+    player.update(form="complete", fields=stored_person["fields"])
+    player["reference"]["iid"] = "0x501"
+    employment_snapshot = generated.Employment.decode_snapshot(
+        stored(person_create, employment)
+    ).encode_snapshot()
     player_reference = event.encode_reference()
 
     records = [
