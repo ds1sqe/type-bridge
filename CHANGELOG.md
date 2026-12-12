@@ -10,6 +10,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- C: `type_bridge_plan_step_insert_rows` takes each row's role
+  players: `(builder, type, put, fields, field_count, values, roles,
+  role_count, players, row_count, out_step)`. Pass `NULL` and `0`
+  roles for an entity. A relation's generated `<m>_insert_many` and
+  `<m>_put_many` fill them from each row's players.
 - C: a role whose one concrete player has an abstract ancestor whose
   concrete subtypes all play the role takes the role's union
   `<rel>_plan_<role>_player_t` in `<rel>_link_t`, `<rel>_values_t` and
@@ -1889,6 +1894,37 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- `insert_many` and `put_many` take `count()`. Each statement they run
+  ends in `reduce $PlanCount = count;`, as TypeDB counts a given-rows
+  insert, and the counts add up; an empty input counts 0 and sends
+  nothing. The core and C also take `exists()`. Rust
+  `Item::insert_many(..).count()`; Python `Item.insert([..]).count()`
+  (a list write is `WriteMany[M]`); TypeScript
+  `Item.insert([..]).count()` (`WrittenMany<M>`); C fires an
+  `<m>_insert_many` step with `TYPE_BRIDGE_PLAN_STEP_COUNT` or
+  `_EXISTS`. `query_plan_step_rows_alone` no longer refuses counting.
+- `insert_many` and `put_many` of a relation take each row's players
+  as the single insert does: Rust
+  `Ownership::insert_many([Ownership::insert(&letter, &company)])`,
+  Python `Deal.insert([Deal.insert(seller=..)])`, TypeScript
+  `Roster.insert([{ member: .. }])`, C `<m>_insert_many`. Rows that
+  differ only in their literals are one statement, so a row whose
+  player matches nothing writes nothing. They answer the relations
+  each statement wrote.
+- Steps match things by a set of IIDs, as TypeQL's
+  `{ $x iid A; } or { $x iid B; }`: Rust `Binding::where_iids`, Python
+  `Model.iid.in_([..])`, TypeScript `Model.iid.in([..])`, C
+  `type_bridge_plan_step_iid_in`. An empty set matches nothing, so the
+  statement answers no rows (a count of 0) and sends nothing. It is
+  refused (`query_plan_step_empty_set`) inside a `try`, after a write,
+  or under a reduce without groups, where the statement still runs on
+  other rows.
+- A step that deletes an optional column's thing deletes it as it is
+  bound. Under `optional(..)` it runs only in the rows where the thing
+  is present (`delete try { $o; };` before TypeDB 3.15,
+  `delete if { isset $o; } then { $o; };` from 3.15). A plain delete
+  of it is refused, as TypeDB refuses `delete $o;` of an optional `$o`
+  (`REP252`). The plan's thing delete item may carry `optional: true`.
 - C migration callbacks fire step statements on the callback's
   transaction: `type_bridge_migration_transaction_read` runs a read
   that sees the callback's earlier writes and refuses a write
@@ -2325,6 +2361,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- `put_many` sends every row as TypeDB runs it: equal rows of a new
+  key fail with `CNT9`, and the models are what TypeDB's match after
+  the put answers. `insert_many` and `put_many` run their rows in the
+  caller's order: consecutive rows that differ only in their literals
+  share a statement and any other row starts one, so each row sees
+  what the rows before it wrote. What TypeDB does with equal given
+  rows is TypeDB's (see the query-plan reference).
 - A role player of an abstract type follows TypeDB in every SDK and
   the core. A condition admits any abstract ancestor of a player, as
   TypeDB narrows it to the concrete subtypes that play the role. A
