@@ -3833,6 +3833,29 @@ fn a_set_of_iids_is_an_or_of_iid_lookups() {
 }
 
 #[test]
+fn a_set_of_one_iid_is_that_iid_lookup() {
+    // `{ $a iid A; };` is `$a iid A;`: one plan, the delete's IID
+    // snapshot included.
+    let iid = "0x1e00000000000000000001";
+    let account = Thing::exact(entity("account"));
+    let looked_up = account.and(
+        account
+            .iid()
+            .compare(ValueComparator::Equal, &Value::literal(text(iid))),
+    );
+    let chosen = accounts_in(&[iid]);
+    for (set, plain) in [
+        (
+            select(vec![Column::Model(chosen.clone())]),
+            select(vec![Column::Model(looked_up.clone())]),
+        ),
+        (chosen.delete(), looked_up.delete()),
+    ] {
+        assert_eq!(bytes(&set), bytes(&plain));
+    }
+}
+
+#[test]
 fn an_empty_set_of_iids_matches_nothing_and_is_not_sent() {
     // TypeQL has no empty `or`: in the leading match the statement
     // answers no rows without TypeDB, whatever it then does.

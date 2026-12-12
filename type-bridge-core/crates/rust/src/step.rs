@@ -802,8 +802,9 @@ impl<M: Model> Binding<M> {
     }
 
     /// Keep the things with these provider IIDs among the binding's
-    /// matches, as TypeQL's `{ $x iid A; } or { $x iid B; }`. An empty set
-    /// matches nothing: the statement answers no rows and is not sent.
+    /// matches, as TypeQL's `{ $x iid A; } or { $x iid B; }`; one IID is
+    /// [`Self::where_iid`]. An empty set matches nothing: the statement
+    /// answers no rows and is not sent.
     #[must_use]
     pub fn where_iids<'a>(self, iids: impl IntoIterator<Item = &'a crate::Iid>) -> Self {
         let mut fault = self.fault.clone();

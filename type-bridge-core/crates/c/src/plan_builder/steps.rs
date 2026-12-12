@@ -532,8 +532,9 @@ pub unsafe extern "C" fn type_bridge_plan_step_any(
 }
 
 /// The thing's IID is one of `count` IIDs, as TypeQL's
-/// `{ $x iid A; } or { $x iid B; }`. An empty set matches nothing: a
-/// statement whose leading match holds it answers no rows and is not sent.
+/// `{ $x iid A; } or { $x iid B; }`; one IID is `$x iid A;`. An empty set
+/// matches nothing: a statement whose leading match holds it answers no
+/// rows and is not sent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_iid_in(
     builder: *mut TypeBridgePlanBuilder,

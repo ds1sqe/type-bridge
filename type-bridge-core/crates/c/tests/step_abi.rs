@@ -2189,9 +2189,9 @@ struct Iid {
 }
 
 /// The Pen and the Coke by IID, the Pen named twice, are TypeQL's `{ $item
-/// iid PEN; } or { $item iid COKE; } or { $item iid PEN; }`; an empty set
-/// has no TypeQL spelling (no empty `or`), matches nothing and sends no
-/// statement.
+/// iid PEN; } or { $item iid COKE; } or { $item iid PEN; }`; the Pen alone
+/// is `$item iid PEN;`; an empty set has no TypeQL spelling (no empty
+/// `or`), matches nothing and sends no statement.
 #[test]
 fn an_iid_set_is_an_or_of_lookups_and_an_empty_set_sends_nothing() {
     let fixture = purchase_package();
@@ -2233,6 +2233,14 @@ fn an_iid_set_is_an_or_of_lookups_and_an_empty_set_sends_nothing() {
             1,
             "{statement}"
         );
+        // A set of one IID is that lookup: `$item iid PEN;`, no branch.
+        let one = explained(&[iids[0]]);
+        let statement = one.split("\n\n").next().unwrap();
+        assert!(
+            statement.contains(&format!(" $item iid {pen};")),
+            "{statement}"
+        );
+        assert!(!statement.contains("{ $item iid"), "{statement}");
         assert_eq!(explained(&[]), "");
         for iid in &mut iids {
             assert_eq!(type_bridge_iid_close(iid), TypeBridgeStatus::Ok);

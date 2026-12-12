@@ -386,10 +386,17 @@ impl Condition {
         Self(Arc::new(ConditionNode::All(conditions)))
     }
 
-    /// At least one condition holds.
+    /// At least one condition holds. An `any` of one condition is that
+    /// condition, as TypeQL's one-branch `{ P; }` is `P;`.
     #[must_use]
-    pub fn any(conditions: Vec<Condition>) -> Self {
-        Self(Arc::new(ConditionNode::Any(conditions)))
+    pub fn any(mut conditions: Vec<Condition>) -> Self {
+        match conditions.pop() {
+            Some(only) if conditions.is_empty() => only,
+            last => {
+                conditions.extend(last);
+                Self(Arc::new(ConditionNode::Any(conditions)))
+            }
+        }
     }
 
     /// The condition does not hold.
