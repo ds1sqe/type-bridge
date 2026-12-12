@@ -4417,6 +4417,18 @@ async fn a_wish_list_of_iids_reads_what_the_raw_or_reads() {
 
 /// The lint warnings `stage` emits on the `type_bridge.plan` target, by code.
 fn lint_warnings<T>(stage: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let (codes, subscriber) = lint_codes();
+    let result = tracing::subscriber::with_default(subscriber, stage);
+    let codes = codes.lock().unwrap().clone();
+    (result, codes)
+}
+
+/// A subscriber keeping the codes of the lint warnings on the
+/// `type_bridge.plan` target.
+fn lint_codes() -> (
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    impl tracing::Subscriber + Send + Sync,
+) {
     use std::sync::{Arc, Mutex};
     use tracing_subscriber::layer::{Context, SubscriberExt};
 
@@ -4443,9 +4455,82 @@ fn lint_warnings<T>(stage: impl FnOnce() -> T) -> (T, Vec<String>) {
     }
     let codes = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(Codes(Arc::clone(&codes)));
-    let result = tracing::subscriber::with_default(subscriber, stage);
-    let codes = codes.lock().unwrap().clone();
-    (result, codes)
+    (codes, subscriber)
+}
+
+/// A client sends `match $p isa! person, has code $c; delete $p;`
+/// answering `$c`, as bytes: TypeDB answers the codes its match read
+/// before the delete. Under `deny` the plan is refused before anything is
+/// sent, so A and B stay; under `warn` it warns once with
+/// `lint_deleted_value`, over a proxy too, whose server stages it at
+/// `allow`, and answers A's and B's codes.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn codes_of_deleted_people_sent_as_bytes_are_refused_or_warn_once() {
+    use type_bridge_contract::query_plan::lint::{LintLevel, LintLevels};
+    use type_bridge_contract::query_plan::{PlanBuilder, decode_query_plan};
+    use type_bridge_orm::session::staged::{PendingError, PlanAnswer};
+    let (_, declared) = projection(YAML);
+    each_route(async |r| {
+        let route = if r.proxy.is_some() { "proxy" } else { "direct" };
+        // The semantics of a statement built under the installed registry.
+        let semantics = StepProgram::new(
+            r.installed.shared_match_registry().unwrap(),
+            Thing::exact(ty("person")).step().count().record().unwrap(),
+        )
+        .unwrap()
+        .plans()[0]
+            .managed_semantics()
+            .clone();
+        let mut builder = PlanBuilder::new();
+        let person = builder.exact(ty("person"));
+        let code = builder.field(person, attr("code"));
+        builder.delete(person).returning(vec![code]);
+        let bytes = builder
+            .build(&declared, semantics)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let plan = decode_query_plan(&bytes, &declared).unwrap();
+        let people = "match $p isa! person;";
+        for level in [LintLevel::Deny, LintLevel::Warn] {
+            let options = TransactionOptions::default()
+                .with_kind(TransactionKind::Write)
+                .with_lints(LintLevels::new(level));
+            let mut tx = match r.proxy {
+                Some(proxy) => proxy.transaction(options),
+                None => r.db.transaction(options),
+            };
+            // One thread runs the test and the proxy's server: the server's
+            // warnings would be kept here too.
+            let (codes, subscriber) = lint_codes();
+            let guard = tracing::subscriber::set_default(subscriber);
+            let staged = tx.stage_plan(&plan);
+            if level == LintLevel::Deny {
+                drop(guard);
+                let Err(PendingError::InvalidPlan(refused)) = staged else {
+                    panic!("{route}: deny refuses the plan: {staged:?}");
+                };
+                assert_eq!(refused.code().as_str(), "lint_deleted_value");
+                assert!(format!("{tx:?}").contains("staged_queries: 0"), "{tx:?}");
+                drop(tx);
+                assert!(codes.lock().unwrap().is_empty());
+                assert_eq!(super::row_count(r.db, people).await, 2, "{route}");
+                continue;
+            }
+            let pending = staged.unwrap();
+            tx.commit().await.unwrap();
+            drop(guard);
+            assert_eq!(*codes.lock().unwrap(), ["lint_deleted_value"], "{route}");
+            let answer = pending.get().unwrap();
+            let PlanAnswer::Rows(rows) = answer.as_ref() else {
+                panic!("{route}: a delete returning codes answers rows: {answer:?}");
+            };
+            assert_eq!(rows.len(), 2, "{route}: {rows:?}");
+            assert_eq!(super::row_count(r.db, people).await, 0, "{route}");
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
