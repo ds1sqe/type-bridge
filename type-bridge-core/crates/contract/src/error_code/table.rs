@@ -1803,8 +1803,6 @@ codes! {
     QUERY_PLAN_INPUTS_NOT_DENSE = "query_plan_inputs_not_dense", InvalidPlan, "input column IDs must be ordered dense zero-based ordinals";
     QUERY_PLAN_INSERT_ATTRIBUTE_TYPE = "query_plan_insert_attribute_type", InvalidPlan, "insert and put require an entity or relation type";
     // Several sites use this code with different texts.
-    QUERY_PLAN_INSERT_RELATION_PLAYERS = "query_plan_insert_relation_players", InvalidPlan, "Query plan insert relation players";
-    // Several sites use this code with different texts.
     QUERY_PLAN_INVALID_IID = "query_plan_invalid_iid", InvalidPlan, "Query plan invalid iid";
     QUERY_PLAN_INVALID_LIMITS = "query_plan_invalid_limits", ResourceLimit, "plan limits are outside the supported protocol range";
     // Several sites use this code with different texts.

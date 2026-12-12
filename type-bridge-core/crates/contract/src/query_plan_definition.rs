@@ -1766,33 +1766,6 @@ fn validate_stages(
                             "insert and put require an entity or relation type",
                         ));
                     }
-                    if thing.type_id.kind() == TypeKind::Relation && thing.players.is_empty() {
-                        // A later stage attaches its players. Where an
-                        // optional player is absent, TypeDB inserts the
-                        // relation without players and drops it at commit,
-                        // as it does any relation left without players.
-                        let deferred_players = spec.pipeline[stage_index + 1..].iter().any(|stage| {
-                            matches!(stage, Stage::Attach { items } if items.iter().any(|item| {
-                                matches!(item, AttachItem::Links { relation, .. } if *relation == thing.binding)
-                            }))
-                        });
-                        let keyed_seed = matches!(stage, Stage::Put { .. })
-                            && !thing.fields.is_empty()
-                            && thing.fields.iter().all(|(field, _)| {
-                                index.annotation(
-                                    AnnotationSubjectId::Owns(field.clone()),
-                                    AnnotationKindId::Key,
-                                )
-                            })
-                            && deferred_players;
-                        let insert_seed = matches!(stage, Stage::Insert { .. }) && deferred_players;
-                        if !keyed_seed && !insert_seed {
-                            return Err(invalid(
-                                ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
-                                "relation insert and put require players, or a later stage attaching them",
-                            ));
-                        }
-                    }
                     let mut candidates = BTreeSet::from([thing.type_id.clone()]);
                     if matches!(
                         stage,

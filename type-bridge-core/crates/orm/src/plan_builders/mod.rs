@@ -1186,8 +1186,12 @@ mod tests {
         assert_eq!(ordinals, (0..130).collect::<Vec<_>>());
     }
 
+    /// Two accounts are one input row each. A purchase row with no player
+    /// is inserted, as TypeDB runs `insert $r isa purchase;` (one row on
+    /// 3.16; the purchase is dropped at commit as any relation left without
+    /// players); fails if the library refuses the row.
     #[test]
-    fn bulk_writes_keep_one_input_row_per_thing_and_refuse_empty_relation_players() {
+    fn bulk_writes_keep_one_input_row_per_thing_and_insert_a_playerless_relation() {
         use super::bulk_write::{WriteKind, WriteRow, WriteShape, write_many};
         let authority = authority();
         let account = TypeId::new(TypeKind::Entity, "account").unwrap();
@@ -1255,7 +1259,7 @@ mod tests {
             1
         );
         let relation = TypeId::new(TypeKind::Relation, "purchase").unwrap();
-        let error = write_many(
+        let plans = write_many(
             &authority,
             WriteKind::Insert,
             WriteShape {
@@ -1275,9 +1279,16 @@ mod tests {
                 players: &[],
             }],
         )
-        .err()
-        .expect("playerless relation refused");
-        assert_eq!(error.code().as_str(), "query_plan_insert_relation_players");
+        .expect("a purchase with no player is inserted");
+        let super::bulk_write::WriteProgram::Compact(plans) = plans else {
+            panic!("compact purchase")
+        };
+        let query = tql::render(&lower(plans[0].local()).unwrap().query).unwrap();
+        assert!(
+            query.contains("isa purchase") && !query.contains("links"),
+            "{query}"
+        );
+        tql::parse(&query).unwrap();
     }
 
     #[test]
@@ -1866,10 +1877,11 @@ fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetch
                     },
                 );
                 if supplied.is_empty() {
-                    assert_eq!(
-                        plan.unwrap_err().code().as_str(),
-                        "query_plan_insert_relation_players"
-                    );
+                    // As TypeDB runs `put $r isa purchase, has purchase-id
+                    // "key";`: a purchase left with no player is dropped at
+                    // commit.
+                    let query = tql::render(&lower(plan.unwrap().local()).unwrap().query).unwrap();
+                    tql::parse(&query).unwrap();
                     continue;
                 }
                 let plan = plan.unwrap();

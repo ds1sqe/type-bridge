@@ -2053,7 +2053,7 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
 /// TypeDB runs `insert $b isa purchase; if { isset $i; } then { $b links
 /// (item: $i); };`. On 3.16 a row without the item inserts a purchase with
 /// no player, which TypeDB drops at commit. Fails if the library refuses
-/// it (`query_plan_insert_relation_players`).
+/// it.
 #[test]
 fn a_purchase_of_only_an_item_that_may_be_absent_is_inserted_optionally() {
     let account = Thing::exact(entity("account"));
@@ -2072,6 +2072,23 @@ fn a_purchase_of_only_an_item_that_may_be_absent_is_inserted_optionally() {
         &plan(&[rows, buy]).count(),
         &["match", "select", "insert", "attach"],
     );
+}
+
+/// A gift purchase with no player at all, alone and once per account: as
+/// TypeDB runs `insert $p isa purchase, has purchase-id "gift";`, each
+/// answers its rows, and TypeDB drops the purchase at commit as it drops
+/// any relation left without players (measured on 3.16). Fails if the
+/// library refuses the insert.
+#[test]
+fn a_purchase_with_no_player_is_inserted_as_typedb_runs_it() {
+    let gift = vec![(
+        owns(purchase_type(), "purchase-id"),
+        Value::literal(text("gift")),
+    )];
+    let (alone, _) = insert(purchase_type(), gift, vec![]);
+    let per_account = plan(&[Thing::exact(entity("account")).step(), alone.clone()]);
+    assert_eq!(stage_kinds(&build(&alone)), ["insert"]);
+    assert_eq!(stage_kinds(&build(&per_account)), ["match", "insert"]);
 }
 
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's

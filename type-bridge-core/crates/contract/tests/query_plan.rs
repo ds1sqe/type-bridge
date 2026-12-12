@@ -12,80 +12,50 @@ use type_bridge_contract::query_plan::{
     AttachItem, DeleteItem, InsertThing, QueryPlan, Set, Stage, decode_query_plan,
 };
 
+/// A purchase with no player is inserted and put as TypeDB runs `insert $p
+/// isa purchase;` and `put $p isa purchase, has purchase-id "key";`: on
+/// 3.16 each answers its row and TypeDB drops the purchase at commit, as
+/// it drops any relation left without players. A buyer attached in a later
+/// stage, optional or not, changes nothing. Fails if the library refuses
+/// any of them.
 #[test]
-fn keyed_relation_put_requires_a_player_bound_before_allocation() {
+fn a_purchase_with_no_player_is_inserted_and_put_as_typedb_runs_it() {
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::schema::OwnsFactId;
     let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
-    let seed = Stage::Put {
-        include_subtypes: false,
-        things: vec![InsertThing {
+    let key = OwnsFactId::new(purchase.clone(), AttributeId::new("purchase-id").unwrap()).unwrap();
+    for put in [false, true] {
+        let things = vec![InsertThing {
             binding: id(1),
             type_id: purchase.clone(),
-            fields: vec![(
-                OwnsFactId::new(purchase, AttributeId::new("purchase-id").unwrap()).unwrap(),
-                string("key"),
-            )],
+            fields: if put {
+                vec![(key.clone(), string("key"))]
+            } else {
+                vec![]
+            },
             players: vec![],
-        }],
-    };
-    for optional in [false, true] {
-        let stages = vec![
-            matched(),
-            seed.clone(),
-            Stage::Attach {
+        }];
+        let seed = if put {
+            Stage::Put {
+                include_subtypes: false,
+                things,
+            }
+        } else {
+            Stage::Insert { things }
+        };
+        for attach in [None, Some(false), Some(true)] {
+            let mut stages = vec![matched(), seed.clone()];
+            stages.extend(attach.map(|optional| Stage::Attach {
                 items: vec![AttachItem::Links {
                     optional,
                     relation: id(1),
                     role: RoleId::new("purchase", "buyer").unwrap(),
                     player: id(0),
                 }],
-            },
-        ];
-        let plan = QueryPlan::new(spec(stages, vec![1]), &schema());
-        if optional {
-            plan.unwrap();
-            let mut request = spec(
-                vec![
-                    matched(),
-                    seed.clone(),
-                    Stage::Attach {
-                        items: vec![AttachItem::Links {
-                            optional: true,
-                            relation: id(1),
-                            role: RoleId::new("purchase", "buyer").unwrap(),
-                            player: id(0),
-                        }],
-                    },
-                ],
-                vec![1],
-            );
-            request.inputs = vec![InputColumn::new(
-                InputColumnId::new(0),
-                type_bridge_contract::migration_assertion::QueryVariable::new("seed").unwrap(),
-                type_bridge_contract::value::ValueTypeTag::String,
-                false,
-            )];
-            request.given_rows = Some(vec![InputRow::new(vec![Some(
-                type_bridge_contract::value::CanonicalValue::String(
-                    type_bridge_contract::value::CanonicalString::new("key").unwrap(),
-                ),
-            )])]);
-            QueryPlan::new(request.clone(), &schema()).unwrap();
-            request.pipeline.pop();
-            assert_eq!(
-                QueryPlan::new(request, &schema())
-                    .unwrap_err()
-                    .code()
-                    .as_str(),
-                "query_plan_insert_relation_players"
-            );
-        } else {
-            plan.unwrap();
+            }));
+            QueryPlan::new(spec(stages, vec![1]), &schema()).unwrap();
         }
     }
-    let bare = QueryPlan::new(spec(vec![matched(), seed], vec![1]), &schema()).unwrap_err();
-    assert_eq!(bare.code().as_str(), "query_plan_insert_relation_players");
 }
 
 #[test]
@@ -134,37 +104,6 @@ fn optional_fetch_roles_may_belong_to_a_subset_of_candidates() {
     }
 }
 
-#[test]
-fn relation_insert_seeds_require_a_later_player_attachment() {
-    let seed = Stage::Insert {
-        things: vec![InsertThing {
-            binding: id(1),
-            type_id: relation(),
-            fields: vec![],
-            players: vec![],
-        }],
-    };
-    let attach = Stage::Attach {
-        items: vec![AttachItem::Links {
-            optional: true,
-            relation: id(1),
-            role: role(),
-            player: id(0),
-        }],
-    };
-    QueryPlan::new(
-        spec(vec![matched(), seed.clone(), attach], vec![1]),
-        &schema(),
-    )
-    .unwrap();
-    assert_eq!(
-        QueryPlan::new(spec(vec![matched(), seed], vec![1]), &schema())
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "query_plan_insert_relation_players"
-    );
-}
 use type_bridge_contract::query_plan::{
     InputColumn, InputColumnId, InputRow, OrderDirection, OrderTerm, QueryOutput, QueryPattern,
     ReduceAssignment, Reducer,

@@ -341,20 +341,6 @@ fn build_many_shape(
     let mut player_widths = BTreeMap::new();
     let mut matrices = Vec::with_capacity(rows.len());
     for row in rows {
-        if !matches!(
-            kind,
-            WriteKind::Attach
-                | WriteKind::PartialUpdate
-                | WriteKind::Delete
-                | WriteKind::DeleteReturning
-        ) && shape.type_id.kind() == TypeKind::Relation
-            && row.players.is_empty()
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_INSERT_RELATION_PLAYERS,
-                "Every relation write row requires at least one player",
-            ));
-        }
         let mut fields = BTreeMap::<_, Vec<_>>::new();
         for (field, value) in row.fields {
             fields.entry(field.clone()).or_default().push(value.clone());

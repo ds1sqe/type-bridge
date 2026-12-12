@@ -11,33 +11,28 @@ use type_bridge_contract::query_plan::{InsertThing, QueryPlan, Set, Stage};
 use type_bridge_contract::schema::*;
 use type_bridge_contract::value::Cardinality;
 
+/// TypeQL inserts and puts only entities and relations: `insert $s isa
+/// score;` names no value. Fails if the library builds the attribute
+/// insert or put.
 #[test]
-fn insert_and_put_reject_attribute_types_and_playerless_relations() {
-    for (type_id, code) in [
-        (
-            TypeId::new(TypeKind::Attribute, "score").unwrap(),
-            "query_plan_insert_attribute_type",
-        ),
-        (relation(), "query_plan_insert_relation_players"),
-    ] {
-        for put in [false, true] {
-            let things = vec![InsertThing {
-                binding: id(0),
-                type_id: type_id.clone(),
-                fields: vec![],
-                players: vec![],
-            }];
-            let stage = if put {
-                Stage::Put {
-                    things,
-                    include_subtypes: false,
-                }
-            } else {
-                Stage::Insert { things }
-            };
-            let error = QueryPlan::new(spec(vec![stage], vec![0]), &schema()).unwrap_err();
-            assert_eq!(error.code().as_str(), code);
-        }
+fn insert_and_put_reject_attribute_types() {
+    for put in [false, true] {
+        let things = vec![InsertThing {
+            binding: id(0),
+            type_id: TypeId::new(TypeKind::Attribute, "score").unwrap(),
+            fields: vec![],
+            players: vec![],
+        }];
+        let stage = if put {
+            Stage::Put {
+                things,
+                include_subtypes: false,
+            }
+        } else {
+            Stage::Insert { things }
+        };
+        let error = QueryPlan::new(spec(vec![stage], vec![0]), &schema()).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_insert_attribute_type");
     }
 }
 

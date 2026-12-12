@@ -293,9 +293,11 @@ exact `isa!` lookup semantics.
 A Thing has `binding`, `type_id`, `fields`, `players`. Fields are ordered pairs
 `[[ownership,operand],...]`; players are ordered pairs `[[role,binding],...]`.
 Absent fields/players use empty arrays. Insert/put bind fresh variables of
-concrete declared entity/relation types; attribute types are refused. Relations
-require at least one role player, and a player may be created in the same stage. Ownership, relates and plays facts
-must be declared, including inherited declarations.
+concrete declared entity/relation types; attribute types are refused. A player
+may be created in the same stage. A relation may be inserted or put with no
+player, as TypeDB runs `insert $r isa purchase;`: the statement answers its
+rows, and TypeDB drops a relation left without players at commit. Ownership,
+relates and plays facts must be declared, including inherited declarations.
 
 A Set is `{"kind":"field","owner":B,"field":ownership,"operand":O}` (with an
 optional `optional:true`, see optional items below) or

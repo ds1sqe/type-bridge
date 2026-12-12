@@ -1611,7 +1611,6 @@ type ErrorCode = Literal[
     "query_plan_input_limit",
     "query_plan_inputs_not_dense",
     "query_plan_insert_attribute_type",
-    "query_plan_insert_relation_players",
     "query_plan_invalid_iid",
     "query_plan_invalid_limits",
     "query_plan_key_update",

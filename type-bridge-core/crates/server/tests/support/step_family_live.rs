@@ -3869,6 +3869,50 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
     .await;
 }
 
+/// A gift line with no player, alone and once per account: TypeDB runs
+/// `insert $l isa line;` and `match $a isa account; insert $l isa line;`,
+/// answers one row and four, and stores no line, dropping each at commit
+/// as a relation left without players. The library's insert answers and
+/// stores the same on both routes. Fails if the library refuses the insert
+/// or stores a line TypeDB does not.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_gift_line_with_no_player_is_inserted_and_dropped_as_typedb_does() {
+    use type_bridge_contract::query_steps::{insert, plan};
+    use type_bridge_orm::session::backend::QueryResult;
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let lines = async || super::row_count(r.db, "match $l isa line; select $l;").await;
+            let (gift, _) = insert(
+                TypeId::new(TypeKind::Relation, "line").unwrap(),
+                vec![],
+                vec![],
+            );
+            let per_account = plan(&[Thing::exact(ty("account")).step(), gift.clone()]);
+            for (raw, step, rows) in [
+                ("insert $l isa line;", gift, 1),
+                ("match $a isa account; insert $l isa line;", per_account, 4),
+            ] {
+                let QueryResult::Rows(answer) =
+                    r.db.execute_raw(&format!("{raw} reduce $n = count;"), TxType::Write)
+                        .await
+                        .unwrap()
+                else {
+                    panic!("a count")
+                };
+                assert_eq!(answer[0]["n"]["value"], rows, "{raw}");
+                assert_eq!(lines().await, 4, "{raw}");
+                let library = r.run(step.count(), TransactionKind::Write).await.unwrap();
+                assert_eq!(library["value"], rows, "{raw}");
+                assert_eq!(lines().await, 4, "{raw}");
+            }
+        },
+    )
+    .await;
+}
+
 /// Every account settles its orders. Each account is a row with its order
 /// in a `try`: Alice has none, Danial one, Jack two and Mina one, five
 /// rows. Writing the order (its total set to 0, its buyer taken off it, a
