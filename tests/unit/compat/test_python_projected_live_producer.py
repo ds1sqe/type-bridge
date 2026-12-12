@@ -160,26 +160,12 @@ def test_generated_package_with_foreign_semantic_digest_is_rejected(
 ) -> None:
     package_directory = tmp_path / "generated_projected"
     package_directory.mkdir()
-    (package_directory / "__init__.py").touch()
-    (package_directory / "_legacy").mkdir()
-    initializer = package_directory / "_legacy" / "__init__.py"
-    initializer.write_text("", encoding="utf-8")
-    projection = object()
-
-    def model(name: str) -> type:
-        return type(name, (), {"__runtime_projection__": projection})
-
+    initializer = package_directory / "__init__.py"
+    initializer.touch()
     semantic = dict(producer.SEMANTIC_SCHEMA_FINGERPRINT)
     semantic["digest"] = "a98b9c10a2942f263eb723a4e532cced5221d0e0ecaf3296ee4017412e8fa5b0"
     package = SimpleNamespace(
-        __file__=str(initializer),
-        SEMANTIC_SCHEMA_FINGERPRINT_JSON=json.dumps(semantic),
-        Container=model("Container"),
-        Event=model("Event"),
-        Interaction=model("Interaction"),
-        Person=model("Person"),
-        PlainActivity=model("PlainActivity"),
-        Robot=model("Robot"),
+        __file__=str(initializer), SEMANTIC_SCHEMA_FINGERPRINT_JSON=json.dumps(semantic)
     )
     monkeypatch.setattr(producer.importlib, "import_module", lambda _name: package)
 

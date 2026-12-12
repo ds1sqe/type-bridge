@@ -244,11 +244,9 @@ def _load_package(
     package_root: Path, semantic_fingerprint: Mapping[str, object] = SEMANTIC_SCHEMA_FINGERPRINT
 ) -> Any:
     package_directory = package_root / "generated_projected"
-    initializer = package_directory / "_legacy" / "__init__.py"
+    initializer = package_directory / "__init__.py"
     for path, label, directory in (
         (package_directory, "generated package", True),
-        (package_directory / "__init__.py", "package initializer", False),
-        (initializer.parent, "private package", True),
         (initializer, "generated package initializer", False),
     ):
         try:
@@ -262,7 +260,7 @@ def _load_package(
             )
     sys.path.insert(0, str(package_root))
     try:
-        package = importlib.import_module("generated_projected._legacy")
+        package = importlib.import_module("generated_projected")
     except ImportError as error:
         raise ProducerError(
             "generated_package_import", "generated Python package cannot be imported"
@@ -282,21 +280,6 @@ def _load_package(
         raise ProducerError(
             "generated_package_identity",
             "generated package is not the frozen Models schema projection",
-        )
-    installed = getattr(package.Person, "__runtime_projection__", None)
-    if installed is None or any(
-        getattr(model, "__runtime_projection__", None) is not installed
-        for model in (
-            package.Container,
-            package.Event,
-            package.Interaction,
-            package.Person,
-            package.PlainActivity,
-            package.Robot,
-        )
-    ):
-        raise ProducerError(
-            "generated_package_identity", "generated models do not share one runtime projection"
         )
     return package
 
@@ -555,31 +538,46 @@ def _actor_identity(package: Any, actor: object | None) -> dict[str, str] | None
     return {"key": key, "model": model}
 
 
+def _fact(package: Any, model: str, member: str) -> dict[str, Any]:
+    """A member's projection fact, as the package's runtime projection states it."""
+    for entry in json.loads(package.RUNTIME_PROJECTION_JSON)["models"]:
+        if entry["target_name"] == model:
+            tokens = entry["query_tokens"]
+            for token in (*tokens["fields"], *tokens["roles"]):
+                if token["target_name"] == member:
+                    return token
+    raise ProducerError("invalid_projection", f"{model}.{member} has no projection fact")
+
+
+def _by_iid(model: Any, iid: Iid) -> Any:
+    return model.where(model.iid == iid)
+
+
 def _insert(
     ref: str,
-    manager: Any,
-    value: object,
-    created: dict[str, tuple[Any, object, Iid]],
+    database: Database,
+    model: Any,
+    statement: Any,
+    created: dict[str, tuple[Any, Iid]],
     actual_order: list[str],
-) -> object:
-    result = manager.insert(value)
-    if result.count != 1 or result.item is not value or result.items[0] is not value:
-        raise ProducerError("invalid_crud_result", f"insert changed result identity for {ref}")
-    iid = getattr(value, "iid", None)
+) -> Any:
+    inserted = database.write(statement.one())
+    iid = getattr(inserted, "iid", None)
     if not isinstance(iid, Iid):
-        raise ProducerError("invalid_crud_result", f"insert did not attach an IID for {ref}")
-    created[ref] = (manager, value, iid)
+        raise ProducerError("invalid_crud_result", f"insert did not answer an IID for {ref}")
+    created[ref] = (model, iid)
     actual_order.append(ref)
-    hydrated = manager.get_by_iid(iid)
-    if hydrated is None:
-        raise ProducerError("invalid_crud_result", f"inserted value {ref} did not hydrate")
+    hydrated = database.read(_by_iid(model, iid).first())
+    if hydrated != inserted:
+        raise ProducerError("invalid_crud_result", f"inserted value {ref} did not read back")
     return hydrated
 
 
 def _cleanup_created(
-    created: dict[str, tuple[Any, object, Iid]],
+    database: Database,
+    created: dict[str, tuple[Any, Iid]],
     cleanup_order: Sequence[str],
-    managers: Mapping[str, Any],
+    models: Mapping[str, Any],
 ) -> tuple[list[str], list[dict[str, object]], dict[str, int], dict[str, bool]]:
     actual_order: list[str] = []
     counts_at_delete: dict[str, int] = {}
@@ -589,23 +587,23 @@ def _cleanup_created(
         entry = created.get(ref)
         if entry is None:
             continue
-        manager, value, iid = entry
+        model, iid = entry
         try:
-            manager.delete(value)
-            reads_after_delete[ref] = manager.get_by_iid(iid) is not None
+            database.write(_by_iid(model, iid).delete())
+            reads_after_delete[ref] = database.read(_by_iid(model, iid).first()) is not None
             if reads_after_delete[ref]:
                 raise ProducerError("cleanup_failed", f"deleted value {ref} remained readable")
             actual_order.append(ref)
-            counts_at_delete[ref] = manager.count()
+            counts_at_delete[ref] = database.read(model.all().count())
         except BaseException as error:
             failures.append(error)
     zero_checks: list[dict[str, object]] = []
-    for model in sorted(managers):
+    for label in sorted(models):
         try:
-            count = managers[model].count()
-            zero_checks.append({"count_after_cleanup": count, "model": model})
+            count = database.read(models[label].all().count())
+            zero_checks.append({"count_after_cleanup": count, "model": label})
             if count != 0:
-                raise ProducerError("cleanup_failed", f"model {model} retained {count} live values")
+                raise ProducerError("cleanup_failed", f"model {label} retained {count} live values")
         except BaseException as error:
             failures.append(error)
     if failures:
@@ -622,19 +620,19 @@ def _run_journey(
     create_order: Sequence[str],
     cleanup_order: Sequence[str],
 ) -> dict[str, object]:
-    managers = {
-        "container": package.Container.manager(database),
-        "event": package.Event.manager(database),
-        "interaction": package.Interaction.manager(database),
-        "person": package.Person.manager(database),
-        "plain-activity": package.PlainActivity.manager(database),
-        "robot": package.Robot.manager(database),
+    models = {
+        "container": package.Container,
+        "event": package.Event,
+        "interaction": package.Interaction,
+        "person": package.Person,
+        "plain-activity": package.PlainActivity,
+        "robot": package.Robot,
     }
-    for model, manager in managers.items():
-        if manager.count() != 0:
-            raise ProducerError("database_not_empty", f"new database contains {model} values")
+    for label, model in models.items():
+        if database.read(model.all().count()) != 0:
+            raise ProducerError("database_not_empty", f"new database contains {label} values")
 
-    created: dict[str, tuple[Any, object, Iid]] = {}
+    created: dict[str, tuple[Any, Iid]] = {}
     actual_create_order: list[str] = []
     observations: dict[str, object] = {}
     plain_read_after_create = False
@@ -642,98 +640,57 @@ def _run_journey(
     cleanup_observation: (
         tuple[list[str], list[dict[str, object]], dict[str, int], dict[str, bool]] | None
     ) = None
+
+    def insert(ref: str, model: Any, statement: Any) -> Any:
+        return _insert(ref, database, model, statement, created, actual_create_order)
+
+    def identifier(ref: str) -> object:
+        fields = _fields(_record(records, ref, "interaction"), "Interaction")
+        return _attribute(package, "Identifier", _field(fields, "identifier", "string"))
+
     try:
+        person, robot = package.Person, package.Robot
         ada = _person(package, _record(records, "data-ada", "person"))
         dana = _person(package, _record(records, "data-dana", "person"))
-        hydrated_ada = _insert("data-ada", managers["person"], ada, created, actual_create_order)
-        hydrated_dana = _insert("data-dana", managers["person"], dana, created, actual_create_order)
+        hydrated_ada = insert("data-ada", person, person.insert(ada))
+        hydrated_dana = insert("data-dana", person, person.insert(dana))
         observations["canonical_scalar_values"] = _canonical_scalars(package, hydrated_ada)
+        ada_player = _by_iid(person, hydrated_ada.iid)
+        dana_player = _by_iid(person, hydrated_dana.iid)
 
         robot_7 = _robot(package, _record(records, "robot-7", "robot"))
         robot_negative_7 = _robot(package, _record(records, "robot-negative-7", "robot"))
-        hydrated_robot_7 = _insert(
-            "robot-7", managers["robot"], robot_7, created, actual_create_order
-        )
-        hydrated_robot_negative_7 = _insert(
-            "robot-negative-7",
-            managers["robot"],
-            robot_negative_7,
-            created,
-            actual_create_order,
+        hydrated_robot_7 = insert("robot-7", robot, robot.insert(robot_7))
+        hydrated_robot_negative_7 = insert(
+            "robot-negative-7", robot, robot.insert(robot_negative_7)
         )
 
-        interaction_records = {
-            ref: _record(records, ref, "interaction")
-            for ref in (
-                "interaction-robot",
-                "interaction-absent",
-                "interaction-person",
-            )
-        }
-        interactions = {
-            "interaction-robot": package.Interaction(
-                identifier=_attribute(
-                    package,
-                    "Identifier",
-                    _field(
-                        _fields(interaction_records["interaction-robot"], "Interaction"),
-                        "identifier",
-                        "string",
-                    ),
-                ),
-                actor=hydrated_robot_7,
-                target=hydrated_ada,
+        interaction = package.Interaction
+        statements = {
+            "interaction-robot": interaction.insert(
+                identifier=identifier("interaction-robot"),
+                actor=_by_iid(robot, hydrated_robot_7.iid),
+                target=ada_player,
             ),
-            "interaction-absent": package.Interaction(
-                identifier=_attribute(
-                    package,
-                    "Identifier",
-                    _field(
-                        _fields(interaction_records["interaction-absent"], "Interaction"),
-                        "identifier",
-                        "string",
-                    ),
-                ),
-                target=hydrated_dana,
+            "interaction-absent": interaction.insert(
+                identifier=identifier("interaction-absent"), target=dana_player
             ),
-            "interaction-person": package.Interaction(
-                identifier=_attribute(
-                    package,
-                    "Identifier",
-                    _field(
-                        _fields(interaction_records["interaction-person"], "Interaction"),
-                        "identifier",
-                        "string",
-                    ),
-                ),
-                actor=hydrated_ada,
-                target=hydrated_dana,
+            "interaction-person": interaction.insert(
+                identifier=identifier("interaction-person"),
+                actor=ada_player,
+                target=dana_player,
             ),
         }
-        hydrated_interactions: dict[str, object] = {}
-        for ref in ("interaction-robot", "interaction-absent", "interaction-person"):
-            hydrated_interactions[ref] = _insert(
-                ref,
-                managers["interaction"],
-                interactions[ref],
-                created,
-                actual_create_order,
-            )
+        hydrated_interactions = {
+            ref: insert(ref, interaction, statement) for ref, statement in statements.items()
+        }
 
-        plain = package.PlainActivity(participant=hydrated_ada)
-        hydrated_plain = _insert(
-            "plain-activity-ada",
-            managers["plain-activity"],
-            plain,
-            created,
-            actual_create_order,
-        )
-        role_fact = package.PlainActivity.participant.fact.get("role")
-        if type(role_fact) is not dict:
-            raise ProducerError("invalid_hydration", "PlainActivity role fact is absent")
+        plain = package.PlainActivity
+        hydrated_plain = insert("plain-activity-ada", plain, plain.insert(participant=ada_player))
+        role_fact = _fact(package, "PlainActivity", "participant")["role"]
         plain_read_after_create = (
-            type(hydrated_plain) is package.PlainActivity
-            and type(hydrated_plain.participant) is package.Person
+            type(hydrated_plain) is plain
+            and type(hydrated_plain.participant) is person
             and hydrated_plain.participant.identifier.value == "data-ada"
         )
         plain_role_preserved = (
@@ -743,28 +700,20 @@ def _run_journey(
         if not plain_read_after_create or not plain_role_preserved:
             raise ProducerError("invalid_hydration", "inherited PlainActivity role drifted")
 
-        event = package.Event(subject=hydrated_ada)
-        hydrated_event = _insert(
-            "event-ada", managers["event"], event, created, actual_create_order
-        )
-        event_iid = getattr(hydrated_event, "iid", None)
-        if not isinstance(event_iid, Iid):
-            raise ProducerError("invalid_hydration", "Event hydration lost its IID")
-        container = package.Container(item=[package.EventRef(event_iid)])
-        hydrated_container = _insert(
+        event = package.Event
+        hydrated_event = insert("event-ada", event, event.insert(subject=ada_player))
+        container = package.Container
+        hydrated_container = insert(
             "container-event",
-            managers["container"],
             container,
-            created,
-            actual_create_order,
+            container.insert(item=[_by_iid(event, hydrated_event.iid)]),
         )
         items = hydrated_container.item
         relation_player_preserved = (
-            type(hydrated_container) is package.Container
-            and type(items) is tuple
+            type(hydrated_container) is container
             and len(items) == 1
             and type(items[0]) is package.EventRef
-            and items[0].iid == event_iid
+            and items[0].iid == hydrated_event.iid
         )
         if not relation_player_preserved:
             raise ProducerError("invalid_hydration", "Event-as-Container player drifted")
@@ -772,7 +721,7 @@ def _run_journey(
             "owner": {"model": _model_label(hydrated_container), "ref": "container-event"},
             "player": {"model": _model_label(items[0]), "ref": "event-ada"},
             "preserved": relation_player_preserved,
-            "role": package.Container.item.fact["role"]["label"],
+            "role": _fact(package, "Container", "item")["role"]["label"],
         }
 
         expected_live_create = [ref for ref in create_order if ref in LIVE_REFS]
@@ -795,7 +744,7 @@ def _run_journey(
                 }
                 for ref, robot in robot_values
             ],
-            "optional_role": package.Interaction.actor.fact["role"]["label"],
+            "optional_role": _fact(package, "Interaction", "actor")["role"]["label"],
             "relation": _model_label(hydrated_interactions["interaction-person"]),
             "states": [
                 {
@@ -811,9 +760,10 @@ def _run_journey(
         }
     finally:
         cleanup_observation = _cleanup_created(
+            database,
             created,
             [ref for ref in cleanup_order if ref in LIVE_REFS],
-            managers,
+            models,
         )
 
     actual_cleanup_order, zero_checks, counts_at_delete, reads_after_delete = cleanup_observation
