@@ -45,7 +45,7 @@ class String(Attribute):
     def value(self) -> str: ...
     def __init__(self, value: str, /) -> None: ...
     def __eq__(self, other: String | str | Many[String]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: String | str | Many[String]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def contains(self, other: String | str | Many[String]) -> Condition: ...
     starts_with = contains
     ends_with = contains
@@ -68,7 +68,16 @@ class Integer(Attribute):
         | float
         | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Condition: ...
     def __gt__(
         self,
         other: Integer
@@ -141,7 +150,16 @@ class Decimal(Attribute):
         | float
         | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Condition: ...
     def __gt__(
         self,
         other: Integer
@@ -209,7 +227,16 @@ class Double(Attribute):
         | float
         | Many[Integer | Decimal | Double],
     ) -> Condition: ...
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Condition: ...
     def __gt__(
         self,
         other: Integer
@@ -264,7 +291,7 @@ class Boolean(Attribute):
     def value(self) -> bool: ...
     def __init__(self, value: bool, /) -> None: ...
     def __eq__(self, other: Boolean | bool | Many[Boolean]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: Boolean | bool | Many[Boolean]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
 
 class Date(Attribute):
     __hash__ = Attribute.__hash__
@@ -273,7 +300,7 @@ class Date(Attribute):
     def value(self) -> date: ...
     def __init__(self, value: date | str, /) -> None: ...
     def __eq__(self, other: Date | date | str | Many[Date]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: Date | date | str | Many[Date]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __gt__(self, other: Date | date | str | Many[Date]) -> Condition: ...
     __ge__ = __gt__
     __lt__ = __gt__
@@ -286,7 +313,7 @@ class DateTime(Attribute):
     def value(self) -> datetime: ...
     def __init__(self, value: datetime | str, /) -> None: ...
     def __eq__(self, other: DateTime | datetime | str | Many[DateTime]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: DateTime | datetime | str | Many[DateTime]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __gt__(self, other: DateTime | datetime | str | Many[DateTime]) -> Condition: ...
     __ge__ = __gt__
     __lt__ = __gt__
@@ -299,7 +326,7 @@ class DateTimeTZ(Attribute):
     def value(self) -> datetime: ...
     def __init__(self, value: datetime | str, /) -> None: ...
     def __eq__(self, other: DateTimeTZ | datetime | str | Many[DateTimeTZ]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: DateTimeTZ | datetime | str | Many[DateTimeTZ]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __gt__(self, other: DateTimeTZ | datetime | str | Many[DateTimeTZ]) -> Condition: ...
     __ge__ = __gt__
     __lt__ = __gt__
@@ -311,7 +338,7 @@ class Duration(Attribute):
     def value(self) -> timedelta: ...
     def __init__(self, value: timedelta, /) -> None: ...
     def __eq__(self, other: Duration | timedelta | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    def __ne__(self, other: Duration | timedelta | Many[Duration]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
 
 class Many[A: Attribute](_Scalar):
     def desc(
@@ -350,7 +377,35 @@ class Many[A: Attribute](_Scalar):
     def __eq__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self: Many[Duration], other: Duration | timedelta | Many[Duration]
     ) -> Condition: ...
-    __ne__ = __eq__  # pyright: ignore[reportAssignmentType]
+    @overload
+    def __ne__(
+        self: Many[Integer | Decimal | Double],
+        other: Integer
+        | Decimal
+        | Double
+        | int
+        | DecimalValue
+        | float
+        | Many[Integer | Decimal | Double],
+    ) -> Condition: ...
+    @overload
+    def __ne__(self: Many[String], other: String | str | Many[String]) -> Condition: ...
+    @overload
+    def __ne__(self: Many[Boolean], other: Boolean | bool | Many[Boolean]) -> Condition: ...
+    @overload
+    def __ne__(self: Many[Date], other: Date | date | str | Many[Date]) -> Condition: ...
+    @overload
+    def __ne__(
+        self: Many[DateTime], other: DateTime | datetime | str | Many[DateTime]
+    ) -> Condition: ...
+    @overload
+    def __ne__(
+        self: Many[DateTimeTZ], other: DateTimeTZ | datetime | str | Many[DateTimeTZ]
+    ) -> Condition: ...
+    @overload
+    def __ne__(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self: Many[Duration], other: Duration | timedelta | Many[Duration]
+    ) -> Condition: ...
     @overload
     def __gt__(
         self: Many[Integer | Decimal | Double],
