@@ -3881,11 +3881,17 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
 /// and Alice's row adds a line with only the Pen. The line is not sent to 3.14: its `try` form attaches a
 /// player absent in some rows, which these tests never send. On 3.16, the
 /// orders kept with their totals are the same five rows: the total is read
-/// in the order's `try`.
+/// in the order's `try`. Zeroing only an order under 20, adding one to each
+/// total and deleting only an order under 20 would read the order again
+/// after its `try`, and are refused either way; with the filter in the
+/// optional column, or the total as a value column, each runs on 3.16 as
+/// the raw TypeQL does.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn every_account_settles_its_orders_as_an_optional_write_does() {
     use type_bridge_contract::{
+        migration_assertion::ValueComparator,
+        query_plan::ArithOp,
         query_steps::{Value, insert, optional, plan},
         schema::OwnsFactId,
         value::CanonicalValue,
@@ -3925,7 +3931,7 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                 (
                     orders.set(
                         &order,
-                        vec![(zero, Value::literal(CanonicalValue::Long(0)))],
+                        vec![(zero.clone(), Value::literal(CanonicalValue::Long(0)))],
                     ),
                     "update $o has total 0;",
                     "update try { $o has total 0; };",
@@ -3974,10 +3980,11 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
             // `distinct`: the total is read in the order's `try`, so Alice,
             // without an order, and Mina, whose order has no total, are rows,
             // as in the raw TypeQL.
+            let total = order.field(attr("total"));
             let totals = select(vec![
                 Column::Model(account.clone()),
                 Column::Optional(order.clone()),
-                Column::Value(order.field(attr("total"))),
+                Column::Value(total.clone()),
             ]);
             if !before_315 {
                 let raw = "match $a isa account; try { $o isa order, links (buyer: $a); \
@@ -4047,6 +4054,100 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     .unwrap();
                 assert_eq!(library["value"], 5, "{block}");
                 assert_eq!(stored().await, written, "{block}");
+                reset().await;
+            }
+
+            // Zeroing only an order under 20, adding one to each total, and
+            // deleting only an order under 20 read the order again after its
+            // `try`: each is refused, plainly and under `optional(..)`, and
+            // nothing is written.
+            let long = |n| Value::literal(CanonicalValue::Long(n));
+            let low = order.and(total.compare(ValueComparator::Less, &long(20)));
+            let more = Value::arith(ArithOp::Add, total.clone(), long(1));
+            for write in [
+                orders.set(&low, vec![(zero.clone(), long(0))]),
+                orders.set(&order, vec![(zero.clone(), more.clone())]),
+                orders.delete(&low),
+            ] {
+                for write in [write.clone(), optional(&write)] {
+                    assert_eq!(
+                        r.run(write.count(), TransactionKind::Write)
+                            .await
+                            .unwrap_err(),
+                        "query_plan_write_unbound_target"
+                    );
+                }
+            }
+            assert_eq!(stored().await, seeded);
+            if before_315 {
+                return;
+            }
+            // The spellings TypeDB runs on 3.16: the filter in the optional
+            // column, the total as a value column. Each stores what the raw
+            // TypeQL stores and counts what TypeDB counts: four rows with the
+            // filter (Jack's order of 12 in his row), three with the total,
+            // since the later `let` drops the rows without one (Alice's,
+            // Mina's).
+            let low_rows = select(vec![
+                Column::Model(account.clone()),
+                Column::Optional(low.clone()),
+            ]);
+            let low_try = "match $a isa account; try { $o isa order, links (buyer: $a); \
+                           $o has total $t; $t < 20; }; select $a, $o;";
+            let total_try = "match $a isa account; try { $o isa order, links (buyer: $a); \
+                             try { $o has total $t; }; }; select $a, $o, $t;";
+            let totals_stored = async || {
+                let QueryResult::Rows(rows) =
+                    r.db.execute_raw("match $o isa order, has total $t; select $t;", TxType::Read)
+                        .await
+                        .unwrap()
+                else {
+                    panic!("rows")
+                };
+                let mut totals: Vec<i64> = rows
+                    .iter()
+                    .map(|row| row["t"]["value"].as_i64().unwrap())
+                    .collect();
+                totals.sort_unstable();
+                totals
+            };
+            let spellings = [
+                (
+                    optional(&low_rows.set(&low, vec![(zero.clone(), long(0))])),
+                    format!("{low_try} update if {{ isset $o; }} then {{ $o has total 0; }};"),
+                    4,
+                    vec![0, 30, 40],
+                ),
+                (
+                    optional(&low_rows.delete(&low)),
+                    format!("{low_try} delete if {{ isset $o; }} then {{ $o; }};"),
+                    4,
+                    vec![30, 40],
+                ),
+                (
+                    optional(&totals.set(&order, vec![(zero.clone(), more.clone())])),
+                    format!(
+                        "{total_try} match let $v = $t + 1; \
+                         update if {{ isset $o; }} then {{ $o has total == $v; }};"
+                    ),
+                    3,
+                    vec![13, 31, 41],
+                ),
+            ];
+            for (step, raw, count, written) in spellings {
+                let QueryResult::Rows(rows) =
+                    r.db.execute_raw(&format!("{raw} reduce $n = count;"), TxType::Write)
+                        .await
+                        .unwrap()
+                else {
+                    panic!("a count")
+                };
+                assert_eq!(rows[0]["n"]["value"], count, "{raw}");
+                assert_eq!(totals_stored().await, written, "{raw}");
+                reset().await;
+                let library = r.run(step.count(), TransactionKind::Write).await.unwrap();
+                assert_eq!(library["value"], count, "{raw}");
+                assert_eq!(totals_stored().await, written, "{raw}");
                 reset().await;
             }
         },

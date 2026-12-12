@@ -1125,6 +1125,9 @@ pub fn plan(steps: &[Step]) -> Step {
 /// where it is present (`update try { $o has total 0; };`, `delete try {
 /// $o; };`). A `put` has no optional item and stays as it is: one with an
 /// optional column's thing as a player is refused, as TypeDB refuses it.
+/// So is a write that filters the thing it writes further, or reads a
+/// field of it the `select` did not keep: put the filter in the optional
+/// column, or read the field as a value column.
 #[must_use]
 pub fn optional(write: &Step) -> Step {
     let mut node = write.0.as_ref().clone();
@@ -1894,12 +1897,7 @@ impl Flatten {
     /// its values read, in first-mention order: a set's target before its
     /// values, an insert's values before its players.
     fn write_inputs(&self, stage: &Stage) -> Vec<Thing> {
-        let mut read = Vec::new();
-        if let Stage::Set(_, fields) | Stage::Create { fields, .. } = stage {
-            for (_, value) in fields {
-                self.unread_owners(value, &mut read);
-            }
-        }
+        let mut read = self.write_reads(stage);
         let written = stage.written().into_iter().cloned();
         if matches!(stage, Stage::Create { .. }) {
             read.extend(written);
@@ -1907,6 +1905,24 @@ impl Flatten {
         } else {
             written.chain(read).collect()
         }
+    }
+
+    /// The things a write stage's values read through handles not live.
+    fn write_reads(&self, stage: &Stage) -> Vec<Thing> {
+        let mut read = Vec::new();
+        if let Stage::Set(_, fields) | Stage::Create { fields, .. } = stage {
+            for (_, value) in fields {
+                self.unread_owners(value, &mut read);
+            }
+        }
+        read
+    }
+
+    /// Whether naming `thing` adds patterns: a refinement of a matched
+    /// thing whose conditions are not matched yet.
+    fn refines(&self, thing: &Thing) -> bool {
+        let key = refinement(thing);
+        !thing.conditions.is_empty() && !self.refined.contains(&key) && !self.planned.contains(&key)
     }
 
     /// Before a pattern at the top level: after a write, window or `select`
@@ -1979,15 +1995,11 @@ impl Flatten {
         if let Some(binding) = self.things.get(&identity(thing)).copied() {
             // A refinement first read here: its conditions join the scope
             // that matches the thing, or this one when it is that scope.
-            let key = refinement(thing);
-            if !thing.conditions.is_empty()
-                && !self.refined.contains(&key)
-                && !self.planned.contains(&key)
-            {
+            if self.refines(thing) {
                 let here = self
                     .scopes
                     .last()
-                    .is_some_and(|scope| scope.things.contains(&key.0));
+                    .is_some_and(|scope| scope.things.contains(&identity(thing)));
                 if !here {
                     return Err(Diagnostic::new(
                         ErrorCode::QUERY_PLAN_STEP_REFINEMENT_SCOPE,
@@ -2923,6 +2935,22 @@ impl StepNode {
             // as TypeDB refuses it (`REP252`, `WCP14` before 3.15); under
             // `optional(..)` it writes where the thing is present.
             let written = stage.written();
+            // Filtered further, or read for a field the `select` did not
+            // keep, that thing would be matched again after its `try`:
+            // TypeQL reads `$o` in the write stage only as it is bound.
+            let reads = flatten.write_reads(stage);
+            if written.iter().any(|thing| {
+                flatten.in_try.contains(&identity(thing))
+                    && (flatten.refines(thing)
+                        || reads.iter().any(|owner| identity(owner) == identity(thing)))
+            }) {
+                return Err(Diagnostic::new(
+                    ErrorCode::QUERY_PLAN_WRITE_UNBOUND_TARGET,
+                    "a write filters, or reads a field of, an optional column's thing it \
+                     writes: put the filter in the optional column, or read the field as a \
+                     value column of the select",
+                ));
+            }
             things.retain(|thing| {
                 !(flatten.in_try.contains(&identity(thing))
                     && written.iter().any(|w| identity(w) == identity(thing)))

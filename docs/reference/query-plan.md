@@ -1492,7 +1492,16 @@ optional column's thing (a `set`, `unset`, `link`, unlink or `delete` of
 it, or an `insert` with it as a player) writes it as it is bound, only
 where it is present (`update try { $o has total 0; };`, `delete try {
 $o; };`); plain, it is refused, as TypeDB refuses each such write of an
-optional `$o` with `REP252`. A delete's rows answer is refused too,
+optional `$o` with `REP252`. A write that filters that thing further
+(`set(order.and(total < 20), ..)`, a filtered delete) or reads a field of
+it the `select` did not keep (`total + 1`) would match it again after
+its `try`; it is refused the same way, plainly and under `optional(..)`,
+before anything is sent. TypeQL reads the filter or the field in the
+thing's `try`, and so do the two spellings that run: put the filter in
+the optional column (`Optional(order.and(..))`), or read the field as a
+value column of the `select` (`Value(order.field(total))`, read in the
+column's `try`; a later `let` on it drops the rows where it is absent,
+as TypeDB does). A delete's rows answer is refused too,
 since a deletion snapshot needs a present thing: count it. A `put` has
 no optional form: one with an optional column's thing as a player is
 refused, plainly and under `optional(..)`, as TypeDB refuses `put $l isa

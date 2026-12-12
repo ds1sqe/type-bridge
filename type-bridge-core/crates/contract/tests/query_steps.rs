@@ -1880,6 +1880,19 @@ fn writes_only_optionally(write: &Step, stages: &[&str]) {
     assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
 }
 
+/// A write that filters, or reads a field of, the optional column's thing
+/// it writes: refused plainly and under `optional(..)`, before anything is
+/// recorded, with a message naming the two spellings TypeDB runs.
+fn rereads_the_optional_thing(write: &Step) {
+    use type_bridge_contract::query_steps::optional;
+    for write in [write.clone(), optional(write)] {
+        let error = write.record().expect_err("refused while recording");
+        assert_eq!(error.code().as_str(), "query_plan_write_unbound_target");
+        assert!(error.message().contains("optional column"), "{error:?}");
+        assert!(error.message().contains("value column"), "{error:?}");
+    }
+}
+
 /// Every account with its order, matched in a `try`, so an account
 /// without one is still a row. Closing the order, adding the pen to it and
 /// taking the buyer off it each write the column's own binding: plain,
@@ -1888,6 +1901,9 @@ fn writes_only_optionally(write: &Step, stages: &[&str]) {
 /// `$o` (`REP252`, `WCP14` before 3.15). Under `optional(..)` each runs
 /// only in the rows where the order is present, as TypeQL's `delete try
 /// { $o; };` does; the pen is matched after the `select`, required.
+/// Closing only the order `p1` would match it again after its `try`, so it
+/// is refused either way; with `p1` in the optional column, the order is
+/// closed where it is present.
 #[test]
 fn an_order_that_may_be_absent_is_closed_and_relinked_only_optionally() {
     let account = Thing::exact(entity("account"));
@@ -1914,6 +1930,14 @@ fn an_order_that_may_be_absent_is_closed_and_relinked_only_optionally() {
         &orders.link(&order, buyer_role(), &account, true).count(),
         &["match", "select", "delete"],
     );
+    let p1 = order.and(
+        order
+            .field(attribute("purchase-id"))
+            .compare(ValueComparator::Equal, &Value::literal(text("p1"))),
+    );
+    rereads_the_optional_thing(&orders.delete(&p1).count());
+    let only_p1 = select(vec![Column::Model(account), Column::Optional(p1.clone())]);
+    writes_only_optionally(&only_p1.delete(&p1).count(), &["match", "select", "delete"]);
 }
 
 /// Every account beside an item low on stock, which there may be none
@@ -1924,7 +1948,11 @@ fn an_order_that_may_be_absent_is_closed_and_relinked_only_optionally() {
 /// the purchase is inserted with its buyer, and the item that may be
 /// absent is attached after it, as TypeQL's `insert $b isa purchase,
 /// links (buyer: $a); try { $b links (item: $i); };` does. A put of the
-/// purchase is refused either way.
+/// purchase is refused either way. Restocking only a cheap item, or adding
+/// one to its stock, would match the item again after its `try`: each is
+/// refused either way. TypeQL reads the filter, or the stock, in the
+/// item's `try`, and so do the two spellings that run: the cheap item as
+/// the optional column, and the stock as a value column.
 #[test]
 fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally() {
     let account = Thing::exact(entity("account"));
@@ -1939,7 +1967,7 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
     ]);
     let stock = owns(entity("item"), "stock");
     writes_only_optionally(
-        &rows.set(&low, vec![(stock, long(10))]).count(),
+        &rows.set(&low, vec![(stock.clone(), long(10))]).count(),
         &["match", "select", "update"],
     );
     writes_only_optionally(
@@ -1947,6 +1975,33 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
             .unset(&low, vec![owns(entity("item"), "price")])
             .count(),
         &["match", "select", "delete"],
+    );
+    let cheap = low.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(5)),
+    );
+    let in_stock = item.field(attribute("stock"));
+    let more = Value::arith(ArithOp::Add, in_stock.clone(), long(1));
+    rereads_the_optional_thing(&rows.set(&cheap, vec![(stock.clone(), long(10))]).count());
+    rereads_the_optional_thing(&rows.set(&low, vec![(stock.clone(), more.clone())]).count());
+    let cheap_rows = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(cheap.clone()),
+    ]);
+    writes_only_optionally(
+        &cheap_rows
+            .set(&cheap, vec![(stock.clone(), long(10))])
+            .count(),
+        &["match", "select", "update"],
+    );
+    let stocked = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(low.clone()),
+        Column::Value(in_stock),
+    ]);
+    writes_only_optionally(
+        &stocked.set(&low, vec![(stock, more)]).count(),
+        &["match", "select", "match", "update"],
     );
     let purchase_id = || {
         vec![(
