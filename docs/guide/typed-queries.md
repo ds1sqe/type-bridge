@@ -341,7 +341,7 @@ IIDs, its capture statement and then its deletion, sent on the same
 transaction:
 
 ```typeql
-match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; match $root0 isa! $PlanFetchType; fetch { "_iid": iid($root0), "_type": label($PlanFetchType), "attributes": {  $root0.*}};
+match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; fetch { "_iid": iid($root0), "_type": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $root0.*}};
 ```
 
 ```typeql
@@ -481,7 +481,7 @@ let $account_balance_2 = ($account_balance - $item_price);
 update $item has stock == $item_stock_4;
 $account has balance == $account_balance_2;
 insert $purchase isa purchase, links (buyer: $account, item: $item), has order-id == $purchase_order_id;
-match $purchase isa! $PlanFetchType;
+match
 try { $purchase links (buyer: $PlanFetchRole0);
 
  $PlanFetchRole0 isa! $PlanFetchRole0Type;
@@ -500,7 +500,7 @@ try { $purchase links (item: $PlanFetchRole1);
  let $PlanFetchRole1Label = label($PlanFetchRole1Type);
 
 };
-fetch { "_iid": iid($purchase), "_type": label($PlanFetchType), "attributes": {  $purchase.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
+fetch { "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $purchase.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
 ```
 
 #### Purchase: result
@@ -555,8 +555,7 @@ given $item_item_id_2: string;
 match $item isa! item;
 $item has item-id $item_item_id;
 $item_item_id == $item_item_id_2;
-match $item isa! $PlanFetchType;
-fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
+fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
 
 given $item_item_id_2: string;
 match $item isa! item;
@@ -624,8 +623,7 @@ before commit.
 ```typeql
 given $item_item_id: string, $item_price: integer;
 insert $item isa item, has item-id == $item_item_id, has price == $item_price;
-match $item isa! $PlanFetchType;
-fetch { "_iid": iid($item), "_type": label($PlanFetchType), "attributes": {  $item.*}};
+fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
 ```
 
 #### Bulk insert: result
@@ -704,13 +702,12 @@ match and its parameter values select R1 in the same provider transaction.
 
 ```typeql
 match
-  $purchase isa! $PlanFetchType;
   $purchase links (buyer: $PlanFetchRole0);
   $PlanFetchRole0 isa! $PlanFetchRole0Type;
   $purchase links (item: $PlanFetchRole1);
   $PlanFetchRole1 isa! $PlanFetchRole1Type;
 fetch {
-  "_iid": iid($purchase), "_type": label($PlanFetchType),
+  "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
   "attributes": { $purchase.* },
   "_role_0_iid": iid($PlanFetchRole0),
   "_role_0_type": label($PlanFetchRole0Type),

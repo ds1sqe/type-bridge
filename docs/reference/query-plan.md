@@ -404,8 +404,11 @@ declaring relation, and a role is listed once. Document keys are fixed:
 and for the role at position `N`: `_role_N_iid`, `_role_N_type`,
 `_role_N_attributes`. A required role must be filled (an unfilled one drops
 the row); an optional role's keys are absent when it is unfilled; several
-players of a role give one document per player combination. A fetch adds
-`query.fetch.thing`.
+players of a role give one document per player combination. The `_type`
+entry reads the label inside the fetch, so a document without roles is
+one per row, equal rows included; listed roles (and the IID of an optional
+thing scalar) are bound in a match before the fetch, which sees equal rows
+once. A fetch adds `query.fetch.thing`.
 
 A fetch may include `scalars:[{"key":"ordinal","binding":B},...]` under
 `query.fetch.scalar-fields`. A binding may be a present typed scalar or a
@@ -2007,8 +2010,8 @@ assigning the new player. Write-row projection follows mutation in that same
 pipeline. The ORM executor (`type-bridge-core/crates/orm/src/query_plan_exec.rs`)
 implements this lowering. Its deletion and fetch helper variables
 (`PlanHas{stage}x{index}`, `PlanPlayers{stage}x{index}`, `PlanFetchType`,
-`PlanFetchRole{N}`) start uppercase, so they cannot collide with validated
-lowercase plan variables.
+`PlanFetchLabel`, `PlanFetchRole{N}`) start uppercase, so they cannot collide
+with validated lowercase plan variables.
 
 ## Versioning
 
