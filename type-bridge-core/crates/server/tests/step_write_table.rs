@@ -301,10 +301,15 @@ async fn run_table(db: &Database) -> Result<(), type_bridge_orm::OrmError> {
         .unwrap();
     assert!(matches!(counted, StepOutcome::Count(3)), "{counted:?}");
     reset(db).await?;
-    // The library's limit: TypeDB answers a count after the write and the
-    // delete, but not the deleted thing in the same pipeline (`REP18`,
-    // `FER5`, verdict H06), and the snapshot's capture in a pipeline of its
-    // own would run the write prefix twice.
+    // Claim: TypeDB answers a count after a write and a delete, but not the
+    // deleted thing (`FER5` for a fetch, `REP18` for a select; verdict
+    // H06), so the library refuses it where it cannot fetch the thing
+    // before the delete: a write before the delete would run twice. Fails
+    // if TypeDB runs the raw statement (the library then follows it) or
+    // the library builds the step.
+    let raw = r#"match $p isa person; update $p has status "updated"; delete $p; fetch { "p": { $p.* } };"#;
+    let refused = db.execute_raw(raw, TxType::Write).await.expect_err(raw);
+    assert!(format!("{refused:?}").contains("FER5"), "{refused:?}");
     let deleted = build(plan(&[set.clone(), other.delete()]))
         .err()
         .expect("a deletion snapshot requires a read-only prefix");
@@ -668,8 +673,18 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
         // one thing (measured on 3.16).
         let receipts = match program {
             Err(error) => {
+                // Claim: a double cannot be a key (`SVL26` above), and the
+                // library refuses a key lookup on it, although TypeDB runs
+                // the lookup and answers the one thing of 0.0, not the one
+                // of -0.0. Fails if the library builds it or TypeDB answers
+                // otherwise.
                 assert_eq!(domain, "double");
                 assert_eq!(error.code().as_str(), "query_plan_step_get_non_key");
+                let raw = format!("match $k isa {owner}, has {field_name} == {a};");
+                let QueryResult::Rows(rows) = db.execute_raw(&raw, TxType::Read).await? else {
+                    panic!("{raw}: a match answers rows");
+                };
+                assert_eq!(rows.len(), 1, "{raw}");
                 0
             }
             Ok(program) => {
