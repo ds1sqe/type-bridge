@@ -1966,7 +1966,8 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
     .cloned() else {
         panic!("an insert")
     };
-    assert_eq!(things[0].players.len(), 1);
+    let roles: Vec<_> = things[0].players.iter().map(|(role, _)| role).collect();
+    assert_eq!(roles, [&buyer_role()]);
 }
 
 /// Each buyer's purchases, a reduce grouped by the buyer: as TypeQL's

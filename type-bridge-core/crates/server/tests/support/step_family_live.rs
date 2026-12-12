@@ -3877,8 +3877,8 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
 /// `optional(..)` each runs only in the rows where the order is present,
 /// as the raw write block does, and both count five rows: the four orders
 /// have a total of 0; taken off, the orders are left with no player and
-/// are gone; each order has a Pen line, and Alice's row adds a line with
-/// only the Pen. The line is not sent to 3.14: its `try` form attaches a
+/// are gone; each order has a Pen line, eight lines then link an order,
+/// and Alice's row adds a line with only the Pen. The line is not sent to 3.14: its `try` form attaches a
 /// player absent in some rows, which these tests never send.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
@@ -3928,7 +3928,7 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     "update $o has total 0;",
                     "update try { $o has total 0; };",
                     "update if { isset $o; } then { $o has total 0; };",
-                    (4, 4, 4),
+                    (4, 4, 4, 4),
                 ),
                 (
                     orders.link(
@@ -3940,7 +3940,7 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     "delete links (buyer: $a) of $o;",
                     "delete try { links (buyer: $a) of $o; };",
                     "delete if { isset $o; } then { links (buyer: $a) of $o; };",
-                    (0, 0, 4),
+                    (0, 0, 4, 0),
                 ),
                 (
                     plan(&[orders.clone(), line]),
@@ -3950,22 +3950,24 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     "select $a, $o; match $pen isa item, has name \"Pen\"; \
                      insert $l isa line, links (product: $pen); \
                      if { isset $o; } then { $l links (order: $o); };",
-                    (4, 0, 9),
+                    (4, 0, 9, 8),
                 ),
             ];
             let reset = async || {
                 r.db.execute_raw(SHOP_RESET, TxType::Write).await.unwrap();
                 r.db.execute_raw(SHOP_SEED, TxType::Write).await.unwrap();
             };
-            // Orders, totals of 0 and lines.
+            // Orders, totals of 0, lines and the lines that link an order.
             let stored = async || {
                 (
                     super::row_count(r.db, "match $o isa order; select $o;").await,
                     super::row_count(r.db, "match $o isa order, has total 0; select $o;").await,
                     super::row_count(r.db, "match $l isa line; select $l;").await,
+                    super::row_count(r.db, "match $l isa line, links (order: $o); select $l;")
+                        .await,
                 )
             };
-            let seeded = (4, 0, 4);
+            let seeded = (4, 0, 4, 4);
             for (step, plain, tried, guarded, written) in writes {
                 let block = if before_315 { tried } else { guarded };
                 if block.is_empty() {
