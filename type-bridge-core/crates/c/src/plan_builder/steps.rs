@@ -407,9 +407,9 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing(
     }
 }
 
-/// Name the thing of the registered type whose key `field` equals the step
-/// value `value`. A literal identifies at most one thing. A field value
-/// joins the lookup to its owner. Build checks the key ownership.
+/// Name the things of the registered type whose field `field` equals the
+/// step value `value`: one by a key, every match by any other field. A
+/// field value joins the lookup to its owner.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
     builder: *mut TypeBridgePlanBuilder,

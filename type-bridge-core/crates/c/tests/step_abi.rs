@@ -984,27 +984,29 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
     }
 }
 
+/// A lookup by a field that is no key counts every item it matches, as
+/// TypeQL's `has` does (`match $item isa item, has stock == 1;`). Fails if
+/// the lookup is refused.
 #[test]
-fn c_step_get_requires_a_declared_key() {
+fn c_step_get_by_a_field_that_is_no_key_counts_every_match() {
     let package = OpenPackage::new(&purchase_package());
     let p = step_plan(&package);
     // SAFETY: the plan is live and each call has distinct writable outputs.
-    unsafe {
+    let rows = unsafe {
         let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
         let stock = p.id(|b, out| type_bridge_plan_builder_owns(b, item, p.text("stock"), out));
         let one = p.id(|b, out| {
             type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(1), out)
         });
         let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, one, out));
-        let rows = p.step(|b, out| type_bridge_plan_step_of(b, thing, out));
-        let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
-        assert_ne!(
-            type_bridge_plan_step_explain(p.0, &rows, 1, STEP_COUNT, &mut bytes, &mut diagnostics),
-            TypeBridgeStatus::Ok
-        );
-        assert!(bytes.is_null());
-        assert_eq!(take_code(diagnostics), "query_plan_step_get_non_key");
-    }
+        p.step(|b, out| type_bridge_plan_step_of(b, thing, out))
+    };
+    let statement = explain_steps(&p, &[rows], STEP_COUNT);
+    assert!(statement.contains("has stock"), "{statement}");
+    assert!(
+        statement.contains("reduce $PlanCount = count;"),
+        "{statement}"
+    );
 }
 
 /// Two counted step purchases stage on one direct C transaction and fire

@@ -102,9 +102,10 @@ impl Thing {
         Self::matched(type_id, true, None)
     }
 
-    /// Match things of `type_id` or its subtypes by their declared key.
-    /// A literal identifies at most one thing. A field of another thing joins
-    /// the two matches. Generated code names the type's key attribute.
+    /// Match things of `type_id` or its subtypes whose `key` equals `value`:
+    /// every match, one row each, as TypeQL's `has` lookup answers (a key
+    /// identifies at most one thing; any other field may match several).
+    /// A field of another thing joins the two matches.
     #[must_use]
     pub fn get(type_id: TypeId, key: AttributeId, value: Value) -> Self {
         Self::matched(type_id, true, Some((key, value)))
@@ -2597,7 +2598,6 @@ impl Flatten {
             && self.keyed.insert(identity(thing))
         {
             self.open();
-            self.builder.step_key(thing.type_id(), attribute);
             let field = self.builder.field(owner, attribute.clone());
             let value = self.operand(value);
             self.builder.compare(
@@ -3471,9 +3471,12 @@ impl Flatten {
                 let builder = &mut self.builder;
                 visit_owners(value, &mut |thing, attribute| {
                     if let Some(attribute) = attribute {
+                        let subtypes =
+                            matches!(thing.root.as_ref(), Root::Matched { subtypes: true, .. });
                         builder.step_field(
                             OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                                 .expect("thing owner"),
+                            subtypes,
                         );
                     }
                 });

@@ -1040,31 +1040,43 @@ fn a_sort_binds_its_key_and_an_answer_reads_it_optionally() {
     }
 }
 
+/// TypeDB types a thing through every type it can be: `match $a isa
+/// account; $a has price $p;` answers the prices of the child accounts
+/// that own one, with or without `$a isa child_account;`, and only a field
+/// no such type owns is refused (`INF11`). Fails if the library refuses a
+/// parent or a narrowed handle reading its subtype's field, or lets a
+/// handle read a field none of its types owns.
 #[test]
-fn a_parent_binding_cannot_read_a_subtype_only_field() {
+fn a_handle_reads_the_fields_its_subtypes_own_and_no_other() {
     let mut facts = schema_facts();
     facts.push(SchemaFact::Owns(OwnsFact::new(owns(
         entity("child_account"),
         "price",
     ))));
-    let parent = Thing::subtypes(entity("account"));
     let declared = declare(facts);
-    let refined = parent.and(parent.is(entity("child_account"), false));
-    let price = refined.field(attribute("price"));
+    let build = |step: Step| step.record().unwrap().builder.build(&declared, semantics());
+    let parent = Thing::subtypes(entity("account"));
+    let narrowed = parent.and(parent.is(entity("child_account"), false));
+    let price = narrowed.field(attribute("price"));
     for step in [
         parent.step().sort(vec![(
             parent.field(attribute("price")),
             OrderDirection::Ascending,
         )]),
-        refined.set(vec![(field("balance"), price.clone())]),
-        select(vec![Column::Model(refined), Column::Value(price)]),
+        narrowed.set(vec![(field("score"), price.clone())]),
+        select(vec![Column::Model(narrowed), Column::Value(price)]),
     ] {
-        let err = step
-            .record()
-            .unwrap()
-            .builder
-            .build(&declared, semantics())
-            .unwrap_err();
+        let plan = build(step).unwrap();
+        assert!(has_attribute(&plan, "price"));
+    }
+    // Neither an account itself nor an item owns these.
+    let account = Thing::exact(entity("account"));
+    let item = Thing::subtypes(entity("item"));
+    for value in [
+        account.field(attribute("price")),
+        item.field(attribute("score")),
+    ] {
+        let err = build(select(vec![Column::Value(value)])).unwrap_err();
         assert_eq!(err.code().as_str(), "query_plan_undeclared_owns");
     }
 }
@@ -3671,26 +3683,25 @@ fn an_optional_column_of_a_created_thing_is_refused_up_front() {
     );
 }
 
+/// A lookup answers every thing it matches, as TypeQL's `has` does: by
+/// the inherited key at most one, by any other field each match (`match
+/// $item isa item, has price == 4;` answers both items of price 4).
+/// Fails if a lookup by a field that is no key is refused.
 #[test]
-fn get_checks_the_inherited_key_and_answers_rows() {
-    let child = |key, value| Thing::get(entity("child_account"), attribute(key), value).step();
-    let by_id = child("id", Value::literal(text("A1")));
-    build(&by_id);
-    assert!(matches!(
-        by_id.record().unwrap().result,
-        StepResult::Rows(_)
-    ));
+fn a_lookup_by_any_field_answers_rows() {
+    let child = |field, value| Thing::get(entity("child_account"), attribute(field), value).step();
     let owner = Thing::exact(entity("account"));
-    let joined = child("id", owner.field(attribute("id")));
-    build(&joined);
-    assert!(matches!(
-        joined.record().unwrap().result,
-        StepResult::Rows(_)
-    ));
-    assert_eq!(
-        refusal(&child("balance", long(5))),
-        "query_plan_step_get_non_key"
-    );
+    for lookup in [
+        child("id", Value::literal(text("A1"))),
+        child("id", owner.field(attribute("id"))),
+        child("score", long(5)),
+    ] {
+        build(&lookup);
+        assert!(matches!(
+            lookup.record().unwrap().result,
+            StepResult::Rows(_)
+        ));
+    }
 }
 
 #[test]

@@ -14,9 +14,8 @@ use std::{
 #[derive(Clone, serde::Serialize)]
 pub enum Decision {
     /// The statement is refused: `label` is TypeDB's reason for refusing
-    /// its raw TypeQL (TypeDB's error code), or `library:<what>` where
-    /// TypeDB runs it and only the library refuses; `code` is the
-    /// library's. One rule, one label, one code.
+    /// its raw TypeQL (TypeDB's error code); `code` is the library's. One
+    /// rule, one label, one code.
     Refuse {
         label: &'static str,
         code: &'static str,
@@ -64,48 +63,7 @@ impl Lasts {
 fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     let mut rules = Vec::new();
     let mut refuse = |label, code| rules.push((label, code));
-    for v in &s.sources {
-        if v.pin(c) == Pin::NonKey && schema::cardinality(v.ty(), "price") != Some(Cardinality::Key)
-        {
-            // TypeDB runs a lookup on a field that is no key, one row per
-            // thing (`match $item isa item, has price == 4; update $item
-            // has stock == 70;` sets both items on 3.16).
-            refuse("library:get-non-key", "query_plan_step_get_non_key");
-        }
-    }
-    let outputs = s.answer.values();
     let models = s.answer.models();
-    for i in 0..=s.writes.len() {
-        let stage = s.writes.get(i);
-        let mut values = Vec::new();
-        if i == 0 {
-            values.extend(s.before.values());
-        }
-        if let Some(w) = stage {
-            values.extend(w.value());
-        } else {
-            values.extend(outputs.iter().copied());
-            values.extend(s.after.values());
-        }
-        for v in values {
-            let Some(fields) = v.input_fields() else {
-                continue;
-            };
-            for f in fields {
-                if schema::cardinality(f.0.ty(), f.1).is_none() {
-                    // Only a parent narrowed to a type that owns the field
-                    // reaches this: TypeDB types the field through the
-                    // narrowing (`match $o isa stock-owner; $o isa item; $o
-                    // has price $p; select $p;` answers on 3.16) and refuses
-                    // it only without one (`INF11`).
-                    refuse(
-                        "library:owns-through-narrowing",
-                        "query_plan_undeclared_owns",
-                    );
-                }
-            }
-        }
-    }
     // TypeDB refuses to answer a thing its pipeline deleted (`match $item
     // isa item; delete $item; fetch { "item": { $item.* } };` is `FER5` on
     // 3.16, with any stage between). The library answers it from a fetch

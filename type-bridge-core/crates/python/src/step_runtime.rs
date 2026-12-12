@@ -110,7 +110,8 @@ impl PyStepThing {
         Ok(Self(Thing::subtypes(type_id(type_json)?)))
     }
 
-    /// The thing whose key attribute `key` equals `value`.
+    /// Things whose field `key` equals `value`: one by a key, every match
+    /// by any other field.
     #[staticmethod]
     fn get(type_json: &str, key: &str, value: PyRef<'_, PyStepValue>) -> PyResult<Self> {
         Ok(Self(Thing::get(

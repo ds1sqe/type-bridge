@@ -1338,12 +1338,17 @@ plan like any other:
 - A `Thing` is one TypeQL variable of one type. Its identity is its root
   constructor: `Thing::exact`, `Thing::subtypes`, `Thing::get`, or
   the thing `insert`/`put` creates. `Thing::get` matches the type and its
-  subtypes where the key equals the supplied value. Generated code names
-  the key attribute. `thing.and(condition)` is the same
+  subtypes where a field equals the supplied value, and answers every
+  match, as TypeQL's `has` does: one thing by a key, each thing of that
+  value by any other field. Generated code names the key attribute.
+  `thing.and(condition)` is the same
   thing with one more condition, so every refinement a statement mentions
   adds its conditions to the one variable; two roots are two variables.
-  A parent binding exposes only its model's fields even after `is`, so
-  bind the subtype to read a subtype-only field.
+  A thing reads a field any type it can be owns, as TypeDB types it:
+  a parent reads a field its subtypes own, with or without `is`. A field no such type owns is
+  `query_plan_undeclared_owns`, where TypeDB refuses it (`INF11`). A
+  generated parent binding exposes only its model's fields, so bind the
+  subtype to read a subtype-only field there.
 - A `Value` is a field (`thing.field(attribute)`, bound with `has`, or
   `thing.optional_field(attribute)`, bound in a `try` of its own), an IID, a literal,
   arithmetic, a builtin, a schema function result, a reduce's output or
@@ -1604,9 +1609,6 @@ shows each rule with a measured example.
    per 64-row batch TypeDB reads: 2 or 64 equal order rows write 1 order,
    65 or 128 write 2, 129 write 3 and 5000 write 79. Two equal given rows
    with no match before the insert write two orders.
-
-**Refused.** A `get` on a field that is not a declared `@key` is
-`query_plan_step_get_non_key`.
 
 Only an `exists` must be the last step: before another step it is refused
 (`query_plan_step_result_early`). A

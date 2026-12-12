@@ -1882,7 +1882,6 @@ codes! {
     QUERY_PLAN_STEP_COLLECT_SCOPE = "query_plan_step_collect_scope", InvalidPlan, "a collected thing is read only by its own column and joins only things its row keeps";
     QUERY_PLAN_STEP_COLLECT_WRITE = "query_plan_step_collect_write", InvalidPlan, "a collected column is read only by a plan that does not write";
     QUERY_PLAN_STEP_EMPTY_SET = "query_plan_step_empty_set", InvalidPlan, "a condition that matches nothing, such as an empty set of IIDs, is answered without TypeDB only in a statement's leading match and not by a reduce without groups: TypeQL has no empty or";
-    QUERY_PLAN_STEP_GET_NON_KEY = "query_plan_step_get_non_key", InvalidPlan, "get requires a key attribute of the matched type";
     QUERY_PLAN_STEP_HANDLES_UNSETTLED = "query_plan_step_handles_unsettled", Internal, "the handles' bindings did not settle within the recording bound";
     QUERY_PLAN_STEP_NARROWED_EARLY = "query_plan_step_narrowed_early", InvalidPlan, "first and one narrow only the last step of a plan; use limit to narrow before another step";
     QUERY_PLAN_STEP_NOT_CREATED = "query_plan_step_not_created", InvalidPlan, "a step uses a thing before the step that inserts or puts it";

@@ -104,11 +104,13 @@ def test_a_plan_authority_alone_refuses_a_statement_answering_models() -> None:
     assert getattr(raised.value, "code", None) == "plan_returning_models_shape"
 
 
-def test_get_requires_a_key_on_the_declared_type() -> None:
+def test_get_by_a_field_that_is_no_key_counts_every_match() -> None:
+    # TypeQL's `has` lookup answers every item of stock 1; fails if refused.
     step = _StepThing.get(ITEM, "stock", _long(1)).step().count()
-    with pytest.raises(TypeBridgeError) as raised:
-        _StepProgram(step, _authority())
-    assert getattr(raised.value, "code", None) == "query_plan_step_get_non_key"
+    [plan] = json.loads(_StepProgram(step, _authority()).explain_json())["steps"]
+    [statement] = plan["plan"]["statements"]
+    assert "has stock" in statement
+    assert statement.endswith("reduce $PlanCount = count;")
 
 
 def test_identities_and_spellings_are_checked_at_once() -> None:

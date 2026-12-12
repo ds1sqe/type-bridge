@@ -236,18 +236,13 @@ fn build_decisions_match_the_oracle() {
         }
     }
     // One label and one code per rule, each reached by a case. The label
-    // is TypeDB's error code for the statement as raw TypeQL on 3.16;
-    // `library:` marks a statement TypeDB runs.
+    // is TypeDB's error code for the statement as raw TypeQL on 3.16:
+    // the library refuses only what TypeDB refuses.
     assert_eq!(
         refusals,
         BTreeSet::from([
             ("FER5:sort-after-delete", "query_plan_fetch_not_last"),
             ("FER5:write-before-delete", "query_plan_fetch_delete_prefix"),
-            ("library:get-non-key", "query_plan_step_get_non_key"),
-            (
-                "library:owns-through-narrowing",
-                "query_plan_undeclared_owns"
-            ),
         ])
     );
 }

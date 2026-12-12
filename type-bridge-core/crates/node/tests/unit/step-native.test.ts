@@ -151,9 +151,16 @@ test("native steps refuse a model answer without a registry and a thing used bef
   );
 });
 
-test("get validates the key under the supplied authority", () => {
+/** A lookup by a field that is no key counts every item it matches, as TypeQL's `has` does; it fails if the lookup is refused. */
+test("get by a field that is no key counts every match", () => {
   const step = native.NodeStepThing.get(ITEM, "stock", integer(1n)).step().count();
-  assert.throws(() => native.NodeStepProgram.withAuthority(authority, step), /query_plan_step_get_non_key/);
+  const program = native.NodeStepProgram.withAuthority(authority, step);
+  const explanation = JSON.parse(program.explainJson()) as {
+    steps: { plan: { statements: string[] } }[];
+  };
+  const statement = explanation.steps[0]?.plan.statements[0] ?? "";
+  assert.match(statement, /\$item has stock /, statement);
+  assert.match(statement, /reduce \$PlanCount = count;$/);
 });
 
 test("a collected column reaches the step core as a model read only by its column", () => {

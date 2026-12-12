@@ -140,7 +140,8 @@ impl NodeStepThing {
         })
     }
 
-    /// The thing whose key attribute `key` equals `value`.
+    /// Things whose field `key` equals `value`: one by a key, every match
+    /// by any other field.
     #[napi]
     pub fn get(type_json: String, key: String, value: &NodeStepValue) -> napi::Result<Self> {
         let type_id = type_id(&type_json)?;

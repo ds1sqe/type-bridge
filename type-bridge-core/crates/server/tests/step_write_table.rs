@@ -562,8 +562,8 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
     use type_bridge_contract::value::{CanonicalDouble, DecimalValue};
     db.execute_raw(DEFINE, TxType::Schema).await?;
     db.execute_raw(SEED, TxType::Write).await?;
-    // Two stored values per domain; the key literal matches one of them.
-    // A double cannot be a key.
+    // Two stored values per domain; the literal matches one of them. A
+    // double cannot be a key.
     for (i, (domain, a, b, literal)) in [
         (
             "datetime-tz",
@@ -679,39 +679,24 @@ async fn key_equalities(db: &Database) -> Result<(), type_bridge_orm::OrmError> 
         ));
         let p = get("person", "A");
         let s = plan(&[cross(&p, &k), receipt(&p, None, None), k.delete()]).count();
-        let s = if domain == "double" { k.step() } else { s };
-        let program = s.record().and_then(|r| StepProgram::new(registry, r));
-        // The key literal equals one of the two stored keys, so the
-        // statement has one row and inserts one receipt; the two
-        // datetime-tz values name one instant and the literal still matches
-        // one thing (measured on 3.16).
-        let receipts = match program {
-            Err(error) => {
-                // Claim: a double cannot be a key (`SVL26` above), and the
-                // library refuses a key lookup on it, although TypeDB runs
-                // the lookup and answers the one thing of 0.0, not the one
-                // of -0.0. Fails if the library builds it or TypeDB answers
-                // otherwise.
-                assert_eq!(domain, "double");
-                assert_eq!(error.code().as_str(), "query_plan_step_get_non_key");
-                let raw = format!("match $k isa {owner}, has {field_name} == {a};");
-                let QueryResult::Rows(rows) = db.execute_raw(&raw, TxType::Read).await? else {
-                    panic!("{raw}: a match answers rows");
-                };
-                assert_eq!(rows.len(), 1, "{raw}");
-                0
-            }
-            Ok(program) => {
-                let outcome = db.write_step(&program, Default::default()).await.unwrap();
-                assert!(
-                    matches!(outcome, StepOutcome::Count(1)),
-                    "{domain}: {outcome:?}"
-                );
-                1
-            }
-        };
+        let program = s
+            .record()
+            .and_then(|r| StepProgram::new(registry, r))
+            .unwrap();
+        // The literal equals one of the two stored values, so the statement
+        // has one row and inserts one receipt; the two datetime-tz values
+        // name one instant and the literal still matches one thing. A
+        // double, which cannot be a key (`SVL26` above), is looked up as
+        // TypeDB looks it up: 0.0 matches the thing of 0.0, not the one of
+        // -0.0 (measured on 3.16). Fails if a lookup is refused or matches
+        // other than one thing.
+        let outcome = db.write_step(&program, Default::default()).await.unwrap();
+        assert!(
+            matches!(outcome, StepOutcome::Count(1)),
+            "{domain}: {outcome:?}"
+        );
         let count = staged_live::row_count(db, "match $r isa receipt; select $r;").await;
-        assert_eq!(count, receipts, "{domain}");
+        assert_eq!(count, 1, "{domain}");
         db.execute_raw("match $r isa receipt; delete $r;", TxType::Write)
             .await?;
     }

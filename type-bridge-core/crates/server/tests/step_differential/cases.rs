@@ -281,10 +281,10 @@ pub fn cases(n: usize) -> Vec<Case> {
         Witness("optional-only-pin", &[], (All, Key), Option::None, None, OptionalModel),
         Witness("selected-optional-stock", &[], (All, All), Option::None, None, StockColumn),
         Witness("nullable-computed-reducer", &[], (All, All), Option::None, None, ComputedStock),
-        // Claim: a key lookup on price, which is no key, is refused with
-        // `query_plan_step_get_non_key`. TypeDB runs the same statement
-        // and sets both items of price 4, so the label is the library's
-        // own. Fails if the library builds it or refuses it otherwise.
+        // Claim: a lookup on price, which is no key, matches both items of
+        // price 4 and sets both, as TypeDB runs `match $item isa item, has
+        // price == 4; update $item has stock == 70;` on 3.16. Fails if the
+        // lookup is refused or answers one item.
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
         // Claim: the item window keeps item 2, and the later step's match
         // of the buyers joins that one row: 2. Fails if the window is

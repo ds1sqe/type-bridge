@@ -272,8 +272,6 @@ impl Slice {
 pub struct Statement {
     pub writes: Vec<Write>,
     pub conditions: Vec<(usize, Condition)>,
-    /// Every row source the statement mentions.
-    pub sources: BTreeSet<Var>,
     /// Each mention of a row source, by slot: a source joins at its first
     /// mention, and again at a mention after its delete.
     pub mentions: BTreeSet<(usize, Var)>,
@@ -753,7 +751,6 @@ impl Case {
         Statement {
             writes,
             conditions,
-            sources,
             mentions,
             before,
             after,

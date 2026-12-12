@@ -105,11 +105,11 @@ pub struct PlanBuilder {
     #[cfg(test)]
     _clone_probe: CloneProbe,
     limits: QueryLimits,
-    step_keys: BTreeSet<OwnsFactId>,
     /// The sorts a tie-break completes, by stage.
     tie_breaks: BTreeSet<usize>,
-    // Two row variables can read the same ownership independently.
-    step_fields: BTreeSet<OwnsFactId>,
+    // Two row variables can read the same ownership independently. The
+    // flag says whether the owner's subtypes may own the field.
+    step_fields: BTreeSet<(OwnsFactId, bool)>,
     step_condition_count: usize,
     // Positions of step answer reads, before canonicalization.
     step_reads: Vec<(Option<usize>, usize)>,
@@ -850,11 +850,6 @@ impl PlanBuilder {
         self
     }
 
-    pub(crate) fn step_key(&mut self, owner: &TypeId, field: &AttributeId) {
-        self.step_keys
-            .insert(OwnsFactId::new(owner.clone(), field.clone()).expect("thing owner"));
-    }
-
     /// Complete the sort just recorded with the IID of every thing in
     /// scope and every value a row can hold several of; anywhere else it
     /// records nothing (the step refuses it first).
@@ -881,8 +876,8 @@ impl PlanBuilder {
         }
     }
 
-    pub(crate) fn step_field(&mut self, field: OwnsFactId) {
-        self.step_fields.insert(field);
+    pub(crate) fn step_field(&mut self, field: OwnsFactId, subtypes: bool) {
+        self.step_fields.insert((field, subtypes));
     }
 
     pub(crate) fn end_step_conditions(&mut self) {
@@ -963,18 +958,10 @@ impl PlanBuilder {
         leading: &mut Vec<Pattern>,
         stages: &mut [Stage],
     ) -> Result<(), Diagnostic> {
-        if self.step_keys.is_empty() && self.step_fields.is_empty() && self.step_reads.is_empty() {
+        if self.step_fields.is_empty() && self.step_reads.is_empty() {
             return Ok(());
         }
         let index = SchemaIndex::new(schema);
-        for key in &self.step_keys {
-            if !index.type_owns_key(key.owner(), key.attribute()) {
-                return Err(builder_error(
-                    ErrorCode::QUERY_PLAN_STEP_GET_NON_KEY,
-                    "get requires a key attribute of the matched type",
-                ));
-            }
-        }
         let profile = plan_profile(semantics)?;
         let mut types = BTreeMap::new();
         let mut guards = BTreeSet::new();
@@ -1016,12 +1003,17 @@ impl PlanBuilder {
                 })
         };
         // A multi-valued field binds one row per value, as TypeQL's `has`
-        // does, wherever a step reads it.
-        for field in &self.step_fields {
-            if index
-                .type_ownership_bounds(field.owner(), field.attribute(), &profile)
-                .is_none()
-            {
+        // does, wherever a step reads it. TypeDB types the owner through
+        // every type it can be, so a parent reads a field its subtypes own
+        // (`$o isa stock-owner; $o has price $p;` answers the items'
+        // prices); only a field no such type owns is refused, as TypeDB
+        // refuses it (`INF11`).
+        for (field, subtypes) in &self.step_fields {
+            if index.candidates(field.owner(), *subtypes).iter().all(|ty| {
+                index
+                    .type_ownership_bounds(ty, field.attribute(), &profile)
+                    .is_none()
+            }) {
                 return Err(builder_error(
                     ErrorCode::QUERY_PLAN_UNDECLARED_OWNS,
                     ErrorCode::QUERY_PLAN_UNDECLARED_OWNS.message(),
