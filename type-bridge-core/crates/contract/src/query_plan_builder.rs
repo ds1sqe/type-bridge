@@ -1485,7 +1485,13 @@ impl PlanBuilder {
         rows: Vec<InputRow>,
         result_refs: Vec<crate::query_remote::StagedResultRef>,
     ) -> Result<crate::query_remote::StagedPlan, Diagnostic> {
-        let plan = self.build(schema, semantics)?;
+        let mut plan = self.build(schema, semantics)?;
+        plan.set_lints(super::lint::plan_lints(
+            &plan,
+            schema,
+            false,
+            &self.crosses,
+        )?);
         // A read's literals travel in its own given rows; a caller that
         // brings no rows runs it on them.
         let rows = match plan.given_rows() {
@@ -1761,7 +1767,14 @@ impl PlanBuilder {
         selection: BuildSelection<'_>,
         limits: crate::split::SplitLimits,
     ) -> Result<BuiltPlans, Diagnostic> {
-        self.split_plans(schema, semantics, selection, limits)
+        let mut built = self.split_plans(schema, semantics, selection, limits)?;
+        // Every window is the caller's: the library adds none here. An
+        // empty list of rows sends no statement, so it has none to lint.
+        if let Some(plan) = built.plans().first() {
+            let lints = super::lint::plan_lints(plan, schema, false, &self.crosses)?;
+            built.set_lints(lints);
+        }
+        Ok(built)
     }
 
     /// Fetch the models of a step over literal rows: each statement's

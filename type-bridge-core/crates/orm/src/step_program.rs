@@ -17,9 +17,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::BindingId;
-use type_bridge_contract::query_plan::lint::{
-    Lint, LintLevel, LintLevels, plan_lints, snapshot_lints,
-};
+use type_bridge_contract::query_plan::lint::{Lint, plan_lints, snapshot_lints};
 use type_bridge_contract::query_plan::{Operation, QueryOutput, QueryPlan, Stage, WriteReturns};
 use type_bridge_contract::query_remote::StagedAnswerRows;
 use type_bridge_contract::query_steps::{DEFAULT_ROWS, Models, Recorded, ResultColumn, StepResult};
@@ -75,7 +73,6 @@ pub struct StepProgram {
     /// statement answers no rows and sends nothing.
     matches_nothing: bool,
     body: Body,
-    lints: Vec<Lint>,
 }
 
 fn answer_rows(result: &StepResult) -> Option<StagedAnswerRows> {
@@ -127,16 +124,16 @@ impl StepProgram {
         let rows = answer_rows(&result);
         let lints =
             |plan: &QueryPlan| plan_lints(plan, authority.declared(), utility_window, &crosses);
-        let (body, found) = match models {
+        let body = match models {
             Models::None => {
-                let (plans, found) = built(
+                let plans = built(
                     &builder,
                     authority.declared(),
                     semantics,
                     utility_window,
                     &mut result,
                 )?;
-                (Body::Plans(plans), found)
+                Body::Plans(plans)
             }
             Models::Columns => {
                 let plan = builder.build(authority.declared(), semantics)?;
@@ -185,10 +182,8 @@ impl StepProgram {
                     })
                     .map(|(binding, _)| *binding)
                     .collect();
-                (
-                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
-                    found,
-                )
+                stack.set_lints(found);
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Written { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
@@ -219,30 +214,25 @@ impl StepProgram {
                     &[(thing, descriptor(&type_id))],
                 )?;
                 stack.rows = rows;
-                (
-                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
-                    found,
-                )
+                stack.set_lints(found);
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
             Models::Rows { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
                     &registry, &authority, &type_id,
                 )?;
-                let plans =
+                let mut plans =
                     builder.build_step_row_models(authority.declared(), semantics, thing, roles)?;
                 // Rows recorded one by one fetch the thing each creates.
                 let thing = plans.projection_plan().fetched_thing().unwrap_or(thing);
                 // Every split statement has the projection plan's stages.
-                let found = lints(plans.projection_plan())?;
+                plans.set_lints(lints(plans.projection_plan())?);
                 let stack = crate::match_request::build_bulk_plan_fetch_stack(
                     &registry,
                     plans,
                     (thing, descriptor(&type_id)),
                 )?;
-                (
-                    Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry)),
-                    found,
-                )
+                Body::Models(Arc::new(StepModels(stack)), Arc::clone(&registry))
             }
         };
         Ok(Self {
@@ -250,7 +240,6 @@ impl StepProgram {
             default_window,
             matches_nothing,
             body,
-            lints: found,
         })
     }
 
@@ -285,7 +274,7 @@ impl StepProgram {
             .managed_state()
             .managed_semantic_schema()
             .clone();
-        let (plans, lints) = built(
+        let plans = built(
             &builder,
             authority.declared(),
             semantics,
@@ -297,43 +286,15 @@ impl StepProgram {
             result,
             default_window,
             matches_nothing,
-            lints,
         })
     }
 
-    /// The statement's lints, found when it was built, at every level.
+    /// The statement's lints, found when it was built, at every level. Its
+    /// first plan carries them, and staging applies the transaction's
+    /// levels to them.
     #[must_use]
     pub fn lints(&self) -> &[Lint] {
-        &self.lints
-    }
-
-    /// Apply `levels` to the statement's lints before any I/O: a `deny`
-    /// refuses it with the lint's code, a `warn` emits one coded
-    /// `tracing` warning on the `type_bridge.plan` target.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first lint at `deny`.
-    pub fn check_lints(&self, levels: &LintLevels) -> Result<(), Diagnostic> {
-        if let Some(lint) = self
-            .lints
-            .iter()
-            .find(|lint| levels.level(lint.code()) == LintLevel::Deny)
-        {
-            return Err(lint.diagnostic());
-        }
-        for lint in &self.lints {
-            if levels.level(lint.code()) == LintLevel::Warn {
-                tracing::warn!(
-                    target: "type_bridge.plan",
-                    code = lint.code().as_str(),
-                    stage = lint.stage(),
-                    reason = lint.message(),
-                    "type_bridge.plan.lint"
-                );
-            }
-        }
-        Ok(())
+        self.plans().first().map_or(&[], QueryPlan::lints)
     }
 
     /// What the statement answers.
@@ -366,14 +327,12 @@ impl StepProgram {
     ///
     /// Returns a lowering failure.
     pub fn explain(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
-        let mut explanation = match &self.body {
+        match &self.body {
             _ if self.matches_nothing => ExecutionProgram::Bound(&[]),
             Body::Plans(plans) => ExecutionProgram::Bound(plans),
             Body::Models(models, _) => models.0.execution_program(),
         }
-        .explain()?;
-        explanation.lints = self.lints.iter().map(Into::into).collect();
-        Ok(explanation)
+        .explain()
     }
 
     /// Run the statement in `transaction`, a context the caller owns and
@@ -397,7 +356,6 @@ impl StepProgram {
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<StepOutcome, crate::OrmError> {
         let failure = crate::execution_diagnostic::plan_answer_error;
-        self.check_lints(transaction.lints()).map_err(failure)?;
         // Proved inside the writing stack's lease: a refused answer leaves
         // the caller's context rollback-only before it can commit.
         let resolve = |answers| self.resolved(answers, limits);
@@ -527,8 +485,6 @@ impl StepProgram {
         transaction: &mut Transaction,
         limits: QueryExecutionResourceLimits,
     ) -> Result<StagedStep, PendingError> {
-        self.check_lints(transaction.lints())
-            .map_err(|lint| PendingError::InvalidPlan(Box::new(lint)))?;
         // The trace is the program this transaction runs: a proxy without
         // hydration runs the stack's own plans.
         let program = match &self.body {
@@ -541,11 +497,9 @@ impl StepProgram {
         };
         // The fired program is the explained one, its lints included.
         crate::execution_program::trace_program(|| {
-            let mut explanation = program
+            program
                 .explain()
-                .map_err(|error| error.code().as_str().to_owned())?;
-            explanation.lints = self.lints.iter().map(Into::into).collect();
-            Ok(explanation)
+                .map_err(|error| error.code().as_str().to_owned())
         });
         let pending = match &self.body {
             _ if self.matches_nothing => StagedPending::Answered(
@@ -757,31 +711,31 @@ fn plan_outcome(mut answers: Vec<Arc<PlanAnswer>>) -> Result<StepOutcome, Diagno
 }
 
 /// The plans of a statement that answers no models, its value columns'
-/// optionality read from its one plan, and the statement's lints, found
-/// once on its first plan, whose stages every split statement shares.
+/// optionality read from its one plan. The first carries the statement's
+/// lints, found once on it, as every split statement has its stages.
 fn built(
     builder: &type_bridge_contract::query_plan::PlanBuilder,
     declared: &type_bridge_contract::schema::DeclaredSchema,
     semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
     utility_window: bool,
     result: &mut StepResult,
-) -> Result<(Box<[QueryPlan]>, Vec<Lint>), Diagnostic> {
-    let built = builder.build_plans(
+) -> Result<Box<[QueryPlan]>, Diagnostic> {
+    let mut built = builder.build_plans(
         declared,
         semantics,
         false,
         type_bridge_contract::split::SplitLimits::CANONICAL,
     )?;
     // An empty list of rows sends no statement, so it has none to lint.
-    let lints = match built.plans().first() {
-        Some(plan) => plan_lints(plan, declared, utility_window, builder.crosses())?,
-        None => Vec::new(),
-    };
+    if let Some(plan) = built.plans().first() {
+        let lints = plan_lints(plan, declared, utility_window, builder.crosses())?;
+        built.set_lints(lints);
+    }
     let plans = built.plans().to_vec();
     if let [plan] = plans.as_slice() {
         value_columns(result, plan);
     }
-    Ok((plans.into_boxed_slice(), lints))
+    Ok(plans.into_boxed_slice())
 }
 
 /// `outcome`, refused when its rows break `result`: a one-row result with

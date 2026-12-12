@@ -196,6 +196,14 @@ impl BuiltPlans {
         &self.plans
     }
 
+    /// Carry the statement's `lints` on its first plan, the one staged
+    /// first; an empty bulk stages none.
+    pub fn set_lints(&mut self, lints: Vec<lint::Lint>) {
+        if let Some(first) = self.plans.first_mut() {
+            first.set_lints(lints);
+        }
+    }
+
     /// Executed fetch evidence, or the validated schema-only skeleton of empty bulk.
     #[must_use]
     pub fn projection_plan(&self) -> &QueryPlan {

@@ -13,7 +13,8 @@ use type_bridge_contract::query_plan::lint::{
     LINTS, LintLevel, LintLevels, plan_lints, snapshot_lints,
 };
 use type_bridge_contract::query_plan::{
-    ArithOp, OrderDirection, PlanBuilder, QueryOperand, Reducer, Stage,
+    ArithOp, BuildSelection, OrderDirection, PlanBuilder, QueryOperand, QueryPlan, Reducer, Stage,
+    decode_query_plan,
 };
 use type_bridge_contract::query_steps::{
     Column, Models, Step, Thing, Value, cross, insert, plan, put, select,
@@ -23,6 +24,7 @@ use type_bridge_contract::schema::{
     OwnsFact, OwnsFactId, RelatesFactId, SchemaAnnotationValue, SchemaFact, TypeFact, ValueFact,
     ValueFactId,
 };
+use type_bridge_contract::split::SplitLimits;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue, Cardinality, ValueTypeTag};
 
 fn attribute(name: &str) -> AttributeId {
@@ -493,9 +495,17 @@ fn a_payer_and_a_payee_compared_linked_found_or_crossed_are_not_linted() {
 
 const DELETED: &str = "lint_deleted_value";
 
-/// The lints of a plan that deletes every item, reading its price in a
-/// condition `before` the delete, and answering it `after` it.
-fn items_deleted(before: bool, after: bool) -> Vec<&'static str> {
+/// The codes `plan` carries.
+fn carried(plan: &QueryPlan) -> Vec<&'static str> {
+    plan.lints()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+/// A plan that deletes every item, reading its price in a condition
+/// `before` the delete, and answering it `after` it.
+fn items_deleted_plan(before: bool, after: bool) -> QueryPlan {
     let mut plan = PlanBuilder::new();
     let item = plan.exact(entity("item"));
     let price = plan.field(item, attribute("price"));
@@ -510,8 +520,13 @@ fn items_deleted(before: bool, after: bool) -> Vec<&'static str> {
     if after {
         plan.returning(vec![price]);
     }
-    let built = plan.build(&schema(), semantics()).unwrap();
-    plan_lints(&built, &schema(), false, plan.crosses())
+    plan.build(&schema(), semantics()).unwrap()
+}
+
+/// The lints of [`items_deleted_plan`].
+fn items_deleted(before: bool, after: bool) -> Vec<&'static str> {
+    let built = items_deleted_plan(before, after);
+    plan_lints(&built, &schema(), false, &Default::default())
         .unwrap()
         .iter()
         .map(|lint| lint.code().as_str())
@@ -651,6 +666,16 @@ const LINKS: &str = "lint_set_values";
 /// The lints of a plan that sets every purchase's buyer to an account
 /// `chosen` picks.
 fn buyer_set_to(chosen: &dyn Fn(&mut PlanBuilder, BindingId, BindingId)) -> Vec<&'static str> {
+    let built = buyer_set_plan(chosen);
+    plan_lints(&built, &schema(), false, &Default::default())
+        .unwrap()
+        .iter()
+        .map(|lint| lint.code().as_str())
+        .collect()
+}
+
+/// A plan that sets each item's purchase's buyer to the `chosen` account.
+fn buyer_set_plan(chosen: &dyn Fn(&mut PlanBuilder, BindingId, BindingId)) -> QueryPlan {
     let mut plan = PlanBuilder::new();
     let purchase = plan.exact(purchase_type());
     let item = plan.exact(entity("item"));
@@ -658,28 +683,75 @@ fn buyer_set_to(chosen: &dyn Fn(&mut PlanBuilder, BindingId, BindingId)) -> Vec<
     let account = plan.exact(entity("account"));
     chosen(&mut plan, item, account);
     plan.update_player(purchase, role_of("buyer"), account);
-    let built = plan.build(&schema(), semantics()).unwrap();
-    plan_lints(&built, &schema(), false, plan.crosses())
-        .unwrap()
-        .iter()
-        .map(|lint| lint.code().as_str())
-        .collect()
+    plan.build(&schema(), semantics()).unwrap()
+}
+
+/// Every account whose score is the item's price.
+fn scoring(plan: &mut PlanBuilder, item: BindingId, account: BindingId) {
+    let price = plan.field(item, attribute("price"));
+    let score = plan.field(account, attribute("score"));
+    plan.compare(
+        QueryOperand::Binding { binding: score },
+        ValueComparator::Equal,
+        QueryOperand::Binding { binding: price },
+    );
 }
 
 #[test]
 fn a_buyer_set_from_every_account_scoring_the_price_keeps_the_last_row() {
     // Every account whose score is the item's price is a row of the
     // purchase: TypeDB links each in turn and the last one stays.
-    let scoring = |plan: &mut PlanBuilder, item, account| {
-        let price = plan.field(item, attribute("price"));
-        let score = plan.field(account, attribute("score"));
-        plan.compare(
-            QueryOperand::Binding { binding: score },
-            ValueComparator::Equal,
-            QueryOperand::Binding { binding: price },
-        );
-    };
     assert_eq!(buyer_set_to(&scoring), [LINKS]);
+}
+
+#[test]
+fn a_wire_plan_carries_its_statement_s_lints_and_sends_the_same_bytes() {
+    // A client sends `match $i isa item, has price $p; delete $i;`
+    // answering `$p`, and one setting a purchase's buyer from every
+    // account scoring its item's price, as bytes.
+    for (built, code) in [
+        (items_deleted_plan(false, true), DELETED),
+        (buyer_set_plan(&scoring), LINKS),
+    ] {
+        let bytes = built.canonical_bytes().unwrap();
+        let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+        assert_eq!(carried(&decoded), [code]);
+        // A lint is not part of the plan's bytes.
+        assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    }
+    // The dear items' prices, read before the delete, carry none.
+    let dear = items_deleted_plan(true, true);
+    let decoded = decode_query_plan(&dear.canonical_bytes().unwrap(), &schema()).unwrap();
+    assert_eq!(carried(&decoded), [] as [&str; 0]);
+}
+
+#[test]
+fn every_account_with_every_item_from_a_builder_lints_unless_crossed() {
+    let built = |crossed: bool| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let item = plan.exact(entity("item"));
+        if crossed {
+            plan.cross(account, item);
+        }
+        plan.returning(vec![account, item]);
+        plan.build_selected_plans(
+            &schema(),
+            semantics(),
+            BuildSelection::Recorded,
+            SplitLimits::CANONICAL,
+        )
+        .unwrap()
+    };
+    let (apart, crossed) = (built(false), built(true));
+    assert_eq!(carried(&apart.plans()[0]), [DISCONNECTED]);
+    assert_eq!(carried(&crossed.plans()[0]), [] as [&str; 0]);
+    // The bytes cannot say the caller crossed them: sent as a wire plan,
+    // the crossed statement is every pair again, and lints.
+    let bytes = crossed.plans()[0].canonical_bytes().unwrap();
+    assert_eq!(bytes, apart.plans()[0].canonical_bytes().unwrap());
+    let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+    assert_eq!(carried(&decoded), [DISCONNECTED]);
 }
 
 #[test]

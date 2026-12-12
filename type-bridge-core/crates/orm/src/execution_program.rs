@@ -657,9 +657,11 @@ impl ExecutionProgram<'_> {
 impl crate::query_plan_exec::PreparedPlanStack<'_> {
     pub(crate) fn describe(&self) -> Result<ExecutionProgramExplanation, Diagnostic> {
         let mut steps = Vec::new();
+        let mut lints = Vec::new();
         match self {
             Self::Bound { plans, queries } => {
                 for (plan, query) in plans.as_slice().iter().zip(queries.as_slice()) {
+                    lints.extend(plan.lints().iter().map(Into::into));
                     steps.push(ExplainedStep::prepared(plan, query)?);
                 }
             }
@@ -667,6 +669,7 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                 entries, prepared, ..
             } => {
                 for (entry, prepared) in entries.as_slice().iter().zip(prepared.as_slice()) {
+                    lints.extend(entry.plan().lints().iter().map(Into::into));
                     if let Some(dependency) = entry.hydration() {
                         let template = crate::iid_hydration::template(entry.plan())?;
                         steps.push(ExplainedStep::DeferredProgram {
@@ -708,7 +711,9 @@ impl crate::query_plan_exec::PreparedPlanStack<'_> {
                 }
             }
         }
-        ExecutionProgramExplanation::from_steps(steps)
+        let mut explanation = ExecutionProgramExplanation::from_steps(steps)?;
+        explanation.lints = lints;
+        Ok(explanation)
     }
 }
 
@@ -843,6 +848,38 @@ pub(crate) fn emit_program_trace(prepared: Option<Result<Vec<u8>, String>>) {
         }
         None => {}
     }
+}
+
+/// Apply `levels` to a statement's `lints` before any I/O: a `deny`
+/// refuses it with the lint's code, a `warn` emits one coded `tracing`
+/// warning on the `type_bridge.plan` target, an `allow` nothing.
+///
+/// # Errors
+///
+/// Returns the first lint at `deny`.
+pub(crate) fn apply_lints(
+    lints: &[type_bridge_contract::query_plan::lint::Lint],
+    levels: &type_bridge_contract::query_plan::lint::LintLevels,
+) -> Result<(), Diagnostic> {
+    use type_bridge_contract::query_plan::lint::LintLevel;
+    if let Some(lint) = lints
+        .iter()
+        .find(|lint| levels.level(lint.code()) == LintLevel::Deny)
+    {
+        return Err(lint.diagnostic());
+    }
+    for lint in lints {
+        if levels.level(lint.code()) == LintLevel::Warn {
+            tracing::warn!(
+                target: "type_bridge.plan",
+                code = lint.code().as_str(),
+                stage = lint.stage(),
+                reason = lint.message(),
+                "type_bridge.plan.lint"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Build a program only when its whole-call trace is enabled.

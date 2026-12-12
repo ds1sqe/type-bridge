@@ -461,10 +461,17 @@ impl StagedPlan {
                 "embedded plan bytes are not canonical lowercase hexadecimal",
             )
         })?;
-        let mut plan = decode_query_plan_with_limits(&bytes, schema, limits)?;
-        if let Some(source) = source {
-            plan.inherit_inspection(source);
-        }
+        // A plan staged from its source keeps the source's lints; one read
+        // off the wire is linted as it decodes.
+        let plan = match source {
+            Some(source) => {
+                let mut plan = crate::query_plan::decode_unlinted(&bytes, schema, limits)?;
+                plan.inherit_inspection(source);
+                plan.set_lints(source.lints().to_vec());
+                plan
+            }
+            None => decode_query_plan_with_limits(&bytes, schema, limits)?,
+        };
         validate_answer_rows(&wire, &plan)?;
         if wire.hydration.is_some()
             && (plan.fetch_document_shape().is_none()
@@ -513,6 +520,10 @@ impl StagedPlan {
     /// Original trusted plan, whose operation selects the answer kind.
     pub fn plan(&self) -> &QueryPlan {
         &self.plan
+    }
+    /// Carry the statement's `lints` on this entry's plan.
+    pub fn set_lints(&mut self, lints: Vec<crate::query_plan::lint::Lint>) {
+        self.plan.set_lints(lints);
     }
     /// Consume this entry and return its validated plan, without copying it.
     pub fn into_plan(self) -> QueryPlan {

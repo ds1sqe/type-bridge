@@ -945,6 +945,12 @@ impl TransactionContext {
                 )
                 .into());
             }
+            let lints: Vec<_> = stack
+                .plans()
+                .flat_map(|plan| plan.lints().iter().copied())
+                .collect();
+            crate::execution_program::apply_lints(&lints, self.lints())
+                .map_err(plan_diagnostic_error)?;
             for plan in stack.plans() {
                 crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                     .map_err(plan_diagnostic_error)?;
@@ -2827,5 +2833,71 @@ mod tests {
             context.lifecycle_state().await,
             TransactionContextState::Active
         );
+    }
+
+    #[tokio::test]
+    async fn a_buyer_set_from_every_scoring_account_warns_once_or_is_refused_before_it_runs() {
+        use crate::query_plan_exec::race;
+        use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+        use type_bridge_contract::migration_assertion::ValueComparator;
+        use type_bridge_contract::query_plan::QueryOperand;
+        use type_bridge_contract::query_plan::lint::{LintLevel, LintLevels};
+        // Every account whose balance is the item's price becomes the
+        // purchase's buyer in turn, as bytes a client sends: TypeDB keeps
+        // the last row's account.
+        let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+        let purchase = builder.exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
+        let item = builder.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        builder.links(purchase, RoleId::new("purchase", "item").unwrap(), item);
+        let account = builder.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+        let price = builder.field(item, AttributeId::new("price").unwrap());
+        let balance = builder.field(account, AttributeId::new("balance").unwrap());
+        builder.compare(
+            QueryOperand::Binding { binding: balance },
+            ValueComparator::Equal,
+            QueryOperand::Binding { binding: price },
+        );
+        builder.update_player(purchase, RoleId::new("purchase", "buyer").unwrap(), account);
+        let bytes = builder
+            .build(&race::schema(), race::touch().managed_semantics().clone())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let plan =
+            type_bridge_contract::query_plan::decode_query_plan(&bytes, &race::schema()).unwrap();
+        for (level, warned) in [(LintLevel::Warn, 1), (LintLevel::Deny, 0)] {
+            let (context, calls) = active_context();
+            let context = context.with_lints(Some(Arc::new(LintLevels::new(level))));
+            let policy = QueryExecutionResourceLimits::default();
+            let (events, dispatch) = crate::debug::capture_events();
+            let ran = {
+                let _events = tracing::dispatcher::set_default(&dispatch);
+                context
+                    .execute_plans(
+                        std::slice::from_ref(&plan),
+                        &policy,
+                        &crate::AnswerCancellation::default(),
+                        crate::QueryExecutionDeadline::for_limits(policy),
+                    )
+                    .await
+            };
+            let codes: Vec<String> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.name == "type_bridge.plan.lint" && event.level == "WARN")
+                .map(|event| event.fields["code"].as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(
+                codes,
+                vec!["lint_set_values".to_owned(); warned],
+                "{level:?}"
+            );
+            if level == LintLevel::Deny {
+                let refused = ran.unwrap_err();
+                assert!(refused.to_string().contains("lint_set_values"), "{refused}");
+                assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
+            }
+        }
     }
 }

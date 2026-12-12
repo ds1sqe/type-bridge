@@ -878,7 +878,11 @@ async fn execute_staged(
         .with_timeout(type_bridge_orm::QueryTimeout::NONE)
         .with_collect_phase_timestamps(requested.collect_phase_timestamps)
         .with_kind(kind)
-        .with_answer_limits(limits);
+        .with_answer_limits(limits)
+        // The client applied its own lint levels before it sent the plans.
+        .with_lints(type_bridge_contract::query_plan::lint::LintLevels::new(
+            type_bridge_contract::query_plan::lint::LintLevel::Allow,
+        ));
     let mut transaction = state.query.database.transaction(options);
     transaction.set_hydration_limits(
         state.query.provider_bytes,

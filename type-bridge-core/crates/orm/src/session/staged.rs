@@ -1906,6 +1906,7 @@ impl Transaction {
         self.admit(plan.writes())?;
         self.admit_typed()?;
         let invalid = |diagnostic| PendingError::InvalidPlan(Box::new(diagnostic));
+        crate::execution_program::apply_lints(plan.lints(), self.lints()).map_err(invalid)?;
         let answer_rows = remote_entry.as_ref().and_then(StagedPlan::answer_rows);
         let (query, remote) = match &self.backend {
             Backend::Local(db) => {
@@ -2003,6 +2004,8 @@ impl Transaction {
     ) -> Result<Pending<PlanAnswer>, PendingError> {
         self.admit(entry.plan().writes())?;
         self.admit_typed()?;
+        crate::execution_program::apply_lints(entry.plan().lints(), self.lints())
+            .map_err(|error| PendingError::InvalidPlan(Box::new(error)))?;
         if let Backend::Local(backend) = &self.backend {
             crate::query_plan_exec::check_provider(entry.plan(), backend.server_version())
                 .map_err(|error| PendingError::InvalidPlan(Box::new(error)))?;
@@ -6450,5 +6453,107 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error.code().as_str(), "plan_returning_models_shape");
+    }
+
+    /// The codes of the lint warnings `stage` emits.
+    fn lint_warnings<T>(stage: impl FnOnce() -> T) -> (T, Vec<String>) {
+        let (events, dispatch) = crate::debug::capture_events();
+        let result = tracing::dispatcher::with_default(&dispatch, stage);
+        let codes = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.name == "type_bridge.plan.lint" && event.level == "WARN")
+            .map(|event| event.fields["code"].as_str().unwrap().to_owned())
+            .collect();
+        (result, codes)
+    }
+
+    #[tokio::test]
+    async fn a_deleted_item_s_price_sent_as_bytes_warns_once_or_is_refused_before_anything_is_sent()
+    {
+        use crate::query_plan_exec::race;
+        use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::lint::{LintLevel, LintLevels};
+        // `match $i isa item, has price $p; delete $i;` answering `$p`,
+        // as a client sends it: bytes. TypeDB answers the prices its match
+        // read before the delete.
+        let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
+        let item = builder.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        let price = builder.field(item, AttributeId::new("price").unwrap());
+        builder.delete(item).returning(vec![price]);
+        let bytes = builder
+            .build(&race::schema(), race::touch().managed_semantics().clone())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let plan =
+            type_bridge_contract::query_plan::decode_query_plan(&bytes, &race::schema()).unwrap();
+        for (level, warned, runs) in [
+            (LintLevel::Warn, 1, true),
+            (LintLevel::Allow, 0, true),
+            (LintLevel::Deny, 0, false),
+        ] {
+            let (mut tx, state) =
+                fixture(TransactionOptions::default().with_lints(LintLevels::new(level)));
+            let (staged, codes) = lint_warnings(|| tx.stage_plan(&plan));
+            assert_eq!(
+                codes,
+                vec!["lint_deleted_value".to_owned(); warned],
+                "{level:?}"
+            );
+            match staged {
+                Ok(_) => {
+                    assert!(runs, "{level:?}");
+                    assert!(format!("{tx:?}").contains("staged_queries: 1"), "{tx:?}");
+                }
+                Err(PendingError::InvalidPlan(refused)) => {
+                    assert!(!runs, "{level:?}");
+                    assert_eq!(refused.code().as_str(), "lint_deleted_value");
+                    // Refused before anything was queued: nothing is sent.
+                    assert!(format!("{tx:?}").contains("staged_queries: 0"), "{tx:?}");
+                    tx.commit().await.unwrap();
+                    assert!(state.lock().unwrap().kinds.is_empty());
+                }
+                Err(other) => panic!("a lint refuses as an invalid plan: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn two_people_cut_from_a_list_warn_once_and_the_hydration_carries_no_lint() {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+        let codes = |plan: &QueryPlan| -> Vec<&str> {
+            plan.lints()
+                .iter()
+                .map(|lint| lint.code().as_str())
+                .collect()
+        };
+        for proxy in [false, true] {
+            let (remote, registry, _) = proxy_match_fixture(Default::default(), false, None);
+            let person = Thing::exact(TypeId::new(TypeKind::Entity, "person").unwrap());
+            // Which two people TypeDB keeps is its own order.
+            let program = crate::step_program::StepProgram::new(
+                Arc::new(registry),
+                person.step().limit(2).record().unwrap(),
+            )
+            .unwrap();
+            let [selection, hydration] = program.plans() else {
+                panic!("a selection and its hydration: {:?}", program.plans());
+            };
+            assert_eq!(codes(selection), ["lint_window_order"]);
+            // The plan the library derives to read the models carries none.
+            assert_eq!(codes(hydration), [] as [&str; 0]);
+            assert_eq!(program.explain().unwrap().lints.len(), 1);
+            let mut tx = if proxy {
+                remote
+            } else {
+                fixture(TransactionOptions::default()).0
+            };
+            let (staged, warned) = lint_warnings(|| program.stage(&mut tx, Default::default()));
+            staged.unwrap();
+            assert_eq!(warned, ["lint_window_order"], "proxy={proxy}");
+        }
     }
 }

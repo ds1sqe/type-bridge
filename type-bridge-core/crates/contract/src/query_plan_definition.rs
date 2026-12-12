@@ -626,6 +626,10 @@ pub struct QueryPlan {
     remote_inspection: bool,
     #[serde(skip)]
     inspection_domains: Option<Box<parameters::InspectionDomains>>,
+    /// The statement's lints, found where it was built; empty on the
+    /// plans the library derives from it.
+    #[serde(skip)]
+    lints: Box<[lint::Lint]>,
 }
 
 impl PartialEq for QueryPlan {
@@ -651,6 +655,7 @@ impl PartialEq for QueryPlan {
             literal_parameters: _,
             remote_inspection: _,
             inspection_domains: _,
+            lints: _,
             predicate_nodes: _,
             optional_output: _,
         } = self;
@@ -696,6 +701,18 @@ impl QueryPlan {
     /// Whether this output binding can be absent in a returned row.
     pub fn output_is_optional(&self, binding: BindingId) -> bool {
         self.optional_output.contains(&binding)
+    }
+
+    /// The statement's lints, in stage order: found where it was built
+    /// (a step program, a builder, a decoded wire plan), empty on the plans
+    /// the library derives from it.
+    pub fn lints(&self) -> &[lint::Lint] {
+        &self.lints
+    }
+
+    /// Carry `lints`, found on the statement this plan runs.
+    pub fn set_lints(&mut self, lints: Vec<lint::Lint>) {
+        self.lints = lints.into_boxed_slice();
     }
 
     /// Schema-derived possible types observed for a binding across the pipeline.
@@ -1025,6 +1042,7 @@ impl QueryPlan {
             literal_parameters: BTreeMap::new(),
             remote_inspection: false,
             inspection_domains: None,
+            lints: Box::default(),
         };
         plan.canonical_bytes()?;
         Ok(plan)
@@ -1129,7 +1147,10 @@ impl QueryPlan {
     ) -> Result<Self, Diagnostic> {
         let mut spec = self.spec();
         spec.given_rows = Some(rows);
-        self.rebuild_keeping_parameters(spec, schema)
+        let mut bound = self.rebuild_keeping_parameters(spec, schema)?;
+        // The same statement on its rows.
+        bound.lints.clone_from(&self.lints);
+        Ok(bound)
     }
     /// Candidate types of selected things after the last pipeline stage.
     pub fn selected_thing_types(
@@ -3680,8 +3701,22 @@ pub fn decode_query_plan(bytes: &[u8], schema: &DeclaredSchema) -> Result<QueryP
     decode_query_plan_with_limits(bytes, schema, QueryLimits::PLAN)
 }
 
-/// Decode under caller-selected codec and structural ceilings.
+/// Decode under caller-selected codec and structural ceilings. The plan
+/// carries its lints: a wire plan cannot say which things it crosses or
+/// which window the library wrote, so every unconnected match and every
+/// window is its author's.
 pub fn decode_query_plan_with_limits(
+    bytes: &[u8],
+    schema: &DeclaredSchema,
+    limits: QueryLimits,
+) -> Result<QueryPlan, Diagnostic> {
+    let mut plan = decode_unlinted(bytes, schema, limits)?;
+    plan.set_lints(lint::plan_lints(&plan, schema, false, &BTreeSet::new())?);
+    Ok(plan)
+}
+
+/// Decode a plan that takes its lints from where it was built.
+pub(crate) fn decode_unlinted(
     bytes: &[u8],
     schema: &DeclaredSchema,
     limits: QueryLimits,
