@@ -705,6 +705,16 @@ fn clearing_an_item_s_tags_and_colours_is_a_row_per_pair_of_them() {
         [(CLEARS, "delete")]
     );
     assert_eq!(purchase_cleared_of(&["buyer", "item"]), [CLEARS]);
+    // Selecting the items keeps a row per tag cleared.
+    let selected = plan(&[
+        item.unset(vec![field_of("item", "tag")]),
+        select(vec![Column::Model(item.clone())]),
+        item.unset(vec![field_of("item", "color")]),
+    ]);
+    assert_eq!(
+        lints_in(&several_of_each(), &selected),
+        [(CLEARS, "delete")]
+    );
 }
 
 #[test]
@@ -719,6 +729,14 @@ fn clearing_one_list_of_an_item_or_single_values_is_not_linted() {
     }
     // A purchase cleared of its buyers alone.
     assert_eq!(purchase_cleared_of(&["buyer"]), [] as [&str; 0]);
+    // The tags cleared, then one row per item again: the colours are
+    // cleared once per item.
+    let one_row_each = plan(&[
+        item.unset(vec![field_of("item", "tag")]),
+        select(vec![Column::Model(item.clone())]).distinct(),
+        item.unset(vec![field_of("item", "color")]),
+    ]);
+    assert_eq!(lints_in(&several_of_each(), &one_row_each), []);
 }
 
 const LINKS: &str = "lint_set_values";

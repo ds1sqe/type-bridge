@@ -917,13 +917,30 @@ fn deleted_value(scan: &Scan<'_>) -> Vec<usize> {
 /// one thing that it can own or play several of. Each clear binds the
 /// values it removes in rows of their own, so the rows after the clears
 /// are the product of their counts, and every later write runs once per
-/// row. Reported at the delete that clears the second.
+/// row. Reported at the delete that clears the second. The count starts
+/// again where the cleared values' rows end: at a reduce, or at a
+/// `distinct` after a `select` (which never keeps the values a clear
+/// binds).
 fn clear_product(scan: &Scan<'_>) -> Vec<usize> {
     let mut cleared: BTreeMap<BindingId, usize> = BTreeMap::new();
+    let mut selected = false;
     let mut found = Vec::new();
     for (index, stage) in scan.plan.pipeline().iter().enumerate() {
-        let Stage::Delete { items } = stage else {
-            continue;
+        let items = match stage {
+            Stage::Delete { items } => items,
+            Stage::Select { .. } => {
+                selected = true;
+                continue;
+            }
+            Stage::Reduce { .. } => {
+                cleared.clear();
+                continue;
+            }
+            Stage::Distinct if selected => {
+                cleared.clear();
+                continue;
+            }
+            _ => continue,
         };
         let mut product = false;
         for item in items {
@@ -940,6 +957,8 @@ fn clear_product(scan: &Scan<'_>) -> Vec<usize> {
                 }
                 _ => continue,
             };
+            // Its values are bound after any earlier select.
+            selected = false;
             let count = cleared.entry(*thing).or_default();
             *count += 1;
             product |= *count == 2;

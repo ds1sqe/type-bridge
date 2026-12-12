@@ -1912,7 +1912,7 @@ message}` each and absent when there are none. Its text, which the C
 | `lint_write_per_row` | an insert or put after a match reads nothing the matched rows differ by: it writes the same once per row | `match $p isa purchase; insert $i isa item, has item-id "gift";` (the second row's key fails the commit) |
 | `lint_disconnected` | things of the leading match that no pattern connects: TypeDB answers every combination of their matches. `cross(left, right)` says the product is meant and silences it | `match $payer isa account; $payee isa account;` |
 | `lint_deleted_value` | a value of a deleted thing is first read after its delete: TypeDB answers the value the match read before the delete | `match $i isa item, has price $p; delete $i; select $p;` |
-| `lint_clear_product` | a statement clears two fields or roles of one thing that it can own or play several of: the rows after the clears are a row per combination of their values, and every later write runs once per row | `match $i isa item, has tag $t, has colour $c; delete has $t of $i; has $c of $i;` |
+| `lint_clear_product` | a statement clears two fields or roles of one thing that it can own or play several of: the rows after the clears are a row per combination of their values, and every later write runs once per row. A reduce, or a `distinct` after a `select`, makes the rows one per thing again and starts the count anew | `match $i isa item, has tag $t, has colour $c; delete has $t of $i; has $c of $i;` |
 
 ## IID scalar expressions
 
