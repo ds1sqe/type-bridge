@@ -169,20 +169,19 @@
       "status": "accepted_live",
       "support": {
         "python": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "person_manager.put(person)",
-                "person_manager.get_by_iid(person.iid)",
-                "person_manager.update(person)",
-                "with pytest.raises(TypeError):\n        person_manager.get_by_iid(\"not-a-valid-iid\")",
-                "mutation_edge.nickname = None",
-                "cleared_ownerships.aliases == ()",
-                "person_manager.delete(transaction_person)",
-                "person_manager.count() == 4"
+                "created = tx.stage(m.Counter.insert(counter_value=3).one())",
+                "db.write(m.Counter.put(counter_value=3))",
+                "updated = clean_db.write(employee.all().set(rank=employee.rank + 1))",
+                "scan = m.Person.where(iid == m.Person.iid)",
+                "pin = m.Person.get(\"A\")",
+                "removed = db.write(m.Counter.all().delete())",
+                "assert db.read(m.Counter.all().count()) == 2"
               ]
             }
           ]
@@ -395,19 +394,17 @@
       ],
       "support": {
         "python": {
-          "surface": "generated_entity_and_relation_managers",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "person_manager.update_many(batch_people)",
-                "person_manager.delete_many([batch_people[0], strict_missing], strict=True)",
-                "network_manager.update_many(networks)",
-                "network_manager.delete_many(relation_delete_batch)",
-                "person_manager.update_many([]).items == []",
-                "network_manager.delete_many([]) == []",
-                "assert person_manager.get_by_iid(batch_people[0].iid) is not None"
+                "update = counters.set(counter_value=counter.counter_value * 2)",
+                "removed = db.write(m.Counter.all().delete())",
+                "(membership,) = clean_db.write(m.Membership.exact().delete())",
+                "tx.stage(m.Company.insert([m.Company(cid=\"pending\"), a]))",
+                "assert db.read(m.Company.get(\"before\")) == []"
               ]
             }
           ]

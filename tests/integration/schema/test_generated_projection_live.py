@@ -2367,6 +2367,25 @@ def sdk_models_package(
                 del sys.modules[module_name]
 
 
+@pytest.fixture
+def generated_models(clean_db: Database, generated_package: ModuleType) -> ModuleType:
+    """The generated package's public root, over a database holding its provider schema."""
+    _, provider_schema, _ = _acceptance_contract(clean_db)
+    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
+    return importlib.import_module("generated_package")
+
+
+def _direct_policy(m: ModuleType, db: Database, **options: object) -> Any:
+    return m.DirectConnectionPolicy(
+        db.address,
+        db.database_name,
+        http_port=db.http_port,
+        username=db.username,
+        password=db.password,
+        **options,
+    )
+
+
 def _model_plan_mark(name: str = "") -> None:
     label = os.environ.get("TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL")
     if label is not None:
@@ -3259,17 +3278,15 @@ def test_sdk_serialization_live(
 
 
 def test_generated_step_subtype_default_live(
-    clean_db: Database, generated_package: ModuleType
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
+    models = generated_models
     clean_db.execute_query(
         'insert $e isa employee, has identifier "E", has party_name "Staff", has rank 1; '
         '$m isa manager, has identifier "M", has party_name "Staff", has rank 2, '
         'has manager_note "Lead";',
         transaction_type="write",
     )
-    models = importlib.import_module("generated_package.models")
     employee = models.Employee
     with clean_db.read() as tx:
         inclusive = tx.stage(employee.where(employee.party_name == "Staff"))
@@ -3301,12 +3318,10 @@ def test_generated_step_subtype_default_live(
 
 
 def test_generated_step_relation_subtype_default_live(
-    clean_db: Database, generated_package: ModuleType
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
-    person = _make_generated_person(generated_package, "member", 42)
-    generated_package.Person.manager(clean_db).insert(person)
+    models = generated_models
+    clean_db.write(models.Person.insert(_make_generated_person(models, "member", 42)))
     clean_db.execute_query(
         'match $p isa person, has identifier "member"; '
         "insert $m isa membership, links (member: $p); "
@@ -3315,7 +3330,6 @@ def test_generated_step_relation_subtype_default_live(
         "$container isa container, links (item: $event);",
         transaction_type="write",
     )
-    models = importlib.import_module("generated_package.models")
     relation = models.Membership
     with clean_db.read() as tx:
         family = tx.stage(relation.all())
@@ -3334,12 +3348,9 @@ def test_generated_step_relation_subtype_default_live(
 
 
 def test_generated_step_bulk_update_uses_target_row_live(
-    clean_db: Database, generated_package: ModuleType
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
-    models = importlib.import_module("generated_package.models")
-    counter = models.Counter
+    counter = generated_models.Counter
     loaded = counter(counter_value=3)
     create = counter.insert(counter_value=loaded.counter_value)
     registry = counter.__tb_registry__
@@ -3352,17 +3363,14 @@ def test_generated_step_bulk_update_uses_target_row_live(
     with clean_db.staged_transaction() as transaction:
         updated = _StepProgram(update._step, registry).stage(transaction)
     assert json.loads(updated.outcome_json())["rows"] == 2
-    stored = generated_package.Counter.manager(clean_db).all()
+    stored = clean_db.read(counter.all())
     assert sorted(c.counter_value.value for c in stored) == [6, 10]
 
 
-def test_generated_step_composition_live(clean_db: Database, generated_package: ModuleType) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(), transaction_type="schema")
-    models = importlib.import_module("generated_package.models")
+def test_generated_step_composition_live(clean_db: Database, generated_models: ModuleType) -> None:
+    models = generated_models
     for name in ("A", "B"):
-        person = _make_generated_person(generated_package, name, 1)
-        generated_package.Person.manager(clean_db).insert(person)
+        clean_db.write(models.Person.insert(_make_generated_person(models, name, 1)))
     clean_db.execute_query(
         'match $p isa person, has identifier "A"; insert $e isa event, links (subject: $p);',
         transaction_type="write",
@@ -3387,16 +3395,13 @@ def test_generated_step_composition_live(clean_db: Database, generated_package: 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_firing_live(
     clean_db: Database,
-    generated_package: ModuleType,
+    generated_models: ModuleType,
     tmp_path: Path,
     transport: str,
 ) -> None:
-    _, schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(schema.read_text(), transaction_type="schema")
-    m = importlib.import_module("generated_package.models")
+    m = generated_models
     for name in ("A", "B"):
-        person = _temporal_person(generated_package, name, 7)
-        generated_package.Person.manager(clean_db).insert(person)
+        clean_db.write(m.Person.insert(_temporal_person(m, name, 7)))
     clean_db.execute_query(
         'match $p isa person, has identifier "A"; insert $e isa event, links (subject: $p); '
         "$r isa container, links (item: $e);",
@@ -3405,21 +3410,11 @@ def test_generated_step_firing_live(
     with ExitStack() as stack:
         if transport == "proxy":
             endpoint = stack.enter_context(
-                _generated_proxy_server(
-                    clean_db, generated_package, tmp_path, tmp_path / "requests.jsonl"
-                )
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
             )
             db = m.connect_proxy(endpoint)
         else:
-            db = m.connect(
-                m.DirectConnectionPolicy(
-                    clean_db.address,
-                    clean_db.database_name,
-                    http_port=clean_db.http_port,
-                    username=clean_db.username,
-                    password=clean_db.password,
-                )
-            )
+            db = m.connect(_direct_policy(m, clean_db))
             stack.callback(db.close)
 
         people = m.Person.all()
@@ -3560,29 +3555,19 @@ def test_generated_step_firing_live(
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_async_policy_live(
-    clean_db: Database, generated_package: ModuleType, tmp_path: Path, transport: str
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
 ) -> None:
-    _, schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(schema.read_text(), transaction_type="schema")
-    m = importlib.import_module("generated_package.models")
+    m = generated_models
     counts = m.Counter.all()
     with ExitStack() as stack:
         if transport == "direct":
-            policy = m.DirectConnectionPolicy(
-                clean_db.address,
-                clean_db.database_name,
-                http_port=clean_db.http_port,
-                username=clean_db.username,
-                password=clean_db.password,
-            )
+            policy = _direct_policy(m, clean_db)
             sync = m.connect(policy)
             stack.callback(sync.close)
             connect = functools.partial(m.connect_async, policy)
         else:
             endpoint = stack.enter_context(
-                _generated_proxy_server(
-                    clean_db, generated_package, tmp_path, tmp_path / "requests.jsonl"
-                )
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
             )
             sync = m.connect_proxy(endpoint)
             connect = functools.partial(m.connect_proxy_async, endpoint)
@@ -4578,271 +4563,110 @@ def _temporal_person(generated: ModuleType, name: str, score: int) -> _Generated
     return person
 
 
-def test_generated_temporal_fidelity_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _temporal_person(generated, "temporal-fidelity", 2**63 - 1)
-    people.insert(person)
-    assert person.iid is not None
+def test_generated_temporal_fidelity_live(clean_db: Database, generated_models: ModuleType) -> None:
+    m = generated_models
+    authored: Any = _temporal_person(m, "temporal-fidelity", 2**63 - 1)
+    person = clean_db.write(m.Person.insert(authored).one())
     query = (
         'match $p isa person, has identifier "temporal-fidelity", '
         "has val_datetime $d, has val_datetime_tz $z, has val_date $day, "
         'has val_duration $duration; fetch {"d": $d, "z": $z, "day": $day, "duration": $duration};'
     )
     before = clean_db.execute_query(query)
-    stored = people.get_by_iid(person.iid)
-    assert stored is not None
-    assert stored.val_datetime.canonical == person.val_datetime.canonical
-    assert stored.val_datetime_tz.canonical == person.val_datetime_tz.canonical
-    assert stored.val_date.canonical == "-0001-01-01"
-    assert stored.val_duration.canonical == "P1M"
-    assert stored.val_decimal.value == Decimal("0.0000001")
-    models = importlib.import_module("..models", generated.__package__)
-    projected = models.Person.decode_snapshot(stored.encode_snapshot())
-    assert projected.model_copy(deep=True) == projected
-    read = models.Person.get("temporal-fidelity")
-    (from_step,) = clean_db.read(read)
-    assert from_step == projected
-    assert getattr(from_step, "model_dump")() == projected.model_dump()
-    assert math.copysign(1.0, getattr(from_step, "val_double").value) == -1.0
-    dumped = projected.model_dump()
-    assert dumped["score"] == 2**63 - 1
-    assert math.copysign(1.0, dumped["val_double"]) == -1.0
-    for field in ("val_datetime", "val_datetime_tz", "val_duration", "val_date"):
-        assert dumped[field] == getattr(stored, field).canonical
-    assert models.Person.model_validate_json(projected.model_dump_json()).model_dump() == dumped
-
-    for attribute in (
-        stored.val_datetime,
-        stored.val_datetime_tz,
-        stored.val_date,
-        stored.val_duration,
-    ):
+    temporal = ("val_datetime", "val_datetime_tz", "val_date", "val_duration")
+    for field in temporal:
+        assert getattr(person, field).canonical == getattr(authored, field).canonical
+        # Beyond Python's range or precision, only the canonical text holds the value.
         with pytest.raises(ValueError, match="canonical"):
-            _ = attribute.value
-    stored.score = generated.Score(2)
-    people.filter(val_datetime=stored.val_datetime).update(stored)
-    people.update(stored)
+            _ = getattr(person, field).value
+    assert person.val_decimal.value == Decimal("0.0000001")
+    assert math.copysign(1.0, person.val_double.value) == -1.0
+    assert m.Person.decode_snapshot(person.encode_snapshot()) == person
+    dumped = person.model_dump()
+    assert dumped["score"] == 2**63 - 1 and math.copysign(1.0, dumped["val_double"]) == -1.0
+    assert all(dumped[field] == getattr(person, field).canonical for field in temporal)
+    assert m.Person.model_validate_json(person.model_dump_json()).model_dump() == dumped
+
+    # Each exact value finds its person, as authored and as read.
+    for field in (*temporal, "val_decimal", "val_double", "score"):
+        for value in (getattr(authored, field), getattr(person, field)):
+            assert clean_db.read(m.Person.where(getattr(m.Person, field) == value)) == [person]
+
+    # A set and a put leave the stored temporal values as they were.
+    (updated,) = clean_db.write(
+        m.Person.where(m.Person.val_datetime == person.val_datetime).set(score=2)
+    )
+    assert clean_db.write(m.Person.put(updated)) == [updated]
     assert clean_db.execute_query(query) == before
-    people.put(stored)
-    assert clean_db.execute_query(query) == before
-    assert people.get_by_iid(person.iid).score.value == 2
 
-    offset_timestamp = "2024-01-01T00:00:00.123456789+02:00"
-    stored.val_datetime_tz = generated.ValDatetimeTz(offset_timestamp)
-    stored.score = generated.Score(-(2**63))
-    people.update(stored)
-    offset_snapshot = models.Person.decode_snapshot(people.get_by_iid(person.iid).encode_snapshot())
-    assert offset_snapshot.val_datetime_tz.canonical == offset_timestamp
-    assert offset_snapshot.score.value == -(2**63)
+    offset = "2024-01-01T00:00:00.123456789+02:00"
+    (moved,) = clean_db.write(
+        m.Person.get("temporal-fidelity").set(val_datetime_tz=offset, score=-(2**63))
+    )
+    assert moved.val_datetime_tz.canonical == offset and moved.score.value == -(2**63)
 
 
-@pytest.mark.parametrize("form", ["hydrated", "canonical", "native"])
-def test_temporal_wrappers_work_across_manager_terminals_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-    form: str,
+@pytest.mark.parametrize("form", ["read", "canonical", "native"])
+def test_temporal_values_work_in_every_form_live(
+    clean_db: Database, generated_models: ModuleType, form: str
 ) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "temporal-filter", 1)
-    native_values = {
-        "val_date": (generated.ValDate, date(2024, 1, 2)),
-        "val_datetime": (generated.ValDatetime, datetime(2024, 1, 2, 3, 4, 5, 123456)),
-        "val_datetime_tz": (generated.ValDatetimeTz, datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)),
-        "val_duration": (generated.ValDuration, timedelta(seconds=123)),
-    }
-    for name, (attribute, value) in native_values.items():
-        setattr(person, name, attribute(value))
-    people.insert(person)
-    stored = people.get_by_iid(person.iid)
-    assert stored is not None
+    m = generated_models
+    person = clean_db.write(m.Person.insert(_make_generated_person(m, "temporal-forms", 1)).one())
+    fields = ("val_date", "val_datetime", "val_datetime_tz", "val_duration")
 
-    def wrapper(name: str, row: Any) -> Any:
-        attribute, value = native_values[name]
-        candidate = (
-            getattr(row, name)
-            if form == "hydrated"
-            else attribute(getattr(row, name).canonical if form == "canonical" else value)
-        )
-        raw = candidate.runtime_attribute_value()
-        assert type(raw) is (type(value) if form == "native" else str)
-        return candidate
+    def operand(field: str) -> Any:
+        read = getattr(person, field)
+        if form == "read":
+            return read
+        return type(read)(read.canonical if form == "canonical" else read.value)
 
-    for name, (attribute, _) in native_values.items():
-        candidate = wrapper(name, stored)
-        selected = people.filter(**{name: candidate})
-        assert [row.iid for row in selected.all()] == [person.iid]
-        assert selected.first().iid == person.iid
-        assert selected.count() == 1
-        assert selected.exists() is True
-        assert [row.iid for row in attribute.owners(clean_db, candidate, kind="entity")] == [
-            person.iid
-        ]
-        setattr(stored, name, candidate)
-    stored.score = generated.Score(2)
-    people.update(stored)
-    # Writes can hydrate an input in place; rebuild the requested form for put.
-    for name in native_values:
-        setattr(stored, name, wrapper(name, stored))
-    people.put(stored)
-    assert people.get_by_iid(person.iid).score.value == 2
-    for name in native_values:
-        assert (
-            getattr(people.get_by_iid(person.iid), name).canonical
-            == getattr(stored, name).canonical
-        )
-    delete_value = wrapper("val_datetime", people.get_by_iid(person.iid))
-    people.filter(val_datetime=delete_value).delete()
-    assert people.get_by_iid(person.iid) is None
+    for field in fields:
+        assert clean_db.read(m.Person.where(getattr(m.Person, field) == operand(field))) == [person]
+    # Writes take the same forms: a set and a put of every field, and a
+    # delete filtered by one.
+    values = {field: operand(field) for field in fields}
+    (updated,) = clean_db.write(
+        m.Person.where(m.Person.val_date == values["val_date"]).set(score=2, **values)
+    )
+    assert updated.score.value == 2
+    assert clean_db.write(m.Person.put(updated.model_copy(update=values))) == [updated]
+    clean_db.write(m.Person.where(m.Person.val_datetime == values["val_datetime"]).delete())
+    assert clean_db.read(m.Person.all()) == []
 
 
-@pytest.mark.parametrize("form", ["authored", "hydrated"])
-@pytest.mark.parametrize(
-    "field", ["val_decimal", "val_datetime", "val_datetime_tz", "val_duration"]
-)
-@pytest.mark.parametrize("entry", ["query", "function"])
-def test_typed_inputs_retain_exact_scalars_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-    form: str,
-    field: str,
-    entry: str,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "typed-exact-input", 1)
-    person.val_decimal = generated.ValDecimal(Decimal("1E-7"))
-    person.val_datetime = generated.ValDatetime("2024-01-01T00:00:00.123456789")
-    person.val_datetime_tz = generated.ValDatetimeTz("2024-01-01T00:00:00.123456789Z")
-    person.val_duration = generated.ValDuration("P1M")
-    people.insert(person)
-    source = people.get_by_iid(person.iid) if form == "hydrated" else person
-    attribute = getattr(source, field)
-
-    async def check() -> None:
-        session = generated.Person.query(clean_db)
-        try:
-            if entry == "function":
-                # Generated schema-function input factories delegate to this entry point.
-                assert session._function_input(attribute, object) is not None
-            else:
-                selected = session.exact(generated.Person)
-                result = (
-                    await session.select(selected)
-                    .where(selected.field(getattr(generated.Person, field)).eq(attribute))
-                    .one()
-                )
-                assert result is not None and result.iid == person.iid
-        finally:
-            session.close()
-
-    asyncio.run(check())
-
-
-@pytest.mark.parametrize("text", ["-0001-01-02", "+10000-01-02"])
-def test_canonical_year_filters_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-    text: str,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "canonical-year", 1)
-    person.val_date = generated.ValDate(text)
-    people.insert(person)
-    stored = people.get_by_iid(person.iid)
-    assert people.filter(val_date=stored.val_date).first().iid == person.iid
-
-    async def check() -> None:
-        session = generated.Person.query(clean_db)
-        bound = session.exact(generated.Person)
-        try:
-            found = (
-                await session.select(bound)
-                .where(bound.field(generated.Person.val_date).eq(stored.val_date))
-                .one()
-            )
-            assert found is not None and found.iid == person.iid
-        finally:
-            session.close()
-
-    asyncio.run(check())
+def test_canonical_year_filters_live(clean_db: Database, generated_models: ModuleType) -> None:
+    # A year past 9999 has no Python date; its canonical text filters.
+    m = generated_models
+    authored: Any = _make_generated_person(m, "canonical-year", 1)
+    authored.val_date = m.ValDate("+10000-01-02")
+    person = clean_db.write(m.Person.insert(authored).one())
+    assert person.val_date.canonical == "+10000-01-02"
+    assert clean_db.read(m.Person.where(m.Person.val_date == person.val_date)) == [person]
 
 
 def test_named_zone_filters_match_raw_typeql_live(
-    clean_db: Database,
-    generated_package: ModuleType,
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    person: Any = _make_generated_person(generated, "named-filter", 1)
-    person.val_datetime_tz = generated.ValDatetimeTz("2024-01-01T00:00:00+09:00[Asia/Seoul]")
-    people.insert(person)
-    stored = people.get_by_iid(person.iid)
-
-    async def check() -> None:
-        for attribute in (
-            stored.val_datetime_tz,
-            generated.ValDatetimeTz(datetime.fromisoformat("2024-01-01T00:00:00+09:00")),
-        ):
-            text = attribute.canonical
-            literal = "2024-01-01T00:00:00 Asia/Seoul" if text.endswith("]") else text
-            raw = f'match $p isa person, has val_datetime_tz $a; $a == {literal}; fetch {{"iid": iid($p)}};'
-            expected = clean_db.execute_query(raw)["answers"]
-            assert isinstance(expected, list)
-            actual = people.filter(val_datetime_tz=attribute).all()
-            session = generated.Person.query(clean_db)
-            bound = session.exact(generated.Person)
-            try:
-                typed = (
-                    await session.select(bound)
-                    .where(bound.field(generated.Person.val_datetime_tz).eq(attribute))
-                    .first()
-                )
-                typed_count = int(typed is not None)
-                print(
-                    f"named-zone equality: {raw} => raw={expected!r}, manager={len(actual)}, typed={typed_count}"
-                )
-                if text.endswith("]"):
-                    assert len(actual) == typed_count == len(expected) == 1
-                # Record the fixed-offset case without asserting instant equality:
-                # TypeDB's answer can depend on the query plan (orm-read finding 7).
-                assert typed is None or typed.iid == person.iid
-                assert all(value.iid == person.iid for value in actual)
-            finally:
-                session.close()
-
-    asyncio.run(check())
-
-
-def test_reentering_transaction_preserves_pending_writes_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    person = _make_generated_person(generated_package, "context-reentry", 17)
-    with clean_db.transaction("write") as transaction:
-        generated_package.Person.manager(transaction).insert(person)
-        with pytest.raises(RuntimeError, match="already entered"):
-            transaction.__enter__()
-    assert generated_package.Person.manager(clean_db).get_by_iid(person.iid) is not None
-    with pytest.raises(ValueError, match="transaction type"):
-        clean_db.transaction("wirte")
+    m = generated_models
+    authored: Any = _make_generated_person(m, "named-filter", 1)
+    authored.val_datetime_tz = m.ValDatetimeTz("2024-01-01T00:00:00+09:00[Asia/Seoul]")
+    person = clean_db.write(m.Person.insert(authored).one())
+    for value, literal in (
+        (person.val_datetime_tz, "2024-01-01T00:00:00 Asia/Seoul"),
+        (
+            m.ValDatetimeTz(datetime.fromisoformat("2024-01-01T00:00:00+09:00")),
+            "2024-01-01T00:00:00+09:00",
+        ),
+    ):
+        raw = f'match $p isa person, has val_datetime_tz $a; $a == {literal}; fetch {{"iid": iid($p)}};'
+        expected = clean_db.execute_query(raw)["answers"]
+        assert isinstance(expected, list)
+        found = clean_db.read(m.Person.where(m.Person.val_datetime_tz == value))
+        if literal.endswith("Seoul"):
+            assert len(found) == len(expected) == 1
+        # The fixed offset is not asserted against the raw answer: TypeDB's
+        # answer can depend on the query plan (orm-read finding 7).
+        assert all(row == person for row in found)
 
 
 @pytest.mark.parametrize(
@@ -4856,10 +4680,11 @@ def test_reentering_transaction_preserves_pending_writes_live(
 )
 def test_generated_partial_credentials_never_substitute_admin_live(
     clean_db: Database,
-    generated_package: ModuleType,
+    generated_models: ModuleType,
     credentials: dict[str, str],
 ) -> None:
-    policy = generated_package.DirectConnectionPolicy(
+    m = generated_models
+    policy = m.DirectConnectionPolicy(
         clean_db.address,
         clean_db.database_name,
         http_port=clean_db.http_port,
@@ -4868,897 +4693,57 @@ def test_generated_partial_credentials_never_substitute_admin_live(
     connection = None
     try:
         with pytest.raises(ValueError, match="username.*password"):
-            connection = generated_package.connect(policy)
+            connection = m.connect(policy)
     finally:
         if connection is not None:
             connection.close()
 
 
 def test_generated_omitted_credentials_use_default_pair_live(
-    clean_db: Database,
-    generated_package: ModuleType,
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    connection = generated_package.connect(
-        generated_package.DirectConnectionPolicy(
+    m = generated_models
+    connection = m.connect(
+        m.DirectConnectionPolicy(
             clean_db.address, clean_db.database_name, http_port=clean_db.http_port
         )
     )
     try:
-        assert connection.database_exists() is True
+        assert connection.read(m.Counter.all().count()) == 0
     finally:
         connection.close()
 
 
-def test_rejected_generated_query_releases_owned_transaction_before_close_live(
-    clean_db: Database,
-    generated_package: ModuleType,
+def test_refused_statement_releases_its_transaction_before_close_live(
+    clean_db: Database, generated_models: ModuleType, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-
-    async def check() -> None:
-        for _ in range(20):
-            database = Database(
-                address=clean_db.address,
-                database=clean_db.database_name,
-                http_port=clean_db.http_port,
-            )
-            database.connect()
-            session = generated_package.Person.query(database)
-            person = session.exact(generated_package.Person)
-            try:
-                with pytest.raises(TypeBridgeError) as refused:
-                    await session.select(person).one()
-                assert refused.value.code == "no_result"
-                # Exercise the native close as well: the facade logs and masks
-                # provider close failures for compatibility.
-                getattr(database, "_native_database").close()
-            finally:
-                session.close()
-                database.close()
-
-    asyncio.run(check())
+    m = generated_models
+    for _ in range(20):
+        db = m.connect(_direct_policy(m, clean_db))
+        try:
+            with pytest.raises(TypeBridgeError) as refused:
+                db.read(m.Person.all().one())
+            assert refused.value.code == "query_model_exactly_one"
+        finally:
+            db.close()
+    # Close masks a native close failure as this warning.
+    assert "Native database cleanup failed" not in caplog.text
 
 
-def test_generated_filter_reads_uncommitted_writes_live(
-    clean_db: Database,
-    generated_package: ModuleType,
+def test_generated_delete_answers_stored_values_and_players_live(
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    with clean_db.transaction("write") as transaction:
-        pending = _make_generated_person(generated, "borrowed-filter-read", 17)
-        transaction_people = generated.Person.manager(transaction)
-        transaction_people.insert(pending)
-        keyword = transaction_people.filter(identifier=generated.Identifier("borrowed-filter-read"))
-        assert [value.iid for value in keyword.all()] == [pending.iid]
-        selection = keyword.where(
-            generated.Person.score,
-            generated.ProjectedManagerComparison.EQ,
-            generated.Score(17),
-        )
-        assert selection.count() == 1
-        assert selection.exists() is True
-        assert [value.iid for value in selection.all()] == [pending.iid]
-        assert selection.first().iid == pending.iid
-        assert (
-            people.filter(identifier=generated.Identifier("borrowed-filter-read")).exists() is False
-        )
-    assert people.get_by_iid(pending.iid) is not None
-    with clean_db.transaction("schema") as transaction:
-        with pytest.raises(TypeBridgeError) as refused:
-            generated.Person.manager(transaction).where().all()
-        assert refused.value.code == "borrowed_target_not_read_only"
+    m = generated_models
+    person = clean_db.write(m.Person.insert(_make_generated_person(m, "member", 17)).one())
+    member = m.Person.get("member")
+    clean_db.write(m.Membership.insert(member=member))
 
-
-def test_explain_views_send_nothing_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    stored = _make_generated_person(generated, "explain-stored", 3)
-    people.insert(stored)
-    pending = _make_generated_person(generated, "explain-pending", 4)
-    other = _make_generated_person(generated, "explain-other", 5)
-    explain = people.explain
-    filtered = people.filter(identifier=generated.Identifier("explain-stored"))
-    selection = people.where(
-        generated.Person.score, generated.ProjectedManagerComparison.GE, generated.Score(1)
-    )
-    programs = {
-        "insert": explain.insert(pending),
-        "put": explain.put(pending),
-        "insert_many": explain.insert_many([pending, other]),
-        "put_many": explain.put_many([pending, other]),
-        "update": explain.update(stored),
-        "update_many": explain.update_many([stored]),
-        "delete": explain.delete(stored),
-        "delete_iid": explain.delete(stored.iid),
-        "delete_returning": explain.delete_returning(stored),
-        "delete_many_returning": explain.delete_many_returning([stored]),
-        "delete_many": explain.delete_many([stored]),
-        "all": explain.all(),
-        "first": explain.first(),
-        "count": explain.count(),
-        "exists": explain.exists(),
-        "get_by_iid": explain.get_by_iid(stored.iid),
-        "filtered_update": filtered.explain.update(stored),
-        "filtered_delete": filtered.explain.delete(),
-        "filter_update": selection.explain.update(stored),
-        "filter_delete": selection.explain.delete(),
-        "filter_all": selection.explain.all(),
-        "filter_key_first": people.where(
-            generated.Person.identifier,
-            generated.ProjectedManagerComparison.EQ,
-            generated.Identifier("explain-stored"),
-        ).explain.first(),
-        "filter_count": selection.explain.count(),
-        "filter_exists": selection.explain.exists(),
-    }
-    for name, program in programs.items():
-        assert program.format == "typebridge.execution-program-explanation/v1", name
-        assert program.steps, name
-        statements = program.read_statements["min"] + program.write_statements["min"]
-        assert statements > 0, name
-    for name in ("insert", "put", "update", "delete", "filter_update", "filter_delete"):
-        assert programs[name].write_statements["min"] > 0, name
-    assert pending.iid is None and other.iid is None
-    assert people.count() == 1
-    assert people.get_by_iid(stored.iid).score.value == 3
-    # Identity-strict first refuses a field selection the same way when explained.
-    with pytest.raises(TypeBridgeError) as executed_first:
-        selection.first()
-    with pytest.raises(TypeBridgeError) as explained_first:
-        selection.explain.first()
-    assert explained_first.value.code == executed_first.value.code
-    # The delete redirects explain the redirect's program.
-    assert programs["delete_iid"] == people.filter(iid=stored.iid).where().explain.delete()
-    assert programs["get_by_iid"] == people.filter(iid=stored.iid).where().explain.first()
-
-    session = generated.QuerySession(clean_db)
-    person = session.exact(generated.Person)
-    query = session.select(person)
-    view = query.explain
-    for program in (
-        view.one(),
-        view.first(),
-        view.rows(limit=3),
-        view.page_by(person, limit=2),
-        view.count(),
-        view.exists(),
-        view.count_by(person),
-        view.exists_by(person),
-        view.reduce(generated.count(person)),
-    ):
-        assert program.provisional is None
-        assert program.read_statements["min"] > 0
-    with pytest.raises(TypeBridgeError) as executed:
-        asyncio.run(query.rows(limit=0))
-    with pytest.raises(TypeBridgeError) as explained:
-        view.rows(limit=0)
-    assert explained.value.code == executed.value.code
-    session.close()
-
-
-def test_explain_refuses_what_its_terminal_refuses_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    generated.Person.manager(clean_db).insert(_make_generated_person(generated, "explain-limit", 1))
-
-    def same_refusal(query: Any, explained: Callable[[], object], code: str) -> None:
-        with pytest.raises(TypeBridgeError) as executed:
-            asyncio.run(query)
-        with pytest.raises(TypeBridgeError) as refused:
-            explained()
-        assert executed.value.code == code
-        assert refused.value.code == code
-
-    # A typed query does not read the caller's write transaction.
-    with clean_db.transaction("write") as transaction:
-        session = generated.QuerySession(transaction)
-        query = session.select(session.exact(generated.Person))
-        same_refusal(
-            query.rows(limit=1),
-            lambda: query.explain.rows(limit=1),
-            "borrowed_target_not_read_only",
-        )
-        session.close()
-
-    # A page with its total has two fixed reads: one statement refuses both.
-    session = generated.QuerySession(clean_db, resources=QueryExecutionResourceLimits(statements=1))
-    person = session.exact(generated.Person)
-    query = session.select(person)
-    same_refusal(
-        query.page_by(person, limit=2, include_total=True),
-        lambda: query.explain.page_by(person, limit=2, include_total=True),
-        "statement_count_limit",
-    )
-    assert query.explain.rows(limit=1).read_statements["min"] == 1
-    session.close()
-
-
-def test_generated_iid_keyword_selection_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    selected = _make_generated_person(generated, "iid-selected", 10)
-    excluded = _make_generated_person(generated, "iid-excluded", 20)
-    people.insert_many([selected, excluded])
-    selection = people.filter(iid__in=(value.iid for value in [selected, excluded]))
-    assert {value.iid for value in selection.all()} == {selected.iid, excluded.iid}
-    assert selection.count() == 2
-    assert selection.exists() is True
-    assert selection.first().iid in {selected.iid, excluded.iid}
-    assert selection.filter(identifier__contains="selected").first().iid == selected.iid
-    assert people.filter(iid=selected.iid).first().iid == selected.iid
-    assert people.get_by_iid(selected.iid).iid == selected.iid
-    assert (
-        people.filter(identifier=generated.Identifier("iid-excluded")).get_by_iid(selected.iid)
-        is None
-    )
-    empty = people.filter(iid__in=[]).filter(identifier__contains="iid")
-    assert empty.all() == []
-    assert empty.first() is None
-    assert empty.count() == 0
-    assert empty.exists() is False
-    with clean_db.transaction("write") as transaction:
-        borrowed = generated.Person.manager(transaction)
-        replacement = _make_generated_person(generated, "iid-selected", 11)
-        result = borrowed.filter(iid=selected.iid).update(replacement)
-        assert result.count == 1
-        assert result.item.iid == selected.iid
-        assert borrowed.filter(iid=selected.iid).first().score.value == 11
-        assert people.filter(iid=selected.iid).first().score.value == 10
-        borrowed.filter(iid__in=[excluded.iid]).delete()
-    assert people.filter(iid=selected.iid).first().score.value == 11
-    assert people.filter(iid=excluded.iid).first() is None
-    selected.score = generated.Score(12)
-    updated = people.update(selected)
-    assert updated.item is selected
-    assert people.get_by_iid(selected.iid).score.value == 12
-    people.delete(selected.iid)
-    assert people.get_by_iid(selected.iid) is None
-
-
-def test_generated_keyword_then_canonical_filter_preserves_scope_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    matching = _make_generated_person(generated, "chain-matching", 10, nickname="selected")
-    keyword_excluded = _make_generated_person(
-        generated, "chain-keyword-excluded", 20, nickname="selected"
-    )
-    canonical_excluded = _make_generated_person(
-        generated, "chain-canonical-excluded", 10, nickname="other"
-    )
-    people.insert_many([matching, keyword_excluded, canonical_excluded])
-    selection = people.filter(score=generated.Score(10)).where(
-        generated.Person.nickname,
-        generated.ProjectedManagerComparison.EQ,
-        generated.Nickname("selected"),
-    )
-    assert selection.count() == 1
-    assert [value.iid for value in selection.all()] == [matching.iid]
-    replacement = _make_generated_person(generated, "chain-matching", 11, nickname="selected")
-    updated = selection.update(replacement)
-    assert updated.count == 1
-    assert updated.item is replacement
-    assert updated.item.iid == matching.iid
-    assert updated.item.score.value == 11
-    assert selection.count() == 0
-    assert people.get_by_iid(keyword_excluded.iid).score.value == 20
-    assert people.get_by_iid(canonical_excluded.iid).score.value == 10
-    selection = people.filter(score=generated.Score(11)).where(
-        generated.Person.nickname,
-        generated.ProjectedManagerComparison.EQ,
-        generated.Nickname("selected"),
-    )
-    assert selection.count() == 1
-    selection.delete()
-    assert selection.count() == 0
-    assert people.get_by_iid(matching.iid) is None
-    survivors = {value.identifier.value: value for value in people.all()}
-    assert set(survivors) == {"chain-keyword-excluded", "chain-canonical-excluded"}
-    assert survivors["chain-keyword-excluded"].score.value == 20
-    assert survivors["chain-keyword-excluded"].nickname.value == "selected"
-    assert survivors["chain-canonical-excluded"].score.value == 10
-    assert survivors["chain-canonical-excluded"].nickname.value == "other"
-
-
-def test_generated_delete_returning_preserves_stored_values_and_players_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    people = generated.Person.manager(clean_db)
-    memberships = generated.Membership.manager(clean_db)
-    person = _make_generated_person(generated, "delete-snapshot", 17)
-    people.insert(person)
-    relation = generated.Membership(member=person)
-    memberships.insert(relation)
-
-    deleted_relation = memberships.delete_returning(relation).item
-    assert type(deleted_relation) is generated.Membership
-    assert deleted_relation is not relation
-    assert deleted_relation.deleted is True
-    assert deleted_relation.member.iid == person.iid
-    assert memberships.get_by_iid(relation.iid) is None
-    assert people.get_by_iid(person.iid) is not None
-    assert deleted_relation.member.deleted is False
-    assert memberships.delete(relation) is relation
-
-    person.score = generated.Score(99)
-    deleted_person = people.delete_returning(person).item
-    assert type(deleted_person) is generated.Person
-    assert deleted_person is not person
-    assert deleted_person.deleted is True
-    assert deleted_person.score.value == 17
-    assert people.get_by_iid(person.iid) is None
-    assert people.delete_many_returning([person]).items == []
-    with pytest.raises(TypeBridgeError, match="thing_deleted"):
-        deleted_person.score = generated.Score(30)
-    with pytest.raises(TypeBridgeError, match="thing_deleted") as raised:
-        people.delete(deleted_person)
-    # The same refusal reads the same in every SDK.
-    assert str(raised.value) == "thing_deleted: A deleted snapshot cannot be mutated"
-    with pytest.raises(TypeBridgeError, match="thing_deleted"):
-        memberships.delete(deleted_relation)
-
-    batch_people = [
-        _make_generated_person(generated, "delete-snapshot-batch-a", 20),
-        _make_generated_person(generated, "delete-snapshot-batch-b", 21),
-    ]
-    people.insert_many(batch_people)
-    for batch_person in batch_people:
-        batch_person.score = generated.Score(99)
-    deleted_batch = people.delete_many_returning([batch_people[1], person, batch_people[0]]).items
-    assert [snapshot.iid for snapshot in deleted_batch] == [
-        batch_people[1].iid,
-        batch_people[0].iid,
-    ]
-    assert [snapshot.score.value for snapshot in deleted_batch] == [21, 20]
-    for snapshot, original in zip(deleted_batch, reversed(batch_people), strict=True):
-        assert type(snapshot) is generated.Person
-        assert snapshot is not original
-        assert snapshot.deleted is True
-        assert people.get_by_iid(snapshot.iid) is None
-        with pytest.raises(TypeBridgeError, match="thing_deleted"):
-            snapshot.score = generated.Score(30)
-        with pytest.raises(TypeBridgeError, match="thing_deleted"):
-            people.delete(snapshot)
-
-
-def test_generated_package_preserves_application_operation_outcomes_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-
-    person_manager = generated.Person.manager(clean_db)
-
-    batch_people = [
-        _make_generated_person(generated, "parity-batch-a", 20),
-        _make_generated_person(generated, "parity-batch-b", 21),
-    ]
-    assert person_manager.insert_many([]).items == []
-    assert person_manager.put_many([]).items == []
-    assert person_manager.update_many([]).items == []
-    assert person_manager.delete_many([]) == []
-    assert person_manager.insert_many(batch_people).items == batch_people
-    batch_people[0].score = generated.Score(30)
-    batch_people[1].score = generated.Score(31)
-    assert person_manager.update_many(batch_people).items == batch_people
-
-    key_mutation = _make_generated_person(generated, "parity-key-before", 32)
-    person_manager.insert(key_mutation)
-
-    def snapshot_person(person: Any) -> tuple[Any, ...]:
-        fields = (
-            "identifier",
-            "nickname",
-            "score",
-            "foo__bar",
-            "score__gte",
-            "val_bool",
-            "val_constrained",
-            "val_date",
-            "val_datetime",
-            "val_datetime_tz",
-            "val_decimal",
-            "val_double",
-            "val_duration",
-        )
-        return (
-            person.iid,
-            tuple(
-                None if (value := getattr(person, field)) is None else value.value
-                for field in fields
-            ),
-            tuple(sorted(value.value for value in person.aliases)),
-        )
-
-    # As in TypeDB, an update may change the key: the new key is written
-    # with the rest of the replacement.
-    key_mutation.identifier = generated.Identifier("parity-key-mutated")
-    key_mutation.score = generated.Score(99)
-    key_mutation.nickname = generated.Nickname("renamed")
-    assert person_manager.update(key_mutation).count == 1
-    assert snapshot_person(person_manager.get_by_iid(key_mutation.iid)) == snapshot_person(
-        key_mutation
-    )
-
-    stale_update = _make_generated_person(generated, "parity-stale-update", 33)
-    person_manager.insert(stale_update)
-    person_manager.delete(stale_update)
-    stale_update.score = generated.Score(34)
-    stale_result = person_manager.update(stale_update)
-    assert stale_result.count == 0
-    assert stale_result.items == []
-    assert stale_result.item is None
-
-    detached_update = _make_generated_person(
-        generated,
-        "parity-batch-a",
-        40,
-        nickname="detached-update",
-    )
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        person_manager.update(detached_update)
-    assert detached_update.iid is None
-    assert batch_people[0].iid is not None
-    detached_update.attach_runtime_iid(batch_people[0].iid)
-    assert person_manager.update(detached_update).item is detached_update
-    assert detached_update.iid == batch_people[0].iid
-    detached_stored = person_manager.get_by_iid(batch_people[0].iid)
-    assert detached_stored.score.value == 40
-    assert detached_stored.nickname.value == "detached-update"
-
-    missing_update = _make_generated_person(generated, "parity-missing-update", 99)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        person_manager.update(missing_update)
-    assert missing_update.iid is None
-    assert (
-        person_manager.filter(identifier=generated.Identifier("parity-missing-update")).exists()
-        is False
-    )
-
-    missing_delete = _make_generated_person(generated, "parity-missing-delete", 99)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        person_manager.delete(missing_delete)
-    assert missing_delete.iid is None
-    with pytest.raises(TypeBridgeError) as missing_batch:
-        person_manager.delete_many([missing_delete])
-    assert missing_batch.value.code == "batch_iid_type_mismatch"
-
-    mutation_edge = _make_generated_person(
-        generated,
-        "parity-ownership-update",
-        98,
-        nickname="remove-me",
-    )
-    mutation_edge.aliases = [generated.Aliases("initial-a"), generated.Aliases("initial-b")]
-    assert person_manager.insert(mutation_edge).item is mutation_edge
-    mutation_edge.nickname = None
-    special_alias = "quote'\"\\line\nunicode-λ"
-    mutation_edge.aliases = [generated.Aliases(special_alias)]
-    assert person_manager.update(mutation_edge).item is mutation_edge
-    replaced_ownerships = person_manager.get_by_iid(mutation_edge.iid)
-    assert replaced_ownerships.nickname is None
-    assert [alias.value for alias in replaced_ownerships.aliases] == [special_alias]
-    mutation_edge.aliases = []
-    assert person_manager.update(mutation_edge).item is mutation_edge
-    cleared_ownerships = person_manager.get_by_iid(mutation_edge.iid)
-    assert cleared_ownerships.nickname is None
-    assert cleared_ownerships.aliases == ()
-
-    strict_missing = _make_generated_person(generated, "parity-strict-missing", 99)
-    with pytest.raises(TypeBridgeError) as strict_batch:
-        person_manager.delete_many([batch_people[0], strict_missing], strict=True)
-    assert strict_batch.value.code == "batch_iid_type_mismatch"
-    assert strict_batch.value.path[1] == {"kind": "index", "value": 1}
-    assert person_manager.get_by_iid(batch_people[0].iid) is not None
-
-    updated = person_manager.filter(
-        identifier__in=[
-            generated.Identifier("parity-batch-a"),
-            generated.Identifier("parity-batch-b"),
-        ]
-    ).all()
-    for value in updated:
-        value.nickname = generated.Nickname("filtered")
-    updated = person_manager.update_many(updated).items
-    assert {value.iid for value in updated} == {value.iid for value in batch_people}
-    assert {
-        value.nickname.value
-        for value in person_manager.filter(
-            identifier__in=[
-                generated.Identifier("parity-batch-a"),
-                generated.Identifier("parity-batch-b"),
-            ]
-        ).all()
-    } == {"filtered"}
-
-    atomic_people = [
-        _make_generated_person(generated, "parity-atomic-a", 52),
-        _make_generated_person(generated, "parity-atomic-b", 53),
-    ]
-    person_manager.insert_many(atomic_people)
-    stale_atomic_iid = atomic_people[1].iid
-    person_manager.delete(atomic_people[1])
-    atomic_people[0].score = generated.Score(62)
-    atomic_people[1].score = generated.Score(63)
-    matched = person_manager.update_many(atomic_people)
-    assert matched.count == 1
-    assert matched.input_indexes == [0]
-    assert matched.items == [atomic_people[0]]
-    assert person_manager.get_by_iid(atomic_people[0].iid).score.value == 62
-    assert person_manager.get_by_iid(stale_atomic_iid) is None
-    person_manager.delete(atomic_people[0])
-
-    detached_delete_source = _make_generated_person(generated, "parity-detached-delete", 70)
-    person_manager.insert(detached_delete_source)
-    detached_delete = _make_generated_person(generated, "parity-detached-delete", 70)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        person_manager.delete(detached_delete)
-    assert detached_delete.iid is None
-    assert detached_delete_source.iid is not None
-    detached_delete.attach_runtime_iid(detached_delete_source.iid)
-    assert person_manager.delete(detached_delete) is detached_delete
-    assert detached_delete.iid == detached_delete_source.iid
-    assert person_manager.get_by_iid(detached_delete_source.iid) is None
-
-    role_player = _make_generated_person(generated, "parity-player", 10)
-    assert person_manager.put(role_player).item is role_player
-    membership_manager = generated.Membership.manager(clean_db)
-    membership = generated.Membership(member=role_player)
-    membership_manager.insert(membership)
-    detached_membership_update = generated.Membership(member=role_player)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        membership_manager.update(detached_membership_update)
-    assert detached_membership_update.iid is None
-    detached_membership_update.attach_runtime_iid(membership.iid)
-    assert membership_manager.update(detached_membership_update).item is detached_membership_update
-    assert detached_membership_update.iid == membership.iid
-    detached_membership_delete = generated.Membership(member=role_player)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        membership_manager.delete(detached_membership_delete)
-    assert detached_membership_delete.iid is None
-    detached_membership_delete.attach_runtime_iid(membership.iid)
-    assert membership_manager.delete(detached_membership_delete) is detached_membership_delete
-    assert detached_membership_delete.iid == membership.iid
-    assert membership_manager.get_by_iid(membership.iid) is None
-    missing_membership = generated.Membership(member=role_player)
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        membership_manager.delete(missing_membership)
-    assert missing_membership.iid is None
-    assert membership_manager.insert_many([]).items == []
-    assert membership_manager.put_many([]).items == []
-    assert membership_manager.update_many([]).items == []
-    assert membership_manager.delete_many([]) == []
-
-    network_manager = generated.NetworkLink.manager(clean_db)
-    assert network_manager.insert_many([]).items == []
-    assert network_manager.put_many([]).items == []
-    assert network_manager.update_many([]).items == []
-    assert network_manager.delete_many([]) == []
-    networks = [
-        generated.NetworkLink(
-            identifier=generated.Identifier("parity-network-a"),
-            origin=role_player,
-            destination=batch_people[0],
-        ),
-        generated.NetworkLink(
-            identifier=generated.Identifier("parity-network-b"),
-            origin=batch_people[0],
-            destination=role_player,
-        ),
-    ]
-    network_manager.insert_many(networks)
-    networks[0].nickname = generated.Nickname("batch-updated-a")
-    networks[1].nickname = generated.Nickname("batch-updated-b")
-    assert network_manager.update_many(networks).items == networks
-    detached_network = generated.NetworkLink(
-        identifier=generated.Identifier("parity-network-a"),
-        nickname=generated.Nickname("detached-relation"),
-        origin=role_player,
-        destination=batch_people[0],
-    )
-    with pytest.raises(ValueError, match="require an attached TypeDB IID"):
-        network_manager.update(detached_network)
-    assert detached_network.iid is None
-    detached_network.attach_runtime_iid(networks[0].iid)
-    assert network_manager.update(detached_network).item is detached_network
-    assert detached_network.iid == networks[0].iid
-    assert network_manager.get_by_iid(networks[0].iid).nickname.value == "detached-relation"
-
-    updated_networks = network_manager.filter(
-        identifier__in=[
-            generated.Identifier("parity-network-a"),
-            generated.Identifier("parity-network-b"),
-        ]
-    ).all()
-    for value in updated_networks:
-        value.nickname = generated.Nickname("filtered-relation")
-    updated_networks = network_manager.update_many(updated_networks).items
-    assert {value.iid for value in updated_networks} == {value.iid for value in networks}
-    assert {
-        value.nickname.value
-        for value in network_manager.filter(
-            identifier__in=[
-                generated.Identifier("parity-network-a"),
-                generated.Identifier("parity-network-b"),
-            ]
-        ).all()
-    } == {"filtered-relation"}
-    assert network_manager.delete_many(networks) == networks
-
-    relation_delete_batch = [
-        generated.NetworkLink(
-            identifier=generated.Identifier("parity-network-delete-a"),
-            origin=role_player,
-            destination=batch_people[0],
-        ),
-        generated.NetworkLink(
-            identifier=generated.Identifier("parity-network-delete-b"),
-            origin=batch_people[0],
-            destination=role_player,
-        ),
-    ]
-    network_manager.insert_many(relation_delete_batch)
-    assert network_manager.delete_many(relation_delete_batch) == relation_delete_batch
-
-    assert person_manager.delete_many(batch_people) == batch_people
-    for value in batch_people:
-        assert person_manager.get_by_iid(value.iid) is None
-    for value in (role_player, mutation_edge, key_mutation):
-        person_manager.delete(value)
-        assert person_manager.get_by_iid(value.iid) is None
-
-
-def test_generated_single_delete_by_iid_live(
-    clean_db: Database,
-    generated_package: ModuleType,
-) -> None:
-    """Single deletes by IID or instance remove the thing; an absent IID is a no-op.
-
-    The fixture package has no ordered collections (handler version 1), so these
-    deletes run on the released dynamic path, not as delete plans. A delete in a
-    borrowed transaction is visible inside it, undone by its rollback, and stored
-    by its commit.
-    """
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    person_manager = generated.Person.manager(clean_db)
-    membership_manager = generated.Membership.manager(clean_db)
-
-    owner = _make_generated_person(generated, "single-delete-owner", 1)
-    person_manager.insert(owner)
-    membership = generated.Membership(member=owner)
-    membership_manager.insert(membership)
-    assert membership_manager.delete(membership.iid) is None
-    assert membership_manager.get_by_iid(membership.iid) is None
-    assert membership_manager.delete(membership.iid) is None
-    assert person_manager.delete(owner) is owner
-    assert person_manager.get_by_iid(owner.iid) is None
-    assert person_manager.delete(owner.iid) is None
-
-    staged = _make_generated_person(generated, "single-delete-staged", 2)
-    person_manager.insert(staged)
-    staged_membership = generated.Membership(member=staged)
-    membership_manager.insert(staged_membership)
-    with pytest.raises(RuntimeError, match="single delete rollback sentinel"):
-        with clean_db.transaction("write") as transaction:
-            generated.Person.manager(transaction).delete(staged.iid)
-            assert generated.Person.manager(transaction).get_by_iid(staged.iid) is None
-            raise RuntimeError("single delete rollback sentinel")
-    assert person_manager.get_by_iid(staged.iid) is not None
-
-    with clean_db.transaction("write") as transaction:
-        transaction_people = generated.Person.manager(transaction)
-        transaction_memberships = generated.Membership.manager(transaction)
-        assert transaction_memberships.delete(staged_membership) is staged_membership
-        assert transaction_memberships.delete(staged_membership.iid) is None
-        assert transaction_people.delete(staged.iid) is None
-        assert transaction_people.delete(staged.iid) is None
-        assert transaction_people.delete(owner.iid) is None
-        assert person_manager.get_by_iid(staged.iid) is not None
-    assert person_manager.get_by_iid(staged.iid) is None
-    assert membership_manager.get_by_iid(staged_membership.iid) is None
-
-
-def test_generated_managers_share_direct_and_http_proxy_terminals(
-    clean_db: Database,
-    generated_package: ModuleType,
-    tmp_path: Path,
-) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    workers = [
-        _make_generated_person(generated, f"manager-seed-{index}", index) for index in range(2)
-    ]
-    generated.Person.manager(clean_db).insert_many(workers)
-    players = [
-        _make_generated_person(generated, worker.identifier.value, index)
-        for index, worker in enumerate(workers)
-    ]
-    trace = tmp_path / "manager-events.jsonl"
-
-    def program(connection: Any, *, remote: bool) -> list[dict[str, int]]:
-        before_empty = trace.read_text() if remote else ""
-        empty = generated.Membership.manager(connection).put_many([])
-        assert empty.count == 0 and empty.items == [] and list(empty.input_indexes) == []
-        if remote:
-            assert trace.read_text() == before_empty
-
-        def exercise(model: Any, make: Callable[[str, str], Any]) -> dict[str, int]:
-            manager = model.manager(connection)
-            calls = 0
-
-            def terminal(
-                call: Callable[[], Any],
-                *,
-                writes: bool = False,
-            ) -> Any:
-                nonlocal calls
-                before = trace.read_text().splitlines() if remote else []
-                result = call()
-                calls += 1
-                if remote:
-                    events = [
-                        json.loads(line) for line in trace.read_text().splitlines()[len(before) :]
-                    ]
-                    assert [event["event"] for event in events] == ["request", "plan", "commit"]
-                    assert len({event["id"] for event in events}) == 1
-                    plans = [event for event in events if event["event"] == "plan"]
-                    assert [plan["index"] for plan in plans] == list(range(len(plans)))
-                    assert [plan["writes"] for plan in plans] == [writes]
-                    assert [plan["result_refs"] for plan in plans] == [0]
-                    assert events[-1]["committed"] is True
-                    assert events[-1]["kind"] == ("write" if writes else "read")
-                    assert events[-1]["code"] == "ok"
-                return result
-
-            baseline = len(terminal(manager.all))
-            assert terminal(manager.count) == baseline
-            assert terminal(manager.exists) is (baseline != 0)
-            assert terminal(lambda: manager.get_by_iid(Iid("0xffff"))) is None
-            canonical = manager.where()
-            assert len(terminal(canonical.all)) == baseline
-            assert terminal(canonical.count) == baseline
-            assert terminal(canonical.exists) is (baseline != 0)
-            absent = generated.Identifier("manager-absent")
-            assert (
-                terminal(
-                    manager.where(
-                        model.identifier, generated.ProjectedManagerComparison.EQ, absent
-                    ).first
-                )
-                is None
-            )
-            compatibility = manager.filter()
-            assert len(terminal(compatibility.all)) == baseline
-            assert terminal(compatibility.count) == baseline
-            assert terminal(compatibility.exists) is (baseline != 0)
-            assert terminal(manager.filter(identifier=absent).first) is None
-
-            def single(result: Any, version: str) -> Any:
-                assert result.count == 1
-                assert len(result.items) == 1
-                assert result.item is result.items[0]
-                assert type(result.item) is model
-                assert result.item.nickname.value == version
-                return result.item
-
-            inserted = single(
-                terminal(lambda: manager.insert(make("a", "insert")), writes=True), "insert"
-            )
-            first_iid = inserted.iid
-            put = single(terminal(lambda: manager.put(make("a", "put")), writes=True), "put")
-            assert put.iid == first_iid
-            put.nickname = generated.Nickname("update")
-            updated = single(terminal(lambda: manager.update(put), writes=True), "update")
-            assert updated.iid == first_iid
-            assert terminal(lambda: manager.delete(updated), writes=True) is updated
-
-            many = terminal(
-                lambda: manager.insert_many([make(key, "many-insert") for key in ("b", "c", "d")]),
-                writes=True,
-            )
-            assert many.count == 3
-            assert sorted(many.input_indexes) == [0, 1, 2]
-            iids = {
-                index: item.iid for item, index in zip(many.items, many.input_indexes, strict=True)
-            }
-            assert all(item.nickname.value == "many-insert" for item in many.items)
-            put_many = terminal(
-                lambda: manager.put_many([make(key, "many-put") for key in ("b", "c", "d")]),
-                writes=True,
-            )
-            assert put_many.count == 3
-            assert sorted(put_many.input_indexes) == [0, 1, 2]
-            for item, index in zip(put_many.items, put_many.input_indexes, strict=True):
-                assert item.iid == iids[index]
-                assert item.nickname.value == "many-put"
-                item.nickname = generated.Nickname("many-update")
-            update_many = terminal(lambda: manager.update_many(put_many.items), writes=True)
-            assert update_many.count == 3
-            assert sorted(update_many.input_indexes) == [0, 1, 2]
-            by_index = dict(zip(update_many.input_indexes, update_many.items, strict=True))
-            for index, item in by_index.items():
-                assert item.iid == iids[index]
-                assert item.nickname.value == "many-update"
-            assert terminal(lambda: manager.delete_many([by_index[0]]), writes=True) == [
-                by_index[0]
-            ]
-            by_index[1].nickname = generated.Nickname("caller-only")
-            deleted = single(
-                terminal(lambda: manager.delete_returning(by_index[1]), writes=True), "many-update"
-            )
-            assert deleted.iid == iids[1]
-            assert deleted.deleted
-            by_index[2].nickname = generated.Nickname("caller-only")
-            deleted_many = terminal(
-                lambda: manager.delete_many_returning([by_index[2]]), writes=True
-            )
-            assert deleted_many.count == 1
-            assert list(deleted_many.input_indexes) == [0]
-            assert deleted_many.items[0].iid == iids[2]
-            assert deleted_many.items[0].nickname.value == "many-update"
-            assert deleted_many.items[0].deleted
-            assert calls == 22
-            return {"baseline": baseline, "terminals": calls, "batch_count": 3, "snapshots": 2}
-
-        return [
-            exercise(
-                generated.Person,
-                lambda key, version: _make_generated_person(
-                    generated, f"manager-person-{key}", 7, nickname=version
-                ),
-            ),
-            exercise(
-                generated.NetworkLink,
-                lambda key, version: generated.NetworkLink(
-                    identifier=generated.Identifier(f"manager-link-{key}"),
-                    nickname=generated.Nickname(version),
-                    origin=players[0],
-                    destination=players[1],
-                    participant=players,
-                ),
-            ),
-        ]
-
-    direct = program(clean_db, remote=False)
-    with _generated_proxy_server(clean_db, generated, tmp_path, trace) as endpoint:
-        proxy = generated.connect_proxy(endpoint)
-        assert program(proxy, remote=True) == direct
-        events = [json.loads(line) for line in trace.read_text().splitlines()]
-        assert sum(event["event"] == "request" for event in events) == 44
-        assert (
-            sum(event["event"] == "commit" and event["kind"] == "write" for event in events) == 20
-        )
+    # The membership comes back as stored, its member loaded and still there.
+    (membership,) = clean_db.write(m.Membership.exact().delete())
+    assert type(membership) is m.Membership and membership.deleted
+    assert membership.member == person and not membership.member.deleted
+    assert clean_db.read(m.Membership.exact()) == []
+    assert clean_db.read(member) == [person]
 
 
 @contextmanager
@@ -7201,73 +6186,35 @@ def test_generated_projection_round_trips_live_models(
         )
 
 
-def test_generated_direct_terminals_run_under_the_connection_answer_ceiling(
-    clean_db: Database,
-    generated_package: ModuleType,
+def test_generated_direct_connection_answer_ceiling_live(
+    clean_db: Database, generated_models: ModuleType
 ) -> None:
-    generated = generated_package
-    _, provider_schema, _ = _acceptance_contract(clean_db)
-    clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    clean_db.execute_query(
-        "insert $a isa counter, has counter_value 1; $b isa counter, has counter_value 2;",
-        transaction_type="write",
-    )
-    projection = generated.Counter.__runtime_projection__
-    tls_root_ca = os.getenv("TYPEDB_TLS_ROOT_CA")
+    m = generated_models
+    clean_db.write(m.Counter.insert(counter_value=1))
+    clean_db.write(m.Counter.insert(counter_value=2))
+    counters = m.Counter.all()
+    with ExitStack() as stack:
 
-    def connect(answer_limits: QueryExecutionResourceLimits | None) -> Any:
-        return projection.connect_direct(
-            clean_db.address,
-            clean_db.database_name,
-            clean_db.username or "admin",
-            clean_db.password or "password",
-            clean_db.http_port,
-            tls_mode="disabled" if tls_root_ca is None else "custom_root",
-            tls_root_ca=tls_root_ca,
-            answer_limits=answer_limits,
-        )
+        def connect(answer_limits: QueryExecutionResourceLimits | None) -> StepConnection:
+            db = m.connect(_direct_policy(m, clean_db, answer_limits=answer_limits))
+            stack.callback(db.close)
+            return db
 
-    # The session asks for every default; each connection allows less.
-    session = projection.match_session_with_resources(
-        QueryExecutionResourceLimits(), QueryCancellation()
-    )
-    counter = session.exact("counter")
-    query = session.query(session.positional([counter.one()]))
-
-    unbounded = connect(None)
-    assert query.execute_count_by_owned(unbounded, counter).count_value() == 2
-    unbounded.close()
-
-    # A zero timeout ceiling means no deadline, not an expired one.
-    no_deadline = connect(QueryExecutionResourceLimits(timeout_milliseconds=0))
-    transaction = no_deadline.transaction("read")
-    try:
-        for terminal in (
-            lambda: query.execute_count_by_owned(no_deadline, counter),
-            lambda: query.execute_count_by_borrowed(transaction, counter),
-        ):
-            assert terminal().count_value() == 2
-    finally:
-        transaction.close()
-        no_deadline.close()
-
-    # A one-item ceiling refuses exactly as a session asking for one item.
-    unbounded = connect(None)
-    asking = projection.match_session_with_resources(
-        QueryExecutionResourceLimits(items=1), QueryCancellation()
-    )
-    asked_counter = asking.exact("counter")
-    asked = asking.query(asking.positional([asked_counter.one()]))
-    with pytest.raises(TypeBridgeError) as session_refusal:
-        asked.execute_fetch_rows_owned(unbounded, [], 0, 10, "bounded_many")
-    unbounded.close()
-    one_item = connect(QueryExecutionResourceLimits(items=1))
-    with pytest.raises(TypeBridgeError) as ceiling_refusal:
-        query.execute_fetch_rows_owned(one_item, [], 0, 10, "bounded_many")
-    one_item.close()
-    assert (ceiling_refusal.value.category, ceiling_refusal.value.code) == (
-        session_refusal.value.category,
-        session_refusal.value.code,
+        # A zero timeout ceiling means no deadline, not an expired one.
+        no_deadline = connect(QueryExecutionResourceLimits(timeout_milliseconds=0))
+        assert no_deadline.read(counters.count()) == 2
+        # A one-item ceiling refuses as asking for one item does, and asking
+        # for more does not widen it.
+        unbounded = connect(None)
+        assert len(unbounded.read(counters)) == 2
+        with pytest.raises(TypeBridgeError) as asked:
+            unbounded.with_limits(QueryExecutionResourceLimits(items=1)).read(counters)
+        one_item = connect(QueryExecutionResourceLimits(items=1))
+        with pytest.raises(TypeBridgeError) as ceiling:
+            one_item.with_limits(QueryExecutionResourceLimits(items=100)).read(counters)
+    assert (ceiling.value.category, ceiling.value.code) == (
+        asked.value.category,
+        asked.value.code,
     )
 
 
