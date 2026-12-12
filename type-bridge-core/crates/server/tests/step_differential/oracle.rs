@@ -1,7 +1,7 @@
 //! Sections 13 and 14 interpreted on the fixture's logical identities.
 //! No step API, lowered plan, or provider output enters a build decision.
 use super::{
-    cases::{Case, End, Pin, Window},
+    cases::{Case, End, Pin, Selection, Window},
     data::{Answer, Model, Observation, seed},
     schema::{self, Cardinality},
     spec::{self, Aggregate, Column, Condition, Field, Slice, Statement, Value, Var, Write},
@@ -269,6 +269,25 @@ fn scalar(db: &Db, c: &Case, row: &Row, v: Value) -> Option<i64> {
         Value::Bonus(owner) => get(owner.field("stock"))? + 1,
     })
 }
+/// Write `val` as `f` of the thing at `thing`; `None` clears it.
+fn store(db: &mut Db, thing: usize, f: Field, val: Option<i64>) {
+    match (db[thing].as_mut().unwrap(), f.1) {
+        (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => *stock = val,
+        (Model::Item { price, .. }, "price") => *price = val,
+        (Model::Buyer { balance, .. }, "balance") => *balance = val.unwrap(),
+        _ => unreachable!(),
+    }
+}
+/// A reducer's output over `rows`; a value reducer over no value has none.
+fn aggregate(db: &Db, c: &Case, rows: &[&Row], a: Aggregate) -> Option<i64> {
+    let vals = |v| rows.iter().filter_map(move |r| scalar(db, c, r, v));
+    match a {
+        Aggregate::Count => Some(rows.len() as i64),
+        Aggregate::Sum(v) => Some(vals(v).sum()),
+        Aggregate::Min(v) => vals(v).min(),
+        Aggregate::Max(v) => vals(v).max(),
+    }
+}
 /// The fields the statement reads from `v`: a match binds each as a
 /// value, which stays in the row after `v` is deleted.
 fn read_fields(s: &Statement, v: Var) -> BTreeSet<&'static str> {
@@ -461,6 +480,22 @@ fn run<'a>(
     let mut scope = BTreeSet::new();
     let mut deleted = BTreeMap::new();
     join(c, s, &db, &deleted, 0, false, &mut scope, &mut rows);
+    // A `select` keeps only the item: what it drops a later step matches
+    // afresh. It removes no row; a `distinct` does, and so does a later
+    // match (`join`). On 3.16 four gate rows of two items, `select $i;`
+    // and an insert of a literal insert four notes; with `distinct;`
+    // after the select, or with a match reading the price before the
+    // insert, two.
+    if matches!(c.selection, Selection::Select | Selection::SelectDistinct) {
+        scope.retain(|v| *v == Var::Item);
+        for r in &mut rows {
+            r.retain(|slot, _| *slot == Slot::Thing(Var::Item));
+        }
+    }
+    if matches!(c.selection, Selection::Distinct | Selection::SelectDistinct) {
+        let mut seen = BTreeSet::new();
+        rows.retain(|r| seen.insert(r.clone()));
+    }
     // A window between writes is the statement's `before` slice, placed
     // after its first write.
     let between = c.window == Window::Between;
@@ -523,14 +558,7 @@ fn run<'a>(
                 Write::Set(f, _) | Write::Clear(f) => {
                     let thing = r[&Slot::Thing(f.0)];
                     let val = last.get(&thing).copied().or(val);
-                    match (db[thing].as_mut().unwrap(), f.1) {
-                        (Model::Item { stock, .. } | Model::Buyer { stock, .. }, "stock") => {
-                            *stock = val
-                        }
-                        (Model::Item { price, .. }, "price") => *price = val,
-                        (Model::Buyer { balance, .. }, "balance") => *balance = val.unwrap(),
-                        _ => unreachable!(),
-                    }
+                    store(&mut db, thing, *f, val);
                 }
                 Write::Create {
                     result,
@@ -625,23 +653,31 @@ fn run<'a>(
             window(&mut rows, &s.before, &s.optional, &db, c, &iid);
         }
     }
-    // A reduce grouped by the buyer, then a write of its count on the
-    // buyer: one row per buyer after it.
-    if c.end == End::Shelf {
-        let mut groups = BTreeMap::<usize, i64>::new();
+    // A reduce stage grouped by a thing: one row per thing after it, and
+    // only that thing in scope. Its output is written on the thing where
+    // present; a write over an absent output is an optional write, which
+    // skips the row's write and keeps the row.
+    if let Some(g) = s.regroup {
+        let reads: Vec<Field> = g.output.input().into_iter().flat_map(multi_reads).collect();
+        rows = bind_values(&db, c, rows, &reads, true);
+        let mut groups = BTreeMap::<usize, Vec<&Row>>::new();
         for r in &rows {
-            *groups.entry(r[&Slot::Thing(Var::Buyer)]).or_default() += 1;
+            groups.entry(r[&Slot::Thing(g.by)]).or_default().push(r);
         }
-        for (&i, &n) in &groups {
-            let Some(Model::Buyer { balance, .. }) = db[i].as_mut() else {
-                unreachable!()
-            };
-            *balance = n;
-        }
-        rows = groups
-            .keys()
-            .map(|&i| Row::from([(Slot::Thing(Var::Buyer), i)]))
+        let outputs: Vec<_> = groups
+            .iter()
+            .map(|(&i, rs)| (i, aggregate(&db, c, rs, g.output)))
             .collect();
+        for &(i, n) in &outputs {
+            if let (Some(f), Some(n)) = (g.write, n) {
+                store(&mut db, i, f, Some(n));
+            }
+        }
+        rows = outputs
+            .iter()
+            .map(|&(i, _)| Row::from([(Slot::Thing(g.by), i)]))
+            .collect();
+        scope.retain(|v| *v == g.by);
     }
     // Two sales with one ticket break its key: TypeDB fails the put.
     let mut tickets = BTreeSet::new();
@@ -664,7 +700,7 @@ fn run<'a>(
         .values()
         .into_iter()
         .chain(s.after.values())
-        .any(|v| v.input_fields().is_none_or(|f| !f.is_empty()))
+        .any(|v| !matches!(v, Value::Kept(..)) && v.input_fields().is_none_or(|f| !f.is_empty()))
         || matches!(&s.answer, spec::Answer::Reduce(groups, _) if !groups.is_empty());
     let w = s.writes.len();
     join(c, s, &db, &deleted, w + 1, reads, &mut scope, &mut rows);
@@ -793,13 +829,14 @@ fn run<'a>(
             let result: Vec<_> = buckets
                 .into_iter()
                 .map(|(mut key, rs)| {
-                    key.extend(aggs.iter().map(|a| match *a {
-                        Aggregate::Count => Some(rs.len() as i64),
-                        Aggregate::Sum(v) => {
-                            Some(rs.iter().filter_map(|r| scalar(&db, c, r, v)).sum())
-                        }
-                        Aggregate::Min(v) => rs.iter().filter_map(|r| scalar(&db, c, r, v)).min(),
-                        Aggregate::Max(v) => rs.iter().filter_map(|r| scalar(&db, c, r, v)).max(),
+                    key.extend(aggs.iter().map(|&a| {
+                        // The same `Value` a write read is the binding it
+                        // was read as, before the writes after it.
+                        let read = match a.input() {
+                            Some(Value::Kept(_, at)) => &matched[at],
+                            _ => &db,
+                        };
+                        aggregate(read, c, &rs, a)
                     }));
                     key
                 })
@@ -809,6 +846,21 @@ fn run<'a>(
             } else {
                 Answer::AggregateRows(result)
             }
+        }
+        spec::Answer::Grouped(by, a) => {
+            let mut groups = BTreeMap::<usize, Vec<&Row>>::new();
+            for r in &rows {
+                groups.entry(r[&Slot::Thing(*by)]).or_default().push(r);
+            }
+            let mut result: Vec<_> = groups
+                .into_iter()
+                .map(|(i, rs)| {
+                    let m = deleted.get(&i).or(db[i].as_ref()).unwrap().clone();
+                    ((m, deleted.contains_key(&i)), aggregate(&db, c, &rs, *a))
+                })
+                .collect();
+            result.sort();
+            Answer::ModelValues(result)
         }
     };
     let mut state: Vec<_> = db.into_iter().flatten().collect();

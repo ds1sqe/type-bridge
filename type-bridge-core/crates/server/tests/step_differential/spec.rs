@@ -1,6 +1,6 @@
 //! Syntax of each generated statement. The oracle reasons about these operands,
 //! independent of the public step API used to build the actual statement.
-use super::cases::{Case, End, Op, Pin, Read, Window};
+use super::cases::{Case, End, Op, Pin, Read, Selection, Window};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -190,12 +190,30 @@ pub enum Aggregate {
     Max(Value),
     Min(Value),
 }
+impl Aggregate {
+    pub fn input(self) -> Option<Value> {
+        match self {
+            Self::Sum(v) | Self::Max(v) | Self::Min(v) => Some(v),
+            Self::Count => None,
+        }
+    }
+}
+/// A reduce stage after the writes, grouped by a thing: one row per
+/// thing after it, its output written on the thing where present.
+#[derive(Clone, Copy, Debug)]
+pub struct Regroup {
+    pub by: Var,
+    pub output: Aggregate,
+    pub write: Option<Field>,
+}
 #[derive(Clone, Debug)]
 pub enum Answer {
     Columns(Vec<Column>),
     Count,
     Exists,
     Reduce(Vec<Field>, Vec<Aggregate>),
+    /// A reduce grouped by a thing: each thing's model and the output.
+    Grouped(Var, Aggregate),
 }
 impl Answer {
     pub fn values(&self) -> Vec<Value> {
@@ -207,13 +225,8 @@ impl Answer {
                     _ => None,
                 })
                 .collect(),
-            Self::Reduce(_, aggs) => aggs
-                .iter()
-                .filter_map(|a| match a {
-                    Aggregate::Sum(v) | Aggregate::Max(v) | Aggregate::Min(v) => Some(*v),
-                    _ => None,
-                })
-                .collect(),
+            Self::Reduce(_, aggs) => aggs.iter().filter_map(|a| a.input()).collect(),
+            Self::Grouped(_, a) => a.input().into_iter().collect(),
             _ => vec![],
         }
     }
@@ -270,6 +283,7 @@ pub struct Statement {
     /// Things only an optional column reads: each row takes every match,
     /// or keeps the row without one.
     pub optional: BTreeSet<Var>,
+    pub regroup: Option<Regroup>,
 }
 impl Case {
     pub fn describe(&self) -> Statement {
@@ -382,8 +396,12 @@ impl Case {
         if has_item && has_buyer {
             conditions.push((At::With(Buyer), Condition::AtLeast(balance, price)));
         }
-        if self.ops.contains(&Op::Purchase) {
+        if self.ops.contains(&Op::Purchase) || self.a == Pin::Stocked {
             conditions.push((At::With(Item), Condition::Greater(stock, Value::Literal(0))));
+        }
+        // A `select` or `distinct` after the leading match names the item.
+        if self.selection != Selection::Rows {
+            mentions.insert((0, Item));
         }
         if let Some(floor) = self.filter {
             let gate = Gate.field("balance");
@@ -456,6 +474,8 @@ impl Case {
         let cols = |v| Answer::Columns(vec![Column::Model(v)]);
         let scalar = |v| Answer::Columns(vec![Column::Value(v)]);
         let sum = |v| Answer::Reduce(vec![], vec![Sum(v)]);
+        let mut regroup = None;
+        let lowest_tag = Min(field(Item.field("tag")));
         let answer = match self.end {
             End::Models | End::Select | End::First | End::One => cols(last),
             End::SelectItem => cols(Item),
@@ -478,11 +498,41 @@ impl Case {
                 Answer::Count
             }
             End::Exists => Answer::Exists,
-            End::Shelf => {
+            End::Shelf | End::RichGroups => {
                 mentions.insert((0, Item));
                 mentions.insert((0, Buyer));
+                regroup = Some(Regroup {
+                    by: Buyer,
+                    output: Count,
+                    write: (self.end == End::Shelf).then_some(balance),
+                });
+                if self.end == End::RichGroups {
+                    conditions.push((
+                        At::Slot(w + 2),
+                        Condition::Greater(balance, Value::Literal(150)),
+                    ));
+                }
                 Answer::Count
             }
+            End::LowestTag => Answer::Grouped(Item, lowest_tag),
+            End::LowestTagAsStock => {
+                mentions.insert((0, Item));
+                regroup = Some(Regroup {
+                    by: Item,
+                    output: lowest_tag,
+                    write: Some(stock),
+                });
+                Answer::Count
+            }
+            End::ItemsAgain => {
+                mentions.insert((w + 2, Item));
+                Answer::Count
+            }
+            End::StockSum { kept } => sum(if kept {
+                Value::Kept(stock, 0)
+            } else {
+                field(stock)
+            }),
             End::Reduce => Answer::Reduce(vec![], vec![Count]),
             End::Sum => sum(field(key())),
             End::SumPinnedStock => sum(field(Second.field("stock"))),
@@ -656,15 +706,29 @@ impl Case {
         let first = |mentions: &BTreeSet<(usize, Var)>, v: Var| {
             mentions.iter().filter(|m| m.1 == v).map(|m| m.0).min()
         };
+        // A deleted thing named again joins afresh, with its base
+        // refinement again (`match $i isa! item, has stock $s; $s > 0;
+        // delete $i; match $i isa! item, has stock $s2; $s2 > 0;` counts no
+        // stockless survivor on 3.16).
+        let joins = |mentions: &BTreeSet<(usize, Var)>, v: Var| {
+            let mut slots = vec![first(mentions, v).unwrap_or(0)];
+            for (i, write) in writes.iter().enumerate() {
+                if matches!(write, Write::Delete(d) if *d == v) {
+                    let again = mentions.iter().filter(|m| m.1 == v && m.0 > i + 1);
+                    slots.extend(again.map(|m| m.0).min());
+                }
+            }
+            slots
+        };
         let conditions: Vec<(usize, Condition)> = loop {
             let resolved: Vec<_> = conditions
                 .iter()
-                .map(|(at, cond)| {
-                    let slot = match at {
-                        At::Slot(slot) => *slot,
-                        At::With(v) => first(&mentions, *v).unwrap_or(0),
+                .flat_map(|(at, cond)| {
+                    let slots = match at {
+                        At::Slot(slot) => vec![*slot],
+                        At::With(v) => joins(&mentions, *v),
                     };
-                    (slot, *cond)
+                    slots.into_iter().map(|slot| (slot, *cond))
                 })
                 .collect();
             let before = mentions.len();
@@ -695,6 +759,7 @@ impl Case {
             after,
             answer,
             optional,
+            regroup,
         }
     }
 }

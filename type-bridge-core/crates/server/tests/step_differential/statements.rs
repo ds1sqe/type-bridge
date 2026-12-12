@@ -1,10 +1,10 @@
 //! Translation of a generated syntax tree using only the public step API.
-use super::cases::{Case, End, Op::*, Pin, Read, Window};
+use super::cases::{Case, End, Op::*, Pin, Read, Selection, Window};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator::*;
 use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, cross, insert, plan, put, select,
+    Column, Condition, Step, Thing, Value, cross, insert, optional, plan, put, select,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -42,6 +42,7 @@ fn pin(label: &str, key: &str, pin: Pin, iid: &str) -> Thing {
             number(if pin == Pin::Missing { 999 } else { 1 }),
         ),
         Pin::NonKey => Thing::get(ty(label), attr("price"), number(4)),
+        Pin::Stocked => t.and(t.field(attr("stock")).compare(Greater, &number(0))),
         Pin::Iid => t.and(t.iid().compare(
             Equal,
             &Value::literal(CanonicalValue::String(CanonicalString::new(iid).unwrap())),
@@ -115,6 +116,13 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             gate.and(gate.field(attr("balance")).compare(Greater, &number(floor)))
                 .step(),
         );
+    }
+    let only_item = || select(vec![Column::Model(a.clone())]);
+    match c.selection {
+        Selection::Rows => {}
+        Selection::Distinct => steps.push(a.step().distinct()),
+        Selection::Select => steps.push(only_item()),
+        Selection::SelectDistinct => steps.push(only_item().distinct()),
     }
     if c.window == Window::Before {
         steps.push(window(a.step(), &a, "item-id"));
@@ -427,7 +435,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         return select(vec![Column::Model(b.clone()), Column::Optional(a.clone())])
             .sort(vec![(a.field(attr("price")), OrderDirection::Ascending)]);
     }
-    if c.ops.is_empty() && c.window != Window::Price {
+    if c.ops.is_empty() && !matches!(c.window, Window::Price | Window::Before) {
         last = b.clone();
         key = "stock";
         s = last.step();
@@ -527,14 +535,41 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         End::Models | End::Select | End::SelectItem | End::Pair => s,
         End::Count => s.count(),
         End::CountAfterBuyerStep => plan(&[s, b.step()]).count(),
-        End::Shelf => {
+        End::Shelf | End::RichGroups => {
             let per_buyer =
                 cross(&a, &b).reduce(vec![Value::thing(&b)], vec![(Reducer::Count, None)]);
+            if c.end == End::RichGroups {
+                let rich = b.and(b.field(attr("balance")).compare(Greater, &number(150)));
+                return plan(&[per_buyer, rich.step()]).count();
+            }
             let n = per_buyer.outputs()[0].clone();
             per_buyer
                 .set(&b, vec![(owns("buyer", "balance"), n)])
                 .count()
         }
+        End::LowestTag | End::LowestTagAsStock => {
+            let per_item = a.step().reduce(
+                vec![Value::thing(&a)],
+                vec![(Reducer::Min, Some(a.field(attr("tag"))))],
+            );
+            if c.end == End::LowestTag {
+                return per_item;
+            }
+            let low = per_item.outputs()[0].clone();
+            optional(&per_item.set(&a, vec![(owns("item", "stock"), low)])).count()
+        }
+        End::ItemsAgain => plan(&[s, a.step()]).count(),
+        End::StockSum { kept } => s.reduce(
+            vec![],
+            vec![(
+                Reducer::Sum,
+                Some(if kept {
+                    first_stock.clone()
+                } else {
+                    a.field(attr("stock"))
+                }),
+            )],
+        ),
         End::Exists => s.exists(),
         End::First => s.first(),
         End::One => s.one(),

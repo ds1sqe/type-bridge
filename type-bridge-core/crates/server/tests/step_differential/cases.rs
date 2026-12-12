@@ -1,6 +1,7 @@
 //! Finite grammar. Each write, nonliteral operand, pin, filter, window and
 //! explicit result costs one. Up to three ordinary writes and one final
-//! clear/unlink. A deleted variable leaves scope. Named witnesses are free.
+//! clear/unlink; a put or an unlink ends the writes. A deleted variable
+//! leaves scope. Named witnesses are free.
 use Op::*;
 use Read::*;
 
@@ -52,6 +53,9 @@ pub enum Pin {
     Iid,
     NonKey,
     Missing,
+    /// Only things with stock above zero: a condition of the thing, not a
+    /// key.
+    Stocked,
 }
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Window {
@@ -112,6 +116,30 @@ pub enum End {
     /// the buyer; the count is written as the buyer's balance, a write
     /// after a reduce stage, and the statement counts the groups.
     Shelf,
+    /// As `Shelf` without the write: a later step names the buyer with a
+    /// balance over 150, and the statement counts the rows.
+    RichGroups,
+    /// Each item with its lowest tag: a reduce grouped by the item.
+    LowestTag,
+    /// The same reduce as a stage, its output written as the item's stock
+    /// in an optional write, and the rows counted.
+    LowestTagAsStock,
+    /// A later step names the item again, and the statement counts.
+    ItemsAgain,
+    /// The items' stock summed: through the handle the first write read
+    /// (`kept`), or a new one.
+    StockSum {
+        kept: bool,
+    },
+}
+/// A `select` of the item, a `distinct`, or both, right after the
+/// leading match.
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Selection {
+    Rows,
+    Distinct,
+    Select,
+    SelectDistinct,
 }
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct Case {
@@ -122,6 +150,7 @@ pub struct Case {
     pub filter: Option<i64>,
     pub window: Window,
     pub end: End,
+    pub selection: Selection,
 }
 
 pub fn cases(n: usize) -> Vec<Case> {
@@ -257,18 +286,87 @@ pub fn cases(n: usize) -> Vec<Case> {
         // and sets both items of price 4, so the label is the library's
         // own. Fails if the library builds it or refuses it otherwise.
         Witness("non-key", &[Set(Literal)], (NonKey, All), Option::None, None, Models),
+        // Claim: the item window keeps item 2, and the later step's match
+        // of the buyers joins that one row: 2. Fails if the window is
+        // applied after the buyers join (1) or not at all (6).
+        Witness("buyers-after-the-item-window", &[], (All, All), Option::None, Before, CountAfterBuyerStep),
+        // Claim: a reduce grouped by the buyer leaves one row per buyer,
+        // and the later step that names the buyer keeps that variable and
+        // filters it: only buyer 2 has a balance over 150, so 1. Fails if
+        // the later step matches the buyers afresh beside the groups (2)
+        // or joins the reduce's input rows (3).
+        Witness("rich-buyer-after-groups", &[], (All, All), Option::None, None, RichGroups),
+        // Claim: a reduce grouped by the item answers each item with its
+        // lowest tag, read in a `try`: item 1 has 6, item 2 8, and item 3,
+        // with no tag, keeps its row with none (`match $i isa! item; try {
+        // $i has tag $t; }; reduce $m = min($t) groupby $i;` on 3.16).
+        // Fails if item 3 drops out or a group is not the item.
+        Witness("lowest-tag-per-item", &[], (All, All), Option::None, None, LowestTag),
+        // Claim: the same lowest tag, written as the item's stock in an
+        // optional write: items 1 and 2 get stock 6 and 8; item 3 has no
+        // lowest tag, so its write is skipped and its row goes on: 3 rows
+        // (`... reduce $m = min($t) groupby $i; update if { isset $m; }
+        // then { $i has stock == $m; }; reduce $c = count;` on 3.16).
+        // Fails if item 3's row drops out (2) or its stock is written.
+        Witness("lowest-tag-as-stock", &[], (All, All), Option::None, None, LowestTagAsStock),
+        // Claim: the items with stock above zero (1 and 2) are deleted; a
+        // later step names the item again, matched afresh with its own
+        // condition, and item 3, with no stock, fails it: 0 (`match $i
+        // isa! item, has stock $s; $s > 0; delete $i; match $i isa! item,
+        // has stock $s2; $s2 > 0; reduce $c = count;` on 3.16; without the
+        // condition in the later match, 2). Fails if the condition holds
+        // only where the item was first matched (2).
+        Witness("stocked-survivors", &[Delete], (Stocked, All), Option::None, None, ItemsAgain),
+        // Claim: the raise reads each stock (10 and 20) and the sum reads
+        // the same handle, bound before the write: 30. Fails if the sum
+        // reads the written stock (32).
+        Witness("stock-read-before-its-raise", &[Set(Increment)], (All, All), Option::None, None, StockSum { kept: true }),
+        // Claim: a new handle on the stock, first read after the raise,
+        // reads the written stock: 11 + 21 = 32. Fails if it reads the
+        // stock bound before the write (30).
+        Witness("stock-read-after-its-raise", &[Set(Increment)], (All, All), Option::None, None, StockSum { kept: false }),
+        // Claim: the three deleted items' rows each put a note of 71; a put
+        // does not see what its stage put for an earlier row, so three
+        // notes (`match $i isa! item; delete $i; put $n isa! note, has
+        // amount == 71; reduce $c = count;` is 3 on 3.16). Fails if the
+        // rows that lost their item are merged or the put sees its own
+        // stage (one note).
+        Witness("put-after-delete", &[Delete, Put(Literal)], (All, All), Option::None, None, Count),
+        // Claim: the clear removes every stock; the raise after it reads
+        // the stock afresh, finds none and writes nothing: 0 rows, the
+        // stocks stay cleared. Fails if the raise reads the stock bound
+        // before the clear (rows 2, stocks 11 and 21).
+        Witness("raise-after-clear", &[Clear, Set(Increment)], (All, All), Option::None, None, Count),
+    ];
+    // Witnesses with a `select` or `distinct` after the leading match.
+    #[rustfmt::skip]
+    let selected = [
+        // Claim: items 1 and 2 each pass two gate buyers, so each is in
+        // two rows: each row reads the price and inserts a note of 4, four
+        // notes, and the count is 4. TypeDB's rows are a bag. Fails if the
+        // rows are deduplicated on the item (2).
+        (Selection::Rows, Witness("repeated-rows", &[Insert(Own)], (All, All), Some(0), None, Count)),
+        // Claim: the same after `select $item; distinct;`: one row per
+        // item, two notes, a count of 2. Fails if the gate buyers' rows
+        // stay (4).
+        (Selection::SelectDistinct, Witness("repeated-rows-distinct", &[Insert(Own)], (All, All), Some(0), None, Count)),
     ];
     let mut cases: Vec<_> = named
         .into_iter()
-        .map(|Witness(name, ops, (a, b), filter, window, end)| Case {
-            name: name.into(),
-            ops: ops.to_vec(),
-            a,
-            b,
-            filter,
-            window,
-            end,
-        })
+        .map(|w| (Selection::Rows, w))
+        .chain(selected)
+        .map(
+            |(selection, Witness(name, ops, (a, b), filter, window, end))| Case {
+                name: name.into(),
+                ops: ops.to_vec(),
+                a,
+                b,
+                filter,
+                window,
+                end,
+                selection,
+            },
+        )
         .collect();
 
     for (window, end) in [
@@ -293,6 +391,7 @@ pub fn cases(n: usize) -> Vec<Case> {
             filter: Option::None,
             window,
             end,
+            selection: Selection::Rows,
         });
     }
 
@@ -306,6 +405,7 @@ pub fn cases(n: usize) -> Vec<Case> {
             filter,
             window,
             end,
+            selection: Selection::Rows,
         })
     };
     for op in [
@@ -410,14 +510,49 @@ pub fn cases(n: usize) -> Vec<Case> {
             ParentStock,
         );
     }
+    // A later step's match of the buyers after a window, a write or both.
+    for ops in [
+        vec![],
+        vec![Set(Literal)],
+        vec![Insert(Literal)],
+        vec![Delete],
+    ] {
+        for window in [None, Before] {
+            if !ops.is_empty() || window != None {
+                let end = CountAfterBuyerStep;
+                family("match-after", ops.clone(), All, Option::None, window, end);
+            }
+        }
+    }
+    // A `select` of the item, a `distinct`, or both, over the gate rows,
+    // which repeat each item.
+    for op in [Insert(Literal), Insert(Own), Set(Literal)] {
+        for selection in [
+            Selection::Rows,
+            Selection::Distinct,
+            Selection::Select,
+            Selection::SelectDistinct,
+        ] {
+            for end in [Count, Models] {
+                cases.push(Case {
+                    name: format!("selected-rows/{op:?}/{selection:?}/{end:?}"),
+                    ops: vec![op],
+                    a: All,
+                    b: All,
+                    filter: Some(0),
+                    window: None,
+                    end,
+                    selection,
+                });
+            }
+        }
+    }
 
     fn grow(cases: &mut Vec<Case>, ops: &mut Vec<Op>, budget: usize) {
         let mut choices = vec![Delete, Link, Clear, Unlink, Set(Increment)];
+        // A put ends the writes; before it, any write.
         for read in [Literal, Own, Other, Multi] {
-            choices.extend([Set(read), Insert(read)]);
-            if ops.is_empty() {
-                choices.push(Put(read));
-            }
+            choices.extend([Set(read), Insert(read), Put(read)]);
         }
         for op in choices {
             let cost = 1 + usize::from(matches!(op, Set(r)|Insert(r)|Put(r) if r != Literal));
@@ -428,9 +563,14 @@ pub fn cases(n: usize) -> Vec<Case> {
             if ops.contains(&Delete) && !matches!(op, Insert(Literal | Other)) {
                 continue;
             }
+            // A clear and a later delete of the item share one delete stage,
+            // which a snapshot of the deleted item cannot follow.
+            if op == Delete && ops.contains(&Clear) {
+                continue;
+            }
             ops.push(op);
             decorate(cases, ops, budget - cost);
-            if ops.len() < 4 && !matches!(op, Put(_) | Clear | Unlink) {
+            if ops.len() < 4 && !matches!(op, Put(_) | Unlink) {
                 grow(cases, ops, budget - cost);
             }
             ops.pop();
@@ -481,6 +621,7 @@ pub fn cases(n: usize) -> Vec<Case> {
                                 filter: filter.then_some(0),
                                 window,
                                 end,
+                                selection: Selection::Rows,
                             });
                         }
                     }
@@ -492,6 +633,16 @@ pub fn cases(n: usize) -> Vec<Case> {
     // A named witness keeps its name when the grammar reaches it at a
     // larger bound. Report and run each syntax tree once.
     let mut seen = std::collections::HashSet::new();
-    cases.retain(|c| seen.insert((c.ops.clone(), c.a, c.b, c.filter, c.window, c.end)));
+    cases.retain(|c| {
+        seen.insert((
+            c.ops.clone(),
+            c.a,
+            c.b,
+            c.filter,
+            c.window,
+            c.end,
+            c.selection,
+        ))
+    });
     cases
 }
