@@ -5,6 +5,7 @@ import importlib
 import json
 import math
 import pickle
+import shutil
 import subprocess
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -63,6 +64,15 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ModuleType]:
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(stage))
         yield importlib.import_module("input_models.models")
+
+
+@pytest.fixture(scope="module")
+def foreign(generated: ModuleType) -> ModuleType:
+    """The same schema generated as a second package: its models are not `generated`'s."""
+    assert generated.__file__ is not None
+    package = Path(generated.__file__).parents[1]
+    shutil.copytree(package, package.with_name("foreign_models"))
+    return importlib.import_module("foreign_models.models")
 
 
 def test_step_iid_literal_uses_core_pin(generated: ModuleType) -> None:
@@ -245,12 +255,8 @@ def test_native_temporal_inputs(generated: ModuleType) -> None:
         generated.Sample.model_validate(values | {"day": "+300000-01-01"})
 
 
-def test_construction_and_registries(generated: ModuleType) -> None:
+def test_construction_and_registries(generated: ModuleType, foreign: ModuleType) -> None:
     m = generated
-    legacy = importlib.import_module("input_models._legacy")
-    assert "_legacy" not in importlib.import_module("input_models").__all__
-    assert legacy.Item is importlib.import_module("input_models._models").Item
-    assert legacy.Item is not m.Item
     item = m.Item(
         sku="abc", stock=2**63 - 1, tags=["a", "b"], get_="method", field_model_dump="value"
     )
@@ -263,13 +269,9 @@ def test_construction_and_registries(generated: ModuleType) -> None:
     )
     assert item.sku == m.Sku("abc") and item.tags == [m.Tags("a"), m.Tags("b")]
     assert item.model_dump()["field_model_dump"] == "value"
-    assert legacy.Item.decode_create(item.encode_create()).encode_create() == item.encode_create()
     assert m.Item(sku=m.Sku("def"), stock=-(2**63)).get_ is None
     purchase = m.Purchase(product=item)
     assert purchase.product is item
-    detached = legacy.Purchase.decode_create(purchase.encode_create())
-    assert type(detached.product) is legacy.ItemRef
-    assert detached.product.sku.value == item.sku.value
     refused = (ValidationError, ValueError, TypeError, OverflowError, TypeBridgeError)
     for bad in [True, "1", 2**63, -(2**63) - 1]:
         with pytest.raises(refused):
@@ -287,14 +289,12 @@ def test_construction_and_registries(generated: ModuleType) -> None:
         dict(stock=1),
         dict(sku="a", stock=2, tags=["a", "b", "c"]),
         dict(sku="a", stock=2, tags=[7]),
-        dict(sku=legacy.Sku("a"), stock=1),
+        dict(sku=foreign.Sku("a"), stock=1),
     ]:
         with pytest.raises(refused):
             m.Item(**bad_input)
     with pytest.raises(refused):
-        m.Purchase(product=legacy.Item(sku="a", stock=1))
-    with pytest.raises(refused):
-        legacy.Purchase(product=item).encode_create()
+        m.Purchase(product=foreign.Item(sku="a", stock=1))
 
 
 @pytest.mark.parametrize("direct", [True, False], ids=["direct", "model_construct"])
@@ -350,11 +350,11 @@ def test_relation_create_player_forms(generated: ModuleType) -> None:
     assert "insert" in str(m.Basket.insert(m.Basket()).explain())
 
 
-def test_bulk_write_inputs(generated: ModuleType) -> None:
+def test_bulk_write_inputs(generated: ModuleType, foreign: ModuleType) -> None:
     m = generated
     meter = m.KeyedMeter(stock=1)
     named = m.NamedMeter(stock=2, code="different")
-    foreign = importlib.import_module("input_models._legacy").KeyedMeter(stock=1)
+    foreign_meter = foreign.KeyedMeter(stock=1)
     for write, write_named in (
         (m.KeyedMeter.insert, m.NamedMeter.insert),
         (m.KeyedMeter.put, m.NamedMeter.put),
@@ -371,7 +371,7 @@ def test_bulk_write_inputs(generated: ModuleType) -> None:
         with pytest.raises(TypeError, match="row 0 must be exactly NamedMeter, got KeyedMeter"):
             write_named([meter])
         with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch") as wrong:
-            write([meter, foreign])
+            write([meter, foreign_meter])
         assert wrong.value.path == [{"kind": "index", "value": 1}]
         with pytest.raises(TypeBridgeError):
             write([meter.model_copy(update={"stock": m.Code("wrong domain")})])

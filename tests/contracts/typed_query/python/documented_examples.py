@@ -1,136 +1,76 @@
-from dataclasses import dataclass
 from typing import assert_type
 
-from generated_package._legacy import (
+from generated_package import (
     Container,
-    Employment,
+    DirectConnectionPolicy,
     Event,
-    Identifier,
-    NamedQuery,
-    Page,
     Person,
-    Query,
-    Score,
-)
-from generated_package._legacy._adapters import Database
-
-db = Database(address="localhost:1729", database="typed_query_example")
-db.connect()
-session = Person.query(db)
-person = session.exact(Person)
-event = session.exact(Event)
-container = session.exact(Container)
-employment = session.exact(Employment)
-
-employee = employment.role(Employment.employee).links(person)
-subject = event.role(Event.subject).links(person)
-contained = container.role(Container.item).links(event)
-
-one_person: Query[Person] = session.select(person)
-two_slots: Query[Person, Event] = session.select(person, event).where(subject)
-
-colleague = session.exact(Person)
-other_event = session.exact(Event)
-five_slots: Query[Person, Event, Container, Event, Person] = session.select(
-    person,
-    event,
-    container,
-    other_event,
-    colleague,
-).where(
-    subject,
-    contained,
-    other_event.role(Event.subject).links(colleague),
-    container.role(Container.item).links(other_event),
+    collect,
+    connect,
+    cross,
+    plan,
+    select,
 )
 
-person_pair: Query[Person, Person] = (
-    session.select(person, colleague)
-    .match(event, other_event, container)
-    .where(
-        subject,
-        contained,
-        other_event.role(Event.subject).links(colleague),
-        container.role(Container.item).links(other_event),
-    )
+db = connect(DirectConnectionPolicy(endpoint="localhost:1729", database="typed_query_example"))
+# Model values build plans; nothing is sent until db.read fires one.
+person = Person.all()
+event = Event.where(Event.subject == person)
+container = Container.where(Container.item == event)
+
+assert_type(db.read(Person.all().one()), Person)
+assert_type(db.read(Person.all().limit(20)), list[Person])
+assert_type(db.read(select(person, event)), list[tuple[Person, Event]])
+
+colleague = Person.all()
+other_event = Event.where(Event.subject == colleague)
+linked = Container.where(Container.item == event, Container.item == other_event)
+assert_type(
+    db.read(select(person, event, linked, other_event, colleague)),
+    list[tuple[Person, Event, Container, Event, Person]],
 )
 
+# A binding that only connects the selected ones is matched by an earlier step.
+assert_type(db.read(plan(linked, select(person, colleague))), list[tuple[Person, Person]])
 
-# Terminals are coroutines on every connection; composition is synchronous.
-async def selection_shapes() -> None:
-    assert_type(await one_person.one(), Person)
-    assert_type(await one_person.rows(limit=20), list[Person])
-    assert_type(await two_slots.one(), tuple[Person, Event])
-    assert_type(await two_slots.rows(limit=20), list[tuple[Person, Event]])
-    assert_type(
-        await five_slots.rows(limit=20),
-        list[tuple[Person, Event, Container, Event, Person]],
-    )
-    assert_type(await person_pair.rows(limit=20), list[tuple[Person, Person]])
-
-
-# Generated QuerySession.query has checked overloads through 16 selections. A
-# seventeenth selection is a static diagnostic and Rust rejects forged input.
-
-adults = one_person.where(
-    person.field(Person.score).ge(Score(18)),
-    person.field(Person.identifier).starts_with(Identifier("Al")),
-    person.field(Person.identifier).contains(Identifier("Research")),
-    person.field(Person.identifier).ends_with(Identifier("Labs")),
-    person.field(Person.identifier).like(Identifier(r"^A[[:alpha:]]+$")),
+adults = Person.where(
+    Person.score >= 18,
+    Person.identifier.starts_with("Al"),
+    Person.identifier.contains("Research"),
+    Person.identifier.ends_with("Labs"),
+    Person.identifier.like(r"^A[[:alpha:]]+$"),
 )
 
 # Percent is literal input here; it has no SQL wildcard meaning.
-literal_percent = one_person.where(person.field(Person.identifier).contains(Identifier("50%")))
+literal_percent = Person.where(Person.identifier.contains("50%"))
 
-# Cross joins are explicit topology permission, never a boolean predicate.
-independent_pairs: Query[Person, Container] = session.select(person, container).allow_cross_join(
-    person, container
+# Two bindings nothing connects: cross makes the product explicit.
+assert_type(
+    db.read(cross(Person.all(), Container.all()).limit(20)),
+    list[tuple[Person, Container]],
 )
 
+assert_type(
+    db.read(Person.all().sort(Person.identifier).offset(0).limit(50)),
+    list[Person],
+)
+assert_type(db.read(event.count()), int)
+assert_type(db.read(event.exists()), bool)
+assert_type(db.read(select(person, collect(event))), list[tuple[Person, list[Event]]])
 
-@dataclass(frozen=True, slots=True)
-class PersonEvents:
-    person: Person
-    events: tuple[Event, ...]
+# A page and its total on one snapshot.
+ordered = Person.where(Person.identifier.starts_with("A")).sort(Person.identifier)
+with db.read() as tx:
+    page = tx.stage(ordered.offset(0).limit(50))
+    total = tx.stage(Person.where(Person.identifier.starts_with("A")).count())
+assert_type(page.result(), list[Person])
+assert_type(total.result(), int)
 
+# A plan fired alone opens and closes its own read transaction.
+assert_type(db.read(Person.all().limit(10)), list[Person])
 
-work: NamedQuery[PersonEvents] = session.query_as(
-    PersonEvents,
-    person=person,
-    events=event.collect().distinct(),
-).where(subject)
-
-
-async def terminals() -> None:
-    by_identifier = person.field(Person.identifier).asc()
-    ordered_people = await one_person.sort(by_identifier).rows(limit=50, offset=0)
-    assert_type(ordered_people, list[Person])
-
-    person_count: int = await two_slots.count_by(person)
-    any_person: bool = await one_person.exists()
-    assert_type((person_count, any_person), tuple[int, bool])
-
-    page: Page[PersonEvents] = await work.sort(by_identifier).page_by(
-        person,
-        limit=50,
-        offset=0,
-        include_total=True,
-    )
-    assert_type(page.items, tuple[PersonEvents, ...])
-    assert_type(page.total, int | None)
-
-
-async def ownership() -> None:
-    # Owned: rows() opens one read transaction and closes it on success or error.
-    owned = Person.query(db)
-    owned_person = owned.exact(Person)
-    assert_type(await owned.select(owned_person).rows(limit=10), list[Person])
-
-    # Borrowed: the surrounding context owns lifecycle and may run more work.
-    with db.transaction("read") as tx:
-        borrowed = Person.query(tx)
-        borrowed_person = borrowed.exact(Person)
-        first_page = await borrowed.select(borrowed_person).rows(limit=10)
-        second_page = await borrowed.select(borrowed_person).rows(limit=10, offset=10)
-        assert_type(first_page + second_page, list[Person])
+# A block stages plans in one read transaction, closed when the block exits.
+with db.read() as tx:
+    first_page = tx.stage(Person.all().sort(Person.identifier).limit(10))
+    second_page = tx.stage(Person.all().sort(Person.identifier).offset(10).limit(10))
+assert_type(first_page.result() + second_page.result(), list[Person])
