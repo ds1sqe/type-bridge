@@ -34,19 +34,21 @@ alone (the rush: 1), and of `exact(purchase)` (O1: 1).
 
 `shop/` is the checkout example of `docs/guide/checkout.md`: a whole cart (its
 stock checks, total, balance check, stock and balance updates and order lines)
-is one plan. `program.json` checks out a cart, then a cart with a sold-out line
-and a cart over the balance (both `Matched(0)`, nothing written), two carts in
-one transaction (the second sees the first's charge), and a `race` step: eight
-buyers commit the same checkout of the last lamp at once, each retrying a
-retry-safe conflict, and the step answers the sum of their matched counts (1).
+is one plan. Every shop statement ends in `count()`. `program.json` checks out
+a cart, then a cart with a sold-out line and a cart over the balance (both count
+0, nothing written), two carts in one transaction (the second sees the first's
+charge), and a `race` step: eight buyers commit the same checkout of the last
+lamp at once, each retrying a retry-safe conflict, and the step answers the sum
+of their counts (1).
 The live fixture leaves out of its proxy commit log the attempts that lost the
 race (STC2), since their number depends on timing.
 
 The purchase, constraints and subtypes programs are
 `examples/purchase/{python,ts,rust,c}/`; the shop programs are
-`examples/shop/{python,ts,rust,c}/`. Each builds its
-plans from the generated package's tokens and authority and prints one JSON
-report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
+`examples/shop/{python,ts,rust,c}/`. The purchase programs build their plans
+from the generated package's tokens and authority; the shop programs write step
+statements and report each one's plan from the SDK's plan bytes accessor. Each
+prints one JSON report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 `TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT` set it also runs the program on both
 transports.
 
