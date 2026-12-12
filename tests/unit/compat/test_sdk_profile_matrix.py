@@ -262,8 +262,7 @@ def test_existing_test_sh_and_ci_server_selection_uses_the_same_guard() -> None:
     assert runner.lane(None, environment).live_server_version == server
 
 
-@pytest.mark.parametrize("producer", ["projected", "manager"])
-def test_node_live_producers_use_the_exact_measured_server_selection(producer: str) -> None:
+def test_node_live_producer_uses_the_exact_measured_server_selection() -> None:
     environments = [
         {},
         *[
@@ -296,7 +295,7 @@ def test_node_live_producers_use_the_exact_measured_server_selection(producer: s
     module = (
         ROOT
         / "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance"
-        / f"{producer}_live_check.mjs"
+        / "projected_live_check.mjs"
     )
     result = subprocess.run(
         [

@@ -1317,14 +1317,6 @@ run_tls_transport_steps() {
                 generated_rust_projection_round_trips_exact_live_models \
                 --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-schema-codegen --test rust_projection_live
-
-        run_step "TLS ordered generated Python + Node manager parity" \
-            run_with_timeout 20m \
-            env TYPEDB_TLS_ADDRESS="$tls_address" \
-                TYPEDB_TLS_HTTP_PORT="$tls_http_port" \
-                TYPEDB_TLS_ROOT_CA="$tls_root_ca" \
-                RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}" \
-            uv run python scripts/ci/run_generated_live.py manager-tls
     else
         printf "${CYAN}External TLS runtime proof is custom-root only; native-root and exact-topology assertions require the isolated lane.${RESET}\n\n"
         run_step "TLS runtime HTTP + gRPC lifecycle (external custom-root)" \

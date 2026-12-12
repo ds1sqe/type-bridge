@@ -99,24 +99,14 @@ cancellation, classified commit outcomes, parent/child ownership, generated
 nominal exact entity and relation CRUD/count, homogeneous atomic mutation
 batches, and closed role-player unions. It also covers bounded generated create
 arguments and the native streaming create builder, plus the generated nominal
-query, reduction, schema-function, caller-owned remote-transport, and ordered
-field-token manager-filter facades. Manager-filter coverage includes immutable
-siblings, strict identity-first validation, and reusable borrowed reads without
-adding C runtime exports.
+query, reduction, schema-function, and caller-owned remote-transport facades.
 
 The full integration suite runs the ordinary generated C17 CRUD and typed-query
 consumer and strict generated C17/C++17 ABI 3.0 consumers on the
-3.16 lane. A focused four-binding lane compares the same generated
-Python, Node, Rust, and C manager-filter observation. The successor lane leaves
+3.16 lane. The successor lane leaves
 ordered attributes and ordered role-player lists empty and therefore does not
 claim live list-instance evidence. These checks do not make C a supported SDK
 or release artifact.
-
-Run the focused generated manager-filter parity lane with:
-
-```bash
-uv run python scripts/ci/run_generated_live.py manager
-```
 
 ### Live integration
 

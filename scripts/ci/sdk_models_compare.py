@@ -125,11 +125,6 @@ EXPECTED_SELECTED_PROOFS = (
         "data_operation_structured_diagnostic",
     ),
     (
-        "sdk.manager.filter",
-        "direct_runtime",
-        "manager_field_token_filter",
-    ),
-    (
         "sdk.model.constraints",
         "diagnostic",
         "projected_constraint_validation",
@@ -203,7 +198,6 @@ EXPECTED_MANIFEST_TRANSITION_CASES = (
     "sdk.crud.entity-batch-update-delete",
     "sdk.crud.relation-batch-update-delete",
     "sdk.transaction.borrowed",
-    "sdk.manager.filter",
     "sdk.projection.field-name-identity",
     "sdk.model.integer-key-polymorphic-role",
     "sdk.model.inherited-relation-role",
@@ -362,19 +356,6 @@ EXPECTED_OBSERVATION_FIELDS = {
             "present",
             "absent",
             "relation_as_player",
-        }
-    ),
-    "manager_field_token_filter": frozenset(
-        {
-            "model",
-            "field_token",
-            "operator_literal",
-            "operator_outcomes",
-            "conjunction",
-            "terminals",
-            "first",
-            "rejections",
-            "borrowed_read",
         }
     ),
     "ordered_distinct_collections": frozenset(

@@ -16,12 +16,12 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 CRATES = ROOT / "type-bridge-core/crates"
-# These are the dependency shapes staged by rust_acceptance, rust_manager_live,
+# These are the dependency shapes staged by rust_acceptance, rust_projected_live,
 # c_provider, sdk_artifacts_surface_consumer, and rust_projection_live. No Rust
 # source is compiled: empty targets suffice for Cargo's dependency resolution.
 FIXTURES = (
     ("tests/support/rust-offline/Cargo.lock", "rust-projected-projection-parity", "offline"),
-    ("tests/support/rust-live/Cargo.lock", "rust-manager-live", "live"),
+    ("tests/support/rust-live/Cargo.lock", "rust-projected-projection-live", "live"),
     ("tests/support/provider/Cargo.lock", "type-bridge-test-provider", "provider"),
     (
         "tests/contracts/sdk-artifacts-rust-surface-Cargo.lock",
@@ -149,10 +149,6 @@ def stage_manifest(stage: Path, name: str, kind: str) -> Path:
                 options["features"] = ["band9"]
             dependencies.update(
                 {
-                    "foreign": {
-                        "package": "type-bridge-generated-schema-foreign",
-                        "path": foreign.as_posix(),
-                    },
                     "type-bridge": path_dependency("rust", **options),
                     "type-bridge-orm": path_dependency("orm", **options),
                 }
@@ -160,6 +156,10 @@ def stage_manifest(stage: Path, name: str, kind: str) -> Path:
             if kind == "offline":
                 dependencies.update(
                     {
+                        "foreign": {
+                            "package": "type-bridge-generated-schema-foreign",
+                            "path": foreign.as_posix(),
+                        },
                         "type-bridge-contract": path_dependency("contract"),
                         "type-bridge-schema": path_dependency("schema"),
                     }

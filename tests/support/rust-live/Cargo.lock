@@ -1549,7 +1549,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust-manager-live"
+name = "rust-projected-projection-live"
 version = "0.0.0"
 dependencies = [
  "serde_json",
@@ -1557,7 +1557,6 @@ dependencies = [
  "tokio",
  "type-bridge",
  "type-bridge-generated-schema",
- "type-bridge-generated-schema-foreign",
  "type-bridge-orm",
 ]
 
@@ -2223,13 +2222,6 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-generated-schema"
-version = "0.0.0"
-dependencies = [
- "type-bridge",
-]
-
-[[package]]
-name = "type-bridge-generated-schema-foreign"
 version = "0.0.0"
 dependencies = [
  "type-bridge",

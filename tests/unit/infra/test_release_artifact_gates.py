@@ -1071,8 +1071,6 @@ def test_generated_queries_are_required_in_the_tls_lane() -> None:
     assert tls_lane.count("TYPEDB_TLS_ROOT_CA") >= 4
     assert 'NODE_EXTRA_CA_CERTS="$fixture_root_ca"' in tls_lane
     assert "NODE_TLS_REJECT_UNAUTHORIZED" not in tls_lane
-    assert "scripts/ci/run_generated_live.py manager-tls" in tls_lane
-    assert "TLS ordered generated Python + Node manager parity" in tls_lane
 
 
 def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> None:

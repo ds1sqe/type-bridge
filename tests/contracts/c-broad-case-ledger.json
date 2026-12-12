@@ -14,8 +14,8 @@
     "data-model": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "d9bdcfb74c92758d488bd6c0b67e4606ec464531345a974c6310ca40b2c11248"},
-        {"path": "tests/contracts/sdk_conformance/models/journey.json", "sha256": "1f5e25af31bdfc90982bce60e407c117decdf09b4c5d68640a31c1c363bad5c5"}
+        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "edb4d61d9707c27b30d65bdd9a05d62b3b89210b1fa3f45597414c145c075a85"},
+        {"path": "tests/contracts/sdk_conformance/models/journey.json", "sha256": "626ff3da37f607e577f201beea8c65b8bf1d0759468e8f5c97f5421f90fdfb58"}
       ]
     },
     "admin-migration": {

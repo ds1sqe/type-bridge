@@ -153,7 +153,7 @@ def test_runner_validates_every_committed_producer_before_tools_or_staging() -> 
 def test_runner_uses_one_stage_and_makes_no_ordered_instance_claim() -> None:
     source = RUNNER_PATH.read_text(encoding="utf-8")
 
-    assert source.count("tempfile.TemporaryDirectory(") == 2
+    assert source.count("tempfile.TemporaryDirectory(") == 1
     assert "secrets.token_hex(12)" in source
     assert "compare_projected_live.py" in source
     assert "ordered_distinct_collections" not in source

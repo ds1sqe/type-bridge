@@ -39,7 +39,6 @@ EXPECTED_SELECTED_PROOFS = [
         "diagnostic",
         "data_operation_structured_diagnostic",
     ),
-    ("sdk.manager.filter", "direct_runtime", "manager_field_token_filter"),
     ("sdk.model.constraints", "diagnostic", "projected_constraint_validation"),
     (
         "sdk.model.inherited-relation-role",
@@ -94,7 +93,6 @@ EXPECTED_TRANSITION_CASES = [
     "sdk.crud.entity-batch-update-delete",
     "sdk.crud.relation-batch-update-delete",
     "sdk.transaction.borrowed",
-    "sdk.manager.filter",
     "sdk.projection.field-name-identity",
     "sdk.model.integer-key-polymorphic-role",
     "sdk.model.inherited-relation-role",
@@ -251,7 +249,7 @@ def _load(name: str) -> dict[str, Any]:
     return value
 
 
-def test_sdk_models_report_schema_freezes_four_bindings_and_exact_21_rows() -> None:
+def test_sdk_models_report_schema_freezes_four_bindings_and_exact_20_rows() -> None:
     schema = _load("report-schema.json")
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -266,8 +264,8 @@ def test_sdk_models_report_schema_freezes_four_bindings_and_exact_21_rows() -> N
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-models-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 21
-    assert schema["properties"]["results"]["maxItems"] == 21
+    assert schema["properties"]["results"]["minItems"] == 20
+    assert schema["properties"]["results"]["maxItems"] == 20
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "models"}
@@ -396,7 +394,7 @@ def test_sdk_models_fixture_is_ordered_without_mutating_the_preserved_v1_v2_fixt
     assert provider == expected_provider
 
 
-def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
+def test_sdk_models_journey_freezes_20_complete_observation_shapes() -> None:
     journey = _load("journey.json")
 
     assert journey["format"] == "typebridge.sdk-models-journey/v1"
@@ -421,7 +419,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     }
     observations = journey["expected_observations"]
     assert set(observations) == {row[2] for row in EXPECTED_SELECTED_PROOFS}
-    assert len(observations) == 21
+    assert len(observations) == 20
     assert all(isinstance(value, dict) and value for value in observations.values())
     expected_fields = {
         "atomic_multibinding_generation": {
@@ -520,17 +518,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
             "present",
             "absent",
             "relation_as_player",
-        },
-        "manager_field_token_filter": {
-            "model",
-            "field_token",
-            "operator_literal",
-            "operator_outcomes",
-            "conjunction",
-            "terminals",
-            "first",
-            "rejections",
-            "borrowed_read",
         },
         "ordered_distinct_collections": {
             "owns",
@@ -674,25 +661,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     assert transaction["post_rollback"]["commit_rejected"] is False
     assert transaction["post_rollback"]["mutation_rejected"] is False
     assert transaction["post_rollback"]["close_state"] == "committed"
-
-    manager = observations["manager_field_token_filter"]
-    assert {item["operator"]: item["normalized_keys"] for item in manager["operator_outcomes"]} == {
-        "eq": ["data-ada"],
-        "ne": ["data-dana"],
-        "gt": ["data-dana"],
-        "gte": ["data-ada", "data-dana"],
-        "lt": [],
-        "lte": ["data-ada"],
-    }
-    assert manager["conjunction"]["normalized_keys"] == ["data-dana"]
-    assert manager["first"]["strict_singular"] is True
-    assert manager["first"]["nonsingular_rejection"]["code"] == ("manager_first_requires_identity")
-    assert {item["kind"] for item in manager["rejections"]} >= {
-        "wrong_field_owner",
-        "wrong_scalar_domain",
-        "wrong_package",
-    }
-    assert manager["borrowed_read"]["final_state"] == "active"
 
     fields = observations["field_name_identity"]
     assert fields["generated_tokens"][0]["canonical_owner"] == "entity:person"

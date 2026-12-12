@@ -278,7 +278,7 @@ def test_native_trace_capture_keeps_plan_order_and_requires_valid_frames(tmp_pat
         "\n".join(
             json.dumps(
                 {
-                    "call": "manager_field_token_filter.first",
+                    "call": "person.first",
                     "plans": [plan | {"operation": {"kind": kind}}],
                 }
             )
@@ -291,7 +291,7 @@ def test_native_trace_capture_keeps_plan_order_and_requires_valid_frames(tmp_pat
             "\n"
             + json.dumps(
                 {
-                    "call": "manager_field_token_filter.first",
+                    "call": "person.first",
                     "plans": [plan | {"operation": {"kind": "rows"}}],
                     "hydration": dependency,
                 }
@@ -300,15 +300,15 @@ def test_native_trace_capture_keeps_plan_order_and_requires_valid_frames(tmp_pat
     parity.native_witness("models", "typedb-3.13.6/v1", "python", trace, output)
     witness = json.loads(output.read_text())
     calls = parity.witness_calls(witness, "models", "typedb-3.13.6/v1", "python")
-    assert [
-        entry["plan"]["operation"]["kind"] for entry in calls["manager_field_token_filter.first"]
-    ] == ["count", "rows", "rows"]
-    assert calls["manager_field_token_filter.first"][-1]["hydration"] == dependency
+    assert [entry["plan"]["operation"]["kind"] for entry in calls["person.first"]] == [
+        "count",
+        "rows",
+        "rows",
+    ]
+    assert calls["person.first"][-1]["hydration"] == dependency
     for malformed in (None, [], "typedb-3.13.6/v1"):
         changed = copy.deepcopy(witness)
-        changed["calls"]["manager_field_token_filter.first"]["plans"][0]["managed_semantics"] = (
-            malformed
-        )
+        changed["calls"]["person.first"]["plans"][0]["managed_semantics"] = malformed
         with pytest.raises(parity.ContractError, match="plan_witness_profile"):
             parity.witness_calls(changed, "models", "typedb-3.13.6/v1", "python")
     with pytest.raises(FileExistsError):
@@ -318,9 +318,7 @@ def test_native_trace_capture_keeps_plan_order_and_requires_valid_frames(tmp_pat
         parity.native_witness("models", "typedb-3.13.6/v1", "python", trace, tmp_path / "bad.json")
 
 
-def test_native_identities_and_disjoint_fragments_keep_the_measured_write_stack(
-    tmp_path: Path,
-) -> None:
+def test_native_identities_keep_the_measured_write_stack(tmp_path: Path) -> None:
     profile = "typedb-3.13.6/v1"
     plan = {
         "format": "typebridge.query-plan/v3",
@@ -331,29 +329,17 @@ def test_native_identities_and_disjoint_fragments_keep_the_measured_write_stack(
     }
     identities = tmp_path / "records.jsonl"
     identities.write_text(json.dumps(["counter-left", "0x01"]) + "\n")
-    fragments = []
-    for name in ("insert", "update"):
-        trace = tmp_path / f"{name}.jsonl"
-        trace.write_text(
-            json.dumps({"call": f"unkeyed_entity_iid_lifecycle.{name}", "plans": [plan]})
-        )
-        fragment = tmp_path / f"{name}.json"
-        parity.native_witness("models", profile, "c", trace, fragment, identities=identities)
-        fragments.append(fragment)
-    output = tmp_path / "merged.json"
-    parity.merge_witnesses("models", profile, "c", fragments, output)
+    trace = tmp_path / "update.jsonl"
+    trace.write_text(json.dumps({"call": "unkeyed_entity_iid_lifecycle.update", "plans": [plan]}))
+    output = tmp_path / "witness.json"
+    parity.native_witness("models", profile, "c", trace, output, identities=identities)
     value = json.loads(output.read_text())
     assert value["records"] == {"counter-left": ["0x01"]}
     calls = parity.witness_calls(value, "models", profile, "c")
-    assert len(calls) == 2
     assert (
         calls["unkeyed_entity_iid_lifecycle.update"][0]["plan"]["pipeline"][0]["patterns"][0]["iid"]
         == "@record/counter-left"
     )
-    with pytest.raises(parity.ContractError, match="plan_witness_call"):
-        parity.merge_witnesses(
-            "models", profile, "c", [fragments[0], fragments[0]], tmp_path / "duplicate.json"
-        )
     identities.write_text(json.dumps(["unknown-record", "0x01"]))
     with pytest.raises(parity.ContractError, match="plan_record_identity"):
         parity.native_witness(

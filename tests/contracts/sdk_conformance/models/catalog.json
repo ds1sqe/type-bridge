@@ -87,7 +87,6 @@
     "sdk.crud.entity-batch-update-delete",
     "sdk.crud.relation-batch-update-delete",
     "sdk.transaction.borrowed",
-    "sdk.manager.filter",
     "sdk.projection.field-name-identity",
     "sdk.model.integer-key-polymorphic-role",
     "sdk.model.inherited-relation-role",
@@ -133,11 +132,6 @@
       "case_id": "sdk.diagnostic.all-workflows",
       "proof_kind": "diagnostic",
       "observation_ref": "data_operation_structured_diagnostic"
-    },
-    {
-      "case_id": "sdk.manager.filter",
-      "proof_kind": "direct_runtime",
-      "observation_ref": "manager_field_token_filter"
     },
     {
       "case_id": "sdk.model.constraints",
@@ -259,7 +253,7 @@
     {
       "id": "sdk.manager.filter",
       "capability_id": "manager.single-type-filter",
-      "disposition": "shared_smoke"
+      "disposition": "retained_evidence"
     },
     {
       "id": "sdk.projection.field-name-identity",

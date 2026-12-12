@@ -571,39 +571,6 @@ def native_witness(
         destination.write(canonical_json_bytes(value))
 
 
-def merge_witnesses(
-    suite: str,
-    profile: str,
-    binding: str,
-    paths: list[Path],
-    output: Path,
-) -> None:
-    """Combine disjoint selected programs while retaining every original call and identity."""
-    value: dict[str, Any] = {
-        "format": FORMAT,
-        "suite": suite,
-        "binding": binding,
-        "semantic_profile": profile,
-        "records": {},
-        "calls": {},
-    }
-    for path in paths:
-        fragment = _json_value(
-            _regular_bytes(path, "native witness fragment", 16 * 1024 * 1024),
-            "native witness fragment",
-        )
-        witness_calls(fragment, suite, profile, binding)
-        if value["calls"].keys() & fragment["calls"].keys():
-            _fail("plan_witness_call", "selected model programs must have disjoint call names")
-        value["calls"].update(fragment["calls"])
-        for name, identities in fragment["records"].items():
-            history = value["records"].setdefault(name, [])
-            history.extend(identity for identity in identities if identity not in history)
-    witness_calls(value, suite, profile, binding)
-    with output.open("xb") as destination:
-        destination.write(canonical_json_bytes(value))
-
-
 def agreed_plan_stacks(
     suite: str, profile: str, paths: dict[str, Path], *, root: Path = ROOT
 ) -> dict[str, Any]:

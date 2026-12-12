@@ -7,11 +7,10 @@ no public option and emits no caller values to ordinary diagnostic logs.
 Selected fixture calls write a label file; the sink retains each lowered
 plan under that label in order, and blank labels select no calls.
 
-The four SDKs run the same 13 manager-filter recipes: six comparisons,
-conjunction, all/count/exists/first, and the sibling query/filter reads.
-Their Counter lifecycle inserts values `[1, 2]`, records the returned IIDs
-as `counter-left` and `counter-right`, reads and counts them, updates the
-left value to `11`, updates both, and deletes both. A staged typed count
+The four SDKs run the same Counter lifecycle: it inserts values `[1, 2]`,
+records the returned IIDs as `counter-left` and `counter-right`, reads and
+counts them, updates the left value to `11`, updates both, and deletes both.
+A staged typed count
 also proves that a pending result becomes available after transaction
 commit, even after its query session closes.
 
@@ -29,7 +28,7 @@ snapshot statement followed by deletion in the same transaction. The
 comparison and allowed binding renaming/IID substitution follow the query
 twins' rules in [queries/plans](../../queries/plans/README.md).
 
-`coverage.json` annotates every unchanged journey observation. Its 41
+`coverage.json` annotates every unchanged journey observation. Its 30
 selected native call names must match the actual witnesses for their
 specified SDKs exactly. Existing additional CRUD, validation, lifecycle and
 resource-policy probes continue to run, and the frozen oracle answer comparison

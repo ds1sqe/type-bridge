@@ -88,7 +88,7 @@ def test_comparator_ledger_uses_four_queries_reports(
     assert len(commands[0]) == 2 + len(RUNNER.BINDINGS)
 
 
-def test_phase_report_ledger_uses_all_three_validated_fan_ins(
+def test_phase_report_ledger_uses_both_validated_fan_ins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commands = capture(monkeypatch)
@@ -96,11 +96,10 @@ def test_phase_report_ledger_uses_all_three_validated_fan_ins(
         tmp_path,
         {"TYPEDB_ADDRESS": "127.0.0.1:1729", "TYPEDB_HTTP_PORT": "8000"},
     )
-    assert len(commands) == 3
+    assert len(commands) == 2
     for marker in (
         "run_projected_parity.py",
         "projected",
-        "manager",
     ):
         assert (
             sum(
@@ -533,7 +532,6 @@ def test_live_suites_keep_all_four_producers(
     monkeypatch.setattr(
         RUNNER.plan_parity, "native_witness", lambda *args, **_kwargs: native_calls.append(args)
     )
-    monkeypatch.setattr(RUNNER.plan_parity, "merge_witnesses", lambda *_args, **_kwargs: None)
     args: list[Any] = [tmp_path, {RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.13.6/v1"}]
     if function == "query_live":
         args.append("0" * 64)

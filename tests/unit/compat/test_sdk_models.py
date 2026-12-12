@@ -98,7 +98,6 @@ def _restore_artifact_manifest(tmp_path: Path) -> None:
         "sdk.crud.entity-batch-update-delete": "python_rust_live_node_gap_future_planned",
         "sdk.crud.relation-batch-update-delete": "python_rust_live_node_gap_future_planned",
         "sdk.transaction.borrowed": "current_live_future_planned",
-        "sdk.manager.filter": "current_live_future_planned",
         "sdk.projection.field-name-identity": "current_live_future_planned",
         "sdk.model.integer-key-polymorphic-role": "current_live_future_planned",
         "sdk.model.inherited-relation-role": "current_live_future_planned",
@@ -179,8 +178,8 @@ def test_finalized_contract_loads_exact_ledger_and_fingerprint_authority() -> No
     assert set(contracts.projection_fingerprints) == set(comparator.REPORT_BINDINGS)
     assert contracts.selected == comparator.EXPECTED_SELECTED_PROOFS
     assert contracts.manifest_transition_cases == comparator.EXPECTED_MANIFEST_TRANSITION_CASES
-    assert len(contracts.selected) == 21
-    assert len(contracts.manifest_transition_cases) == 17
+    assert len(contracts.selected) == 20
+    assert len(contracts.manifest_transition_cases) == 16
     assert {case_id for case_id, _, _ in contracts.selected} - set(
         contracts.manifest_transition_cases
     ) == comparator.EVIDENCE_ONLY_CASES
@@ -270,7 +269,7 @@ def test_journey_observation_shape_drift_fails_closed(
     assert rejected.value.code == code
 
 
-def test_finalized_fixture_derives_only_exact17_pending_after_successor_transition(
+def test_finalized_fixture_derives_only_exact16_pending_after_successor_transition(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -282,7 +281,7 @@ def test_finalized_fixture_derives_only_exact17_pending_after_successor_transiti
 
     summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
 
-    assert len(summary["passed_proofs"]) == 21
+    assert len(summary["passed_proofs"]) == 20
     assert [item["case_id"] for item in summary["pending_manifest_promotions"]] == list(
         comparator.EXPECTED_MANIFEST_TRANSITION_CASES
     )

@@ -372,16 +372,6 @@ def model_projections(directory: Path, environment: dict[str, str]) -> None:
         ),
         env=projected_environment,
     )
-    manager_environment = environment | {
-        "TYPE_BRIDGE_MANAGER_LIVE_ADDRESS": environment["TYPEDB_ADDRESS"],
-        "TYPE_BRIDGE_MANAGER_LIVE_HTTP_PORT": environment["TYPEDB_HTTP_PORT"],
-        "TYPE_BRIDGE_SDK_PLAN_WITNESS_DIRECTORY": str(directory / "manager-plans"),
-    }
-    (directory / "manager-plans").mkdir()
-    run(
-        python_command("run_generated_live.py", "manager", "--output", str(directory / "manager")),
-        env=manager_environment,
-    )
 
 
 def model_artifacts(directory: Path, environment: dict[str, str]) -> None:
@@ -534,21 +524,13 @@ def model_live(directory: Path, environment: dict[str, str]) -> None:
     (directory / "plans").mkdir()
     profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
     for binding in BINDINGS:
-        fragment = plans / f"{binding}.json"
         plan_parity.native_witness(
             "models",
             profile,
             binding,
             plans / f"{binding}-native.jsonl",
-            fragment,
-            identities=plans / f"{binding}-records.jsonl",
-        )
-        plan_parity.merge_witnesses(
-            "models",
-            profile,
-            binding,
-            [directory / f"manager-plans/{binding}.json", fragment],
             directory / f"plans/{binding}.json",
+            identities=plans / f"{binding}-records.jsonl",
         )
 
 
@@ -563,8 +545,6 @@ def assemble_models(directory: Path, environment: dict[str, str], nonce: str) ->
                 str(directory / f"projected-parity/{binding}.json"),
                 "--projected-live",
                 str(directory / f"projected-live/{binding}.json"),
-                "--manager",
-                str(directory / f"manager/{binding}.json"),
                 "--atomic-generation",
                 str(directory / "atomic-generation.json"),
                 "--field-identity",

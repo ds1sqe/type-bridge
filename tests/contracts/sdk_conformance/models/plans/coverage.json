@@ -76,24 +76,6 @@
       "kind": "answer_gate_auxiliary",
       "reason": "Existing setup, cleanup, lifecycle, budget, diagnostic or additional CRUD probes remain required by the journey and frozen-answer gate; the selected native recipes have their own call twins."
     },
-    "manager_field_token_filter": {
-      "calls": [
-        "manager_field_token_filter.operator.eq",
-        "manager_field_token_filter.operator.ne",
-        "manager_field_token_filter.operator.gt",
-        "manager_field_token_filter.operator.gte",
-        "manager_field_token_filter.operator.lt",
-        "manager_field_token_filter.operator.lte",
-        "manager_field_token_filter.conjunction",
-        "manager_field_token_filter.all",
-        "manager_field_token_filter.count",
-        "manager_field_token_filter.exists",
-        "manager_field_token_filter.first",
-        "manager_field_token_filter.sibling_query_count",
-        "manager_field_token_filter.sibling_filter"
-      ],
-      "kind": "native"
-    },
     "ordered_distinct_collections": {
       "calls": [
         "ordered_distinct_collections.entity_insert",
