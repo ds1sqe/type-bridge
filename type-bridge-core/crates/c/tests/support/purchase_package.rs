@@ -39,24 +39,27 @@ pub fn purchase_package_with_prefix(prefix: &str) -> PurchasePackage {
 }
 
 pub fn package_from_source(source: &str, prefix: &str) -> PurchasePackage {
+    let profile = std::env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
+        .unwrap_or_else(|_| PROFILE.to_owned());
+    package_in_scope(source, prefix, SCOPE, &profile)
+}
+
+/// Emit `source` as a C package claiming the managed `scope` under `profile`.
+pub fn package_in_scope(source: &str, prefix: &str, scope: &str, profile: &str) -> PurchasePackage {
     let documents = SchemaDocumentSet::parse([(
         DocumentId::new("purchase.yaml").expect("document ID is valid"),
         source,
     )])
     .expect("purchase schema parses");
     let declared = normalize_documents(&documents).expect("purchase schema normalizes");
-    let profile = SemanticProfileId::new(
-        std::env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
-            .unwrap_or_else(|_| PROFILE.to_owned()),
-    )
-    .expect("profile is valid");
+    let profile = SemanticProfileId::new(profile).expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("purchase schema resolves");
     let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()
         .map(|id| CapabilityId::new(*id).expect("built-in capability ID is valid"))
         .collect();
     let context = ManagedDeltaContext::new(
-        ManagedScopeId::new(SCOPE).expect("scope is valid"),
+        ManagedScopeId::new(scope).expect("scope is valid"),
         profile,
         available,
     );
