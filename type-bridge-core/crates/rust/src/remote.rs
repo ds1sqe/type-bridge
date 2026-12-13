@@ -340,6 +340,8 @@ pub struct ProxyDatabase<S: Schema = Unbound> {
     registry: Option<Arc<DescriptorRegistry>>,
     /// Limits tighter than the connection's, set by [`Self::with_limits`].
     limits: Option<Box<QueryExecutionResourceLimits>>,
+    /// Set by [`Self::with_cancellation`].
+    cancellation: Option<AnswerCancellation>,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -393,6 +395,7 @@ impl ProxyDatabase<Unbound> {
             installed: None,
             registry: None,
             limits: None,
+            cancellation: None,
             marker: PhantomData,
         })
     }
@@ -528,6 +531,7 @@ impl ProxyDatabase<Unbound> {
             installed: Some(installed),
             registry: Some(registry),
             limits: None,
+            cancellation: None,
             marker: PhantomData,
         })
     }
@@ -545,8 +549,35 @@ impl<S: crate::schema::PlanSchema> ProxyDatabase<S> {
             installed: self.installed.clone(),
             registry: self.registry.clone(),
             limits: Some(Box::new(limits.constrained_by(self.answer_limits()))),
+            cancellation: self.cancellation.clone(),
             marker: PhantomData,
         }
+    }
+
+    /// A handle over the same proxy connection whose step reads, writes
+    /// and transactions are interrupted when `token`, or a token this
+    /// handle was derived with, is cancelled. A cancelled read answers
+    /// `provider_cancelled`; nothing is sent when it is cancelled before
+    /// the exchange, and a pending exchange is abandoned.
+    #[must_use]
+    pub fn with_cancellation(&self, token: AnswerCancellation) -> Self {
+        Self {
+            options: None,
+            runtime: self.runtime.clone(),
+            installed: self.installed.clone(),
+            registry: self.registry.clone(),
+            limits: self.limits.clone(),
+            cancellation: Some(match &self.cancellation {
+                Some(own) => own.join(&token),
+                None => token,
+            }),
+            marker: PhantomData,
+        }
+    }
+
+    /// The token this handle's step operations answer to.
+    pub(crate) fn cancellation(&self) -> AnswerCancellation {
+        self.cancellation.clone().unwrap_or_default()
     }
 }
 
@@ -792,6 +823,7 @@ impl<S: Schema> ProxyDatabase<S> {
     #[doc(hidden)]
     pub async fn transaction(&self, mut options: TransactionOptions) -> Result<Transaction<S>> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
+        let cancellation = options.answer_limits.answer.cancellation.clone();
         if let Some(limits) = self.limits.as_deref() {
             // The connection tightens these again when it stages them.
             options.collect_phase_timestamps |= limits.collect_phase_timestamps;
@@ -809,7 +841,7 @@ impl<S: Schema> ProxyDatabase<S> {
                     max_items: limits.items,
                     max_bytes: limits.bytes,
                     deadline: None,
-                    cancellation: AnswerCancellation::default(),
+                    cancellation: cancellation.clone(),
                 },
                 max_graph_nodes: limits.graph_nodes,
                 max_attribute_values: limits.attribute_values,
@@ -817,7 +849,6 @@ impl<S: Schema> ProxyDatabase<S> {
                 max_role_players: limits.role_players,
             });
         }
-        let cancellation = AnswerCancellation::default();
         runtime
             .connection
             .staged_transaction_on_target(options, &cancellation)
@@ -1100,7 +1131,8 @@ mod tests {
     use type_bridge_orm::match_request::SessionHandle;
     use type_bridge_orm::remote_signing::RemoteReplySigningKey;
     use type_bridge_orm::session::backend::{
-        BoxFuture, DriverBackend, QueryResult, TransactionOps, TxType,
+        AnswerLimits, BoundedAnswerReader, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult,
+        TransactionOps, TxType,
     };
     use type_bridge_schema::{
         ManagedDeltaContext, SchemaDocumentSet, build_schema_authority, encode_schema_authority,
@@ -1222,6 +1254,28 @@ mod tests {
             })
         }
 
+        // As a real provider does, wake on the call's cancellation while
+        // the answer is pending.
+        fn query_materialized_bounded<'a>(
+            &'a mut self,
+            typeql: &'a str,
+            _rows: Option<GivenRowsSpec>,
+            limits: AnswerLimits,
+            _canonical: bool,
+            _statement_display: Option<&'a str>,
+        ) -> BoxFuture<'a, std::result::Result<QueryResult, OrmError>> {
+            Box::pin(async move {
+                let reader = BoundedAnswerReader::new(limits.answer.clone());
+                reader.check_before_read()?;
+                tokio::select! {
+                    result = self.query(typeql) => result,
+                    () = limits.answer.cancellation.cancelled() => reader
+                        .check_before_read()
+                        .map(|()| unreachable!("the call was cancelled")),
+                }
+            })
+        }
+
         fn commit(&mut self) -> BoxFuture<'_, std::result::Result<(), OrmError>> {
             Box::pin(async { Ok(()) })
         }
@@ -1252,17 +1306,23 @@ mod tests {
         )
     }
 
+    /// The proofs' step read: how many people there are.
+    fn people() -> crate::step::Plan<u64, crate::step::Read, TestSchema> {
+        use crate::step::RowStage;
+        crate::step::Binding::<Person>::__all().count()
+    }
+
     async fn observe_sdk_queries_direct_cancellation() -> serde_json::Value {
         let pre_state = Arc::new(DirectCancellationState::default());
         let pre_database = direct_cancellation_database(Arc::clone(&pre_state));
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session =
-            pre_database.query_with_resources(QueryExecutionResourceLimits::default(), pre_signal);
-        let pre_person = pre_session.exact::<Person>();
-        let pre_result = pre_session.select(pre_person).count().await;
+        let pre_result = pre_database
+            .with_cancellation(pre_signal)
+            .read(people())
+            .await;
         let pre_partial_result = pre_result.is_ok();
-        let pre_error = pre_result.expect_err("pre-cancellation rejects the generated terminal");
+        let pre_error = pre_result.expect_err("pre-cancellation rejects the step read");
         let pre_provider_calls = pre_state.opens.load(AtomicOrdering::SeqCst)
             + pre_state.statements.load(AtomicOrdering::SeqCst);
         assert_eq!(pre_error.category(), crate::ErrorCategory::Cancelled);
@@ -1285,18 +1345,17 @@ mod tests {
             requester_signal.cancel();
             true
         });
-        let mut in_flight_session = in_flight_database
-            .query_with_resources(QueryExecutionResourceLimits::default(), in_flight_signal);
-        let in_flight_person = in_flight_session.exact::<Person>();
         let in_flight_result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            in_flight_session.select(in_flight_person).count(),
+            in_flight_database
+                .with_cancellation(in_flight_signal)
+                .read(people()),
         )
         .await
         .expect("cancellation wakes the pending provider await");
         let in_flight_partial_result = in_flight_result.is_ok();
         let in_flight_error =
-            in_flight_result.expect_err("in-flight cancellation rejects the generated terminal");
+            in_flight_result.expect_err("in-flight cancellation rejects the step read");
         let provider_await_woken = requester
             .await
             .expect("direct cancellation requester completes")
@@ -1589,6 +1648,7 @@ mod tests {
             installed: None,
             registry: None,
             limits: None,
+            cancellation: None,
             marker: PhantomData,
         }
     }
@@ -2481,10 +2541,7 @@ mod tests {
         .expect("Rust remote cancellation proof binds generated schema authority");
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session =
-            remote.query_with_resources(QueryExecutionResourceLimits::default(), pre_signal);
-        let pre_person = pre_session.exact::<Person>();
-        let pre_result = pre_session.select(pre_person).count().await;
+        let pre_result = remote.with_cancellation(pre_signal).read(people()).await;
         let pre_partial_result = pre_result.is_ok();
         let pre_error = pre_result.expect_err("pre-cancellation rejects before remote exchange");
         let pre_exchange_count = pre_exchanges.lock().unwrap().len();
@@ -2507,10 +2564,10 @@ mod tests {
         .expect("Rust decode-cancel remote connects")
         .with_schema(package())
         .expect("Rust decode-cancel remote binds generated schema authority");
-        let mut decode_session = decode_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), decode_signal);
-        let decode_person = decode_session.exact::<Person>();
-        let decode_result = decode_session.select(decode_person).count().await;
+        let decode_result = decode_remote
+            .with_cancellation(decode_signal)
+            .read(people())
+            .await;
         let decode_partial_result = decode_result.is_ok();
         let decode_error = decode_result.expect_err("cancellation rejects before reply decode");
         let decode_exchange_count = decode_exchanges.lock().unwrap().len();
@@ -2549,12 +2606,9 @@ mod tests {
             .expect("caller transport exchange starts before cancellation");
             requester_signal.cancel();
         });
-        let mut abort_session = abort_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), abort_signal);
-        let abort_person = abort_session.exact::<Person>();
         let abort_error = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            abort_session.select(abort_person).count(),
+            abort_remote.with_cancellation(abort_signal).read(people()),
         )
         .await
         .expect("caller cancellation wakes the remote exchange")

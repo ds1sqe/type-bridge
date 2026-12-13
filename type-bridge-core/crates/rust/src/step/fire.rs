@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 use type_bridge_orm::{
-    AnswerCancellation, InstalledRuntimeProjection, ProjectedQueryOrigin, QueryExecutionDeadline,
-    QueryExecutionResourceLimits,
+    AnswerCancellation, InstalledRuntimeProjection, MatchExecutionLimits, ProjectedQueryOrigin,
+    QueryExecutionDeadline, QueryExecutionResourceLimits, QueryTimeout,
 };
 
 use super::decode::{Companions, Decoding, layout, result_shape};
@@ -41,8 +41,10 @@ fn step_error(error: StepError) -> Error {
     }
 }
 
-fn options(kind: TransactionKind) -> TransactionOptions {
-    TransactionOptions::default().with_kind(kind)
+fn options(kind: TransactionKind, cancellation: AnswerCancellation) -> TransactionOptions {
+    let mut options = TransactionOptions::default().with_kind(kind);
+    options.answer_limits.answer.cancellation = cancellation;
+    options
 }
 
 /// A transaction of kind `K` ([`Read`] or [`Write`]) over plans of package
@@ -53,6 +55,8 @@ pub struct Transaction<S: crate::schema::Schema, K> {
     inner: crate::staged::Transaction<S>,
     /// The handle's limits, which bound each staged plan's answer.
     limits: QueryExecutionResourceLimits,
+    /// The handle's cancellation, which interrupts the commit.
+    cancellation: AnswerCancellation,
     marker: PhantomData<fn() -> K>,
 }
 
@@ -63,10 +67,15 @@ impl<S: crate::schema::Schema, K> std::fmt::Debug for Transaction<S, K> {
 }
 
 impl<S: PlanSchema, K> Transaction<S, K> {
-    fn new(inner: crate::staged::Transaction<S>, limits: QueryExecutionResourceLimits) -> Self {
+    fn new(
+        inner: crate::staged::Transaction<S>,
+        limits: QueryExecutionResourceLimits,
+        cancellation: AnswerCancellation,
+    ) -> Self {
         Self {
             inner,
             limits,
+            cancellation,
             marker: PhantomData,
         }
     }
@@ -109,7 +118,15 @@ impl<S: PlanSchema, K> Transaction<S, K> {
     /// Returns the failing plan's typed failure; nothing was stored unless
     /// the failure says the outcome is unknown.
     pub async fn commit(&mut self) -> Result<()> {
-        self.inner.commit().await
+        let limits = MatchExecutionLimits::from_policy(self.limits, self.cancellation.clone());
+        self.inner
+            .inner_mut()
+            .commit_with_policy(
+                QueryExecutionDeadline::from_timeout(QueryTimeout::NONE),
+                &limits,
+            )
+            .await
+            .map_err(Error::from_commit)
     }
 
     /// Discard the staged plans and keep the transaction usable.
@@ -304,9 +321,11 @@ impl<S: PlanSchema> Database<S> {
     ///
     /// None on a direct database; the signature matches the proxy's.
     pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
+        let cancellation = self.cancellation();
         Ok(Transaction::new(
-            self.transaction(options(TransactionKind::Read)),
+            self.transaction(options(TransactionKind::Read, cancellation.clone())),
             self.operation_limits(QueryExecutionResourceLimits::default()),
+            cancellation,
         ))
     }
 
@@ -316,9 +335,11 @@ impl<S: PlanSchema> Database<S> {
     ///
     /// None on a direct database; the signature matches the proxy's.
     pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
+        let cancellation = self.cancellation();
         Ok(Transaction::new(
-            self.transaction(options(TransactionKind::Write)),
+            self.transaction(options(TransactionKind::Write, cancellation.clone())),
             self.operation_limits(QueryExecutionResourceLimits::default()),
+            cancellation,
         ))
     }
 }
@@ -362,10 +383,10 @@ impl<S: PlanSchema> ProxyDatabase<S> {
     /// Returns an error before `with_schema`, or when the staged
     /// advertisement cannot be fetched or decoded.
     pub async fn read_transaction(&self) -> Result<Transaction<S, Read>> {
-        let limits = self.answer_limits();
-        self.transaction(options(TransactionKind::Read))
+        let (limits, cancellation) = (self.answer_limits(), self.cancellation());
+        self.transaction(options(TransactionKind::Read, cancellation.clone()))
             .await
-            .map(|inner| Transaction::new(inner, limits))
+            .map(|inner| Transaction::new(inner, limits, cancellation))
     }
 
     /// Begin a write transaction over the proxy.
@@ -374,10 +395,10 @@ impl<S: PlanSchema> ProxyDatabase<S> {
     ///
     /// As [`Self::read_transaction`].
     pub async fn write_transaction(&self) -> Result<Transaction<S, Write>> {
-        let limits = self.answer_limits();
-        self.transaction(options(TransactionKind::Write))
+        let (limits, cancellation) = (self.answer_limits(), self.cancellation());
+        self.transaction(options(TransactionKind::Write, cancellation.clone()))
             .await
-            .map(|inner| Transaction::new(inner, limits))
+            .map(|inner| Transaction::new(inner, limits, cancellation))
     }
 }
 

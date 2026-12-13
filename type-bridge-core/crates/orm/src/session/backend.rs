@@ -91,31 +91,61 @@ where
 /// Cloneable cooperative cancellation signal checked between provider items
 /// and used to wake in-flight provider awaits.
 #[derive(Debug, Clone)]
-pub struct AnswerCancellation {
+pub struct AnswerCancellation(std::sync::Arc<CancellationState>);
+
+#[derive(Debug)]
+struct CancellationState {
     cancelled: watch::Sender<bool>,
+    /// Tokens [`AnswerCancellation::join`]ed from this one, cancelled with it.
+    joined: std::sync::Mutex<Vec<std::sync::Weak<CancellationState>>>,
 }
 
 impl Default for AnswerCancellation {
     fn default() -> Self {
         let (cancelled, _) = watch::channel(false);
-        Self { cancelled }
+        Self(std::sync::Arc::new(CancellationState {
+            cancelled,
+            joined: std::sync::Mutex::default(),
+        }))
     }
 }
 
 impl AnswerCancellation {
     /// Request cancellation.
     pub fn cancel(&self) {
-        self.cancelled.send_replace(true);
+        self.0.cancelled.send_replace(true);
+        let joined = std::mem::take(&mut *self.0.joined.lock().expect("cancellation lock"));
+        for token in joined.iter().filter_map(std::sync::Weak::upgrade) {
+            Self(token).cancel();
+        }
     }
 
     /// Return whether cancellation was requested.
     pub fn is_cancelled(&self) -> bool {
-        *self.cancelled.borrow()
+        *self.0.cancelled.borrow()
+    }
+
+    /// A new token cancelled by its own [`Self::cancel`] or by either of
+    /// these.
+    #[must_use]
+    pub fn join(&self, other: &Self) -> Self {
+        let joined = Self::default();
+        for parent in [self, other] {
+            let mut tokens = parent.0.joined.lock().expect("cancellation lock");
+            // Under the lock: `cancel` sets the flag before it takes the list.
+            if parent.is_cancelled() {
+                joined.cancel();
+            } else {
+                tokens.retain(|token| token.strong_count() > 0);
+                tokens.push(std::sync::Arc::downgrade(&joined.0));
+            }
+        }
+        joined
     }
 
     #[cfg_attr(not(feature = "typedb"), allow(dead_code))]
     pub(crate) fn shared(&self) -> watch::Sender<bool> {
-        self.cancelled.clone()
+        self.0.cancelled.clone()
     }
 
     /// Wait until cancellation is requested.
@@ -124,7 +154,7 @@ impl AnswerCancellation {
     /// awaits against the same cancellation owner used by direct execution.
     #[doc(hidden)]
     pub async fn cancelled(&self) {
-        let mut receiver = self.cancelled.subscribe();
+        let mut receiver = self.0.cancelled.subscribe();
         if *receiver.borrow_and_update() {
             return;
         }
@@ -1409,6 +1439,23 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, OrmError::Match(_)));
         assert!(consumer.accepted.is_empty());
+    }
+
+    #[test]
+    fn a_joined_cancellation_answers_to_either_parent_and_not_back() {
+        let (request, handle) = (AnswerCancellation::default(), AnswerCancellation::default());
+        let call = handle.join(&request);
+        let nested = call.join(&AnswerCancellation::default());
+        assert!(!call.is_cancelled());
+        request.cancel();
+        assert!(call.is_cancelled() && nested.is_cancelled());
+        assert!(!handle.is_cancelled());
+        // Joining an already cancelled token answers cancelled at once.
+        assert!(AnswerCancellation::default().join(&request).is_cancelled());
+        // Cancelling the joined token leaves its parents alone.
+        let own = handle.join(&AnswerCancellation::default());
+        own.cancel();
+        assert!(!handle.is_cancelled());
     }
 
     #[test]

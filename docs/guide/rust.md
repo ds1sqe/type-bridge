@@ -460,6 +460,20 @@ only tighten: each dimension looser than the handle's own is clamped to
 it, so a derived handle never widens its parent. An answer over a limit is
 refused before it is materialized (`processed_item_limit` for items).
 
+`with_cancellation(token)` derives a handle whose plans and transactions
+stop when `token`, an `AnswerCancellation`, is cancelled, or when a token
+of the handle it was derived from is. A read cancelled before it is sent
+sends nothing; one cancelled while TypeDB or the proxy is answering stops
+waiting. Both answer `provider_cancelled`. A write cancelled after it was
+sent may have been stored, as with any lost reply.
+
+```rust
+let token = type_bridge::AnswerCancellation::default();
+let cancellable = db.with_cancellation(token.clone());
+// From another task: token.cancel();
+let count: u64 = cancellable.read(Item::all().count()).await?;
+```
+
 Direct connections also accept the full `QueryLimits` through
 `DirectConnectionPolicy::query_limits`. Transactions inherit that policy.
 Each dimension is independent: a 300-value full-match put needs both the

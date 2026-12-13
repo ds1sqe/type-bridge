@@ -65,6 +65,17 @@ impl<S: crate::schema::PlanSchema> Connection<S> {
             Self::Proxy(proxy) => Self::Proxy(proxy.with_limits(limits)),
         }
     }
+
+    /// A connection over the same route whose step reads, writes and
+    /// transactions are interrupted when `token`, or a token this
+    /// connection was derived with, is cancelled.
+    #[must_use]
+    pub fn with_cancellation(&self, token: AnswerCancellation) -> Self {
+        match self {
+            Self::Direct(database) => Self::Direct(database.with_cancellation(token)),
+            Self::Proxy(proxy) => Self::Proxy(proxy.with_cancellation(token)),
+        }
+    }
 }
 
 impl<S: Schema> Connection<S> {

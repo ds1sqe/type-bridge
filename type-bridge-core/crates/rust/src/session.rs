@@ -210,6 +210,8 @@ pub struct Database<S: Schema = Unbound> {
     match_registry: Option<Arc<DescriptorRegistry>>,
     #[cfg_attr(not(feature = "typedb"), allow(dead_code))]
     managed_scope_id: Option<type_bridge_contract::managed_scope::ManagedScopeId>,
+    /// Set by [`Self::with_cancellation`].
+    cancellation: Option<type_bridge_orm::AnswerCancellation>,
     marker: std::marker::PhantomData<fn() -> S>,
 }
 
@@ -247,6 +249,7 @@ impl Database<Unbound> {
             installed_schema: None,
             match_registry: None,
             managed_scope_id: None,
+            cancellation: None,
             marker: std::marker::PhantomData,
         })
     }
@@ -259,6 +262,7 @@ impl Database<Unbound> {
             installed_schema: None,
             match_registry: None,
             managed_scope_id: None,
+            cancellation: None,
             marker: std::marker::PhantomData,
         }
     }
@@ -317,6 +321,7 @@ impl<S: Schema> Database<S> {
             installed_schema: Some(installed),
             match_registry: Some(match_registry),
             managed_scope_id,
+            cancellation: None,
             marker: std::marker::PhantomData,
         }
     }
@@ -341,6 +346,7 @@ impl<S: Schema> Database<S> {
             installed_schema: Some(installed),
             match_registry: Some(match_registry),
             managed_scope_id: None,
+            cancellation: None,
             marker: std::marker::PhantomData,
         }
     }
@@ -351,6 +357,7 @@ impl<S: Schema> Database<S> {
             installed_schema: None,
             match_registry: None,
             managed_scope_id: None,
+            cancellation: None,
             marker: std::marker::PhantomData,
         }
     }
@@ -414,8 +421,34 @@ impl<S: Schema> Database<S> {
             installed_schema: self.installed_schema.clone(),
             match_registry: self.match_registry.clone(),
             managed_scope_id: self.managed_scope_id.clone(),
+            cancellation: self.cancellation.clone(),
             marker: std::marker::PhantomData,
         }
+    }
+
+    /// A handle over the same connection whose step reads, writes and
+    /// transactions are interrupted when `token`, or a token this handle
+    /// was derived with, is cancelled. A cancelled read answers
+    /// `provider_cancelled`; nothing is sent when it is cancelled before
+    /// dispatch.
+    #[must_use]
+    pub fn with_cancellation(&self, token: type_bridge_orm::AnswerCancellation) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            installed_schema: self.installed_schema.clone(),
+            match_registry: self.match_registry.clone(),
+            managed_scope_id: self.managed_scope_id.clone(),
+            cancellation: Some(match &self.cancellation {
+                Some(own) => own.join(&token),
+                None => token,
+            }),
+            marker: std::marker::PhantomData,
+        }
+    }
+
+    /// The token this handle's step operations answer to.
+    pub(crate) fn cancellation(&self) -> type_bridge_orm::AnswerCancellation {
+        self.cancellation.clone().unwrap_or_default()
     }
 
     /// Return the target database name.
@@ -858,6 +891,7 @@ mod tests {
                 type_bridge_contract::managed_scope::ManagedScopeId::new("generated-scope")
                     .unwrap(),
             ),
+            cancellation: None,
             marker: std::marker::PhantomData,
         };
 
