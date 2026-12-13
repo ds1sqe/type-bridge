@@ -224,6 +224,17 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     assert_eq!(db.read(Ownership::where_(Ownership::OWNER.eq(&Person::all())).count()).await?, 3);
     assert_eq!(db.read(Ownership::where_(Ownership::OWNER.eq(&Company::all())).count()).await?, 1);
 
+    // A relation row carries its players as references, each its IID and
+    // key; a player selected beside the relation answers its whole model.
+    let company = Company::get("c1");
+    let held = Ownership::where_(Ownership::OWNER.eq(&company));
+    let (ownership, owner) = db.read(select((&held, &company)).one()).await?;
+    let OwnershipOwnerPlayer::Company(reference) = ownership.owner() else { panic!("c1 owns it") };
+    assert_eq!(reference.iid(), Some(owner.iid()));
+    assert_eq!(reference.person_id().map(|key| key.value().as_str()), Some("c1"));
+    let OwnershipOwnedPlayer::Memo(memo) = ownership.owned() else { panic!("memo m1 is owned") };
+    assert_eq!(memo.title().map(|key| key.value().as_str()), Some("m1"));
+
     assert_eq!(db.write(Ownership::all().delete().count()).await?, 4);
     assert_eq!(db.write(Memo::all().delete().count()).await?, 2);
     assert_eq!(db.read(Document::all().count()).await?, 1);
@@ -541,7 +552,7 @@ serde_json = "1"
 /// Several values of a multi-valued field, and of a required one, are
 /// written by one insert and read back; an empty required list is refused
 /// before any I/O; a decimal's mean and median are decimals; a family
-/// binding plays a role.
+/// binding plays a role; a relation row carries its players by IID and key.
 #[test]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn generated_step_plans_answer_live() {
