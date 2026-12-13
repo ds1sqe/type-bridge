@@ -308,13 +308,14 @@ def test_construction_and_registries(generated: ModuleType, foreign: ModuleType)
 
 
 def test_a_wrong_host_value_is_one_refusal_naming_its_field(generated: ModuleType) -> None:
-    # A bool is no Integer, and a datetime (a date subclass in Python) is no
-    # Date. Wherever such a value is written, construction or a step write,
-    # it is one refusal: wrong_scalar_domain, naming the field as an owner
-    # constraint's refusal does (here the ownership the abstract parent
-    # declares).
+    # A bool is no Integer, an int is no String, and a datetime (a date
+    # subclass in Python) is no Date. Wherever such a value is given,
+    # construction, a step write or a key lookup, it is one refusal:
+    # wrong_scalar_domain, naming the field as an owner constraint's refusal
+    # does (here the ownership the abstract parent declares).
     item = generated.Item(sku="a", stock=1)
     stock = {"attribute": "stock", "owner": {"kind": "entity", "label": "abstract-item"}}
+    sku = {"attribute": "sku", "owner": {"kind": "entity", "label": "abstract-item"}}
     sample = dict(
         flag=True,
         amount=Decimal("1.5"),
@@ -330,6 +331,7 @@ def test_a_wrong_host_value_is_one_refusal_naming_its_field(generated: ModuleTyp
         (stock, lambda: setattr(item, "stock", True)),
         (stock, lambda: generated.Item.insert(sku="b", stock=True)),
         (stock, lambda: generated.Item.get("a").set(stock=True)),
+        (sku, lambda: generated.Item.get(1)),
         (day, lambda: generated.Sample(**sample)),
         (day, lambda: generated.Sample.insert(**sample)),
     ):

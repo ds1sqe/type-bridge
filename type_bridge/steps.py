@@ -459,6 +459,14 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
         _package(model.__tb_registry__, value.__tb_registry__)
         if not isinstance(value, attribute):
             raise _error("field_value_attribute_mismatch")
+    else:
+        # A key is checked as construction checks it, so a wrong host value
+        # is the same refusal as at a write.
+        try:
+            model.__tb_registry__.validate_attribute_value(attribute, value)
+        except TypeBridgeError as error:
+            _name_the_field(error, _ownership(model, key)[1])
+            raise
     _, domain, label = model.__tb_step_members__[key]
     literal = _literal(model.__tb_registry__, domain, value)
     return _scan_root(binding, model, key=(label, literal))
