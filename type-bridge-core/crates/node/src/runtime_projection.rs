@@ -7578,8 +7578,10 @@ fn wire_json(value: &ProjectedWire) -> napi::Result<String> {
     serde_json::to_string(value).map_err(json_error)
 }
 
+/// A contract refusal as its coded error, which TypeScript raises as a
+/// `TypeBridgeError`.
 fn diagnostic_error(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    invalid_error(error.to_string())
+    crate::plan_runtime::napi_error(&error)
 }
 
 fn node_canonical_limit_error(
@@ -7596,7 +7598,12 @@ fn node_canonical_codec_error(error: type_bridge_orm::ProjectedCodecError) -> Er
     if let Some(diagnostic) = error.record_schema_mismatch() {
         return napi_sdk_diagnostic(diagnostic);
     }
-    invalid_error(error.to_string())
+    match error {
+        type_bridge_orm::ProjectedCodecError::Contract(diagnostic) => diagnostic_error(diagnostic),
+        type_bridge_orm::ProjectedCodecError::Materialization(diagnostic) => {
+            napi_sdk_diagnostic(diagnostic)
+        }
+    }
 }
 
 fn orm_error(error: type_bridge_orm::OrmError) -> Error {
@@ -11230,9 +11237,10 @@ plays:
         )
         .err()
         .expect("malformed legacy projection evidence must fail");
+        let malformed: Value = serde_json::from_str(&malformed.reason).unwrap();
         assert_eq!(
-            malformed.reason,
-            "invalid_contract [malformed_canonical_json]: input is not valid canonical JSON"
+            (&malformed["category"], &malformed["code"]),
+            (&json!("invalid_contract"), &json!("malformed_canonical_json"))
         );
 
         let emitter = TypeScriptEmitter::new();
