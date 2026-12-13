@@ -301,6 +301,10 @@ export declare class Database {
     private constructor();
     static connect(address: string, databaseName: string, options?: DatabaseConnectOptions): Database;
     isConnected(): boolean;
+    /**
+     * Close this handle. Handles derived from one connection share it: the
+     * last one to close closes the connection.
+     */
     close(): void;
     databaseName(): string;
     databaseExists(): boolean;
@@ -319,15 +323,15 @@ export declare class Database {
     /**
      * A handle over the same connection whose `read` and `write` run under
      * `limits`. Limits only tighten: a dimension looser than this handle's own
-     * (the connection's policy, or the defaults) is clamped to it. Closing
-     * either handle closes the connection.
+     * (the connection's policy, or the defaults) is clamped to it. The
+     * connection stays open until its last handle closes.
      */
     withLimits(limits: QueryExecutionResourceLimits): Database;
     /**
      * A handle over the same connection whose `read` and `write` answer to
      * `token`: cancelling it interrupts their statements and commits. A
-     * handle derived again answers to every token on its way. Closing either
-     * handle closes the connection.
+     * handle derived again answers to every token on its way. The connection
+     * stays open until its last handle closes.
      */
     withCancellation(token: QueryCancellation): Database;
     /** Fire a read plan in its own read transaction. */

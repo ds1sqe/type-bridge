@@ -662,10 +662,22 @@ export class Database {
   }
 
   readonly #native: NativeDatabase;
+  /** Open handles over this connection, shared with the handles derived from it. */
+  readonly #handles: { open: number };
+  #closed = false;
 
-  private constructor(native: NativeDatabase) {
+  private constructor(native: NativeDatabase, handles = { open: 1 }) {
     this.#native = native;
+    this.#handles = handles;
     registerDatabaseHandle(this, native);
+  }
+
+  /** A handle over this connection, counted with it. */
+  #derive(native: NativeDatabase, cancellation: QueryCancellation | undefined): Database {
+    this.#handles.open += 1;
+    const derived = new Database(native, this.#handles);
+    registerCancellation(derived, cancellation);
+    return bindStepPackage(derived, connectionPackages.get(this));
   }
 
   static connect(
@@ -689,11 +701,19 @@ export class Database {
   }
 
   isConnected(): boolean {
-    return planNativeCall(() => this.#native.isConnected());
+    return !this.#closed && planNativeCall(() => this.#native.isConnected());
   }
 
+  /**
+   * Close this handle. Handles derived from one connection share it: the
+   * last one to close closes the connection.
+   */
   close(): void {
-    planNativeCall(() => this.#native.close());
+    if (this.#closed) return;
+    // A failed close leaves this handle open and counted.
+    if (this.#handles.open === 1) planNativeCall(() => this.#native.close());
+    this.#handles.open -= 1;
+    this.#closed = true;
   }
 
   databaseName(): string {
@@ -755,25 +775,21 @@ export class Database {
   /**
    * A handle over the same connection whose `read` and `write` run under
    * `limits`. Limits only tighten: a dimension looser than this handle's own
-   * (the connection's policy, or the defaults) is clamped to it. Closing
-   * either handle closes the connection.
+   * (the connection's policy, or the defaults) is clamped to it. The
+   * connection stays open until its last handle closes.
    */
   withLimits(limits: QueryExecutionResourceLimits): Database {
-    const derived = createRustDatabaseFromNative(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
-    registerCancellation(derived, handleCancellation(this));
-    return bindStepPackage(derived, connectionPackages.get(this));
+    return this.#derive(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())), handleCancellation(this));
   }
 
   /**
    * A handle over the same connection whose `read` and `write` answer to
    * `token`: cancelling it interrupts their statements and commits. A
-   * handle derived again answers to every token on its way. Closing either
-   * handle closes the connection.
+   * handle derived again answers to every token on its way. The connection
+   * stays open until its last handle closes.
    */
   withCancellation(token: QueryCancellation): Database {
-    const derived = createRustDatabaseFromNative(this.#native);
-    registerCancellation(derived, joinCancellation(handleCancellation(this), token));
-    return bindStepPackage(derived, connectionPackages.get(this));
+    return this.#derive(this.#native, joinCancellation(handleCancellation(this), token));
   }
 
   /** Fire a read plan in its own read transaction. */

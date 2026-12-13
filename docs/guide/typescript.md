@@ -380,9 +380,10 @@ await bounded.read(Item.all()); // refused with processed_item_limit past 100 it
 `withLimits` returns a cheap handle over the same connection whose `read` and
 `write`, plans and blocks alike, run under the given limits. Limits only
 tighten: a dimension looser than the handle's own (the connection's policy, or
-the defaults) is clamped to it, so a derived handle never widens. Closing
-either `Database` handle closes the connection. `ProxyConnection.withLimits`
-works the same way.
+the defaults) is clamped to it, so a derived handle never widens. A
+`Database` handle closes on its own, before or after its parent: the
+connection stays open until the last of its handles closes.
+`ProxyConnection.withLimits` works the same way.
 
 ```ts
 import { QueryCancellation } from "./generated/typescript/dist/index.js";

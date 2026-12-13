@@ -63,6 +63,7 @@ import {
   decodeArchiveControlled as rootDecodeArchiveControlled,
   encodeArchive as rootEncodeArchive,
   encodeArchiveControlled as rootEncodeArchiveControlled,
+  qualifyingScore as rootQualifyingScore,
 } from "./generated_package/dist/index.js";
 import {
   DirectConnectionPolicy as OrderedDirectConnectionPolicy,
@@ -106,10 +107,19 @@ import {
       return true;
     });
   }
-  // An attribute constructed alone names the attribute.
-  assert.throws(() => StepRank.create(1), {
-    code: "wrong_scalar_domain", path: [{ kind: "type", value: { kind: "attribute", label: "rank" } }],
-  });
+  // An attribute constructed alone names the attribute; an arithmetic
+  // operand or a function argument is no field's value and names nothing.
+  for (const [path, give] of [
+    [[{ kind: "type", value: { kind: "attribute", label: "rank" } }], () => StepRank.create(1)],
+    [[], () => StepPerson.score.add(1.5)],
+    [[], () => rootQualifyingScore(StepPerson.get("P1"), 1)],
+  ]) {
+    assert.throws(give, (error) => {
+      assert.ok(error instanceof TypeBridgeError, String(error));
+      assert.deepEqual([error.category, error.code, error.path], ["invalid_input", "wrong_scalar_domain", path]);
+      return true;
+    });
+  }
   assert.equal(StepEmployee.create({ ...eve, rank: 1n }).rank.value, 1n);
 }
 

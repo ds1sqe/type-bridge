@@ -2702,13 +2702,22 @@ test("generated step values read, write and stage directly and over the proxy", 
       await assert.rejects(target.read(right.reduce(max(Person.valDatetime))), { code: "temporal_native_view_unrepresentable" });
     }
 
-    await t.test("a closed Database rejects step plans and raw queries through either handle", async () => {
+    await t.test("the last Database handle over a connection closes it", async () => {
       const read = Person.all().count();
       const write = Person.get("closed").set({ score: 1n }).count();
-      const direct = connectIntegration();
-      const limited = direct.withLimits(new generated.QueryExecutionResourceLimits({ items: 1n }));
-      direct.close();
-      for (const handle of [direct, limited]) {
+      const parent = connectIntegration();
+      const limited = parent.withLimits(new generated.QueryExecutionResourceLimits({ items: 1n }));
+      const cancellable = parent.withCancellation(new generated.QueryCancellation());
+      const rows = await parent.read(read);
+      // A derived handle and then the parent close; the handles left still read.
+      limited.close();
+      assert.equal(await parent.read(read), rows);
+      parent.close();
+      assert.equal(await cancellable.read(read), rows);
+      assert.equal(cancellable.isConnected(), true);
+      cancellable.close();
+      for (const handle of [limited, parent, cancellable]) {
+        assert.equal(handle.isConnected(), false);
         await assert.rejects(handle.read(read), { code: "query_resource_closed" });
         await assert.rejects(handle.write(write), { code: "query_resource_closed" });
         await assert.rejects(handle.executeQuery('match $p isa person; fetch { "id": $p.identifier };'), { code: "query_resource_closed" });

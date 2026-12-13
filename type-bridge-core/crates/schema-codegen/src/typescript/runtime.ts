@@ -2469,7 +2469,12 @@ export const __stepPackage: StepPackage = {
   literal: (kind, value, field) => {
     // A field's value is checked as construction checks it; a comparison takes any value of the domain.
     if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.owns, !field.write);
-    return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
+    try {
+      return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
+    } catch (error) {
+      // An operand or a function argument names no field: a host value outside its domain is the same refusal.
+      throw error instanceof TypeError ? tableError("wrong_scalar_domain") : error;
+    }
   },
   value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
   attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),

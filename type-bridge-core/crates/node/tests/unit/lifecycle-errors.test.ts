@@ -48,6 +48,24 @@ test("connection and administration failures use TypeBridgeError", async (contex
 });
 
 
+test("the last Database handle over a connection closes it, once", async () => {
+  const { createRustDatabaseFromNative } = await import("../../typescript/index.js");
+  const { QueryCancellation, QueryExecutionResourceLimits } = await import("../../typescript/runtime-projection.js");
+  let closes = 0;
+  // A derived handle's native shares the connection: one close count for all.
+  const native = { close: () => { closes += 1; }, isConnected: () => closes === 0, withAnswerLimits: () => native };
+  const parent = createRustDatabaseFromNative(native as unknown as Parameters<typeof createRustDatabaseFromNative>[0]);
+  const limited = parent.withLimits(new QueryExecutionResourceLimits({ items: 1n }));
+  const cancellable = limited.withCancellation(new QueryCancellation());
+  limited.close();
+  parent.close();
+  parent.close();
+  assert.equal(closes, 0);
+  assert.deepEqual([parent.isConnected(), limited.isConnected(), cancellable.isConnected()], [false, false, true]);
+  cancellable.close();
+  assert.equal(closes, 1);
+});
+
 test("migration facade failures preserve canonical diagnostic fields", async () => {
   const { MigrationCatalog, MigrationPlan, MigrationPreview, MigrationApprovalBuilder, MigrationApprovalSet, openMigrationCatalog, TypeBridgeError, createRustDatabaseFromNative } = await import("../../typescript/index.js");
   const diagnostic = { category: "invalid_contract", code: "migration_catalog_invalid", message: "invalid migration catalog", path: [], details: {}, failure: null, commit_failure: null, retry_safe: true };
