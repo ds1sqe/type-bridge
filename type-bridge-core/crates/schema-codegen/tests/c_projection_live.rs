@@ -1853,11 +1853,9 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
             .expect("C Serialization relation evidence is present");
         let report = json!({
             "binding": "c",
-            "detached_mutation_code": "projected_snapshot_detached",
             "direct_remote_equal": true,
             "entity_snapshot_b64": base64(&entity),
             "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
-            "rebound_mutation": true,
             "relation_snapshot_b64": base64(&relation),
             "remote_exchange_count": 1,
         });

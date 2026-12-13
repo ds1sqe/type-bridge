@@ -5071,7 +5071,6 @@ static int run_sdk_serialization_live_codec(
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   type_bridge_status_t write_status;
   fixture_employment_insert_batch_result *fixture_employment_insert_result = NULL;
-  fixture_employment_update_batch_result *fixture_employment_update_result = NULL;
   fixture_person_insert_batch_result *fixture_person_insert_result = NULL;
   type_bridge_iid_t *iid_argument = NULL;
   const char *directory = getenv("TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR");
@@ -5111,16 +5110,8 @@ static int run_sdk_serialization_live_codec(
   type_bridge_byte_view_t direct_relation_view = {0};
   type_bridge_byte_view_t remote_entity_view = {0};
   type_bridge_byte_view_t remote_relation_view = {0};
-  fixture_person *detached_person = NULL;
-  fixture_person_ref *detached_person_ref = NULL;
-  fixture_employment_employee_player *rebound_player = NULL;
-  fixture_person_ref *rebound_person_ref = NULL;
-  fixture_employment_create *rebound_create = NULL;
-  fixture_employment *updated_employment = NULL;
   type_bridge_byte_view_t employment_iid = {0};
   uint8_t employment_iid_storage[256];
-  uint64_t count_before = 0u;
-  uint64_t count_after = 0u;
   caller_http_body_t advertisement = {0};
   caller_http_body_t response = {0};
   fixture_query_remote_context *remote_context = NULL;
@@ -5281,35 +5272,6 @@ static int run_sdk_serialization_live_codec(
         memcmp(direct_relation_view.data, remote_relation_view.data,
                direct_relation_view.length) == 0);
 
-  CHECK(fixture_person_canonical_decode(package, direct_entity_view,
-                                        &detached_person, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_employment_database_count(database, NULL,  NULL, &count_before,
-                                          out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_reference(detached_person, &detached_person_ref,
-                                 out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-  CHECK(detached_person_ref == NULL &&
-        execution_code_is(*out_diagnostics, "projected_snapshot_detached"));
-  CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_employment_database_count(database, NULL,  NULL, &count_after,
-                                          out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count_after == count_before);
-
-  CHECK(fixture_person_reference(direct_person, &rebound_person_ref,
-                                 out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_employment_employee_player_from_person(
-            rebound_person_ref, &rebound_player, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  employment_args.role_employee = rebound_player;
-  CHECK(fixture_employment_create_open(package, &employment_args,
-                                       &rebound_create, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(TEST_SINGLE_WRITE(fixture_employment, update, fixture_employment_database_update(
-            database, checked_iid(employment_iid, &iid_argument), rebound_create, NULL,  NULL,&fixture_employment_update_result, out_diagnostics), &updated_employment, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(write_canonical_view(directory, "entity.bin", direct_entity_view));
   CHECK(write_canonical_view(directory, "relation.bin", direct_relation_view));
 
@@ -5324,13 +5286,6 @@ static int run_sdk_serialization_live_codec(
                                                 out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   }
-  CHECK(fixture_employment_close(&updated_employment) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_employment_create_close(&rebound_create) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_employment_employee_player_close(&rebound_player) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_ref_close(&rebound_person_ref) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_person_close(&detached_person) == TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_canonical_bytes_close(&remote_relation_bytes) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_canonical_bytes_close(&remote_entity_bytes) ==

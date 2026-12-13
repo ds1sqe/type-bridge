@@ -60,7 +60,6 @@ def _observations() -> list[dict[str, object]]:
             "round_trip": True,
             "foreign_schema_code": "projected_record_schema_mismatch",
             "direct_remote_equal": True,
-            "detached_mutation_code": "projected_snapshot_detached",
         },
         {"code": "projected_codec_cancelled", "partial_output": False},
         {

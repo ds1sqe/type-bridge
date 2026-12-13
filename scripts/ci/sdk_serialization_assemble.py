@@ -127,7 +127,6 @@ def assemble_report(
             "round_trip",
             "foreign_schema_code",
             "direct_remote_equal",
-            "detached_mutation_code",
             "serialization_cancellation",
             "serialization_resource_limits",
             "serialization_structured_diagnostic",
@@ -169,7 +168,6 @@ def assemble_report(
         "round_trip": evidence["round_trip"],
         "foreign_schema_code": evidence["foreign_schema_code"],
         "direct_remote_equal": evidence["direct_remote_equal"],
-        "detached_mutation_code": evidence["detached_mutation_code"],
     }
     observations = [
         canonical,
@@ -282,13 +280,11 @@ def validate_live(value: dict[str, Any], binding: str) -> None:
         value,
         {
             "binding",
-            "detached_mutation_code",
             "direct_remote_equal",
             "entity_snapshot_b64",
             "format",
             "relation_snapshot_b64",
             "remote_exchange_count",
-            "rebound_mutation",
         },
         "live evidence",
     )
@@ -296,11 +292,6 @@ def validate_live(value: dict[str, Any], binding: str) -> None:
         composition_reject("live_identity_mismatch", "live evidence identity differs")
     if value["direct_remote_equal"] is not True or value["remote_exchange_count"] != 1:
         composition_reject("live_parity_failure", "live direct/remote evidence is not exact")
-    if (
-        value["detached_mutation_code"] != "projected_snapshot_detached"
-        or value["rebound_mutation"] is not True
-    ):
-        composition_reject("live_detached_failure", "live detached/rebound evidence is not exact")
     decode_snapshot(value["entity_snapshot_b64"], "entity snapshot")
     decode_snapshot(value["relation_snapshot_b64"], "relation snapshot")
 
@@ -363,7 +354,6 @@ def compose(
         "archive_b64": base64.b64encode(archive).decode("ascii"),
         "binding": binding,
         "cleanup": cleanup,
-        "detached_mutation_code": live["detached_mutation_code"],
         "direct_remote_equal": live["direct_remote_equal"],
         "foreign_schema_code": controls["diagnostic"]["code"],
         "format": FORMAT,

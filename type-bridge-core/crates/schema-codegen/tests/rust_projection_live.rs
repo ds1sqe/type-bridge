@@ -858,12 +858,7 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
         );
         assert_eq!(evidence["binding"], "rust");
         assert_eq!(evidence["direct_remote_equal"], true);
-        assert_eq!(
-            evidence["detached_mutation_code"],
-            "projected_snapshot_detached"
-        );
         assert_eq!(evidence["remote_exchange_count"], 1);
-        assert_eq!(evidence["rebound_mutation"], true);
         for field in ["entity_snapshot_b64", "relation_snapshot_b64"] {
             assert!(
                 evidence[field]

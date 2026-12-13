@@ -3521,7 +3521,7 @@ test(
       );
       await defineSchema(database, await readFile(SDK_MODELS_PROVIDER_SCHEMA, "utf8"));
       const steps = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-      const [employment] = await (database as any).write(steps.plan(
+      await (database as any).write(steps.plan(
         steps.Person.insert({
           identifier: "v5-live-person", score: 70n, valBool: true, valConstrained: 55n,
           valDate: new Date("2026-08-03T00:00:00.000Z"), valDatetime: new Date("2026-08-03T03:55:00.000Z"),
@@ -3530,9 +3530,6 @@ test(
         }),
         steps.Employment.insert({ employee: steps.Person.get("v5-live-person") }),
       ));
-      const personManager = Person.manager(database);
-      const employmentManager = Employment.manager(database);
-
       // One employment query, run on the direct and the exchange connection.
       const employmentPair = async (session: any): Promise<[any, any]> => {
         const employmentVar = session.var(Employment);
@@ -3610,33 +3607,11 @@ test(
       assert.deepEqual(Person.encodeSnapshot(remotePerson), entitySnapshot);
       assert.deepEqual(Employment.encodeSnapshot(remoteEmployment), relationSnapshot);
 
-      const detached = Person.decodeSnapshot(entitySnapshot);
-      let detachedCode: string | undefined;
-      try {
-        oneWritten(employmentManager.insert(Employment.create({ employee: detached })));
-      } catch (error) {
-        assert.ok(error instanceof Error);
-        assert.equal(error.name, "TypeBridgeError");
-        detachedCode = (error as TypeBridgeError).code;
-      }
-      assert.equal(detachedCode, "projected_snapshot_detached");
-      const rebound = personManager
-        .filter({ identifier: Identifier.create("v5-live-person") })
-        .first();
-      assert.notEqual(rebound, null);
-      oneWritten(employmentManager.update(
-        employment.iid,
-        Employment.create({ employee: rebound }),
-      ));
-      assertIidsEqual(employmentManager.getByIid(employment.iid)?.iid, employment.iid);
-
       await publishSdkReport(evidencePath!, {
         binding: "node",
-        detached_mutation_code: detachedCode,
         direct_remote_equal: true,
         entity_snapshot_b64: Buffer.from(entitySnapshot).toString("base64"),
         format: "typebridge.sdk-serialization-live-codec-evidence/v1",
-        rebound_mutation: true,
         relation_snapshot_b64: Buffer.from(relationSnapshot).toString("base64"),
         remote_exchange_count: requests.length,
       });

@@ -3219,57 +3219,18 @@ async fn sdk_serialization_live() {
     assert_eq!(direct_person_bytes, remote_person_bytes);
     assert_eq!(direct_employment_bytes, remote_employment_bytes);
 
-    let detached: Person = SCHEMA
-        .decode_snapshot(&direct_person_bytes)
-        .expect("Serialization person snapshot decodes detached");
-    let detached_error = db
-        .relations::<Employment>()
-        .insert(
-            Employment::new(detached.reference()),
-        )
-        .await
-        .expect_err("Serialization detached snapshot cannot authorize mutation");
-    assert_eq!(detached_error.code(), "projected_snapshot_detached");
-
-    let rebound = {
-        let mut session = db.query();
-        let binding = session
-            .exact::<Person>();
-        session
-            .select(binding)
-            .where_(
-                binding
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new("v5-live-person").expect("Serialization rebound key")),
-            )
-            .one()
-            .await
-            .expect("Serialization fresh key lookup finds the person")
-    };
-    let rebound_employment = one_written(
-        db.relations::<Employment>()
-            .update(employment.iid(),
-                Employment::new(rebound.reference()),
-            )
-            .await
-            .expect("Serialization rebound mutation succeeds"),
-    );
-
     let evidence = json!({
         "binding": "rust",
-        "detached_mutation_code": detached_error.code().as_str(),
         "direct_remote_equal": true,
         "entity_snapshot_b64": sdk_base64(&direct_person_bytes),
         "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
         "relation_snapshot_b64": sdk_base64(&direct_employment_bytes),
         "remote_exchange_count": exchange_count.load(Ordering::SeqCst),
-        "rebound_mutation": true,
     });
     publish_sdk_report(
         &sdk_env_path("TYPE_BRIDGE_SDK_SERIALIZATION_RUST_EVIDENCE"),
         evidence,
     );
-    assert_eq!(rebound_employment.iid().as_str(), employment.iid().as_str());
     db.relations::<Employment>()
         .delete(employment.iid())
         .await

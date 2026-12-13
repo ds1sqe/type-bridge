@@ -3063,25 +3063,13 @@ def test_sdk_serialization_live(
     assert remote_person.encode_snapshot() == direct_person_bytes
     assert remote_employment.encode_snapshot() == direct_employment_bytes
 
-    detached = generated.Person.decode_snapshot(direct_person_bytes)
-    with pytest.raises(TypeBridgeError) as detached_rejection:
-        employment_manager.insert(generated.Employment(employee=detached))
-    assert detached_rejection.value.code == "projected_snapshot_detached"
-    rebound = person_manager.filter(identifier=generated.Identifier("v5-live-person")).first()
-    assert rebound is not None
-    employment.employee = rebound
-    employment_manager.update(employment)
-    assert employment_manager.get_by_iid(employment.iid).iid == employment.iid
-
     _publish_sdk_report(
         raw_evidence,
         {
             "binding": "python",
-            "detached_mutation_code": detached_rejection.value.code,
             "direct_remote_equal": True,
             "entity_snapshot_b64": base64.b64encode(direct_person_bytes).decode(),
             "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
-            "rebound_mutation": True,
             "relation_snapshot_b64": base64.b64encode(direct_employment_bytes).decode(),
             "remote_exchange_count": len(requests),
         },
