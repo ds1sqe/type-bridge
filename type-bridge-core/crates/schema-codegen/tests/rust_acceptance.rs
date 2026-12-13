@@ -734,13 +734,8 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         "Contract",
         "Placement",
     ] {
-        let mode = if matches!(name, "Placement" | "Contract") {
-            "<type_bridge::__legacy::plan::ManagerInput>"
-        } else {
-            ""
-        };
         let expected = format!(
-            "impl CompleteModel for {name} {{ type Create = crate::create::{name}New{mode}; fn iid(&self) -> &str {{ self.iid().as_str() }} }}"
+            "impl CompleteModel for {name} {{ type Create = crate::create::{name}New; fn iid(&self) -> &str {{ self.iid().as_str() }} }}"
         );
         assert_eq!(complete_line(&declarations, name), expected);
     }
@@ -2637,7 +2632,6 @@ plays:
 
     write_package(&pkg, &generated_dir);
     let main_rs = r#"use generated::*;
-use generated::__legacy::MixedLinkParticipantRef;
 use type_bridge::__codegen::{
     EncodedScalar, HydratedPlayer, HydratedRow, IntoEncodedReference, IntoEncodedScalar,
     ValidationError, materialize_model_for_test,

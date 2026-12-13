@@ -1322,7 +1322,7 @@ fn build_report(
         Person::FOO__BAR.owns_id_json() != Person::SCORE__GTE.owns_id_json();
     let package_branded = RustTypeId::of::<PersonRef>() != RustTypeId::of::<foreign::PersonRef>()
         && RustTypeId::of::<Person>() != RustTypeId::of::<foreign::Person>()
-        && RustTypeId::of::<PersonNew>() != RustTypeId::of::<foreign::__legacy::PersonNew>()
+        && RustTypeId::of::<PersonNew>() != RustTypeId::of::<foreign::PersonNew>()
         && SCHEMA.projection_fingerprint_json() != foreign::SCHEMA.projection_fingerprint_json();
     assert!(token_identities_distinct && package_branded);
 

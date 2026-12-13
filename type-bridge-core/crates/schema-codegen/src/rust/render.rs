@@ -104,7 +104,7 @@ pub(super) fn header() -> &'static str {
 
 fn render_lib(projection: &RuntimeProjection) -> String {
     let mut output = format!(
-        "{}#![forbid(unsafe_code)]\n\nmod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\nmod query_members;\npub mod declaration;\nmod create;\nmod functions;\npub mod schema;\n\n/// The create inputs, recorded plans, query members and function inputs\n/// of the 2.x surface, kept for the conformance producers until they go.\n#[doc(hidden)]\npub mod __legacy {{\n    pub use crate::create::*;\n{}    pub use crate::plan::*;\n    pub use crate::query_members::*;\n}}\n\npub use declaration::*;\n",
+        "{}#![forbid(unsafe_code)]\n\nmod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\nmod query_members;\npub mod declaration;\nmod create;\nmod functions;\npub mod schema;\n\n/// The recorded plans, query members and function inputs of the 2.x\n/// surface, kept for the conformance producers until they go.\n#[doc(hidden)]\npub mod __legacy {{\n{}    pub use crate::plan::*;\n    pub use crate::query_members::*;\n}}\n\npub use declaration::*;\n",
         header(),
         if projection.emission().functions().is_empty() {
             ""
@@ -113,7 +113,7 @@ fn render_lib(projection: &RuntimeProjection) -> String {
         }
     );
     output.push_str(
-        "pub use read::*;\npub use reference::*;\npub use runtime::*;\npub use schema::*;\n",
+        "pub use create::*;\npub use read::*;\npub use reference::*;\npub use runtime::*;\npub use schema::*;\n",
     );
     if !projection.emission().structs().is_empty() {
         output.push_str("pub use structs::*;\n");
@@ -149,16 +149,7 @@ fn render_declaration(projection: &RuntimeProjection) -> Result<String, Diagnost
         let create = projected_model
             .create()
             .target_name()
-            .map(|name| {
-                if projected_model.create().roles().is_empty() {
-                    format!("crate::create::{}", name.as_str())
-                } else {
-                    format!(
-                        "crate::create::{}<type_bridge::__legacy::plan::ManagerInput>",
-                        name.as_str()
-                    )
-                }
-            })
+            .map(|name| format!("crate::create::{}", name.as_str()))
             .unwrap_or_else(|| "runtime::UnconstructibleCreate".to_owned());
         let _ = writeln!(output, "impl runtime::sealed::Sealed for {name} {{}}");
         let _ = writeln!(

@@ -215,7 +215,7 @@ fn creates(
         for (method, put) in [("__insert_many", false), ("__put_many", true)] {
             let _ = writeln!(
                 output,
-                "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::create::{name}New>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
+                "#[doc(hidden)]\npub fn {method}(p: &recording::Recording<AppSchema>, rows: impl IntoIterator<Item = crate::create::{name}New<recording::LiteralInput>>) -> Plan<Vec<Self>> {{\nlet rows = rows.into_iter().map(|values| {{"
             );
             if model.create().fields().is_empty() {
                 output.push_str("let _ = values; Vec::new()\n");

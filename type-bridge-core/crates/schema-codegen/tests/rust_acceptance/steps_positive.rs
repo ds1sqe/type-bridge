@@ -1,5 +1,6 @@
 //! The generated step layer: every plan's result type is written out, and
-//! plans are explained without a connection.
+//! plans are explained without a connection. Typed creates go through the
+//! codec.
 use std::marker::PhantomData;
 
 use generated::*;
@@ -231,6 +232,18 @@ fn main() {
             (type_bridge::ErrorCategory::InvalidInput, "wrong_scalar_domain", &field[..]),
         );
     }
+
+    // A relation's typed create names its players by reference. It is the
+    // model's create value, and the codec carries it both ways unchanged.
+    let target = PersonRef::from_iid(type_bridge::Iid::new("0x1e00").unwrap()).unwrap();
+    let created: InteractionNew = Interaction::new(Identifier::new("I1").unwrap(), target)
+        .nickname(Nickname::new("Ada").unwrap())
+        .build()
+        .expect("a complete interaction");
+    let bytes = SCHEMA.encode_create(created.clone()).unwrap();
+    let decoded: <Interaction as CompleteModel>::Create = SCHEMA.decode_create(&bytes).unwrap();
+    assert_eq!(format!("{decoded:?}"), format!("{created:?}"));
+    assert_eq!(SCHEMA.encode_create(decoded).unwrap(), bytes);
 
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let rows = select((&person, optional(&lines))).limit(10);

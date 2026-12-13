@@ -2653,7 +2653,7 @@ fn main() {}
     assert!(
         stderr.contains("type_bridge_generated_schema_foreign::PersonRef")
             && stderr.contains("RoleInput<PersonRef, MembershipBaseParticipantPlayer")
-            && stderr.contains("type_bridge_generated_schema::__legacy::MembershipNew"),
+            && stderr.contains("type_bridge_generated_schema::MembershipNew"),
         "foreign package rejection did not preserve nominal identities:\n{stderr}",
     );
 }

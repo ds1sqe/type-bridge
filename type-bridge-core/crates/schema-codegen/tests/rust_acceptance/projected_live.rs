@@ -6,7 +6,6 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use generated::*;
-use generated::__legacy::*;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::{ConnectionOptions, Database as GeneratedDatabase};

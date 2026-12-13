@@ -20,9 +20,8 @@ use type_bridge::value::{
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
 use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
 use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
-use type_bridge_generated_schema::__legacy::{
-    EmploymentNew, IntegerCall, IntegerInput, InteractionActorRef, MembershipMemberRef, NetworkLinkNew, PersonNew, integer_input, qualifying_score,
-};
+use type_bridge_generated_schema::{EmploymentNew, InteractionActorRef, MembershipMemberRef, NetworkLinkNew, PersonNew};
+use type_bridge_generated_schema::__legacy::{IntegerCall, IntegerInput, integer_input, qualifying_score};
 
 fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     assert_eq!(result.count(), 1, "this fixture writes exactly one root");
@@ -544,6 +543,7 @@ fn sdk_person_fields(fields: &Value) -> PersonNew {
         .val_duration(
             Duration::try_new(sdk_field_string(fields, "val_duration", "duration")).unwrap(),
         )
+        .into()
 }
 
 fn sdk_person_create(fields: &Value, nickname: &str) -> PersonNew {
@@ -6385,11 +6385,11 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
         .update_many(typed_update_inputs(vec![
             (
                 ids[0].clone(),
-                Counter::new(11),
+                Counter::new(11).into(),
             ),
             (
                 ids[1].clone(),
-                Counter::new(2),
+                Counter::new(2).into(),
             ),
         ]))
         .await
@@ -6827,11 +6827,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 batch_left_iid.clone(),
-                Counter::new(11),
+                Counter::new(11).into(),
             ),
             (
                 batch_right_iid.clone(),
-                Counter::new(22),
+                Counter::new(22).into(),
             ),
         ]))
         .await
@@ -6845,11 +6845,11 @@ async fn sdk_models_data_model_runtime_live() {
         .update_many(typed_update_inputs(vec![
             (
                 batch_left_iid.clone(),
-                Counter::new(31),
+                Counter::new(31).into(),
             ),
             (
                 batch_left_iid.clone(),
-                Counter::new(32),
+                Counter::new(32).into(),
             ),
         ]))
         .await
@@ -7917,7 +7917,7 @@ fn ownership_edge_person_input(
     if let Some(nickname) = nickname {
         input = input.nickname(nickname);
     }
-    input
+    input.into()
 }
 
 fn typed_iids(iids: &[String]) -> Vec<type_bridge::Iid> {

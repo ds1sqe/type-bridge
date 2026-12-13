@@ -93,7 +93,7 @@ pub(super) fn render(
         });
     writeln!(
         output,
-        "pub struct {name}<M: recording::WriteMode = recording::LiteralInput> {{"
+        "pub struct {name}<M: recording::WriteMode = recording::ManagerInput> {{"
     )
     .unwrap();
     for s in &slots {
@@ -130,7 +130,7 @@ pub(super) fn render(
         writeln!(output, "__mode:std::marker::PhantomData }} }} }}").unwrap();
     }
     for mode in ["RecordingInput", "ManagerInput"] {
-        writeln!(output,"impl From<{name}> for {name}<recording::{mode}> {{ fn from(__tb_value:{name})->Self {{ Self {{").unwrap();
+        writeln!(output,"impl From<{name}<recording::LiteralInput>> for {name}<recording::{mode}> {{ fn from(__tb_value:{name}<recording::LiteralInput>)->Self {{ Self {{").unwrap();
         for s in &slots {
             let field = &s.member.name;
             let val = format!("__tb_value.{field}");
@@ -146,7 +146,7 @@ pub(super) fn render(
         writeln!(output, "__mode:std::marker::PhantomData }} }} }}").unwrap();
     }
     writeln!(output, "impl<M: recording::WriteMode> {name}<M> {{").unwrap();
-    writeln!(output, "pub fn build(self) -> Result<Self,ValidationError> where Self: Clone + IntoEncodedCreate {{ IntoEncodedCreate::into_encoded_create(Clone::clone(&self))?; Ok(self) }}").unwrap();
+    writeln!(output, "pub fn build(self) -> Result<{name},ValidationError> where Self: Into<{name}> {{ let __tb_value: {name} = self.into(); IntoEncodedCreate::into_encoded_create(Clone::clone(&__tb_value))?; Ok(__tb_value) }}").unwrap();
     for s in &slots {
         let field = &s.member.name;
         let input = s.input_type("M", "N");
@@ -207,22 +207,15 @@ pub(super) fn render(
     } else {
         format!("Positional parameters in order: {order}.")
     };
-    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[doc(hidden)] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
+    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
     for s in &slots {
         writeln!(output, "{}: Default::default(),", s.member.name).unwrap();
     }
     writeln!(output, "__mode:std::marker::PhantomData }}{body} }} }}").unwrap();
 
     // Decode and encode through the same checked, schema-derived record used by the codec.
-    let mode = if !roles.is_empty() {
-        "ManagerInput"
-    } else {
-        "LiteralInput"
-    };
-    if mode == "ManagerInput" {
-        writeln!(output,"impl sealed::Sealed for {name} {{}} impl IntoEncodedCreate for {name} {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{ IntoEncodedCreate::into_encoded_create(<{name}<recording::ManagerInput> as From<Self>>::from(self)) }} }}").unwrap();
-    }
-    writeln!(output,"impl sealed::Sealed for {name}<recording::{mode}> {{}}\nimpl IntoEncodedCreate for {name}<recording::{mode}> {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{").unwrap();
+    writeln!(output,"impl sealed::Sealed for {name}<recording::LiteralInput> {{}} impl IntoEncodedCreate for {name}<recording::LiteralInput> {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{ IntoEncodedCreate::into_encoded_create(<{name} as From<Self>>::from(self)) }} }}").unwrap();
+    writeln!(output,"impl sealed::Sealed for {name} {{}}\nimpl IntoEncodedCreate for {name} {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{").unwrap();
     let mut arguments = Vec::new();
     for s in &slots {
         let field = &s.member.name;
@@ -268,7 +261,7 @@ pub(super) fn render(
         arguments.join(", ")
     )
     .unwrap();
-    writeln!(output,"impl MaterializeCreate for {name}<recording::{mode}> {{ type Schema=crate::AppSchema; fn materialize_create(value:&DecodedCreate,path:&ValidationPath)->Result<Self,ValidationError> {{ let __tb_checked={checked}::materialize_create(value,path)?; Ok(Self {{").unwrap();
+    writeln!(output,"impl MaterializeCreate for {name} {{ type Schema=crate::AppSchema; fn materialize_create(value:&DecodedCreate,path:&ValidationPath)->Result<Self,ValidationError> {{ let __tb_checked={checked}::materialize_create(value,path)?; Ok(Self {{").unwrap();
     for s in &slots {
         let field = &s.member.name;
         let scalar = if s.players.is_some() {
