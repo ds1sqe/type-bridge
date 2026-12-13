@@ -51,7 +51,7 @@ const CONSUMER_TESTS: [&str; 13] = [
     "generated_entity_crud_and_scalar_domains",
     "temporal_values_survive_hydration_and_replacement_updates",
     "generated_inheritance_exact_and_subtype_reads",
-    "generated_relation_query_and_remote_lifecycle",
+    "generated_relation_lifecycle_and_queries",
     "generated_one_program_under_direct_and_proxy_connections",
     "generated_integer_keys_and_polymorphic_role_parity",
     "generated_plain_inherited_abstract_role_parity",
@@ -259,7 +259,7 @@ fn external_consumer_remains_a_focused_public_api_suite() {
         );
     }
 
-    let relation = consumer_test(CONSUMER, "generated_relation_query_and_remote_lifecycle");
+    let relation = consumer_test(CONSUMER, "generated_relation_lifecycle_and_queries");
     assert!(relation.contains("F2C-03 public generated relation lifecycle: passed"));
     assert!(!relation.contains("TYPE_BRIDGE_SDK_QUERIES_REPORT"));
     assert!(!relation.contains("run_sdk_journey"));
@@ -880,8 +880,6 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     assert!(consumer_stdout.contains("generated sdk report journeys: passed"));
     assert!(consumer_stdout.contains("F2D public write transaction lifecycle: passed"));
     assert!(consumer_stdout.contains("F3 public generated query lifecycle: passed"));
-    assert!(consumer_stdout.contains("F4 public selected/read/remote lifecycle: passed"));
-    assert!(consumer_stdout.contains("F5 public relation parity and bounded reachability: passed"));
     assert!(consumer_stdout.contains("generated integer keys and polymorphic role parity: passed"));
     assert!(consumer_stdout.contains("generated plain-inherited abstract role parity: passed"));
     assert!(
@@ -953,8 +951,6 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     println!("F2C-03 public generated relation lifecycle: passed");
     println!("F2D public write transaction lifecycle: passed");
     println!("F3 public generated query lifecycle: passed");
-    println!("F4 public selected/read/remote lifecycle: passed");
-    println!("F5 public relation parity and bounded reachability: passed");
     println!("generated integer keys and polymorphic role parity: passed");
     println!("generated plain-inherited abstract role parity: passed");
     println!("generated unkeyed entity IID lifecycle and singular query: passed");

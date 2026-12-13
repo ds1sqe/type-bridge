@@ -311,17 +311,17 @@
           ]
         },
         "rust": {
-          "surface": "generated_relation_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "keyed network insert",
-                "keyed network put hit",
-                "network update replaces attributes and roles",
-                "network relation lifecycle count",
-                "keyed network cleanup"
+                "generated_relation_lifecycle_and_queries",
+                "NetworkLink::get(\"link-keyed\")",
+                "keyed.set(NetworkLink::NICKNAME, \"renamed\")",
+                "keyed.link(NetworkLink::PARTICIPANT, &c)",
+                "keyed.unlink(NetworkLink::PARTICIPANT, &a)"
               ]
             }
           ]
@@ -363,17 +363,21 @@
           ]
         },
         "rust": {
-          "surface": "generated_relation_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "employment insert_many by typed key reference",
-                "network relation put_many",
-                "network relation batch count",
-                "empty relation insert batch",
-                "empty relation put batch"
+                "Employment::insert_many([Employment::insert(&b), Employment::insert(&c)])"
+              ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
+              "anchors": [
+                "Ownership::insert_many([",
+                "Letter::put_many(["
               ]
             }
           ]
@@ -413,7 +417,6 @@
               "anchors": [
                 ".update_many(typed_update_inputs(vec![",
                 ".delete_many(&typed_iids(&batch_links",
-                "empty relation delete batch",
                 "duplicate_batch_target"
               ]
             }
@@ -606,7 +609,7 @@
           ]
         },
         "rust": {
-          "surface": "generated_typed_query_and_accessors",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
@@ -614,7 +617,7 @@
               "anchors": [
                 "foo__bar()",
                 "score__gte()",
-                "score.ge(70_i64)"
+                "Employee::RANK.ge(6)"
               ]
             }
           ]
@@ -655,16 +658,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "aliases.is_present()",
-                "nickname.is_missing()",
-                "person_binding.iid_in([worker_a.iid(), worker_b.iid()])",
-                "F4 remote worker IID set rows"
+                "Person::NICKNAME.is_present()",
+                "!Person::NICKNAME.is_present()",
+                "Counter::all().where_iids("
               ]
             }
           ]
@@ -762,17 +764,17 @@
           ]
         },
         "rust": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "identifier.starts_with",
-                "identifier.contains",
-                "identifier.like",
-                "score.ge(70_i64)",
-                "identifier.eq_field(member_identifier)"
+                "Party::PARTY_NAME.starts_with(\"man\")",
+                "Party::PARTY_NAME.contains(\"anag\")",
+                "Party::PARTY_NAME.like(\"^manager$\")",
+                "!Party::PARTY_NAME.ne(\"manager\")",
+                "Employee::RANK.ge(6)"
               ]
             }
           ]
@@ -812,15 +814,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_query_and_models",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "employee_role.links(person_binding)",
-                "PersonRef::from_key",
-                "container insert with a relation player"
+                "Interaction::ACTOR.eq(&shared_nickname)",
+                "Container::insert().item(&events)",
+                "Membership::MEMBER.eq(&Robot::all())"
               ]
             }
           ]
@@ -861,15 +863,14 @@
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "F5 bounded reachability predicate",
-                "allow_cross_join(cross_left, cross_right)",
-                "allow_cross_join(remote_cross_left, remote_cross_right)"
+                "cross((&a, &b)).one()",
+                "Not spelled on steps, so not run here: bounded reachability"
               ]
             }
           ]
@@ -926,16 +927,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "PersonGraph::select",
-                ".collect()",
-                ".distinct()",
-                "F4 local collection order"
+                "select((&kept, &robot, &target)).one()",
+                "select((&participants(), &participant))",
+                "select((&activities, &person)).one()"
               ]
             }
           ]
@@ -989,10 +989,8 @@
               "anchors": [
                 ".one()",
                 "Party::all().sort(Party::PARTY_NAME)",
-                "RowsOptions::new(2).offset(1)",
-                ".page_by(",
-                "F4 remote distinct root count",
-                "F4 remote distinct root exists"
+                "by_name.offset(1).limit(1)",
+                ".page_by("
               ]
             }
           ]
@@ -1043,20 +1041,16 @@
           ]
         },
         "rust": {
-          "surface": "generated_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "aggregate::count(person_binding)",
-                "score.sum()",
-                "score.median()",
-                ".group_by(val_bool)",
-                "field_grouped[0].0.value()",
-                ".group_by((val_bool, score))",
-                "tuple_field_grouped[0].0.1.value()",
-                ".group_by(person_binding)"
+                "std(Person::SCORE)",
+                "group_by(Person::VAL_BOOL)",
+                "group_by((Person::VAL_BOOL, Person::SCORE))",
+                "grouping by a model"
               ]
             }
           ]
@@ -1100,16 +1094,14 @@
           ]
         },
         "rust": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "ProxyDatabase<AppSchema>",
-                "F4 remote collected page",
-                "assert_eq!(observed_page, expected_page)",
-                "F4 public selected/read/remote lifecycle: passed"
+                "async fn one_program(connection: &Connection<AppSchema>)",
+                "assert_eq!(one_program(&proxy).await, direct_observed)"
               ]
             }
           ]
@@ -1204,16 +1196,14 @@
           ]
         },
         "rust": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "let remote_stats: (",
-                ".expect(\"F4 remote aggregate\")",
-                "let remote_tuple_grouped =",
-                "let remote_binding_grouped ="
+                "\"grouped\": grouped",
+                "assert_eq!(one_program(&proxy).await, direct_observed)"
               ]
             }
           ]

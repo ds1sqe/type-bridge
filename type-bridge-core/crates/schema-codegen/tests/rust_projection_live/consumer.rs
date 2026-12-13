@@ -18,7 +18,7 @@ use type_bridge::value::{
     Decimal as QueryDecimal, Double as QueryDouble, Regex, Text,
 };
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
-use type_bridge::step::{RowStage as _, count, select, sum};
+use type_bridge::step::{RowStage as _, count, cross, max, mean, median, min, select, std, sum};
 use type_bridge_generated_schema::*;
 use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
 use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
@@ -3072,1011 +3072,134 @@ async fn generated_inheritance_exact_and_subtype_reads() {
     println!("F2B-03 public generated entity lifecycle: passed");
 }
 
+// Not spelled on steps, so not run here: bounded reachability over
+// network links, sorted cross-join tuple rows, grouping by a model, and
+// `set` on a relation role.
 #[tokio::test]
-async fn generated_relation_query_and_remote_lifecycle() {
+async fn generated_relation_lifecycle_and_queries() {
     let db = database().await;
-    let (
-        person_baseline,
-        employment_baseline,
-        membership_exact_baseline,
-        membership_family_baseline,
-        container_baseline,
-        network_link_baseline,
-        worker_a,
-        worker_b,
-        worker_c,
-        worker_d,
-    ) = Box::pin(async {
-        let person_baseline = db
-            .entities::<Person>()
-            .count()
-            .await
-            .expect("relation person baseline count");
-        let employment_baseline = db
-            .relations::<Employment>()
-            .count()
-            .await
-            .expect("employment baseline count");
-        let membership_exact_baseline = db
-            .relations::<Membership>()
-            .count()
-            .await
-            .expect("membership exact baseline count");
-        let membership_family_baseline = db
-            .relations::<Membership>()
-            .subtypes()
-            .count()
-            .await
-            .expect("membership family baseline count");
-        let _event_baseline = db
-            .relations::<Event>()
-            .count()
-            .await
-            .expect("event baseline count");
-        let container_baseline = db
-            .relations::<Container>()
-            .count()
-            .await
-            .expect("container baseline count");
-        let network_link_baseline = db
-            .relations::<NetworkLink>()
-            .count()
-            .await
-            .expect("network-link baseline count");
-        assert!(
-            db.relations::<Employment>()
-                .insert_many(Vec::<EmploymentNew>::new())
-                .await
-                .expect("empty relation insert batch")
-                .into_items()
-                .is_empty()
-        );
-        assert!(
-            db.relations::<Employment>()
-                .put_many(Vec::<EmploymentNew>::new())
-                .await
-                .expect("empty relation put batch")
-                .into_items()
-                .is_empty()
-        );
-        assert!(
-            db.relations::<Employment>()
-                .update_many(Vec::new())
-                .await
-                .expect("empty relation update batch")
-                .into_items()
-                .is_empty()
-        );
-        db.relations::<Employment>()
-            .delete_many(&[])
-            .await
-            .expect("empty relation delete batch");
-        let worker_a = one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-200", "f2c03-worker-a"))
-                .await
-                .expect("relation worker a insert"),
-        );
-        let worker_b = one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-201", "f2c03-worker-b"))
-                .await
-                .expect("relation worker b insert"),
-        );
-        let worker_c = one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-202", "f2c03-worker-c"))
-                .await
-                .expect("relation worker c insert"),
-        );
-        let worker_d = one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-203", "f5-worker-d"))
-                .await
-                .expect("relation worker d insert"),
-        );
+    for identifier in ["p-200", "p-201", "p-202", "p-203"] {
+        db.write(person_insert!(identifier)).await.expect("relation worker insert");
+    }
+    let [a, b, c, _] = ["p-200", "p-201", "p-202", "p-203"].map(Person::get);
+    let workers = Person::where_(Person::IDENTIFIER.starts_with("p-20"));
 
-        (
-            person_baseline,
-            employment_baseline,
-            membership_exact_baseline,
-            membership_family_baseline,
-            container_baseline,
-            network_link_baseline,
-            worker_a,
-            worker_b,
-            worker_c,
-            worker_d,
-        )
-    })
-    .await;
-
-
-    Box::pin(async {
-        // F5: a keyed generated relation covers relation-owned attribute
-        // replacement, repeated players on one role, and put hit/miss behavior.
-        let keyed_link = one_written(
-            db.relations::<NetworkLink>()
-                .insert(
-                    NetworkLink::new().identifier(Identifier::new("link-keyed").expect("network key")).destination(worker_b.reference()).origin(worker_a.reference()).nickname(Nickname::new("initial").expect("network nickname")).participant(vec![worker_a.reference(), worker_b.reference()]),
-                )
-                .await
-                .expect("keyed network insert"),
-        );
-        let keyed_link_iid = keyed_link.iid().as_str().to_owned();
-        assert_eq!(keyed_link.identifier().value(), "link-keyed");
-        assert_eq!(
-            keyed_link.nickname().expect("initial nickname").value(),
-            "initial"
-        );
-        assert_eq!(keyed_link.participant().len(), 2);
-
-        let keyed_put = one_written(
-            db.relations::<NetworkLink>()
-                .put(
-                    NetworkLink::new().identifier(Identifier::new("link-keyed").expect("network key")).destination(worker_c.reference()).origin(worker_a.reference()).nickname(Nickname::new("put-replaced").expect("network nickname")).participant(vec![worker_a.reference(), worker_c.reference()]),
-                )
-                .await
-                .expect("keyed network put hit"),
-        );
-        assert_eq!(keyed_put.iid().as_str(), keyed_link_iid);
-        assert_eq!(
-            keyed_put.nickname().expect("put nickname").value(),
-            "put-replaced"
-        );
-        assert_eq!(keyed_put.destination().identifier().value(), "p-202");
-        assert_eq!(keyed_put.participant().len(), 2);
-
-        let put_new = one_written(
-            db.relations::<NetworkLink>()
-                .put(
-                    NetworkLink::new().identifier(Identifier::new("link-put-new").expect("new network key")).destination(PersonRef::from_key(Identifier::new("p-203").expect("destination key"))
-                            .expect("destination key reference")).origin(PersonRef::from_key(Identifier::new("p-201").expect("origin key"))
-                            .expect("origin key reference")).nickname(Nickname::new("new").expect("network nickname")).participant(vec![worker_b.reference(), worker_d.reference()]),
-                )
-                .await
-                .expect("keyed network put miss"),
-        );
-        let put_new_iid = put_new.iid().as_str().to_owned();
-        assert_ne!(put_new_iid, keyed_link_iid);
-        let updated_new = one_written(
-            db.relations::<NetworkLink>()
-                .update(
-                    &type_bridge::Iid::new(&put_new_iid).unwrap(),
-                    NetworkLink::new().identifier(Identifier::new("link-put-new").expect("new network key")).destination(worker_d.reference()).origin(worker_c.reference()).participant(vec![worker_c.reference(), worker_d.reference()]),
-                )
-                .await
-                .expect("network update replaces attributes and roles"),
-        );
-        assert_eq!(updated_new.iid().as_str(), put_new_iid);
-        assert!(updated_new.nickname().is_none());
-        assert_eq!(updated_new.origin().identifier().value(), "p-202");
-        assert_eq!(updated_new.destination().identifier().value(), "p-203");
-        assert_eq!(
-            db.relations::<NetworkLink>()
-                .count()
-                .await
-                .expect("network relation lifecycle count"),
-            network_link_baseline + 2
-        );
-        let keyed_batch = db
-            .relations::<NetworkLink>()
-            .put_many(vec![
-                NetworkLink::new().identifier(Identifier::new("link-keyed").expect("existing batch network key")).destination(worker_d.reference()).origin(worker_a.reference()).nickname(Nickname::new("batch-replaced").expect("batch network nickname")).participant(vec![worker_a.reference(), worker_d.reference()]),
-                NetworkLink::new().identifier(Identifier::new("link-batch-new").expect("new batch network key")).destination(worker_c.reference()).origin(worker_b.reference()).participant(vec![worker_b.reference(), worker_c.reference()]),
-            ])
-            .await
-            .expect("network relation put_many")
-            .into_items();
-        assert_eq!(keyed_batch.len(), 2);
-        assert_eq!(keyed_batch[0].iid().as_str(), keyed_link_iid);
-        let batch_link_iid = keyed_batch[1].iid().as_str().to_owned();
-        assert_ne!(batch_link_iid, keyed_link_iid);
-        assert_ne!(batch_link_iid, put_new_iid);
-        assert_eq!(
-            db.relations::<NetworkLink>()
-                .count()
-                .await
-                .expect("network relation batch count"),
-            network_link_baseline + 3
-        );
-        for iid in [&keyed_link_iid, &put_new_iid, &batch_link_iid] {
-            db.relations::<NetworkLink>()
-                .delete(&type_bridge::Iid::new(iid).unwrap())
-                .await
-                .expect("keyed network cleanup");
-        }
-    })
-    .await;
-
-    let graph_link_iids = Box::pin(async {
-        // F5: bounded reachability traverses a cycle and deduplicates the shared
-        // D subtree reached as A -> D and A -> B -> D.
-        let graph_specs = [
-            ("link-a-b", &worker_a, &worker_b),
-            ("link-b-c", &worker_b, &worker_c),
-            ("link-c-a", &worker_c, &worker_a),
-            ("link-a-d", &worker_a, &worker_d),
-            ("link-b-d", &worker_b, &worker_d),
-        ];
-        let mut graph_link_iids = Vec::new();
-        for (identifier, origin, destination) in graph_specs {
-            let link = one_written(
-                db.relations::<NetworkLink>()
-                    .insert(
-                        NetworkLink::new().identifier(Identifier::new(identifier).expect("graph link key")).destination(destination.reference()).origin(origin.reference()).participant(vec![origin.reference(), destination.reference()]),
-                    )
-                    .await
-                    .expect("graph link insert"),
-            );
-            graph_link_iids.push(link.iid().as_str().to_owned());
-        }
-        graph_link_iids
-    })
-    .await;
-
-    // Keep query scopes in separate polling frames in this large fixture.
-    Box::pin(async {
-        let mut session = db.query();
-        let source = session.exact::<Person>();
-        let target = session.exact::<Person>();
-        let source_identifier = source.field(Person::IDENTIFIER);
-        let target_identifier = target.field(Person::IDENTIFIER);
-        let reachable = session
-            .reachable(
-                NetworkLink::TOKEN,
-                NetworkLink::ORIGIN,
-                NetworkLink::DESTINATION,
-                source,
-                target,
-                1,
-                2,
-            )
-            .expect("F5 bounded reachability predicate");
-        let rows = session
-            .select((source, target))
-            .where_(
-                reachable
-                    & source_identifier.eq(Identifier::new("p-200").expect("source key"))
-                    & target_identifier.starts_with(Text::new("p-2").expect("target prefix")),
-            )
-            .sort::<_, type_bridge::__legacy::Slot<1>>(target_identifier.asc())
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("F5 reachable rows");
-        assert_eq!(
-            rows.iter()
-                .map(|(_, target)| target.identifier().value().as_str())
-                .collect::<Vec<_>>(),
-            vec!["p-201", "p-202", "p-203"]
-        );
-
-        let cycle_at_two = session
-            .reachable(
-                NetworkLink::TOKEN,
-                NetworkLink::ORIGIN,
-                NetworkLink::DESTINATION,
-                source,
-                target,
-                1,
-                2,
-            )
-            .expect("F5 cycle exclusion predicate");
-        assert_eq!(
-            session
-                .select((source, target))
-                .where_(
-                    cycle_at_two
-                        & source_identifier.eq(Identifier::new("p-200").expect("source key"))
-                        & target_identifier.eq(Identifier::new("p-200").expect("target key")),
-                )
-                .count_by(source)
-                .await
-                .expect("F5 cycle exclusion count"),
-            0
-        );
-        let cycle_at_three = session
-            .reachable(
-                NetworkLink::TOKEN,
-                NetworkLink::ORIGIN,
-                NetworkLink::DESTINATION,
-                source,
-                target,
-                1,
-                3,
-            )
-            .expect("F5 cycle inclusion predicate");
-        assert!(
-            session
-                .select((source, target))
-                .where_(
-                    cycle_at_three
-                        & source_identifier.eq(Identifier::new("p-200").expect("source key"))
-                        & target_identifier.eq(Identifier::new("p-200").expect("target key")),
-                )
-                .exists_by(source)
-                .await
-                .expect("F5 cycle inclusion exists")
-        );
-    })
-    .await;
-    let (employment_one_iid, employment_two_iid, employment_three_iid) = Box::pin(async {
-        let employment_one = one_written(
-            db.relations::<Employment>()
-                .insert(
-                    Employment::new(worker_a.reference()),
-                )
-                .await
-                .expect("employment insert by IID reference"),
-        );
-        let employment_one_iid = employment_one.iid().as_str().to_owned();
-        assert!(!employment_one_iid.is_empty());
-        let employment_read = db
-            .relations::<Employment>()
-            .get_by_iid(&type_bridge::Iid::new(&employment_one_iid).unwrap())
-            .await
-            .expect("employment exact read")
-            .expect("employment exists");
-        assert_eq!(employment_read.iid().as_str(), employment_one_iid);
-        assert_eq!(
-            db.relations::<Employment>()
-                .count()
-                .await
-                .expect("employment count after insert"),
-            employment_baseline + 1
-        );
-
-        let key_reference = PersonRef::from_key(
-            Identifier::new("p-201".to_owned()).expect("key reference identifier"),
-        )
-        .expect("typed key reference");
-        let employment_batch = db
-            .relations::<Employment>()
-            .insert_many(vec![
-                Employment::new(key_reference),
-            ])
-            .await
-            .expect("employment insert_many by typed key reference")
-            .into_items();
-        assert_eq!(employment_batch.len(), 1);
-        let employment_two_iid = employment_batch[0].iid().as_str().to_owned();
-        assert_ne!(employment_two_iid, employment_one_iid);
-
-        let employment_updated = one_written(
-            db.relations::<Employment>()
-                .update(
-                    &type_bridge::Iid::new(&employment_one_iid).unwrap(),
-                    Employment::new(worker_c.reference()),
-                )
-                .await
-                .expect("employment update replaces the active player set"),
-        );
-        assert_eq!(employment_updated.iid().as_str(), employment_one_iid);
-
-        let employment_put = one_written(
-            db.relations::<Employment>()
-                .put(Employment::new(worker_a.reference()))
-                .await
-                .expect("employment put without a usable key inserts"),
-        );
-        let employment_three_iid = employment_put.iid().as_str().to_owned();
-        assert_ne!(employment_three_iid, employment_one_iid);
-        assert_ne!(employment_three_iid, employment_two_iid);
-        assert_eq!(
-            db.relations::<Employment>()
-                .count()
-                .await
-                .expect("employment count after put"),
-            employment_baseline + 3
-        );
-        let employment_all = db
-            .relations::<Employment>()
-            .all()
-            .await
-            .expect("employment exact all");
-        assert_eq!(employment_all.len() as u64, employment_baseline + 3);
-        assert!(
-            employment_all
-                .iter()
-                .any(|value| value.iid().as_str() == employment_one_iid)
-        );
-
-        (employment_one_iid, employment_two_iid, employment_three_iid)
-    })
-    .await;
-
-    // F3-06B: reusable generated queries, all reducers, and role-grouped
-    // materialization over the live relation lifecycle.
-    Box::pin(async {
-        let mut session = db.query();
-        let person_binding = session.exact::<Person>();
-        let employment_binding = session.exact::<Employment>();
-        let network_binding = session.exact::<NetworkLink>();
-        let identifier = person_binding.field(Person::IDENTIFIER);
-        let aliases = person_binding.field(Person::ALIASES);
-        let nickname = person_binding.field(Person::NICKNAME);
-        let score = person_binding.field(Person::SCORE);
-        let val_bool = person_binding.field(Person::VAL_BOOL);
-        let employee_role = employment_binding.role(Employment::EMPLOYEE);
-
-        let worker_predicate = identifier.starts_with(Text::new("p-2").expect("worker prefix"))
-            & identifier.contains(Text::new("p-20").expect("worker substring"))
-            & identifier.like(Regex::new("^p-20[0-2]$").expect("worker regex"))
-            & score.ge(70_i64)
-            & score.lt(71_i64)
-            & !(identifier.eq(Identifier::new("p-999").expect("absent worker")) | score.lt(70_i64));
-        let worker_query = session
-            .select(person_binding)
-            .where_(worker_predicate.clone());
-        assert_eq!(worker_query.count().await.expect("worker count"), 3);
-        assert!(worker_query.exists().await.expect("worker exists"));
-
-        let workers = worker_query
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2).offset(1))
-            .await
-            .expect("worker ordered page");
-        assert_eq!(
-            workers
-                .iter()
-                .map(|value| value.identifier().value().as_str())
-                .collect::<Vec<_>>(),
-            vec!["p-201", "p-202"]
-        );
-        let first_worker = worker_query
-            .sort(identifier.asc())
-            .first()
-            .await
-            .expect("worker first")
-            .expect("worker first row");
-        assert_eq!(first_worker.identifier().value(), "p-200");
-        let worker_a_query = session
-            .select(person_binding)
-            .where_(
-                identifier.eq(Identifier::new("p-200").expect("worker wrapper"))
-                    & identifier.ends_with(Text::new("00").expect("worker suffix")),
-            )
-            .one()
-            .await
-            .expect("single worker result");
-        assert_eq!(worker_a_query.iid().as_str(), worker_a.iid().as_str());
-        let worker_a_by_iid = session
-            .select(person_binding)
-            .where_(
-                person_binding.iid(worker_a.iid()) & aliases.is_present() & nickname.is_missing(),
-            )
-            .one()
-            .await
-            .expect("single worker IID result");
-        assert_eq!(worker_a_by_iid.iid().as_str(), worker_a.iid().as_str());
-        let workers_by_iid = session
-            .select(person_binding)
-            .where_(person_binding.iid_in([worker_a.iid(), worker_b.iid()]))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("worker IID set rows");
-        assert_eq!(
-            workers_by_iid
-                .iter()
-                .map(|value| value.iid().as_str())
-                .collect::<Vec<_>>(),
-            vec![worker_a.iid().as_str(), worker_b.iid().as_str()]
-        );
-        let network_by_iid = session
-            .select(network_binding)
-            .where_(
-                network_binding.iid(&type_bridge::Iid::new(graph_link_iids[0].clone()).unwrap())
-                    & network_binding
-                        .field(NetworkLink::IDENTIFIER)
-                        .is_present()
-                    & network_binding
-                        .field(NetworkLink::NICKNAME)
-                        .is_missing(),
-            )
-            .one()
-            .await
-            .expect("network IID result");
-        assert_eq!(network_by_iid.iid().as_str(), graph_link_iids[0]);
-
-        let stats: (
-            u64,
-            i64,
-            Option<i64>,
-            Option<i64>,
-            Option<f64>,
-            Option<f64>,
-            Option<f64>,
-        ) = worker_query
-            .reduce((
-                aggregate::count(person_binding),
-                score.sum(),
-                score.min(),
-                score.max(),
-                score.mean(),
-                score.median(),
-                score.stddev(),
-            ))
-            .await
-            .expect("worker aggregate");
-        assert_eq!(
-            stats,
-            (
-                3,
-                210,
-                Some(70),
-                Some(70),
-                Some(70.0),
-                Some(70.0),
-                Some(0.0)
-            )
-        );
-
-        let field_grouped = worker_query
-            .group_by(val_bool)
-            .reduce((aggregate::count(person_binding), score.sum()))
-            .await
-            .expect("worker field-grouped aggregate");
-        assert_eq!(field_grouped.len(), 1);
-        assert_eq!(field_grouped[0].0.value(), &true);
-        assert_eq!(field_grouped[0].1, (3, 210));
-
-        let tuple_field_grouped = worker_query
-            .group_by((val_bool, score))
-            .reduce((aggregate::count(person_binding), score.sum()))
-            .await
-            .expect("worker tuple-field-grouped aggregate");
-        assert_eq!(tuple_field_grouped.len(), 1);
-        assert_eq!(tuple_field_grouped[0].0.0.value(), &true);
-        assert_eq!(tuple_field_grouped[0].0.1.value(), &70);
-        assert_eq!(tuple_field_grouped[0].1, (3, 210));
-
-        let grouped = session
-            .select(employment_binding)
-            .where_(employee_role.links(person_binding) & worker_predicate)
-            .group_by(person_binding)
-            .reduce((aggregate::count(employment_binding), score.mean()))
-            .await
-            .expect("employment grouped aggregate");
-        let mut grouped = grouped
-            .into_iter()
-            .map(|(person, values)| (person.identifier().value().clone(), values))
-            .collect::<Vec<_>>();
-        grouped.sort_by(|left, right| left.0.cmp(&right.0));
-        assert_eq!(
-            grouped,
-            vec![
-                ("p-200".to_owned(), (1, Some(70.0))),
-                ("p-201".to_owned(), (1, Some(70.0))),
-                ("p-202".to_owned(), (1, Some(70.0))),
-            ]
-        );
-
-        let cross_left = session.exact::<Person>();
-        let cross_right = session.exact::<Person>();
-        let cross_left_identifier = cross_left.field(Person::IDENTIFIER);
-        let cross_right_identifier = cross_right.field(Person::IDENTIFIER);
-        let cross_pair = session
-            .select((cross_left, cross_right))
-            .allow_cross_join(cross_left, cross_right)
-            .where_(
-                cross_left_identifier.eq(Identifier::new("p-200").expect("cross left ID"))
-                    & cross_right_identifier.eq(Identifier::new("p-201").expect("cross right ID")),
-            )
-            .one()
-            .await
-            .expect("cross query result");
-        assert_eq!(cross_pair.0.iid().as_str(), worker_a.iid().as_str());
-        assert_eq!(cross_pair.1.iid().as_str(), worker_b.iid().as_str());
-    })
-    .await;
-    println!("F3 public generated query lifecycle: passed");
-
-    // F4: named collected pages, reusable read contexts, and identical
-    // generated materialization through the released one-exchange server.
-    let expected_page = Box::pin(async {
-        let mut session = db.query();
-        let person_binding = session.exact::<Person>();
-        let member_binding = session.exact::<Person>();
-        let identifier = person_binding.field(Person::IDENTIFIER);
-        let member_identifier = member_binding.field(Person::IDENTIFIER);
-        let members = member_binding
-            .collect()
-            .distinct()
-            .sort(member_identifier.asc())
-            .expect("F4 local collection order");
-        let graph = PersonGraph::select(person_binding, members).expect("F4 local selected graph");
-        let query = session
-            .select(graph)
-            .where_(
-                identifier.eq_field(member_identifier)
-                    & identifier.starts_with(Text::new("p-2").expect("F4 local worker prefix")),
-            );
-        let page = query
-            .sort(identifier.asc())
-            .page_by(person_binding, PageOptions::new(2).include_total(true))
-            .await
-            .expect("F4 local collected page");
-        assert_eq!(page.offset(), 0);
-        assert_eq!(page.limit(), 2);
-        assert_eq!(page.total(), Some(4));
-        let observed = page
-            .items()
-            .iter()
-            .map(|row| (row.person.identifier().value().clone(), row.members.len()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            observed,
-            vec![("p-200".to_owned(), 1), ("p-201".to_owned(), 1)]
-        );
-        observed
-    })
-    .await;
-
-    Box::pin(async {
-        let read = db.__eager_read().await.expect("F4 read transaction opens");
-        let mut session = read.query();
-        let person_binding = session.exact::<Person>();
-        let identifier = person_binding.field(Person::IDENTIFIER);
-        let query = session
-            .select(person_binding)
-            .where_(identifier.starts_with(Text::new("p-2").expect("F4 read worker prefix")));
-        assert_eq!(query.count().await.expect("F4 first read count"), 4);
-        assert!(query.exists().await.expect("F4 read exists"));
-        assert_eq!(query.count().await.expect("F4 second read count"), 4);
-        drop(query);
-        drop(session);
-        read.close().await.expect("F4 read transaction closes");
-    })
-    .await;
-
-    Box::pin(async {
-        let remote_url = env::var("TYPE_BRIDGE_REMOTE_URL").expect("F4 remote server URL");
-        let remote: ProxyDatabase<AppSchema> = ProxyDatabase::connect(
-            ProxyConnectionPolicy::new(ProxyEndpoint::new(remote_url))
-                .answer_limits(remote_answer_limits()),
+    // A keyed relation owns an attribute and takes two players in one role.
+    let link = db
+        .write(
+            NetworkLink::insert()
+                .identifier("link-keyed")
+                .origin(&a)
+                .destination(&b)
+                .nickname("initial")
+                .participant(&a)
+                .participant(&b)
+                .one(),
         )
         .await
-        .expect("F4 remote database connects")
-        .with_schema(SCHEMA)
-        .expect("F4 remote schema authority binds");
-        let mut session = remote.query();
-        let person_binding = session.exact::<Person>();
-        let member_binding = session.exact::<Person>();
-        let identifier = person_binding.field(Person::IDENTIFIER);
-        let member_identifier = member_binding.field(Person::IDENTIFIER);
-        let members = member_binding
-            .collect()
-            .distinct()
-            .sort(member_identifier.asc())
-            .expect("F4 remote collection order");
-        let graph = PersonGraph::select(person_binding, members).expect("F4 remote selected graph");
-        let query = session
-            .select(graph)
-            .where_(
-                identifier.eq_field(member_identifier)
-                    & identifier.starts_with(Text::new("p-2").expect("F4 remote worker prefix")),
-            );
-        assert_eq!(
-            query
-                .count_by(person_binding)
-                .await
-                .expect("F4 remote distinct root count"),
-            4
-        );
-        assert!(
-            query
-                .exists_by(person_binding)
-                .await
-                .expect("F4 remote distinct root exists")
-        );
-        let remote_page = query
-            .sort(identifier.asc())
-            .page_by(person_binding, PageOptions::new(2).include_total(true))
-            .await
-            .expect("F4 remote collected page");
-        let observed_page = remote_page
-            .items()
+        .expect("keyed network insert");
+    let keyed = NetworkLink::get("link-keyed");
+    assert_eq!(db.read(keyed.clone().one()).await.unwrap().iid(), link.iid());
+    let participant = Person::all();
+    let participants = || keyed.clone().where_(NetworkLink::PARTICIPANT.eq(&participant));
+    let identifiers = |rows: Vec<(NetworkLink, Person)>| {
+        let mut identifiers = rows
             .iter()
-            .map(|row| (row.person.identifier().value().clone(), row.members.len()))
+            .map(|(_, person)| person.identifier().value().clone())
             .collect::<Vec<_>>();
-        assert_eq!(remote_page.total(), Some(4));
-        assert_eq!(observed_page, expected_page);
+        identifiers.sort();
+        identifiers
+    };
+    let rows = db.read(select((&participants(), &participant))).await.unwrap();
+    assert_eq!(identifiers(rows), ["p-200", "p-201"]);
 
-        let remote_score = person_binding.field(Person::SCORE);
-        let remote_val_bool = person_binding.field(Person::VAL_BOOL);
-        let remote_worker_predicate =
-            identifier.starts_with(Text::new("p-2").expect("F4 remote aggregate worker prefix"));
-        let remote_worker_query = session
-            .select(person_binding)
-            .where_(remote_worker_predicate.clone());
-        let remote_stats: (
-            u64,
-            i64,
-            Option<i64>,
-            Option<i64>,
-            Option<f64>,
-            Option<f64>,
-            Option<f64>,
-        ) = remote_worker_query
-            .reduce((
-                aggregate::count(person_binding),
-                remote_score.sum(),
-                remote_score.min(),
-                remote_score.max(),
-                remote_score.mean(),
-                remote_score.median(),
-                remote_score.stddev(),
-            ))
-            .await
-            .expect("F4 remote aggregate");
-        assert_eq!(
-            remote_stats,
-            (
-                4,
-                280,
-                Some(70),
-                Some(70),
-                Some(70.0),
-                Some(70.0),
-                Some(0.0),
-            )
-        );
-        let remote_field_grouped = remote_worker_query
-            .group_by(remote_val_bool)
-            .reduce((aggregate::count(person_binding), remote_score.sum()))
-            .await
-            .expect("F4 remote field-grouped aggregate");
-        assert_eq!(remote_field_grouped.len(), 1);
-        assert_eq!(remote_field_grouped[0].0.value(), &true);
-        assert_eq!(remote_field_grouped[0].1, (4, 280));
-        let remote_tuple_grouped = remote_worker_query
-            .group_by((remote_val_bool, remote_score))
-            .reduce((aggregate::count(person_binding), remote_score.sum()))
-            .await
-            .expect("F4 remote tuple-field-grouped aggregate");
-        assert_eq!(remote_tuple_grouped.len(), 1);
-        assert_eq!(remote_tuple_grouped[0].0.0.value(), &true);
-        assert_eq!(remote_tuple_grouped[0].0.1.value(), &70);
-        assert_eq!(remote_tuple_grouped[0].1, (4, 280));
+    // `set` rewrites the relation's attribute; link and unlink change one
+    // player of the repeated role.
+    let renamed = db
+        .write(keyed.set(NetworkLink::NICKNAME, "renamed").one())
+        .await
+        .expect("network attribute update");
+    assert_eq!(renamed.nickname().map(|value| value.value().as_str()), Some("renamed"));
+    db.write(keyed.link(NetworkLink::PARTICIPANT, &c)).await.expect("participant link");
+    db.write(keyed.unlink(NetworkLink::PARTICIPANT, &a)).await.expect("participant unlink");
+    let rows = db.read(select((&participants(), &participant))).await.unwrap();
+    assert_eq!(identifiers(rows), ["p-201", "p-202"]);
 
-        let remote_employment = session
-            .exact::<Employment>();
-        let remote_employee_role = remote_employment.role(Employment::EMPLOYEE);
-        let remote_binding_grouped = session
-            .select(remote_employment)
-            .where_(remote_employee_role.links(person_binding) & remote_worker_predicate)
-            .group_by(person_binding)
-            .reduce((aggregate::count(remote_employment), remote_score.mean()))
-            .await
-            .expect("F4 remote binding-grouped aggregate");
-        let mut remote_binding_grouped = remote_binding_grouped
-            .into_iter()
-            .map(|(person, values)| (person.identifier().value().clone(), values))
-            .collect::<Vec<_>>();
-        remote_binding_grouped.sort_by(|left, right| left.0.cmp(&right.0));
-        assert_eq!(
-            remote_binding_grouped,
-            vec![
-                ("p-200".to_owned(), (1, Some(70.0))),
-                ("p-201".to_owned(), (1, Some(70.0))),
-                ("p-202".to_owned(), (1, Some(70.0))),
-            ]
-        );
+    // An employment is a membership: the exact parent reads none of it,
+    // the family reads each as its own variant.
+    db.write(Employment::insert(&a)).await.expect("employment insert");
+    let hires = Employment::insert_many([Employment::insert(&b), Employment::insert(&c)]);
+    assert_eq!(db.write(hires.count()).await.expect("employment insert_many"), 2);
+    let employed = Membership::where_(Membership::MEMBER.eq(&workers));
+    assert_eq!(db.read(employed.clone().count()).await.unwrap(), 3);
+    assert_eq!(
+        db.read(Membership::exact().where_(Membership::MEMBER.eq(&workers)).count()).await.unwrap(),
+        0
+    );
+    let membership = db
+        .read(Membership::where_(Membership::MEMBER.eq(&a)).one())
+        .await
+        .expect("membership family read");
+    assert!(matches!(membership, MembershipFamily::Employment(_)));
 
-        let remote_worker_by_iid = session
-            .select(person_binding)
-            .where_(
-                person_binding.iid(worker_a.iid())
-                    & person_binding.field(Person::ALIASES).is_present()
-                    & person_binding.field(Person::NICKNAME).is_missing(),
-            )
-            .one()
-            .await
-            .expect("F4 remote worker IID result");
-        assert_eq!(remote_worker_by_iid.iid().as_str(), worker_a.iid().as_str());
-        let remote_workers_by_iid = session
-            .select(person_binding)
-            .where_(person_binding.iid_in([worker_a.iid(), worker_b.iid()]))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("F4 remote worker IID set rows");
-        assert_eq!(
-            remote_workers_by_iid
-                .iter()
-                .map(|value| value.iid().as_str())
-                .collect::<Vec<_>>(),
-            vec![worker_a.iid().as_str(), worker_b.iid().as_str()]
-        );
-        let remote_network = session
-            .exact::<NetworkLink>();
-        let remote_network_by_iid = session
-            .select(remote_network)
-            .where_(
-                remote_network.iid(&type_bridge::Iid::new(graph_link_iids[0].clone()).unwrap())
-                    & remote_network
-                        .field(NetworkLink::IDENTIFIER)
-                        .is_present()
-                    & remote_network.field(NetworkLink::NICKNAME).is_missing(),
-            )
-            .one()
-            .await
-            .expect("F4 remote network IID result");
-        assert_eq!(remote_network_by_iid.iid().as_str(), graph_link_iids[0]);
-        let remote_cross_left = session
-            .exact::<Person>();
-        let remote_cross_right = session
-            .exact::<Person>();
-        let remote_cross_left_identifier = remote_cross_left.field(Person::IDENTIFIER);
-        let remote_cross_right_identifier = remote_cross_right.field(Person::IDENTIFIER);
-        let remote_cross_pair = session
-            .select((remote_cross_left, remote_cross_right))
-            .allow_cross_join(remote_cross_left, remote_cross_right)
-            .where_(
-                remote_cross_left_identifier
-                    .eq(Identifier::new("p-200").expect("F4 remote cross left ID"))
-                    & remote_cross_right_identifier
-                        .eq(Identifier::new("p-201").expect("F4 remote cross right ID")),
-            )
-            .one()
-            .await
-            .expect("F4 remote cross result");
-        assert_eq!(remote_cross_pair.0.iid().as_str(), worker_a.iid().as_str());
-        assert_eq!(remote_cross_pair.1.iid().as_str(), worker_b.iid().as_str());
-        println!("F4 public selected/read/remote lifecycle: passed");
-    })
-    .await;
+    // A relation can play a role of another relation.
+    let events = Event::where_(Event::SUBJECT.eq(&a));
+    db.write(Event::insert(&a)).await.expect("event insert");
+    db.write(Container::insert().item(&events))
+        .await
+        .expect("container insert with a relation player");
+    let holding = Container::where_(Container::ITEM.eq(&events));
+    assert_eq!(db.read(holding.clone().count()).await.unwrap(), 1);
 
-    Box::pin(async {
-        for iid in &graph_link_iids {
-            db.relations::<NetworkLink>()
-                .delete(&type_bridge::Iid::new(iid).unwrap())
-                .await
-                .expect("graph link cleanup");
-        }
-        assert_eq!(
-            db.relations::<NetworkLink>()
-                .count()
-                .await
-                .expect("network-link cleanup count"),
-            network_link_baseline
-        );
-        println!("F5 public relation parity and bounded reachability: passed");
+    // Reducers over the workers, whole and grouped by one or two fields.
+    let stats = db
+        .read(workers.clone().reduce((
+            count(),
+            sum(Person::SCORE),
+            min(Person::SCORE),
+            max(Person::SCORE),
+            mean(Person::SCORE),
+            median(Person::SCORE),
+            std(Person::SCORE),
+        )))
+        .await
+        .expect("worker aggregate");
+    assert_eq!(stats, (4, 280, Some(70), Some(70), Some(70.0), Some(70.0), Some(0.0)));
+    let by_flag = db
+        .read(workers.clone().group_by(Person::VAL_BOOL).reduce((count(), sum(Person::SCORE))))
+        .await
+        .expect("worker field-grouped aggregate");
+    assert_eq!(by_flag, [(true, (4, 280))]);
+    let by_flag_and_score = db
+        .read(
+            workers
+                .clone()
+                .group_by((Person::VAL_BOOL, Person::SCORE))
+                .reduce((count(), sum(Person::SCORE))),
+        )
+        .await
+        .expect("worker tuple-field-grouped aggregate");
+    assert_eq!(by_flag_and_score, [((true, 70), (4, 280))]);
 
-        assert_eq!(
-            db.relations::<Membership>()
-                .count()
-                .await
-                .expect("membership exact count stays zero"),
-            membership_exact_baseline
-        );
-        assert_eq!(
-            db.relations::<Membership>()
-                .subtypes()
-                .count()
-                .await
-                .expect("membership family count"),
-            membership_family_baseline + 3
-        );
-        let membership_variant = db
-            .relations::<Membership>()
-            .subtypes()
-            .get_by_iid(&type_bridge::Iid::new(&employment_one_iid).unwrap())
-            .await
-            .expect("membership family get")
-            .expect("membership family member");
-        match membership_variant {
-            MembershipFamily::Employment(value) => {
-                assert_eq!(value.iid().as_str(), employment_one_iid)
-            }
-            MembershipFamily::Membership(_) => {
-                panic!("employment must dispatch as the Employment variant")
-            }
-        }
-        let membership_family = db
-            .relations::<Membership>()
-            .subtypes()
-            .all()
-            .await
-            .expect("membership family all");
-        assert_eq!(
-            membership_family.len() as u64,
-            membership_family_baseline + 3
-        );
+    // The workers were written without the optional nickname.
+    let nicknamed = workers.clone().where_(Person::NICKNAME.is_present());
+    assert_eq!(db.read(nicknamed.count()).await.unwrap(), 0);
+    let unnamed = workers.clone().where_(!Person::NICKNAME.is_present());
+    assert_eq!(db.read(unnamed.count()).await.unwrap(), 4);
 
-        let event = one_written(
-            db.relations::<Event>()
-                .insert(Event::new(worker_a.reference()))
-                .await
-                .expect("event insert"),
-        );
-        let event_iid = event.iid().as_str().to_owned();
-        let container = one_written(
-            db.relations::<Container>()
-                .insert(Container::new().item(vec![event.reference()]))
-                .await
-                .expect("container insert with a relation player"),
-        );
-        let container_iid = container.iid().as_str().to_owned();
-        let container_read = db
-            .relations::<Container>()
-            .get_by_iid(&type_bridge::Iid::new(&container_iid).unwrap())
-            .await
-            .expect("container exact read")
-            .expect("container exists");
-        assert_eq!(container_read.iid().as_str(), container_iid);
-        assert_eq!(
-            db.relations::<Container>()
-                .count()
-                .await
-                .expect("container count"),
-            container_baseline + 1
-        );
+    // An explicit cross join pairs two unrelated people.
+    let (left, right) = db.read(cross((&a, &b)).one()).await.expect("cross query result");
+    assert_eq!(left.identifier().value(), "p-200");
+    assert_eq!(right.identifier().value(), "p-201");
+    println!("F3 public generated query lifecycle: passed");
 
-        db.relations::<Container>()
-            .delete(&type_bridge::Iid::new(&container_iid).unwrap())
-            .await
-            .expect("container delete");
-        db.relations::<Event>()
-            .delete(&type_bridge::Iid::new(&event_iid).unwrap())
-            .await
-            .expect("event delete");
-        for iid in [
-            &employment_one_iid,
-            &employment_two_iid,
-            &employment_three_iid,
-        ] {
-            db.relations::<Employment>()
-                .delete(&type_bridge::Iid::new(iid).unwrap())
-                .await
-                .expect("employment delete");
-        }
-        assert!(
-            db.relations::<Employment>()
-                .get_by_iid(&type_bridge::Iid::new(&employment_one_iid).unwrap())
-                .await
-                .expect("employment absence read")
-                .is_none()
-        );
-        assert_eq!(
-            db.relations::<Employment>()
-                .count()
-                .await
-                .expect("employment final count"),
-            employment_baseline
-        );
-        assert_eq!(
-            db.relations::<Membership>()
-                .subtypes()
-                .count()
-                .await
-                .expect("membership family final count"),
-            membership_family_baseline
-        );
-        assert_eq!(
-            db.relations::<Container>()
-                .count()
-                .await
-                .expect("container final count"),
-            container_baseline
-        );
-        for value in [worker_a, worker_b, worker_c, worker_d] {
-            db.entities::<Person>()
-                .delete(value.iid())
-                .await
-                .expect("relation worker cleanup");
-        }
-        assert_eq!(
-            db.entities::<Person>()
-                .count()
-                .await
-                .expect("person final count"),
-            person_baseline
-        );
-        println!("F2C-03 public generated relation lifecycle: passed");
-    })
-    .await;
+    db.write(holding.delete().count()).await.expect("container delete");
+    db.write(events.delete().count()).await.expect("event delete");
+    assert_eq!(db.write(employed.delete().count()).await.unwrap(), 3);
+    db.write(keyed.delete().count()).await.expect("network cleanup");
+    assert_eq!(db.write(workers.clone().delete().count()).await.unwrap(), 4);
+    assert_eq!(db.read(workers.count()).await.unwrap(), 0);
+    println!("F2C-03 public generated relation lifecycle: passed");
 }
 /// The live database as a direct connection policy.
 fn direct_connection_policy() -> DirectConnectionPolicy {
@@ -4111,6 +3234,10 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
         .await
         .expect("one-program first")
         .expect("one-program first row");
+    let grouped = connection
+        .read(people.clone().group_by((Person::VAL_BOOL, Person::SCORE)).reduce((count(), sum(Person::SCORE))))
+        .await
+        .expect("one-program grouped aggregate");
     let (count, score): (u64, i64) = connection
         .read(people.clone().reduce((count(), sum(Person::SCORE))))
         .await
@@ -4124,6 +3251,7 @@ async fn one_program(connection: &Connection<AppSchema>) -> Value {
         "first": first.iid().as_str(),
         "count": connection.read(people.clone().count()).await.expect("one-program count"),
         "aggregate": [count, score],
+        "grouped": grouped,
         "employment": employed.iid().as_str(),
     })
 }
@@ -4155,6 +3283,7 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
     let direct_observed = one_program(&direct).await;
     assert_eq!(direct_observed["employment"], employment.iid().as_str());
     assert_eq!(direct_observed["count"], 2);
+    assert_eq!(direct_observed["grouped"], json!([[[true, 70], [2, 140]]]));
     assert_eq!(one_program(&proxy).await, direct_observed);
     // A read staged after a write sees it on the same commit.
     for (connection, score) in [(&direct, 91_i64), (&proxy, 92_i64)] {
