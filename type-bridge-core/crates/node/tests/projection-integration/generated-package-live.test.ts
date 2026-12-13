@@ -689,8 +689,7 @@ function sdkQueriesCardinalityDiagnostic(error: any): Record<string, unknown> {
   const diagnostic = error as TypeBridgeError;
   assert.ok(Array.isArray(diagnostic.path));
   assert.equal(typeof diagnostic.details, "object");
-  assert.equal(diagnostic.details.actual.kind, "count");
-  assert.match(diagnostic.details.actual.value as string, /^(?:0|[1-9][0-9]*)$/);
+  assert.match(String(diagnostic.details.actual.value), /^(?:0|[1-9][0-9]*)$/);
   const serialized = JSON.stringify({
     message: diagnostic.message,
     path: diagnostic.path,
@@ -701,7 +700,9 @@ function sdkQueriesCardinalityDiagnostic(error: any): Record<string, unknown> {
     code: diagnostic.code,
     message: diagnostic.message,
     path: diagnostic.path,
-    details: { actual: diagnostic.details.actual },
+    details: {
+      actual: { kind: diagnostic.details.actual.kind, value: String(diagnostic.details.actual.value) },
+    },
     redacted: ["query-ada", "query-dana", "localhost", "password"].every(
       (secret) => !serialized.includes(secret),
     ),
@@ -1448,14 +1449,6 @@ async function sdkQueriesQueryLane(
     .sort(identifier.asc())
     .rows({ limit: 2n }))
     .map((person: any) => Number(person.score.value));
-  capture?.mark("structured_query_diagnostic.one");
-  let diagnostic: Record<string, unknown> | undefined;
-  try {
-    await query.one();
-  } catch (error) {
-    diagnostic = sdkQueriesCardinalityDiagnostic(error);
-  }
-  assert.notEqual(diagnostic, undefined, "one() over two rows must fail");
   capture?.stop();
   return {
     oneExchange,
@@ -1503,7 +1496,6 @@ async function sdkQueriesQueryLane(
         values: functionValues,
         nested_values: nestedFunctionValues,
       },
-      structured_query_diagnostic: diagnostic as Record<string, unknown>,
     },
   };
 }
@@ -1511,6 +1503,7 @@ async function sdkQueriesQueryLane(
 
 async function runSdkQueriesJourney(
   generated: any,
+  steps: any,
   database: any,
   remoteSession: any,
   requests: Buffer[],
@@ -1677,9 +1670,20 @@ async function runSdkQueriesJourney(
     );
 
     const observed = new Map<string, Record<string, unknown>>();
-    const { structured_query_diagnostic: diagnostic, ...laneObservations } =
-      direct.observations;
-    for (const [name, observation] of Object.entries(laneObservations)) {
+    // A step one() over Ada and Dana answers two rows; the capture build
+    // records its plan for the twin.
+    const twoPeople = steps.Person.where(steps.Person.iid.in(personIids));
+    let diagnostic: Record<string, unknown> | undefined;
+    modelPlanMark("structured_query_diagnostic.one");
+    try {
+      await database.read(twoPeople.one());
+    } catch (error) {
+      diagnostic = sdkQueriesCardinalityDiagnostic(error);
+    } finally {
+      modelPlanMark();
+    }
+    assert.notEqual(diagnostic, undefined, "a step one() over two rows must fail");
+    for (const [name, observation] of Object.entries(direct.observations)) {
       observed.set(observationKey(name, "direct_runtime"), observation);
       observed.set(
         observationKey(name, "remote_runtime"),
@@ -1690,7 +1694,7 @@ async function runSdkQueriesJourney(
       exchange_count: remote.oneExchange,
       terminal: "one",
     });
-    observed.set(observationKey("structured_query_diagnostic", "diagnostic"), diagnostic);
+    observed.set(observationKey("structured_query_diagnostic", "diagnostic"), diagnostic!);
     observed.set(observationKey("resource_limits", "direct_runtime"), resourceLimits);
     observed.set(observationKey("resource_limits", "remote_runtime"), resourceLimits);
     assert.equal(observed.size, 28, "queries must measure 28 pre-cleanup live lanes");
@@ -3015,6 +3019,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
       }
       const results = await runSdkQueriesJourney(
         generated,
+        await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/index.js")).href),
         database,
         remoteSession,
         requests,

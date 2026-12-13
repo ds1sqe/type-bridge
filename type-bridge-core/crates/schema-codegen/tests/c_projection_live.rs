@@ -38,6 +38,8 @@ const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
 const SETUP: &str = include_str!("c_projection_live/setup.rs");
 const SETUP_LOCK: &[u8] = include_bytes!("../../../../tests/support/provider/Cargo.lock");
 const CONSUMER: &str = include_str!("c_projection_live/consumer.c");
+/// The consumer's step statements: a unit without the legacy layers.
+const CONSUMER_STEPS: &str = include_str!("c_projection_live/consumer_steps.c");
 const QUERY_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const QUERY_PROVIDER_SCHEMA: &str =
@@ -496,9 +498,10 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
     write_package(&emitted_package(), stage.path());
     let consumer = stage.path().join("consumer.c");
     fs::write(&consumer, CONSUMER).expect("generated C live consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("generated C step consumer is staged");
     for compiler in compilers {
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-O2",
@@ -514,6 +517,7 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
             .arg(&consumer)
+            .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
         assert!(
@@ -538,9 +542,10 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     write_package(&emitted_query_package(support::TEST_PROFILE), stage.path());
     let full_consumer = stage.path().join("full_consumer.c");
     fs::write(&full_consumer, CONSUMER).expect("full ordered C consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("full C step consumer is staged");
     for compiler in &c_compilers {
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-O2",
@@ -557,6 +562,7 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
             .arg(&full_consumer)
+            .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
         assert!(
@@ -1583,13 +1589,15 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     write_package(&package, stage.path());
     let consumer = stage.path().join("consumer.c");
     fs::write(&consumer, CONSUMER).expect("exact generated C consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("exact generated C step consumer is staged");
     let executable = stage.path().join("generated-c-projected-crud-live");
     let native_directory = native_library
         .parent()
         .expect("native C library has a parent directory");
     let mut compile_command = Command::new(compiler);
-    // The legacy authoring layers, until the producers move to steps.
-    compile_command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
+    // consumer.c defines the legacy authoring layers for itself only;
+    // consumer_steps.c includes the step layer.
     compile_command.args([
         "-std=c17",
         "-O2",
@@ -1608,6 +1616,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .arg(stage.path().join("include"))
         .arg(stage.path().join("src/models.c"))
         .arg(&consumer)
+        .arg(&consumer_steps)
         .arg("-L")
         .arg(native_directory)
         .arg("-ltype_bridge_c")

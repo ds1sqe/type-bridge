@@ -17,6 +17,10 @@
 #include <typebridge/type_bridge.h>
 #include <fixture/models.h>
 
+/* consumer_steps.c: the step statements, in a unit of their own. */
+int sdk_queries_step_cardinality(const type_bridge_database_t *database,
+                                 const type_bridge_iid_t *const *people);
+
 /* These fixtures expect one root. Exercise the result owner, then its item. */
 #define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
   ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
@@ -138,17 +142,6 @@ typedef struct sdk_reducer_observation {
   int64_t tuple_keys[2][2];
   uint64_t tuple_counts[2];
 } sdk_reducer_observation_t;
-
-typedef struct sdk_not_unique_observation {
-  type_bridge_execution_diagnostic_category_t category;
-  type_bridge_execution_diagnostic_path_kind_t path_kind;
-  type_bridge_execution_diagnostic_detail_kind_t detail_kind;
-  uint64_t actual;
-  int redacted;
-  char code[64];
-  char message[256];
-  char detail_key[64];
-} sdk_not_unique_observation_t;
 
 typedef struct sdk_topology_observation {
   size_t cross_pair_count;
@@ -386,26 +379,6 @@ static int emit_terminals_observation(
       limit, offset, rows->keys[0], rows->keys[1]);
 }
 
-static int emit_structured_query_diagnostic_observation(
-    const sdk_not_unique_observation_t *observation) {
-  if (observation == NULL ||
-      observation->category != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY ||
-      observation->path_kind !=
-          TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_QUERY_RESULT ||
-      observation->detail_kind != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COUNT ||
-      !observation->redacted) {
-    return 0;
-  }
-  return emit_observationf(
-      "structured_query_diagnostic", "diagnostic",
-      "{\"category\":\"cardinality\",\"code\":\"%s\",\"details\":{"
-      "\"%s\":{\"kind\":\"count\",\"value\":\"%" PRIu64
-      "\"}},\"message\":\"%s\",\"path\":[{\"kind\":\"result\"}],"
-      "\"redacted\":true}",
-      observation->code, observation->detail_key, observation->actual,
-      observation->message);
-}
-
 static int emit_resource_limits_observation(
     const char *proof_kind,
     const type_bridge_query_execution_limits_v1_t *policy,
@@ -506,47 +479,6 @@ static int observe_resource_limit_diagnostic(
                          sizeof(observation->code)));
   CHECK(snprintf(observation->dimension, sizeof(observation->dimension), "%s",
                  dimension) > 0);
-  return 0;
-}
-
-static int check_not_unique_diagnostic(
-    const type_bridge_execution_diagnostics_t *diagnostics,
-    sdk_not_unique_observation_t *observation) {
-  static const char expected_message[] =
-      "The query selected more than one distinct result where exactly one was "
-      "required";
-  type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
-  type_bridge_execution_diagnostic_path_view_v1_t path = {0};
-  type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
-  CHECK(diagnostics != NULL && observation != NULL);
-  memset(observation, 0, sizeof(*observation));
-  CHECK(type_bridge_execution_diagnostics_get_v1(
-            diagnostics, 0u, &diagnostic) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(diagnostic.category == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY);
-  CHECK(same_text(diagnostic.code, "not_unique"));
-  CHECK(same_text(diagnostic.message, expected_message));
-  CHECK(diagnostic.path_count == 1u && diagnostic.detail_count == 1u);
-  CHECK(type_bridge_execution_diagnostics_path_get_v1(
-            diagnostics, 0u, 0u, &path) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(path.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_QUERY_RESULT);
-  CHECK(type_bridge_execution_diagnostics_detail_get_v1(
-            diagnostics, 0u, 0u, &detail) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COUNT);
-  CHECK(same_text(detail.key, "actual") && detail.unsigned_value == 2u);
-  CHECK(strstr(expected_message, "query-ada") == NULL &&
-        strstr(expected_message, "query-dana") == NULL);
-  observation->category = diagnostic.category;
-  observation->path_kind = path.kind;
-  observation->detail_kind = detail.kind;
-  observation->actual = detail.unsigned_value;
-  CHECK(copy_stable_text(diagnostic.code, observation->code,
-                         sizeof(observation->code)));
-  CHECK(copy_stable_text(diagnostic.message, observation->message,
-                         sizeof(observation->message)));
-  CHECK(copy_stable_text(detail.key, observation->detail_key,
-                         sizeof(observation->detail_key)));
-  observation->redacted = strstr(observation->message, "query-ada") == NULL &&
-                          strstr(observation->message, "query-dana") == NULL;
   return 0;
 }
 
@@ -3302,75 +3234,8 @@ static int run_typed_query_function_and_remote(
     puts("C23 remote wrong-family cast rejected and claim reusable: passed");
   }
 
-  {
-    fixture_query_rows_terminal *not_unique_terminal = NULL;
-    fixture_query_rows_result *not_unique_result = NULL;
-    fixture_query_rows_remote_pending *failure_pending = NULL;
-    fixture_query_rows_remote_claim *failure_claim = NULL;
-    sdk_not_unique_observation_t direct_not_unique = {0};
-    sdk_not_unique_observation_t remote_not_unique = {0};
-
-    CHECK(fixture_query_one(sdk_query, NULL, 0u,
-                            &not_unique_terminal, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, not_unique_terminal, NULL, NULL,
-              &not_unique_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(not_unique_result == NULL);
-    CHECK(check_not_unique_diagnostic(*out_diagnostics,
-                                      &direct_not_unique) == 0);
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    witness_mark("structured_query_diagnostic.one");
-    CHECK(fixture_query_remote_prepare_rows(
-              remote_context, not_unique_terminal, NULL, &failure_pending,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_remote_pending_request_bytes(
-              failure_pending, &request) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_remote_pending_response_snapshot_limit(
-              failure_pending, &response_limit) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(caller_http_exchange(remote_port, "POST", "/v3/staged", request.data,
-                               request.length, response_limit, &response));
-    ++remote_exchange_count;
-    witness_stop();
-    CHECK(fixture_query_rows_remote_pending_claim(
-              failure_pending, NULL, &failure_claim, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_remote_pending_close(&failure_pending) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_remote_claim_decode(
-              failure_claim, NULL,
-              (type_bridge_byte_view_t){response.data, response.length},
-              &not_unique_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(not_unique_result == NULL);
-    CHECK(check_not_unique_diagnostic(*out_diagnostics,
-                                      &remote_not_unique) == 0);
-    CHECK(memcmp(&direct_not_unique, &remote_not_unique,
-                 sizeof(direct_not_unique)) == 0);
-    CHECK(emit_structured_query_diagnostic_observation(&direct_not_unique));
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_remote_claim_decode(
-              failure_claim, NULL,
-              (type_bridge_byte_view_t){response.data, response.length},
-              &not_unique_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
-    CHECK(not_unique_result == NULL);
-    CHECK(execution_code_is(*out_diagnostics,
-                            "c_query_remote_claim_consumed"));
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    free(response.data);
-    response.data = NULL;
-    response.length = 0u;
-    CHECK(fixture_query_rows_remote_claim_close(&failure_claim) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_terminal_close(&not_unique_terminal) ==
-          TYPE_BRIDGE_STATUS_OK);
-    puts("C23 structured cardinality failure direct/remote and one-shot claim: passed");
-  }
+  CHECK(sdk_queries_step_cardinality(database, sdk_iids));
+  puts("C structured cardinality failure of a step one(): passed");
 
   {
     type_bridge_cancellation_t *cancellation = NULL;

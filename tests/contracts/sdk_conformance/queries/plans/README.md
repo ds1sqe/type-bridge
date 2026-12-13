@@ -3,6 +3,8 @@
 These twins contain the ordered `plans` entries of actual `/v3/staged`
 requests made by the four generated SDK query programs. Each entry retains
 its decoded canonical `plan_bytes` as `plan` and its invocation `rows`.
+A step statement's twin is the plans the conformance capture build records
+as the statement dispatches (`trace`), with the plan's own given rows.
 The live runner keeps full raw requests and capability advertisements in
 separate per-binding witnesses. It compares the four witnesses with each
 other and with these committed bytes. Answer observations must still equal

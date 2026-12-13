@@ -282,9 +282,9 @@
     },
     "structured_query_diagnostic": {
       "category": "cardinality",
-      "code": "not_unique",
-      "message": "The query selected more than one distinct result where exactly one was required",
-      "path": [{"kind": "result"}],
+      "code": "query_model_exactly_one",
+      "message": "The query did not select exactly one result",
+      "path": [],
       "details": {"actual": {"kind": "count", "value": "2"}},
       "redacted": true
     },

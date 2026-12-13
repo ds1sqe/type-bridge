@@ -948,6 +948,8 @@ fn sdk_queries_diagnostic_details(error: &Error) -> Value {
     {
         let normalized = match value {
             ErrorDetail::Text(value) => json!({"kind": "text", "value": value}),
+            // The SDK error form's `actual` is a count; Rust's error has one
+            // integer detail.
             ErrorDetail::Long(value) if name == "actual" => {
                 json!({"kind": "count", "value": value.to_string()})
             }
@@ -1635,13 +1637,6 @@ async fn sdk_queries_query_observations(
         "keys": scalar_keys,
     });
 
-    witness_mark("structured_query_diagnostic.one", exchange_count.is_some());
-    let error = people_query
-        .one()
-        .await
-        .expect_err("queries two rows must refuse one");
-    assert_eq!(error.category(), ErrorCategory::Cardinality);
-
     let mut observations = BTreeMap::from([
         ("model_values_and_references".to_owned(), model_values),
         ("owner_iid_set".to_owned(), owner_iid_set),
@@ -2132,21 +2127,16 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         );
     }
 
+    // A step one() over Ada and Dana answers two rows; the capture build
+    // records its plan for the twin.
     let structured_query_diagnostic = {
-        let mut session = db
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
-        let person = session
-            .exact::<Person>();
-        let identifier = person.field(Person::IDENTIFIER);
-        let error = session
-            .select(person)
-            .where_(
-                identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-                    | identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
-            )
-            .one()
+        let two_people = Person::all().where_iids(&typed_iids(&person_iids));
+        model_plan_mark("structured_query_diagnostic.one");
+        let error = db
+            .read(two_people.one())
             .await
-            .expect_err("queries two-row exact-one must fail");
+            .expect_err("a step one() over two rows must fail");
+        model_plan_mark("");
         sdk_queries_diagnostic(
             &error,
             &[

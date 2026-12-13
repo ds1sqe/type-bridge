@@ -910,9 +910,8 @@ def _sdk_queries_cardinality_diagnostic(error: TypeBridgeError) -> dict[str, obj
     details = error.details
     actual = details.get("actual")
     assert isinstance(actual, dict)
-    assert actual.get("kind") == "count"
     actual_value = actual.get("value")
-    assert isinstance(actual_value, int | str)
+    assert isinstance(actual_value, int)
     serialized = json.dumps(
         {"message": message, "path": path, "details": details},
         sort_keys=True,
@@ -921,8 +920,9 @@ def _sdk_queries_cardinality_diagnostic(error: TypeBridgeError) -> dict[str, obj
         "category": error.category,
         "code": error.code,
         "message": message,
-        "path": path,
-        "details": {"actual": {"kind": "count", "value": str(actual_value)}},
+        "path": list(path),
+        # The error form's integers are decimal strings; Python makes them ints.
+        "details": {"actual": {"kind": actual.get("kind"), "value": str(actual_value)}},
         "redacted": all(
             secret not in serialized
             for secret in ("query-ada", "query-dana", "localhost", "password")
@@ -1330,12 +1330,19 @@ def _run_sdk_queries_journey(
             "count": direct_query.count_by(direct_person),
             "exists": direct_query.exists_by(direct_person),
         }
+        # A step one() over Ada and Dana answers two rows; the capture build
+        # records its plan for the twin.
+        steps = importlib.import_module(generated.__name__.removesuffix("._legacy"))
+        two_people = steps.Person.where(steps.Person.iid.in_(person_iids))
+        _model_plan_mark("structured_query_diagnostic.one")
         try:
-            direct_query.one()
+            clean_db.read(two_people.one())
         except TypeBridgeError as error:
             structured_query_diagnostic = _sdk_queries_cardinality_diagnostic(error)
         else:
-            raise AssertionError("queries exactly-one query accepted two selected rows")
+            raise AssertionError("queries step one() accepted two rows")
+        finally:
+            _model_plan_mark()
 
         direct_scalar_domain_keys = _sdk_queries_keys(
             direct_session.select(direct_person)
@@ -1713,14 +1720,6 @@ def _run_sdk_queries_journey(
             )
         ]
         assert remote_nested_function_values == direct_nested_function_values
-
-        mark_plan("structured_query_diagnostic.one")
-        try:
-            asyncio.run(remote_query.one())
-        except TypeBridgeError as error:
-            assert _sdk_queries_cardinality_diagnostic(error) == structured_query_diagnostic
-        else:
-            raise AssertionError("queries remote exactly-one query accepted two selected rows")
 
         direct_model_values = _sdk_queries_person_values(generated, direct_ada, direct_membership)
         remote_model_values = _sdk_queries_person_values(generated, remote_ada, remote_membership)

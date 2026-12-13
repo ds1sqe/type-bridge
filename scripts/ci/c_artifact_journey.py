@@ -27,6 +27,7 @@ FORMAT = "typebridge.c-artifact-clean-consumer/v1"
 DISPOSITION = packages.PUBLICATION_DISPOSITION
 EXPECTED_SERVER_VERSION_ENV = "TYPE_BRIDGE_EXPECTED_SERVER_VERSION"
 FULL_CONSUMER = ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/consumer.c"
+FULL_STEPS = FULL_CONSUMER.with_name("consumer_steps.c")
 QUERY_CONSUMER = (
     ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/query_consumer.c"
 )
@@ -488,11 +489,13 @@ def connected(
 
         full_source = root / "full-consumer.c"
         full_source.write_bytes(adapted_fixture(FULL_CONSUMER))
+        steps_source = root / "full-consumer-steps.c"
+        steps_source.write_bytes(adapted_fixture(FULL_STEPS))
         full_executable = root / "full-consumer"
         _compile(
             "cc",
             "-std=c17",
-            [generated_source, full_source],
+            [generated_source, full_source, steps_source],
             full_executable,
             legacy,
             generated,
@@ -504,7 +507,7 @@ def connected(
         _compile(
             "cc",
             "-std=c17",
-            [generated_source, full_source],
+            [generated_source, full_source, steps_source],
             codec_executable,
             legacy,
             generated,
@@ -933,6 +936,8 @@ def provider_free(
         legacy = legacy_prefix(runtime, root)
         full = source / "full.c"
         full.write_bytes(adapted_fixture(FULL_CONSUMER))
+        full_steps = source / "full-steps.c"
+        full_steps.write_bytes(adapted_fixture(FULL_STEPS))
         run(
             [
                 "cc",
@@ -946,6 +951,7 @@ def provider_free(
                 f"-I{generated / 'include'}",
                 "-fsyntax-only",
                 str(full),
+                str(full_steps),
             ]
         )
         query = source / "query.c"
