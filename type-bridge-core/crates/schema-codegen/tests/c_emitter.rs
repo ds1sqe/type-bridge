@@ -381,33 +381,8 @@ fn emitted_function_parameter_counts(header: &str) -> Vec<(&str, usize)> {
         .collect()
 }
 
-fn emitted_function_definition<'header>(header: &'header str, name: &str) -> &'header str {
-    let marker = format!("static inline type_bridge_status_t TYPE_BRIDGE_CALL {name}(");
-    let start = header
-        .find(&marker)
-        .unwrap_or_else(|| panic!("generated header omitted inline function {name}"));
-    let open = header[start..]
-        .find('{')
-        .map(|offset| start + offset)
-        .unwrap_or_else(|| panic!("generated inline function {name} has no body"));
-    let mut depth = 0_usize;
-    for (offset, byte) in header.as_bytes()[open..].iter().copied().enumerate() {
-        match byte {
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &header[start..=open + offset];
-                }
-            }
-            _ => {}
-        }
-    }
-    panic!("generated inline function {name} has an unterminated body")
-}
-
 #[test]
-fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
+fn ordered_package_emits_admission_and_runtime_metadata() {
     let emitter = CEmitter::new();
     let (projection, authority) = ordered_successor_projected();
     let package = emitter
@@ -500,226 +475,6 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
         }
     }
 
-    for nominal in [
-        "acme_nominal_keyed_insert_batch_builder",
-        "acme_nominal_keyed_insert_batch",
-        "acme_nominal_keyed_insert_batch_result",
-        "acme_nominal_membership_put_batch_builder",
-        "acme_nominal_unkeyed_delete_batch_result",
-        "acme_nominal_gathering_update_batch",
-    ] {
-        assert!(
-            header.contains(&format!("typedef struct {nominal} {nominal};")),
-            "ordered header omitted nominal batch type {nominal}",
-        );
-    }
-    for wrapper in [
-        "acme_nominal_keyed_database_insert",
-        "acme_nominal_keyed_database_put",
-        "acme_nominal_keyed_read_transaction_get_by_iid",
-        "acme_nominal_keyed_write_transaction_update",
-        "acme_nominal_membership_write_transaction_delete_by_iid",
-        "acme_nominal_membership_database_count",
-        "acme_nominal_keyed_insert_batch_builder_open",
-        "acme_nominal_keyed_insert_batch_builder_add",
-        "acme_nominal_keyed_insert_batch_builder_finish",
-        "acme_nominal_keyed_insert_batch_builder_close",
-        "acme_nominal_keyed_insert_batch_close",
-        "acme_nominal_keyed_database_insert_batch_execute",
-        "acme_nominal_keyed_write_transaction_insert_batch_execute",
-        "acme_nominal_keyed_insert_batch_result_count",
-        "acme_nominal_keyed_insert_batch_result_thing_at",
-        "acme_nominal_keyed_insert_batch_result_close",
-        "acme_nominal_gathering_delete_batch_builder_add",
-        "acme_nominal_gathering_delete_batch_result_count",
-        "acme_nominal_gathering_delete_batch_result_close",
-    ] {
-        assert!(
-            header.contains(&format!("TYPE_BRIDGE_CALL {wrapper}(")),
-            "ordered header omitted successor wrapper {wrapper}",
-        );
-        assert!(
-            header.contains(&format!(
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {wrapper}("
-            )),
-            "successor wrapper {wrapper} does not have header-local static-inline linkage",
-        );
-    }
-    assert!(header.contains(
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_nominal_unkeyed_database_put("
-    ));
-    assert!(header.contains(
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_nominal_unkeyed_write_transaction_put("
-    ));
-    assert!(header.contains(
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_nominal_gathering_database_put("
-    ));
-    assert!(header.contains("static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_nominal_gathering_write_transaction_put("));
-    for forbidden in [
-        "acme_nominal_unkeyed_put_batch_builder",
-        "acme_nominal_unkeyed_database_put_batch_execute",
-        "acme_nominal_gathering_put_batch_builder",
-        "acme_nominal_gathering_database_put_batch_execute",
-        "acme_nominal_keyed_delete_batch_result_thing_at",
-        "acme_nominal_unkeyed_delete_batch_result_thing_at",
-        "acme_nominal_membership_delete_batch_result_thing_at",
-        "acme_nominal_gathering_delete_batch_result_thing_at",
-    ] {
-        assert!(
-            !header.contains(forbidden),
-            "ordered header emitted forbidden nominal successor name {forbidden}",
-        );
-    }
-    for generic in [
-        "type_bridge_database_entity_insert(",
-        "type_bridge_read_transaction_entity_count(",
-        "type_bridge_write_transaction_relation_update(",
-        "type_bridge_projected_batch_builder_open_v1(",
-        "type_bridge_projected_batch_builder_add_v1(",
-        "type_bridge_projected_batch_builder_finish(",
-        "type_bridge_database_projected_batch_execute_v1(",
-        "type_bridge_write_transaction_projected_batch_execute_v1(",
-        "type_bridge_projected_batch_result_count(",
-        "type_bridge_projected_batch_result_thing_at(",
-        "type_bridge_projected_batch_result_close(",
-    ] {
-        assert!(
-            header.contains(generic),
-            "successor facade does not delegate through frozen generic ABI call {generic}",
-        );
-    }
-    assert!(
-        !source.contains("acme_nominal_keyed_database_insert(")
-            && !source.contains("acme_nominal_keyed_insert_batch_builder_open("),
-        "nominal CRUD and batch successors must not add generated source exports",
-    );
-
-    let crud_insert = emitted_function_definition(header, "acme_nominal_keyed_database_insert");
-    for input in [
-        "TYPE_BRIDGE_GENERATED_INPUT_DATABASE",
-        "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN",
-        "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE",
-        "TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits)",
-        "TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION",
-    ] {
-        assert!(
-            crud_insert.contains(input),
-            "CRUD preflight omitted {input}"
-        );
-    }
-    assert!(crud_insert.contains("type_bridge_projected_batch_result_t *generic_entity = NULL;"));
-    assert!(crud_insert.contains("&generic_entity, out_diagnostics);"));
-    assert!(
-        crud_insert
-            .contains("*out_entity = (acme_nominal_keyed_insert_batch_result *)generic_entity;")
-    );
-    assert!(!crud_insert.contains("(type_bridge_projected_batch_result_t **)out_entity"));
-
-    let batch_open =
-        emitted_function_definition(header, "acme_nominal_keyed_insert_batch_builder_open");
-    for input in [
-        "TYPE_BRIDGE_GENERATED_INPUT_SCHEMA_PACKAGE",
-        "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN",
-        "TYPE_BRIDGE_GENERATED_INPUT_BYTES, construction_limits",
-        "TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION",
-    ] {
-        assert!(
-            batch_open.contains(input),
-            "batch-open preflight omitted {input}"
-        );
-    }
-    assert!(batch_open.contains("type_bridge_projected_batch_builder_t *generic_builder = NULL;"));
-    assert!(batch_open.contains("&generic_builder, out_diagnostics);"));
-    assert!(!batch_open.contains("(type_bridge_projected_batch_builder_t **)out_builder"));
-
-    let batch_add =
-        emitted_function_definition(header, "acme_nominal_keyed_insert_batch_builder_add");
-    assert!(batch_add.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER"));
-    assert!(batch_add.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE"));
-    assert!(batch_add.contains("acme_nominal_generated_alias_preflight_v1("));
-
-    let batch_finish =
-        emitted_function_definition(header, "acme_nominal_keyed_insert_batch_builder_finish");
-    assert_eq!(
-        batch_finish
-            .matches("acme_nominal_generated_alias_preflight_v1(")
-            .count(),
-        2,
-        "three finish outputs require the frozen two-call alias fence",
-    );
-    assert_eq!(
-        batch_finish
-            .matches("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER")
-            .count(),
-        2,
-    );
-    assert!(batch_finish.contains("TYPE_BRIDGE_GENERATED_INPUT_BYTES, builder, sizeof(*builder)"));
-    assert!(
-        batch_finish.contains("TYPE_BRIDGE_GENERATED_INPUT_BYTES, out_batch, sizeof(*out_batch)")
-    );
-    assert!(batch_finish.contains("type_bridge_projected_batch_t *generic_batch = NULL;"));
-    let assign_builder = batch_finish
-        .find("*builder = (acme_nominal_keyed_insert_batch_builder *)generic_builder;")
-        .expect("finish assigns generic ownership state back to the nominal builder slot");
-    let success_branch = batch_finish
-        .find("if (status == TYPE_BRIDGE_STATUS_OK)")
-        .expect("finish publishes its nominal batch only on success");
-    assert!(
-        assign_builder < success_branch,
-        "failed finish must retain the builder"
-    );
-    assert!(!batch_finish.contains("(type_bridge_projected_batch_builder_t **)builder"));
-    assert!(!batch_finish.contains("(type_bridge_projected_batch_t **)out_batch"));
-
-    let batch_execute =
-        emitted_function_definition(header, "acme_nominal_keyed_database_insert_batch_execute");
-    assert!(batch_execute.contains("TYPE_BRIDGE_GENERATED_INPUT_DATABASE"));
-    assert!(batch_execute.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH"));
-    assert!(batch_execute.contains("TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits)"));
-    assert!(batch_execute.contains("type_bridge_projected_batch_result_t *generic_result = NULL;"));
-    assert!(!batch_execute.contains("(type_bridge_projected_batch_result_t **)out_result"));
-
-    let result_count =
-        emitted_function_definition(header, "acme_nominal_keyed_insert_batch_result_count");
-    assert!(result_count.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT"));
-    assert!(result_count.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN"));
-    assert!(result_count.contains("TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT"));
-
-    let thing_at =
-        emitted_function_definition(header, "acme_nominal_keyed_insert_batch_result_thing_at");
-    assert!(thing_at.contains("TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT"));
-    assert!(thing_at.contains("type_bridge_projected_thing_t *generic_entity = NULL;"));
-    assert!(!thing_at.contains("(type_bridge_projected_thing_t **)out_entity"));
-
-    for (wrapper, input_kind, generic_type) in [
-        (
-            "acme_nominal_keyed_insert_batch_builder_close",
-            "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER",
-            "type_bridge_projected_batch_builder_t *generic_builder",
-        ),
-        (
-            "acme_nominal_keyed_insert_batch_close",
-            "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH",
-            "type_bridge_projected_batch_t *generic_batch",
-        ),
-        (
-            "acme_nominal_keyed_insert_batch_result_close",
-            "TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT",
-            "type_bridge_projected_batch_result_t *generic_result",
-        ),
-    ] {
-        let body = emitted_function_definition(header, wrapper);
-        assert!(
-            body.contains(input_kind),
-            "{wrapper} omitted its exact handle tag"
-        );
-        assert!(
-            body.contains(generic_type),
-            "{wrapper} omitted local ownership marshalling"
-        );
-        assert!(body.contains("acme_nominal_generated_alias_preflight_v1("));
-    }
-
     let names = emitted_function_names(header);
     assert_eq!(
         names.iter().copied().collect::<BTreeSet<_>>().len(),
@@ -740,7 +495,7 @@ fn ordered_package_emits_admission_crud_batch_and_runtime_metadata() {
 
 #[cfg(unix)]
 #[test]
-fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitted_names() {
+fn ordered_c_package_compiles_strictly_and_refuses_another_models_handle() {
     let emitter = CEmitter::new();
     let (projection, authority) = ordered_successor_projected();
     let package = emitter
@@ -750,22 +505,20 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
     write_package(&package, stage.path());
     let runtime_include = runtime_include();
 
-    let positive = include_str!("c_crud/positive.c");
-    let wrong_model = include_str!("c_crud/wrong_model.c");
-    let keyless_put = include_str!("c_crud/keyless_put.c");
-    let delete_thing = include_str!("c_crud/delete_thing.c");
-    for (name, contents) in [
-        ("positive.c", positive),
-        ("positive.cpp", positive),
-        ("wrong-model.c", wrong_model),
-        ("wrong-model.cpp", wrong_model),
-        ("keyless-put.c", keyless_put),
-        ("keyless-put.cpp", keyless_put),
-        ("delete-thing.c", delete_thing),
-        ("delete-thing.cpp", delete_thing),
-    ] {
-        fs::write(stage.path().join(name), contents).expect("ordered compiler probe is written");
-    }
+    // One model's handle does not stand for another's.
+    let probe = r#"#include <acme_nominal/models.h>
+void all_keyed(type_bridge_plan_builder_t *p);
+void all_keyed(type_bridge_plan_builder_t *p) {
+#if defined(WRONG_MODEL)
+  acme_nominal_unkeyed_handle_t other;
+  (void)acme_nominal_keyed_all(p, &other);
+#else
+  acme_nominal_keyed_handle_t keyed;
+  (void)acme_nominal_keyed_all(p, &keyed);
+#endif
+}
+"#;
+    fs::write(stage.path().join("probe.c"), probe).expect("ordered compiler probe is written");
 
     let mut c_compilers = 0usize;
     for compiler in ["cc", "clang"] {
@@ -773,173 +526,34 @@ fn ordered_c_nominal_successors_compile_strictly_and_reject_cross_model_or_omitt
             continue;
         }
         c_compilers += 1;
-        let source_output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-c")
-            .arg(stage.path().join("src/models.c"))
-            .arg("-o")
-            .arg(stage.path().join(format!("models-{compiler}.o")))
-            .output()
-            .expect("ordered generated C source compiler launches");
-        assert!(
-            source_output.status.success(),
-            "{compiler} rejected ordered generated source:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&source_output.stdout),
-            String::from_utf8_lossy(&source_output.stderr),
-        );
-        let positive_output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-c")
-            .arg(stage.path().join("positive.c"))
-            .arg("-o")
-            .arg(stage.path().join(format!("positive-{compiler}.o")))
-            .output()
-            .expect("ordered positive C compiler launches");
-        assert!(
-            positive_output.status.success(),
-            "{compiler} rejected ordered positive C probe:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&positive_output.stdout),
-            String::from_utf8_lossy(&positive_output.stderr),
-        );
-        for negative in ["wrong-model.c", "keyless-put.c", "delete-thing.c"] {
-            let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-                .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+        for (source, negative) in [
+            ("src/models.c", None),
+            ("probe.c", None),
+            ("probe.c", Some("WRONG_MODEL")),
+        ] {
+            let mut command = Command::new(compiler);
+            command.args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"]);
+            if let Some(negative) = negative {
+                command.arg(format!("-D{negative}"));
+            }
+            let output = command
                 .arg("-I")
                 .arg(stage.path().join("include"))
                 .arg("-I")
                 .arg(&runtime_include)
-                .arg("-c")
-                .arg(stage.path().join(negative))
-                .arg("-o")
-                .arg(stage.path().join(format!("negative-{compiler}.o")))
+                .arg("-fsyntax-only")
+                .arg(stage.path().join(source))
                 .output()
-                .expect("ordered negative C compiler launches");
-            assert!(
-                !output.status.success(),
-                "{compiler} accepted forbidden ordered C probe {negative}",
+                .expect("ordered C compiler launches");
+            assert_eq!(
+                output.status.success(),
+                negative.is_none(),
+                "{compiler} {source} {negative:?}:\n{}",
+                String::from_utf8_lossy(&output.stderr),
             );
         }
     }
     assert!(c_compilers > 0, "one strict C17 compiler is required");
-
-    let mut cpp_compilers = 0usize;
-    for compiler in ["c++", "clang++"] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        cpp_compilers += 1;
-        let positive_output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-c")
-            .arg(stage.path().join("positive.cpp"))
-            .arg("-o")
-            .arg(stage.path().join(format!("positive-{compiler}.o")))
-            .output()
-            .expect("ordered positive C++ compiler launches");
-        assert!(
-            positive_output.status.success(),
-            "{compiler} rejected ordered positive C++ probe:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&positive_output.stdout),
-            String::from_utf8_lossy(&positive_output.stderr),
-        );
-        for negative in ["wrong-model.cpp", "keyless-put.cpp", "delete-thing.cpp"] {
-            let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-                .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
-                .arg("-I")
-                .arg(stage.path().join("include"))
-                .arg("-I")
-                .arg(&runtime_include)
-                .arg("-c")
-                .arg(stage.path().join(negative))
-                .arg("-o")
-                .arg(stage.path().join(format!("negative-{compiler}.o")))
-                .output()
-                .expect("ordered negative C++ compiler launches");
-            assert!(
-                !output.status.success(),
-                "{compiler} accepted forbidden ordered C++ probe {negative}",
-            );
-        }
-    }
-    assert!(cpp_compilers > 0, "one strict C++17 compiler is required");
-}
-
-#[cfg(unix)]
-#[test]
-fn ordered_c_nominal_alias_and_recovery_wrappers_execute_provider_free() {
-    let emitter = CEmitter::new();
-    let (projection, authority) = ordered_successor_projected();
-    let package = emitter
-        .emit(&projection, &authority)
-        .expect("ordered C package emits");
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let runtime_include = runtime_include();
-    fs::write(
-        stage.path().join("recovery.c"),
-        include_str!("c_crud/recovery.c"),
-    )
-    .expect("recovery probe is written");
-
-    let mut invocations = 0usize;
-    for compiler in ["cc", "clang"] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        invocations += 1;
-        let executable = stage.path().join(format!("recovery-{compiler}"));
-        let mut command = Command::new(compiler);
-        // The legacy authoring layers, until the producers move to steps.
-        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
-        command
-            .args(["-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic"])
-            .args(DEAD_STRIP_COMPILE_FLAGS)
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg(stage.path().join("recovery.c"))
-            .arg(DEAD_STRIP_LINK_FLAG)
-            .arg("-o")
-            .arg(&executable);
-        let output = command
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} rejected the generated recovery probe:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        let output = Command::new(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to run {compiler} recovery probe: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} recovery probe failed with {}:\nstdout:\n{}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    assert!(invocations > 0, "one strict C17 compiler is required");
 }
 
 #[test]
@@ -1029,70 +643,6 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
     );
 
     let header = &header_text(&first, "acme");
-    assert!(
-        !source
-            .lines()
-            .any(|line| line.contains("TYPE_BRIDGE_CALL") && line.contains("_query_")),
-        "generated nominal query wrappers must not retain external source definitions",
-    );
-    let inline_query_signatures = header
-        .lines()
-        .filter(|line| line.contains("TYPE_BRIDGE_CALL") && line.contains("_query_"))
-        .collect::<Vec<_>>();
-    assert!(!inline_query_signatures.is_empty());
-    assert!(header.contains("have no cross-TU identity contract"));
-    for declaration in [
-        "static const type_bridge_projected_token_v1_t acme_find_events_function = ACME_PROJECTED_TOKEN(",
-        "static const type_bridge_projected_token_v1_t acme_qualifying_score_function = ACME_PROJECTED_TOKEN(",
-        "static const type_bridge_projected_token_v1_t acme_string_identity_function = ACME_PROJECTED_TOKEN(",
-        "typedef struct acme_qualifying_score_query_call acme_qualifying_score_query_call;",
-        "typedef struct acme_query_function_integer_input acme_query_function_integer_input;",
-        "typedef struct acme_person_query_function_argument_v1_t {",
-        "typedef struct acme_query_function_integer_argument_v1_t {",
-        "typedef struct acme_qualifying_score_query_arguments_v1_t {",
-        "type_bridge_query_function_arguments_header_v1_t header;",
-        "acme_person_query_function_argument_v1_t argument_person;",
-        "acme_query_function_integer_argument_v1_t argument_minimum;",
-        "offsetof(acme_qualifying_score_query_arguments_v1_t, argument_person)",
-        "offsetof(acme_qualifying_score_query_arguments_v1_t, argument_minimum)",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_open(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_open(",
-        "static inline acme_query_function_integer_call_v1_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_ref(",
-        "static inline acme_person_query_function_argument_v1_t TYPE_BRIDGE_CALL acme_person_query_function_argument_v1_t_from_person_exact(",
-        "static inline acme_person_query_function_argument_v1_t TYPE_BRIDGE_CALL acme_person_query_function_argument_v1_t_from_employee_subtypes(",
-        "static inline acme_query_function_integer_argument_v1_t TYPE_BRIDGE_CALL acme_query_function_integer_argument_from_input(",
-        "static inline acme_query_function_integer_argument_v1_t TYPE_BRIDGE_CALL acme_query_function_integer_argument_from_call(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_score_query_function_input_open(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_qualifying_score_query_call_ge_field(",
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL acme_query_function_integer_field_lt_call(",
-    ] {
-        assert!(
-            header.contains(declaration),
-            "generated function facade omitted {declaration}",
-        );
-    }
-    assert!(
-        !header.contains("acme_find_events_query_open("),
-        "stream-return functions must remain token-only in the scalar query facade",
-    );
-    assert!(
-        !source.lines().any(|line| {
-            line.contains("TYPE_BRIDGE_CALL")
-                && (line.contains("qualifyingzhscore_query")
-                    || line.contains("query_function_integer"))
-        }),
-        "generated function wrappers must retain header-local static-inline linkage",
-    );
-    assert!(
-        !header.contains("generated_zero_memory") && !header.contains("memset(&descriptor"),
-        "generated query descriptors must use semantic NULL aggregate initialization, not byte-zero pointer representations",
-    );
-    assert!(
-        inline_query_signatures
-            .iter()
-            .all(|line| line.trim_start().starts_with("static inline ")),
-        "every generated nominal query wrapper must have header-local static-inline linkage",
-    );
     let emitted_nominals = emitted_nominal_names(header);
     let projected_nominals = projected_nominal_names(&projection);
     assert!(
@@ -1197,44 +747,6 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
         );
     }
     assert!(!header.contains("typedef enum acme_membership_member_player"));
-    for suffix in [
-        "database_insert",
-        "database_put",
-        "database_get_by_iid",
-        "database_update",
-        "database_delete_by_iid",
-        "database_count",
-        "read_transaction_get_by_iid",
-        "read_transaction_count",
-        "write_transaction_insert",
-        "write_transaction_put",
-        "write_transaction_get_by_iid",
-        "write_transaction_update",
-        "write_transaction_delete_by_iid",
-        "write_transaction_count",
-    ] {
-        assert!(
-            header.contains(&format!(
-                "type_bridge_status_t TYPE_BRIDGE_CALL acme_person_record_{suffix}("
-            )),
-            "generated header omitted typed entity CRUD wrapper {suffix}",
-        );
-        assert!(
-            header.contains(&format!(
-                "type_bridge_status_t TYPE_BRIDGE_CALL acme_membership_{suffix}("
-            )),
-            "generated header omitted typed relation CRUD wrapper {suffix}",
-        );
-    }
-    assert!(header.contains("status = type_bridge_database_entity_insert("));
-    assert!(header.contains("owner, &acme_person_model"));
-    assert!(
-        header.contains("(const type_bridge_projected_create_t *)create, limits, cancellation,")
-    );
-    assert!(header.contains("status = type_bridge_read_transaction_entity_get_by_iid("));
-    assert!(header.contains("status = type_bridge_database_relation_insert("));
-    assert!(header.contains("status = type_bridge_read_transaction_relation_get_by_iid("));
-    assert!(header.contains("status = type_bridge_write_transaction_relation_update("));
     assert!(source.contains("status = type_bridge_projected_reference_validate_role("));
     assert!(
         source
@@ -1590,7 +1102,6 @@ int main(void) {
         invocations += 1;
         let executable = stage.path().join(format!("coalesced-create-{compiler}"));
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c11",
                 "-Wall",
@@ -1846,7 +1357,6 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
         }
         invocations += 1;
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-Wall",
@@ -1877,7 +1387,6 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
-                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -1904,7 +1413,6 @@ fn large_embedded_resources_are_byte_exact_portable_chunks() {
 /// True only for GNU GCC; `gcc` may be a clang alias (macOS).
 fn is_real_gcc(compiler: &str) -> bool {
     Command::new(compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg("--version")
         .output()
         .is_ok_and(|output| {
@@ -1978,8 +1486,6 @@ fn high_variant_role_union_keeps_constant_alias_stack() {
         }
         invocations += 1;
         let mut command = Command::new(compiler);
-        // The legacy authoring layers, until the producers move to steps.
-        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
         command.args([
             "-std=c17",
             "-Wall",
@@ -2021,7 +1527,6 @@ fn high_variant_role_union_keeps_constant_alias_stack() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
-                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/analyze".to_owned(),
@@ -2050,121 +1555,6 @@ fn high_variant_role_union_keeps_constant_alias_stack() {
 }
 
 #[test]
-fn dense_relation_reachability_surface_is_linear_in_role_count() {
-    const ROLE_COUNT: usize = 150;
-
-    let mut source = String::from(
-        "format: typebridge.schema/v2\nentities:\n  player: {}\nrelations:\n  network:\n    relates:\n",
-    );
-    for index in 0..ROLE_COUNT {
-        use std::fmt::Write as _;
-        writeln!(source, "      role-{index}: {{}}").unwrap();
-    }
-    source.push_str("plays:\n  player:\n    network:\n");
-    for index in 0..ROLE_COUNT {
-        use std::fmt::Write as _;
-        writeln!(source, "      - role-{index}").unwrap();
-    }
-
-    let emitter = CEmitter::new();
-    let resources = emitter.code_resources().expect("C resources hash");
-    let documents = SchemaDocumentSet::parse([(
-        DocumentId::new("c-dense-query-roles.yaml").expect("fixture document ID is valid"),
-        source.as_str(),
-    )])
-    .expect("dense query-role fixture parses");
-    let declared = normalize_documents(&documents).expect("dense query-role fixture normalizes");
-    let profile = SemanticProfileId::new(support::TEST_PROFILE).expect("test profile is valid");
-    let resolved = resolve(&declared, &profile).expect("dense query-role fixture resolves");
-    let projection = project(
-        &resolved,
-        BindingTarget::C,
-        &ProjectionConfig::c(CSymbolPrefix::new("dense").expect("test prefix is valid")),
-        &emitter.generator_handlers(),
-        &resources,
-    )
-    .expect("dense query-role fixture projects");
-    let package = emitter
-        .emit(&projection, &support::authority(&source))
-        .expect("dense query-role package emits");
-    let header = &header_text(&package, "dense");
-    let generated = std::str::from_utf8(package.get("src/models.c").unwrap())
-        .expect("generated dense query-role source is UTF-8");
-
-    assert_eq!(
-        header
-            .matches("type_bridge_query_session_reachable(")
-            .count(),
-        1,
-        "one relation-scoped reachable wrapper must replace the role-pair matrix",
-    );
-    assert_eq!(
-        header
-            .matches("TYPE_BRIDGE_CALL dense_network_query_reachable_endpoint_v1_t_from_")
-            .count(),
-        ROLE_COUNT,
-        "each role must contribute exactly one endpoint constructor",
-    );
-    assert_eq!(
-        header
-            .matches("TYPE_BRIDGE_CALL dense_network_query_reachable(")
-            .count(),
-        1,
-    );
-    assert!(
-        header.len() < ROLE_COUNT * 50_000,
-        "dense reachability header grew beyond the frozen linear-size envelope: {} bytes",
-        header.len(),
-    );
-    assert!(
-        generated.len() < ROLE_COUNT * 35_000,
-        "dense-role external source grew beyond the frozen linear-size envelope: {} bytes",
-        generated.len(),
-    );
-
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let runtime_include = runtime_include();
-    let generated_include = stage.path().join("include");
-    let generated_source = stage.path().join("src/models.c");
-    let mut invocations = 0;
-    for compiler in ["gcc", "clang"] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        invocations += 1;
-        let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args([
-                "-std=c17",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Wframe-larger-than=8192",
-                "-pedantic-errors",
-                "-fsyntax-only",
-            ])
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&generated_source)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} rejected the dense linear reachability surface:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    assert!(
-        invocations > 0,
-        "no supported C compiler was available for dense reachability evidence"
-    );
-}
-
-#[test]
 fn rejects_runtime_symbol_namespace_before_c_emission() {
     for prefix in ["type_bridge", "type_bridge_projected_value"] {
         let error = CSymbolPrefix::new(prefix)
@@ -2180,7 +1570,7 @@ fn rejects_runtime_symbol_namespace_before_c_emission() {
 }
 
 #[test]
-fn ordered_manager_and_field_reference_helpers_keep_distinct_schema_names() {
+fn names_that_meet_generated_suffixes_keep_distinct_schema_names() {
     let source = r#"format: typebridge.schema/v2
 attributes:
   ref-iid: {value: string}
@@ -2208,82 +1598,12 @@ entities:
     let header = &header_text(&package, "test");
     for symbol in [
         "test_account_manager_2_model",
-        "test_account_manager_open",
+        "test_account_all(",
+        "test_account_manager_2_all(",
         "test_item_ref_iid_2_field",
         "test_item_ref_iid(",
     ] {
         assert!(header.contains(symbol), "missing {symbol}");
-    }
-}
-
-#[test]
-fn every_query_and_manager_terminal_has_an_explain_wrapper() {
-    let source = r#"format: typebridge.schema/v2
-attributes:
-  name: {value: string}
-  tag: {value: string}
-entities:
-  item:
-    owns:
-      name: {card: 1}
-      tag: {card: {min: 0, max: 3}, ordered: true}
-"#;
-    let authority = support::authority(source);
-    let schema = authority.resolved_schema();
-    let emitter = CEmitter::new();
-    let projection = project(
-        schema,
-        BindingTarget::C,
-        &ProjectionConfig::c(CSymbolPrefix::new("test").unwrap()),
-        &emitter.generator_handlers_for(schema),
-        &emitter.code_resources_for(schema).unwrap(),
-    )
-    .unwrap();
-    let package = emitter.emit(&projection, &authority).unwrap();
-    let header = package
-        .files()
-        .iter()
-        .filter(|(path, _)| path.ends_with(".h"))
-        .map(|(_, content)| String::from_utf8(content.clone()).unwrap())
-        .collect::<String>();
-    for scope in ["database", "read_transaction", "proxy"] {
-        for kind in [
-            "rows",
-            "first",
-            "page",
-            "count",
-            "exists",
-            "reduction",
-            "field_reduction",
-            "field_tuple_reduction",
-        ] {
-            let symbol = format!("test_{scope}_query_explain_{kind}(");
-            assert!(header.contains(&symbol), "missing {symbol}");
-        }
-    }
-    for scope in [
-        "database",
-        "read_transaction",
-        "write_transaction",
-        "proxy_connection",
-    ] {
-        for operation in ["all", "first", "count", "exists"] {
-            let symbol = format!("test_item_manager_{scope}_explain_{operation}(");
-            assert!(header.contains(&symbol), "missing {symbol}");
-        }
-    }
-    for scope in ["database", "write_transaction", "proxy_connection"] {
-        for operation in [
-            "insert",
-            "put",
-            "update",
-            "delete",
-            "delete_returning",
-            "delete_many_returning",
-        ] {
-            let symbol = format!("test_item_manager_{scope}_explain_{operation}(");
-            assert!(header.contains(&symbol), "missing {symbol}");
-        }
     }
 }
 
@@ -2619,7 +1939,6 @@ int main(void) {
         for standard in ["c11", "c17"] {
             invocations += 1;
             let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args([
                     "-Wall",
@@ -3022,38 +2341,15 @@ fn generated_header_and_source_are_strict_c11_and_c17_for_installed_compilers() 
         &consumer,
         r#"#include <acme/models.h>
 
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-
 _Static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "C ABI major changed");
 _Static_assert(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI minor changed");
 _Static_assert(sizeof(acme_membership_member_player_kind_t) == sizeof(uint32_t),
                "role-player kind ABI is not fixed-width");
 
 int main(void) {
-  type_bridge_status_t write_status;
-  acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
-  acme_membership_put_batch_result *acme_membership_put_result = NULL;
-  acme_membership_update_batch_result *acme_membership_update_result = NULL;
-  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
-  acme_person_record_put_batch_result *acme_person_record_put_result = NULL;
-  acme_person_record_update_batch_result *acme_person_record_update_result = NULL;
   const type_bridge_schema_package_t *package = 0;
   type_bridge_schema_package_t *opened_package = 0;
   type_bridge_execution_diagnostics_t *package_diagnostics = 0;
-  const type_bridge_database_t *database = 0;
-  const type_bridge_read_transaction_t *read_tx = 0;
-  const type_bridge_write_transaction_t *write_tx = 0;
-  const type_bridge_cancellation_t *cancellation = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   acme_person_record *person = 0;
   acme_person_record_create *create = 0;
@@ -3082,10 +2378,8 @@ int main(void) {
   acme_ratio_value *ratio_value = 0;
   acme_zoned_value *zoned_value = 0;
   type_bridge_byte_view_t text = {0};
-  const type_bridge_iid_t *iid = 0;
   int64_t scalar = 0;
   size_t field_count = 0;
-  uint64_t entity_count = 0;
 
   (void)acme_schema_package_open(&opened_package, &package_diagnostics);
   aliases_chunk.struct_size = sizeof(aliases_chunk);
@@ -3144,64 +2438,6 @@ int main(void) {
       membership, &membership_reference, &diagnostics);
   (void)acme_membership_member(membership, &member_player, &diagnostics);
 
-  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
-      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_database_put(
-      database, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_database_get_by_iid(
-      database, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_database_update(
-      database, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_database_delete_by_iid(
-      database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_person_record_database_count(
-      database, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)acme_person_record_read_transaction_get_by_iid(
-      read_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)acme_person_record_read_transaction_count(
-      read_tx, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
-      write_tx, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_write_transaction_put(
-      write_tx, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_write_transaction_get_by_iid(
-      write_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_write_transaction_update(
-      write_tx, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_write_transaction_delete_by_iid(
-      write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_person_record_write_transaction_count(
-      write_tx, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
-      database, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, put, acme_membership_database_put(
-      database, membership_create, NULL,  cancellation,&acme_membership_put_result, &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_database_get_by_iid(
-      database, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, update, acme_membership_database_update(
-      database, iid, membership_create, NULL,  cancellation,&acme_membership_update_result,
-      &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_database_delete_by_iid(
-      database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_membership_database_count(
-      database, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)acme_membership_read_transaction_get_by_iid(
-      read_tx, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)acme_membership_read_transaction_count(
-      read_tx, NULL,  cancellation, &entity_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_write_transaction_insert(
-      write_tx, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, put, acme_membership_write_transaction_put(
-      write_tx, membership_create, NULL,  cancellation,&acme_membership_put_result, &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_write_transaction_get_by_iid(
-      write_tx, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, update, acme_membership_write_transaction_update(
-      write_tx, iid, membership_create, NULL,  cancellation,&acme_membership_update_result,
-      &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_write_transaction_delete_by_iid(
-      write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_membership_write_transaction_count(
-      write_tx, NULL,  cancellation, &entity_count, &diagnostics);
   (void)acme_container_item_player_close(&item_player);
   (void)acme_membership_member_player_close(&member_player);
   (void)acme_membership_ref_close(&membership_reference);
@@ -3232,8 +2468,6 @@ int main(void) {
             for short_enums in [false, true] {
                 invocations += 1;
                 let mut command = Command::new(compiler);
-                // The legacy authoring layers, until the producers move to steps.
-                command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
                 command.arg(format!("-std={standard}")).args([
                     "-Wall",
                     "-Wextra",
@@ -3270,7 +2504,6 @@ int main(void) {
             stage.path(),
             &[
                 "/nologo".to_owned(),
-                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -3320,7 +2553,6 @@ fn generated_header_source_and_frame_are_strict_msvc_c17() {
         stage.path(),
         &[
             "/nologo".to_owned(),
-            "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
             "/TC".to_owned(),
             "/std:c17".to_owned(),
             "/W4".to_owned(),
@@ -3343,7 +2575,6 @@ fn generated_header_source_and_frame_are_strict_msvc_c17() {
         stage.path(),
         &[
             "/nologo".to_owned(),
-            "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
             "/TC".to_owned(),
             "/std:c17".to_owned(),
             "/analyze".to_owned(),
@@ -3501,1122 +2732,6 @@ fn ordered_generated_cmake_requires_the_current_abi() {
             ("4.0.0", false),
             ("1.12.0", false),
         ],
-    );
-}
-
-#[test]
-fn generated_query_facade_is_complete_and_function_pointer_compatible() {
-    let emitter = CEmitter::new();
-    let resources = emitter.code_resources().expect("C resources hash");
-    let (projection, authority) = projected(&resources);
-    let package = emitter
-        .emit(&projection, &authority)
-        .expect("C package emits");
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let runtime_include = runtime_include();
-    let generated_include = stage.path().join("include");
-    let consumer = stage.path().join("query-consumer.c");
-    fs::write(
-        &consumer,
-        r#"#include <string.h>
-
-#include <acme/models.h>
-
-typedef type_bridge_status_t (TYPE_BRIDGE_CALL *person_binding_open_fn)(
-    const acme_query_session *, acme_person_record_query_exact_binding **,
-    type_bridge_execution_diagnostics_t **);
-
-typedef struct application_row {
-  acme_person_record *person;
-  acme_actor_query_subtypes_result *actor;
-} application_row;
-
-#define EXERCISE_REMOTE(family, terminal, result)                              \
-  do {                                                                          \
-    acme_query_##family##_remote_pending *remote_pending = 0;                   \
-    acme_query_##family##_remote_claim *remote_claim = 0;                       \
-    (void)acme_query_remote_prepare_##family(                                   \
-        remote_context, terminal, cancellation, &remote_pending, &diagnostics); \
-    (void)acme_query_##family##_remote_pending_request_bytes(                   \
-        remote_pending, &remote_request);                                        \
-    (void)acme_query_##family##_remote_pending_response_snapshot_limit(         \
-        remote_pending, &remote_snapshot_limit);                                 \
-    (void)acme_query_##family##_remote_pending_claim(                           \
-        remote_pending, cancellation, &remote_claim, &diagnostics);             \
-    (void)acme_query_##family##_remote_claim_decode(                            \
-        remote_claim, cancellation, remote_response, &result, &diagnostics);    \
-    (void)acme_query_##family##_remote_claim_close(&remote_claim);              \
-    (void)acme_query_##family##_remote_pending_close(&remote_pending);          \
-  } while (0)
-
-int main(void) {
-  const type_bridge_schema_package_t *package = 0;
-  const type_bridge_database_t *database = 0;
-  const type_bridge_read_transaction_t *read_tx = 0;
-  const type_bridge_proxy_connection_t *proxy = 0;
-  const type_bridge_cancellation_t *cancellation = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_query_remote_context *remote_context = 0;
-  acme_query_session *session = 0;
-  acme_person_record_query_exact_binding *person = 0;
-  acme_person_record_query_subtypes_binding *people = 0;
-  acme_actor_query_subtypes_binding *actors = 0;
-  acme_dual_key_record_query_exact_binding *dual = 0;
-  acme_membership_query_exact_binding *membership = 0;
-  acme_person_query_exact_binding *function_person = 0;
-  acme_person_record_query_exact_one_selection *person_one = 0;
-  acme_actor_query_subtypes_collect_selection *actor_many = 0;
-  acme_query *query = 0;
-  acme_query *named_query = 0;
-  acme_query *filtered = 0;
-  acme_query *hidden = 0;
-  acme_query *crossed = 0;
-  acme_query_predicate *predicate = 0;
-  acme_query_predicate *role_predicate = 0;
-  acme_query_predicate *reachable = 0;
-  acme_query_predicate *combined = 0;
-  acme_query_order *order = 0;
-  acme_person_record_count_value_query_field *count_field = 0;
-  acme_person_record_ratio_value_query_field *ratio_field = 0;
-  acme_membership_member_query_role *member_role = 0;
-  acme_count_value *literal = 0;
-  const acme_query_order *orders[1];
-  acme_query_rows_terminal *one_terminal = 0;
-  acme_query_rows_terminal *rows_terminal = 0;
-  acme_query_first_terminal *first_terminal = 0;
-  acme_query_page_terminal *page_terminal = 0;
-  acme_query_count_terminal *count_terminal = 0;
-  acme_query_exists_terminal *exists_terminal = 0;
-  acme_query_rows_result *rows_result = 0;
-  acme_query_page_result *page_result = 0;
-  acme_query_count_result *count_result = 0;
-  acme_query_exists_result *exists_result = 0;
-  acme_query_reduction_terminal *reduction_terminal = 0;
-  acme_query_field_reduction_terminal *field_terminal = 0;
-  acme_query_field_tuple_reduction_terminal *tuple_terminal = 0;
-  acme_query_reduction_result *reduction_result = 0;
-  acme_query_field_reduction_result *field_result = 0;
-  acme_query_field_tuple_reduction_result *tuple_result = 0;
-  acme_qualifying_score *schema_function = 0;
-  acme_query_function_integer_input *function_input = 0;
-  acme_qualifying_score_query_call *function_call = 0;
-  acme_score *function_score = 0;
-  acme_qualifying_score_query_arguments_v1_t function_arguments;
-  acme_query_reducer_ref_v1_t reducers[2];
-  acme_query_field_group_ref_v1_t field_groups[2];
-  type_bridge_query_page_metadata_v1_t page_metadata;
-  type_bridge_query_reduced_value_metadata_v1_t reduced_metadata;
-  type_bridge_query_reduction_group_kind_t group_kind = 0;
-  type_bridge_byte_view_t output_name;
-  type_bridge_byte_view_t actor_output_name;
-  type_bridge_byte_view_t remote_request = {0, 0u};
-  type_bridge_byte_view_t remote_response = {0, 0u};
-  const uint8_t output_name_data[6] = { 'p', 'e', 'o', 'p', 'l', 'e' };
-  const uint8_t actor_output_name_data[6] = { 'a', 'c', 't', 'o', 'r', 's' };
-  size_t size_value = 0;
-  size_t remote_snapshot_limit = 0;
-  uint64_t count_value = 0;
-  uint64_t double_bits = 0;
-  int64_t long_value = 0;
-  uint8_t exists_value = 0;
-  application_row app;
-  person_binding_open_fn open_person = &acme_person_record_query_exact_binding_open;
-
-  output_name.data = output_name_data;
-  output_name.length = sizeof(output_name_data);
-  actor_output_name.data = actor_output_name_data;
-  actor_output_name.length = sizeof(actor_output_name_data);
-  orders[0] = order;
-  app.person = 0;
-  app.actor = 0;
-
-  (void)open_person(session, &person, &diagnostics);
-  (void)acme_query_session_open(package, &session, &diagnostics);
-  (void)acme_person_record_query_subtypes_binding_open(
-      session, &people, &diagnostics);
-  (void)acme_actor_query_subtypes_binding_open(session, &actors, &diagnostics);
-  (void)acme_dual_key_record_query_exact_binding_open(
-      session, &dual, &diagnostics);
-  (void)acme_membership_query_exact_binding_open(
-      session, &membership, &diagnostics);
-  (void)acme_person_query_exact_binding_open(
-      session, &function_person, &diagnostics);
-  (void)acme_person_record_query_exact_binding_iid(
-      person, NULL, &predicate, &diagnostics);
-  (void)acme_person_record_count_value_query_field_from_exact(
-      person, &count_field, &diagnostics);
-  (void)acme_person_record_ratio_value_query_field_from_exact(
-      person, &ratio_field, &diagnostics);
-  (void)acme_query_integer_field_compare_field(
-      acme_person_record_count_value_query_field_integer_field_ref(count_field),
-      TYPE_BRIDGE_QUERY_COMPARE_EQUAL,
-      acme_person_record_count_value_query_field_integer_field_ref(count_field),
-      &predicate, &diagnostics);
-  (void)acme_person_record_count_value_query_field_compare_value(
-      count_field, TYPE_BRIDGE_QUERY_COMPARE_EQUAL, literal,
-      &predicate, &diagnostics);
-  (void)acme_person_record_count_value_query_field_presence(
-      count_field, 1u, &predicate, &diagnostics);
-  (void)acme_person_record_count_value_query_field_order(
-      count_field, TYPE_BRIDGE_QUERY_SORT_ASCENDING,
-      &order, &diagnostics);
-  (void)acme_membership_member_query_role_from_exact(
-      membership, &member_role, &diagnostics);
-  {
-    acme_membership_member_query_role_player_binding_v1_t player =
-        acme_membership_member_query_role_player_person_record_exact(person);
-    acme_membership_member_query_role_player_binding_v1_t other =
-        acme_membership_member_query_role_player_dual_key_record_exact(dual);
-    acme_membership_query_reachable_endpoint_v1_t source =
-        acme_membership_query_reachable_endpoint_v1_t_from_member(player);
-    acme_membership_query_reachable_endpoint_v1_t target =
-        acme_membership_query_reachable_endpoint_v1_t_from_member(other);
-    (void)acme_membership_member_query_role_links(
-        member_role, player, &role_predicate, &diagnostics);
-    (void)acme_membership_query_reachable(
-        session, source, target, 1u, 4u, &reachable, &diagnostics);
-  }
-  (void)acme_query_predicate_and(
-      predicate, role_predicate, &combined, &diagnostics);
-  (void)acme_query_predicate_or(
-      combined, reachable, &predicate, &diagnostics);
-  (void)acme_query_predicate_not(predicate, &combined, &diagnostics);
-
-  (void)acme_qualifying_score_query_open(
-      session, &schema_function, &diagnostics);
-  (void)acme_score_query_function_input_open(
-      session, function_score, &function_input, &diagnostics);
-  memset(&function_arguments, 0, sizeof(function_arguments));
-  function_arguments.header.struct_size = sizeof(function_arguments);
-  function_arguments.header.version = TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION;
-  function_arguments.argument_person =
-      acme_person_query_function_argument_v1_t_from_person_exact(function_person);
-  function_arguments.argument_minimum =
-      acme_query_function_integer_argument_from_input(function_input);
-  (void)acme_qualifying_score_query_call_open(
-      schema_function, &function_arguments, &function_call, &diagnostics);
-
-  (void)acme_person_record_query_exact_one_selection_open(
-      person, &person_one, &diagnostics);
-  (void)acme_actor_query_subtypes_collect_selection_open(
-      actors, 1u, orders, 1u, &actor_many, &diagnostics);
-  (void)acme_query_positional_1(
-      session, acme_person_record_query_exact_one_selection_ref(person_one),
-      &query, &diagnostics);
-  (void)acme_query_named_2(
-      session, output_name,
-      acme_person_record_query_exact_one_selection_ref(person_one),
-      actor_output_name, acme_actor_query_subtypes_collect_selection_ref(actor_many),
-      &named_query, &diagnostics);
-  (void)acme_query_where(named_query, combined, &filtered, &diagnostics);
-  (void)acme_query_match(
-      filtered, acme_dual_key_record_query_exact_binding_ref(dual),
-      &hidden, &diagnostics);
-  (void)acme_query_allow_cross_join(
-      hidden, acme_person_record_query_exact_binding_ref(person),
-      acme_dual_key_record_query_exact_binding_ref(dual),
-      &crossed, &diagnostics);
-
-  (void)acme_query_one(query, orders, 1u, &one_terminal, &diagnostics);
-  (void)acme_query_first(query, orders, 1u, &first_terminal, &diagnostics);
-  (void)acme_query_rows(query, orders, 1u, 0u, 16u, &rows_terminal, &diagnostics);
-  {
-    acme_query_root_v1_t root =
-        acme_person_record_query_exact_binding_root(query, person);
-    (void)acme_query_page_by(
-        root, orders, 1u, 0u, 16u, 1u, &page_terminal, &diagnostics);
-    (void)acme_query_count_by(root, &count_terminal, &diagnostics);
-    (void)acme_query_exists_by(root, &exists_terminal, &diagnostics);
-    reducers[0] = acme_query_reducer_count();
-    reducers[1] =
-        acme_person_record_count_value_query_field_reduce_sum_integer_64(count_field);
-    field_groups[0] =
-        acme_person_record_count_value_query_field_reduction_group_slot_v1_t_from(
-            count_field);
-    field_groups[1] =
-        acme_person_record_ratio_value_query_field_reduction_group_slot_v1_t_from(
-            ratio_field);
-    (void)acme_query_reduce(
-        root, reducers, 2u, &reduction_terminal, &diagnostics);
-    (void)acme_query_reduce_grouped(
-        root,
-        acme_person_record_query_exact_reduction_group_slot_v1_t_from(person),
-        reducers, 2u, &reduction_terminal, &diagnostics);
-    (void)acme_query_reduce_field(
-        root, field_groups[0], reducers, 2u, &field_terminal, &diagnostics);
-    (void)acme_query_reduce_fields(
-        root, field_groups, 2u, reducers, 2u, &tuple_terminal, &diagnostics);
-  }
-
-  (void)acme_database_query_execute_rows(
-      database, rows_terminal, 0, cancellation, &rows_result, &diagnostics);
-  (void)acme_database_query_execute_first(
-      database, first_terminal, 0, cancellation, &rows_result, &diagnostics);
-  (void)acme_read_transaction_query_execute_page(
-      read_tx, page_terminal, 0, cancellation, &page_result, &diagnostics);
-  (void)acme_database_query_execute_count(
-      database, count_terminal, 0, cancellation, &count_result, &diagnostics);
-  (void)acme_database_query_execute_exists(
-      database, exists_terminal, 0, cancellation, &exists_result, &diagnostics);
-  (void)acme_database_query_execute_reduction(
-      database, reduction_terminal, 0, cancellation, &reduction_result,
-      &diagnostics);
-  (void)acme_database_query_execute_field_reduction(
-      database, field_terminal, 0, cancellation, &field_result, &diagnostics);
-  (void)acme_database_query_execute_field_tuple_reduction(
-      database, tuple_terminal, 0, cancellation, &tuple_result, &diagnostics);
-  (void)acme_proxy_query_execute_rows(
-      proxy, rows_terminal, 0, cancellation, &rows_result, &diagnostics);
-  (void)acme_proxy_query_execute_page(
-      proxy, page_terminal, 0, cancellation, &page_result, &diagnostics);
-  (void)acme_proxy_query_execute_field_tuple_reduction(
-      proxy, tuple_terminal, 0, cancellation, &tuple_result, &diagnostics);
-
-  (void)acme_query_remote_context_open(
-      package, output_name, 0, &remote_context, &diagnostics);
-  EXERCISE_REMOTE(rows, rows_terminal, rows_result);
-  EXERCISE_REMOTE(first, first_terminal, rows_result);
-  EXERCISE_REMOTE(page, page_terminal, page_result);
-  EXERCISE_REMOTE(count, count_terminal, count_result);
-  EXERCISE_REMOTE(exists, exists_terminal, exists_result);
-  EXERCISE_REMOTE(reduction, reduction_terminal, reduction_result);
-  EXERCISE_REMOTE(field_reduction, field_terminal, field_result);
-  EXERCISE_REMOTE(field_tuple_reduction, tuple_terminal, tuple_result);
-  (void)acme_query_remote_context_close(&remote_context);
-
-  (void)acme_query_result_row_count(
-      acme_query_rows_result_ref(rows_result), &size_value, &diagnostics);
-  (void)acme_query_page_metadata(page_result, &page_metadata, &diagnostics);
-  (void)acme_query_count_result_value(count_result, &count_value, &diagnostics);
-  (void)acme_query_exists_result_value(exists_result, &exists_value, &diagnostics);
-  {
-    acme_person_record_query_exact_one_result_slot_v1_t person_slot =
-        acme_person_record_query_exact_one_result_slot_v1_t_rows(rows_result, 0u);
-    acme_actor_query_subtypes_collect_result_slot_v1_t actor_slot =
-        acme_actor_query_subtypes_collect_result_slot_v1_t_page(page_result, 1u);
-    (void)acme_person_record_query_exact_one_at(
-        person_slot, 0u, &app.person, &diagnostics);
-    (void)acme_actor_query_subtypes_collect_count(
-        actor_slot, 0u, &size_value, &diagnostics);
-    (void)acme_actor_query_subtypes_collect_at(
-        actor_slot, 0u, 0u, &app.actor, &diagnostics);
-    (void)acme_actor_query_subtypes_result_as_person_record(
-        app.actor, &app.person, &diagnostics);
-  }
-  {
-    acme_query_reduction_result_ref_v1_t reduction =
-        acme_query_reduction_result_ref(reduction_result);
-    acme_person_record_query_exact_reduction_group_slot_v1_t thing_group =
-        acme_person_record_query_exact_reduction_group_slot_v1_t_thing(reduction);
-    acme_person_record_count_value_query_field_reduction_group_slot_v1_t field_group =
-        acme_person_record_count_value_query_field_reduction_group_slot_v1_t_from_result(
-            reduction, 0u);
-    (void)acme_query_reduction_result_row_count(
-        reduction, &size_value, &diagnostics);
-    (void)acme_query_reduction_group_kind(
-        reduction, 0u, &group_kind, &diagnostics);
-    (void)acme_query_reduction_group_field_count(
-        reduction, 0u, &size_value, &diagnostics);
-    (void)acme_person_record_query_exact_reduction_group_slot_v1_t_thing_at(
-        thing_group, 0u, &app.person, &diagnostics);
-    (void)acme_person_record_count_value_query_field_reduction_group_slot_v1_t_value(
-        field_group, 0u, &literal, &diagnostics);
-    (void)acme_query_reduced_count_value(
-        acme_query_reduced_count_slot(reduction, 0u), 0u,
-        &count_value, &diagnostics);
-    (void)acme_query_reduced_integer_64_metadata(
-        acme_query_reduced_integer_64_slot(reduction, 1u), 0u,
-        &reduced_metadata, &diagnostics);
-    (void)acme_query_reduced_integer_64_value(
-        acme_query_reduced_integer_64_slot(reduction, 1u), 0u,
-        &long_value, &diagnostics);
-    (void)acme_query_reduced_double_64_metadata(
-        acme_query_reduced_double_64_slot(reduction, 1u), 0u,
-        &reduced_metadata, &diagnostics);
-    (void)acme_query_reduced_double_64_bits(
-        acme_query_reduced_double_64_slot(reduction, 1u), 0u,
-        &double_bits, &diagnostics);
-  }
-
-  (void)acme_query_field_tuple_reduction_result_close(&tuple_result);
-  (void)acme_query_field_reduction_result_close(&field_result);
-  (void)acme_query_reduction_result_close(&reduction_result);
-  (void)acme_query_exists_result_close(&exists_result);
-  (void)acme_query_count_result_close(&count_result);
-  (void)acme_query_page_result_close(&page_result);
-  (void)acme_query_rows_result_close(&rows_result);
-  (void)acme_qualifying_score_query_call_close(&function_call);
-  (void)acme_query_function_integer_input_close(&function_input);
-  (void)acme_qualifying_score_query_close(&schema_function);
-  (void)acme_query_field_tuple_reduction_terminal_close(&tuple_terminal);
-  (void)acme_query_field_reduction_terminal_close(&field_terminal);
-  (void)acme_query_reduction_terminal_close(&reduction_terminal);
-  (void)acme_query_exists_terminal_close(&exists_terminal);
-  (void)acme_query_count_terminal_close(&count_terminal);
-  (void)acme_query_page_terminal_close(&page_terminal);
-  (void)acme_query_first_terminal_close(&first_terminal);
-  (void)acme_query_rows_terminal_close(&rows_terminal);
-  (void)acme_query_rows_terminal_close(&one_terminal);
-  (void)acme_query_close(&crossed);
-  (void)acme_query_close(&hidden);
-  (void)acme_query_close(&filtered);
-  (void)acme_query_close(&named_query);
-  (void)acme_query_close(&query);
-  (void)acme_actor_query_subtypes_collect_selection_close(&actor_many);
-  (void)acme_person_record_query_exact_one_selection_close(&person_one);
-  (void)acme_membership_member_query_role_close(&member_role);
-  (void)acme_person_record_ratio_value_query_field_close(&ratio_field);
-  (void)acme_person_record_count_value_query_field_close(&count_field);
-  (void)acme_query_order_close(&order);
-  (void)acme_query_predicate_close(&combined);
-  (void)acme_query_predicate_close(&reachable);
-  (void)acme_query_predicate_close(&role_predicate);
-  (void)acme_query_predicate_close(&predicate);
-  (void)acme_membership_query_exact_binding_close(&membership);
-  (void)acme_person_query_exact_binding_close(&function_person);
-  (void)acme_dual_key_record_query_exact_binding_close(&dual);
-  (void)acme_actor_query_subtypes_binding_close(&actors);
-  (void)acme_person_record_query_subtypes_binding_close(&people);
-  (void)acme_person_record_query_exact_binding_close(&person);
-  (void)acme_query_session_close(&session);
-  return app.person != 0 || app.actor != 0 || exists_value != 0u;
-}
-"#,
-    )
-    .expect("query facade consumer is written");
-
-    let mut invocations = 0;
-    for (compiler, standard) in [
-        ("gcc", "c11"),
-        ("gcc", "c17"),
-        ("clang", "c11"),
-        ("clang", "c17"),
-        ("g++", "c++17"),
-        ("clang++", "c++17"),
-    ] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        invocations += 1;
-        let mut command = Command::new(compiler);
-        // The legacy authoring layers, until the producers move to steps.
-        command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
-        command.arg(format!("-std={standard}")).args([
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pedantic-errors",
-            "-fsyntax-only",
-            "-x",
-            if standard == "c++17" { "c++" } else { "c" },
-        ]);
-        let output = command
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&consumer)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} rejected the complete generated query facade under {standard}:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    #[cfg(windows)]
-    {
-        for (language, standard) in [("/TC", "/std:c17"), ("/TP", "/std:c++17")] {
-            invocations += 1;
-            let output = msvc_cl(
-                stage.path(),
-                &[
-                    "/nologo".to_owned(),
-                    "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
-                    language.to_owned(),
-                    standard.to_owned(),
-                    "/W4".to_owned(),
-                    "/WX".to_owned(),
-                    "/Zs".to_owned(),
-                    format!("/I{}", runtime_include.display()),
-                    format!("/I{}", generated_include.display()),
-                    consumer.display().to_string(),
-                ],
-            );
-            assert!(
-                output.status.success(),
-                "MSVC cl rejected the complete generated query facade under {standard}:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-        }
-    }
-    assert!(invocations > 0, "no supported C/C++ compiler was available");
-}
-
-#[test]
-fn generated_query_facade_executes_provider_free_through_the_generic_abi() {
-    let emitter = CEmitter::new();
-    let resources = emitter.code_resources().expect("C resources hash");
-    let (projection, authority) = projected(&resources);
-    let package = emitter
-        .emit(&projection, &authority)
-        .expect("C package emits");
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let consumer = stage.path().join("query-provider-free.c");
-    fs::write(
-        &consumer,
-        r#"#include <acme/models.h>
-
-static int valid = 1;
-static size_t binding_calls = 0u;
-static size_t query_calls = 0u;
-static size_t where_calls = 0u;
-static size_t terminal_calls = 0u;
-static const type_bridge_projected_token_v1_t *person_model = NULL;
-static const type_bridge_projected_token_v1_t *membership_model = NULL;
-static const type_bridge_projected_token_v1_t *member_role_token = NULL;
-
-#define HANDLE(type, value) ((type *)(uintptr_t)(value))
-
-static void clear_diagnostics(
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (out_diagnostics == NULL) {
-    valid = 0;
-  } else {
-    *out_diagnostics = NULL;
-  }
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_session_open(
-    const type_bridge_schema_package_t *package,
-    type_bridge_query_session_t **out_session,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (package != HANDLE(type_bridge_schema_package_t, 1u) || out_session == NULL) {
-    valid = 0;
-  } else {
-    *out_session = HANDLE(type_bridge_query_session_t, 2u);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_session_close(
-    type_bridge_query_session_t **session) {
-  if (session == NULL || *session != HANDLE(type_bridge_query_session_t, 2u)) {
-    valid = 0;
-  } else {
-    *session = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_binding_open(
-    const type_bridge_query_session_t *session,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_query_match_mode_t mode,
-    type_bridge_query_binding_t **out_binding,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  ++binding_calls;
-  if (session != HANDLE(type_bridge_query_session_t, 2u) || model == NULL ||
-      mode != TYPE_BRIDGE_QUERY_MATCH_EXACT || out_binding == NULL) {
-    valid = 0;
-  }
-  if (binding_calls == 1u) {
-    person_model = model;
-  } else if (binding_calls == 2u && model != person_model) {
-    valid = 0;
-  } else if (binding_calls == 3u) {
-    membership_model = model;
-    if (membership_model == person_model) {
-      valid = 0;
-    }
-  }
-  if (out_binding != NULL) {
-    *out_binding = HANDLE(type_bridge_query_binding_t, 10u + binding_calls);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_binding_close(
-    type_bridge_query_binding_t **binding) {
-  if (binding == NULL || *binding == NULL) {
-    valid = 0;
-  } else {
-    *binding = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_role_open(
-    const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *role,
-    type_bridge_query_role_t **out_role,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (binding != HANDLE(type_bridge_query_binding_t, 13u) || role == NULL ||
-      out_role == NULL || membership_model == NULL) {
-    valid = 0;
-  } else {
-    member_role_token = role;
-    *out_role = HANDLE(type_bridge_query_role_t, 20u);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_role_close(
-    type_bridge_query_role_t **role) {
-  if (role == NULL || *role != HANDLE(type_bridge_query_role_t, 20u)) {
-    valid = 0;
-  } else {
-    *role = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_role_links(
-    const type_bridge_query_role_t *role,
-    const type_bridge_projected_token_v1_t *expected_role,
-    const type_bridge_query_binding_t *player,
-    const type_bridge_projected_token_v1_t *expected_player_model,
-    type_bridge_query_match_mode_t expected_player_mode,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (role != HANDLE(type_bridge_query_role_t, 20u) ||
-      expected_role != member_role_token ||
-      player != HANDLE(type_bridge_query_binding_t, 11u) ||
-      expected_player_model != person_model ||
-      expected_player_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-      out_predicate == NULL) {
-    valid = 0;
-  } else {
-    *out_predicate = HANDLE(type_bridge_query_predicate_t, 30u);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_session_reachable(
-    const type_bridge_query_session_t *session,
-    const type_bridge_projected_token_v1_t *relation,
-    const type_bridge_projected_token_v1_t *from_role,
-    const type_bridge_projected_token_v1_t *to_role,
-    const type_bridge_query_binding_t *source,
-    const type_bridge_projected_token_v1_t *expected_source_model,
-    type_bridge_query_match_mode_t expected_source_mode,
-    const type_bridge_query_binding_t *target,
-    const type_bridge_projected_token_v1_t *expected_target_model,
-    type_bridge_query_match_mode_t expected_target_mode,
-    uint8_t min_depth, uint8_t max_depth,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (session != HANDLE(type_bridge_query_session_t, 2u) ||
-      relation != membership_model || from_role != member_role_token ||
-      to_role != member_role_token ||
-      source != HANDLE(type_bridge_query_binding_t, 11u) ||
-      target != HANDLE(type_bridge_query_binding_t, 12u) ||
-      expected_source_model != person_model ||
-      expected_target_model != person_model ||
-      expected_source_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-      expected_target_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-      min_depth != 1u || max_depth != 4u || out_predicate == NULL) {
-    valid = 0;
-  } else {
-    *out_predicate = HANDLE(type_bridge_query_predicate_t, 30u);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_predicate_close(
-    type_bridge_query_predicate_t **predicate) {
-  if (predicate == NULL || *predicate != HANDLE(type_bridge_query_predicate_t, 30u)) {
-    valid = 0;
-  } else {
-    *predicate = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_selection_open(
-    const type_bridge_query_selection_descriptor_v1_t *descriptor,
-    type_bridge_query_selection_t **out_selection,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  if (descriptor == NULL ||
-      descriptor->struct_size != sizeof(*descriptor) ||
-      descriptor->version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
-      descriptor->binding != HANDLE(type_bridge_query_binding_t, 11u) ||
-      descriptor->expected_model != person_model ||
-      descriptor->expected_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-      descriptor->kind != TYPE_BRIDGE_QUERY_SELECTION_ONE ||
-      descriptor->distinct != 0u || descriptor->sorts != NULL ||
-      descriptor->sort_count != 0u || out_selection == NULL) {
-    valid = 0;
-  } else {
-    *out_selection = HANDLE(type_bridge_query_selection_t, 40u);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_selection_close(
-    type_bridge_query_selection_t **selection) {
-  if (selection == NULL || *selection != HANDLE(type_bridge_query_selection_t, 40u)) {
-    valid = 0;
-  } else {
-    *selection = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_open(
-    const type_bridge_query_session_t *session,
-    const type_bridge_query_descriptor_v1_t *descriptor,
-    type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  ++query_calls;
-  if (session != HANDLE(type_bridge_query_session_t, 2u) || descriptor == NULL ||
-      descriptor->struct_size != sizeof(*descriptor) ||
-      descriptor->version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
-      descriptor->slot_count != 1u || descriptor->slots == NULL ||
-      descriptor->slots[0].selection != HANDLE(type_bridge_query_selection_t, 40u) ||
-      descriptor->slots[0].expected_model != person_model ||
-      descriptor->slots[0].expected_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-      descriptor->slots[0].expected_kind != TYPE_BRIDGE_QUERY_SELECTION_ONE ||
-      out_query == NULL) {
-    valid = 0;
-  }
-  if (query_calls == 1u) {
-    if (descriptor->shape_kind != TYPE_BRIDGE_QUERY_SHAPE_POSITIONAL ||
-        descriptor->slots[0].name.data != NULL ||
-        descriptor->slots[0].name.length != 0u) {
-      valid = 0;
-    }
-  } else if (query_calls == 2u) {
-    static const uint8_t expected_name[6] = { 'p', 'e', 'r', 's', 'o', 'n' };
-    size_t index;
-    if (descriptor->shape_kind != TYPE_BRIDGE_QUERY_SHAPE_NAMED ||
-        descriptor->slots[0].name.length != sizeof(expected_name) ||
-        descriptor->slots[0].name.data == NULL) {
-      valid = 0;
-    } else {
-      for (index = 0u; index < sizeof(expected_name); ++index) {
-        if (descriptor->slots[0].name.data[index] != expected_name[index]) {
-          valid = 0;
-        }
-      }
-    }
-  } else {
-    valid = 0;
-  }
-  if (out_query != NULL) {
-    *out_query = HANDLE(type_bridge_query_t, 50u + query_calls);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_where(
-    const type_bridge_query_t *query,
-    const type_bridge_query_predicate_t *predicate,
-    type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  ++where_calls;
-  if (query != HANDLE(type_bridge_query_t, 52u) ||
-      predicate != HANDLE(type_bridge_query_predicate_t, 30u) ||
-      out_query == NULL) {
-    valid = 0;
-  } else {
-    *out_query = HANDLE(type_bridge_query_t, 60u + where_calls);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_close(
-    type_bridge_query_t **query) {
-  if (query == NULL || *query == NULL) {
-    valid = 0;
-  } else {
-    *query = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_terminal_open(
-    const type_bridge_query_t *query,
-    const type_bridge_query_terminal_descriptor_v1_t *descriptor,
-    type_bridge_query_terminal_t **out_terminal,
-    type_bridge_execution_diagnostics_t **out_diagnostics) {
-  ++terminal_calls;
-  if (descriptor == NULL || descriptor->struct_size != sizeof(*descriptor) ||
-      descriptor->version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
-      out_terminal == NULL) {
-    valid = 0;
-  }
-  if (terminal_calls == 1u) {
-    if (query != HANDLE(type_bridge_query_t, 62u) ||
-        descriptor->kind != TYPE_BRIDGE_QUERY_TERMINAL_ROWS ||
-        descriptor->cardinality != TYPE_BRIDGE_QUERY_ROWS_BOUNDED_MANY ||
-        descriptor->root != NULL || descriptor->expected_root_model != NULL ||
-        descriptor->expected_root_mode != 0u || descriptor->offset != 0u ||
-        descriptor->limit != 8u || descriptor->include_total != 0u) {
-      valid = 0;
-    }
-  } else if (terminal_calls == 2u) {
-    if (query != HANDLE(type_bridge_query_t, 51u) ||
-        descriptor->kind != TYPE_BRIDGE_QUERY_TERMINAL_PAGE ||
-        descriptor->root != HANDLE(type_bridge_query_binding_t, 12u) ||
-        descriptor->expected_root_model != person_model ||
-        descriptor->expected_root_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-        descriptor->offset != 2u || descriptor->limit != 4u ||
-        descriptor->include_total != 1u) {
-      valid = 0;
-    }
-  } else if (terminal_calls == 3u) {
-    if (query != HANDLE(type_bridge_query_t, 51u) ||
-        descriptor->kind != TYPE_BRIDGE_QUERY_TERMINAL_COUNT ||
-        descriptor->root != HANDLE(type_bridge_query_binding_t, 12u) ||
-        descriptor->expected_root_model != person_model ||
-        descriptor->expected_root_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT) {
-      valid = 0;
-    }
-  } else if (terminal_calls == 4u) {
-    if (query != HANDLE(type_bridge_query_t, 51u) ||
-        descriptor->kind != TYPE_BRIDGE_QUERY_TERMINAL_REDUCE ||
-        descriptor->cardinality != TYPE_BRIDGE_QUERY_ROWS_BOUNDED_MANY ||
-        descriptor->root != HANDLE(type_bridge_query_binding_t, 12u) ||
-        descriptor->expected_root_model != person_model ||
-        descriptor->expected_root_mode != TYPE_BRIDGE_QUERY_MATCH_EXACT ||
-        descriptor->sorts != NULL || descriptor->sort_count != 0u ||
-        descriptor->offset != 0u || descriptor->limit != 0u ||
-        descriptor->include_total != 0u || descriptor->group_binding != NULL ||
-        descriptor->expected_group_model != NULL ||
-        descriptor->expected_group_mode != 0u ||
-        descriptor->group_fields != NULL || descriptor->group_field_count != 0u ||
-        descriptor->reducers == NULL || descriptor->reducer_count != 1u ||
-        descriptor->reducers[0].struct_size != sizeof(type_bridge_query_reducer_v1_t) ||
-        descriptor->reducers[0].version != TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION ||
-        descriptor->reducers[0].kind != TYPE_BRIDGE_QUERY_REDUCER_COUNT ||
-        descriptor->reducers[0].input != NULL ||
-        descriptor->reducers[0].expected_field != NULL) {
-      valid = 0;
-    }
-  } else {
-    valid = 0;
-  }
-  if (out_terminal != NULL) {
-    *out_terminal = HANDLE(type_bridge_query_terminal_t, 70u + terminal_calls);
-  }
-  clear_diagnostics(out_diagnostics);
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_query_terminal_close(
-    type_bridge_query_terminal_t **terminal) {
-  if (terminal == NULL || *terminal == NULL) {
-    valid = 0;
-  } else {
-    *terminal = NULL;
-  }
-  return TYPE_BRIDGE_STATUS_OK;
-}
-
-int main(void) {
-  const type_bridge_schema_package_t *package =
-      HANDLE(type_bridge_schema_package_t, 1u);
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  acme_query_session *session = NULL;
-  acme_person_record_query_exact_binding *person = NULL;
-  acme_person_record_query_exact_binding *sibling = NULL;
-  acme_membership_query_exact_binding *membership = NULL;
-  acme_membership_member_query_role *role = NULL;
-  acme_query_predicate *predicate = NULL;
-  acme_query_predicate *reachable = NULL;
-  acme_person_record_query_exact_one_selection *selection = NULL;
-  acme_query *positional = NULL;
-  acme_query *named = NULL;
-  acme_query *branch_a = NULL;
-  acme_query *branch_b = NULL;
-  acme_query_rows_terminal *rows = NULL;
-  acme_query_page_terminal *page = NULL;
-  acme_query_count_terminal *count = NULL;
-  acme_query_reduction_terminal *reduction = NULL;
-  acme_query_reducer_ref_v1_t reducer;
-  type_bridge_byte_view_t name;
-  const uint8_t name_data[6] = { 'p', 'e', 'r', 's', 'o', 'n' };
-  type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
-
-  name.data = name_data;
-  name.length = sizeof(name_data);
-  status |= acme_query_session_open(package, &session, &diagnostics);
-  status |= acme_person_record_query_exact_binding_open(
-      session, &person, &diagnostics);
-  status |= acme_person_record_query_exact_binding_open(
-      session, &sibling, &diagnostics);
-  status |= acme_membership_query_exact_binding_open(
-      session, &membership, &diagnostics);
-  if ((const void *)person == (const void *)sibling) {
-    valid = 0;
-  }
-  status |= acme_membership_member_query_role_from_exact(
-      membership, &role, &diagnostics);
-  {
-    acme_membership_member_query_role_player_binding_v1_t player =
-        acme_membership_member_query_role_player_person_record_exact(person);
-    acme_membership_member_query_role_player_binding_v1_t target_player =
-        acme_membership_member_query_role_player_person_record_exact(sibling);
-    acme_membership_query_reachable_endpoint_v1_t source =
-        acme_membership_query_reachable_endpoint_v1_t_from_member(player);
-    acme_membership_query_reachable_endpoint_v1_t target =
-        acme_membership_query_reachable_endpoint_v1_t_from_member(target_player);
-    status |= acme_membership_member_query_role_links(
-        role, player, &predicate, &diagnostics);
-    status |= acme_membership_query_reachable(
-        session, source, target, 1u, 4u, &reachable, &diagnostics);
-  }
-  status |= acme_person_record_query_exact_one_selection_open(
-      person, &selection, &diagnostics);
-  status |= acme_query_positional_1(
-      session, acme_person_record_query_exact_one_selection_ref(selection),
-      &positional, &diagnostics);
-  status |= acme_query_named_1(
-      session, name,
-      acme_person_record_query_exact_one_selection_ref(selection),
-      &named, &diagnostics);
-  status |= acme_query_where(named, predicate, &branch_a, &diagnostics);
-  status |= acme_query_where(named, predicate, &branch_b, &diagnostics);
-  status |= acme_query_close(&branch_a);
-  status |= acme_query_rows(
-      branch_b, NULL, 0u, 0u, 8u, &rows, &diagnostics);
-  {
-    acme_query_root_v1_t root =
-        acme_person_record_query_exact_binding_root(positional, sibling);
-    status |= acme_query_page_by(
-        root, NULL, 0u, 2u, 4u, 1u, &page, &diagnostics);
-    status |= acme_query_count_by(root, &count, &diagnostics);
-    reducer = acme_query_reducer_count();
-    status |= acme_query_reduce(
-        root, &reducer, 1u, &reduction, &diagnostics);
-  }
-
-  status |= acme_query_reduction_terminal_close(&reduction);
-  status |= acme_query_count_terminal_close(&count);
-  status |= acme_query_page_terminal_close(&page);
-  status |= acme_query_rows_terminal_close(&rows);
-  status |= acme_query_close(&branch_b);
-  status |= acme_query_close(&named);
-  status |= acme_query_close(&positional);
-  status |= acme_person_record_query_exact_one_selection_close(&selection);
-  status |= acme_query_predicate_close(&reachable);
-  status |= acme_query_predicate_close(&predicate);
-  status |= acme_membership_member_query_role_close(&role);
-  status |= acme_membership_query_exact_binding_close(&membership);
-  status |= acme_person_record_query_exact_binding_close(&sibling);
-  status |= acme_person_record_query_exact_binding_close(&person);
-  status |= acme_query_session_close(&session);
-
-  return status == TYPE_BRIDGE_STATUS_OK && diagnostics == NULL && valid != 0 &&
-                 binding_calls == 3u && query_calls == 2u &&
-                 where_calls == 2u && terminal_calls == 4u
-             ? 0
-             : 1;
-}
-"#,
-    )
-    .expect("provider-free generated query consumer is written");
-
-    let runtime_include = runtime_include();
-    let generated_include = stage.path().join("include");
-    let generated_source = stage.path().join("src/models.c");
-    let mut invocations = 0;
-    #[cfg(unix)]
-    for (compiler, standard) in [
-        ("gcc", "c11"),
-        ("gcc", "c17"),
-        ("clang", "c11"),
-        ("clang", "c17"),
-    ] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        invocations += 1;
-        let executable = stage
-            .path()
-            .join(format!("query-provider-free-{compiler}-{standard}"));
-        let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .arg(format!("-std={standard}"))
-            .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
-            .args(DEAD_STRIP_COMPILE_FLAGS)
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&generated_source)
-            .arg(&consumer)
-            .arg(DEAD_STRIP_LINK_FLAG)
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} could not link the provider-free query probe under {standard}:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        let output = Command::new(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
-        assert!(
-            output.status.success(),
-            "{compiler}'s provider-free query probe failed under {standard} with {}:\nstdout:\n{}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    #[cfg(unix)]
-    for (c_compiler, cpp_compiler) in [("gcc", "g++"), ("clang", "clang++")] {
-        if !command_exists(c_compiler) || !command_exists(cpp_compiler) {
-            continue;
-        }
-        invocations += 1;
-        let generated_object = stage.path().join(format!("query-{c_compiler}-models.o"));
-        let consumer_object = stage
-            .path()
-            .join(format!("query-{cpp_compiler}-consumer.o"));
-        let executable = stage
-            .path()
-            .join(format!("query-provider-free-{cpp_compiler}"));
-        let output = Command::new(c_compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args([
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-            ])
-            .args(DEAD_STRIP_COMPILE_FLAGS)
-            .arg("-c")
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&generated_source)
-            .arg("-o")
-            .arg(&generated_object)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {c_compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{c_compiler} could not compile the generated provider-free package source:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        let output = Command::new(cpp_compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args([
-                "-std=c++17",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-            ])
-            .args(DEAD_STRIP_COMPILE_FLAGS)
-            .args(["-x", "c++", "-c"])
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&consumer)
-            .arg("-o")
-            .arg(&consumer_object)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {cpp_compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{cpp_compiler} rejected the executable provider-free C++17 consumer:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        let output = Command::new(cpp_compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .arg(&generated_object)
-            .arg(&consumer_object)
-            .arg(DEAD_STRIP_LINK_FLAG)
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to link with {cpp_compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{cpp_compiler} could not link the provider-free C++17 query probe:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        let output = Command::new(&executable)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
-        assert!(
-            output.status.success(),
-            "{cpp_compiler}'s provider-free C++17 query probe failed with {}:\nstdout:\n{}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    #[cfg(windows)]
-    for compiler in required_windows_provider_free_compilers(stage.path()) {
-        let variants: &[(&str, &str)] = if compiler == "cl" {
-            &[("/TC", "/std:c17"), ("/TP", "/std:c++17")]
-        } else {
-            &[
-                ("/TC", "/std:c11"),
-                ("/TC", "/std:c17"),
-                ("/TP", "/std:c++17"),
-            ]
-        };
-        for (language, standard) in variants {
-            invocations += 1;
-            let stem = format!(
-                "query-provider-free-{compiler}-{}",
-                standard.trim_start_matches("/std:")
-            );
-            let executable = compile_msvc_provider_free_probe(
-                stage.path(),
-                MsvcProviderFreeProbe {
-                    compiler,
-                    consumer_language: language,
-                    consumer_standard: standard,
-                    runtime_include: &runtime_include,
-                    generated_include: &generated_include,
-                    generated_source: &generated_source,
-                    consumer: &consumer,
-                    stem: &stem,
-                },
-            );
-            let output = Command::new(&executable)
-                .output()
-                .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
-            assert!(
-                output.status.success(),
-                "{compiler}'s provider-free query probe failed under {standard} with {}:\nstdout:\n{}\nstderr:\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-        }
-    }
-    assert!(
-        invocations > 0,
-        "no supported C/C++ compiler was available for provider-free query evidence"
     );
 }
 
@@ -5206,7 +3321,7 @@ int main(void) {
 }
 
 #[test]
-fn generated_subtype_results_include_create_disabled_concrete_descendants() {
+fn create_disabled_concrete_descendants_keep_their_row_reader() {
     const SOURCE: &str = r#"format: typebridge.schema/v2
 entities:
   participant: {}
@@ -5253,74 +3368,16 @@ plays:
         .emit(&projection, &support::authority(SOURCE))
         .expect("query subtype package emits");
     let header = &header_text(&package, "hierarchy");
-    let child_suffix = child
-        .target_name()
-        .as_str()
-        .strip_prefix("hierarchy_")
-        .expect("generated child target retains package prefix");
-    let accessor = format!(
-        "{}_query_subtypes_result_as_{child_suffix}",
-        activity.target_name().as_str()
+    // A step read of the abstract parent yields rows of the child, so the
+    // child keeps its row reader although it has no create.
+    let reader = format!(
+        "static inline type_bridge_status_t {}_at(",
+        child.target_name().as_str()
     );
     assert!(
-        header.contains(&format!(
-            "static inline type_bridge_status_t TYPE_BRIDGE_CALL {accessor}("
-        )),
-        "a complete read target must remain in the subtype union even when create is disabled",
+        header.contains(&reader),
+        "a complete read target keeps its row reader even when create is disabled",
     );
-
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let consumer = stage.path().join("subtype-consumer.c");
-    fs::write(
-        &consumer,
-        format!(
-            "#include <hierarchy/models.h>\n\nint main(void) {{\n  {}_query_subtypes_result *value = 0;\n  {} *child = 0;\n  type_bridge_execution_diagnostics_t *diagnostics = 0;\n  (void){accessor}(value, &child, &diagnostics);\n  return child != 0;\n}}\n",
-            activity.target_name().as_str(),
-            child.target_name().as_str(),
-        ),
-    )
-    .expect("query subtype consumer is written");
-    let runtime_include = runtime_include();
-    let generated_include = stage.path().join("include");
-    let mut invocations = 0;
-    for (compiler, standard, language) in [
-        ("gcc", "c11", "c"),
-        ("clang", "c17", "c"),
-        ("g++", "c++17", "c++"),
-        ("clang++", "c++17", "c++"),
-    ] {
-        if !command_exists(compiler) {
-            continue;
-        }
-        invocations += 1;
-        let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .arg(format!("-std={standard}"))
-            .args([
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-                "-fsyntax-only",
-                "-x",
-                language,
-            ])
-            .arg("-I")
-            .arg(&runtime_include)
-            .arg("-I")
-            .arg(&generated_include)
-            .arg(&consumer)
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            output.status.success(),
-            "{compiler} rejected the create-disabled subtype result under {standard}:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-    assert!(invocations > 0, "no supported C/C++ compiler was available");
 }
 
 #[test]
@@ -5338,38 +3395,15 @@ fn generated_header_is_strict_cpp17_for_installed_compilers() {
         &consumer,
         r#"#include <acme/models.h>
 
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-
 static_assert(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "C ABI major changed");
 static_assert(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI minor changed");
 static_assert(sizeof(acme_membership_member_player_kind_t) == sizeof(uint32_t),
               "role-player kind ABI is not fixed-width");
 
 int main() {
-  type_bridge_status_t write_status;
-  acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
-  acme_membership_put_batch_result *acme_membership_put_result = NULL;
-  acme_membership_update_batch_result *acme_membership_update_result = NULL;
-  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
-  acme_person_record_put_batch_result *acme_person_record_put_result = NULL;
-  acme_person_record_update_batch_result *acme_person_record_update_result = NULL;
   const type_bridge_schema_package_t *package = nullptr;
   type_bridge_schema_package_t *opened_package = nullptr;
   type_bridge_execution_diagnostics_t *package_diagnostics = nullptr;
-  const type_bridge_database_t *database = nullptr;
-  const type_bridge_read_transaction_t *read_tx = nullptr;
-  const type_bridge_write_transaction_t *write_tx = nullptr;
-  const type_bridge_cancellation_t *cancellation = nullptr;
   type_bridge_execution_diagnostics_t *diagnostics = nullptr;
   acme_person_record *person = nullptr;
   acme_person_record_create *create = nullptr;
@@ -5398,10 +3432,8 @@ int main() {
   acme_ratio_value *ratio_value = nullptr;
   acme_zoned_value *zoned_value = nullptr;
   type_bridge_byte_view_t text{};
-  const type_bridge_iid_t *iid = nullptr;
   int64_t scalar = 0;
   size_t field_count = 0;
-  uint64_t thing_count = 0;
   (void)acme_schema_package_open(&opened_package, &package_diagnostics);
   aliases_chunk.struct_size = sizeof(aliases_chunk);
   aliases_chunk.version = ACME_CREATE_ARGS_VERSION;
@@ -5428,8 +3460,6 @@ int main() {
       reference, &display_name, &diagnostics);
   (void)acme_person_record_iid(person, &text, &diagnostics);
   (void)acme_person_record_reference(person, &reference, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
-      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
   (void)acme_person_record_count_value(person, &count_value, &diagnostics);
   (void)acme_person_record_ratio_value(person, &ratio_value, &diagnostics);
   (void)acme_person_record_aliases_count(person, &field_count, &diagnostics);
@@ -5452,72 +3482,12 @@ int main() {
   membership_args.role_member = member_player;
   (void)acme_membership_create_open(
       package, &membership_args, &membership_create, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
-      database, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
   (void)acme_membership_iid(membership, &text, &diagnostics);
   (void)acme_membership_reference(
       membership, &membership_reference, &diagnostics);
   (void)acme_membership_member(membership, &member_player, &diagnostics);
 
-  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
-      database, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_database_put(
-      database, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_database_get_by_iid(
-      database, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_database_update(
-      database, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_database_delete_by_iid(
-      database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_person_record_database_count(
-      database, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)acme_person_record_read_transaction_get_by_iid(
-      read_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)acme_person_record_read_transaction_count(
-      read_tx, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
-      write_tx, create, NULL,  cancellation,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, put, acme_person_record_write_transaction_put(
-      write_tx, create, NULL,  cancellation,&acme_person_record_put_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_write_transaction_get_by_iid(
-      write_tx, iid, NULL,  cancellation, &person, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_person_record, update, acme_person_record_write_transaction_update(
-      write_tx, iid, create, NULL,  cancellation,&acme_person_record_update_result, &diagnostics), &person, &diagnostics);
-  (void)acme_person_record_write_transaction_delete_by_iid(
-      write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_person_record_write_transaction_count(
-      write_tx, NULL,  cancellation, &thing_count, &diagnostics);
 
-  (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
-      database, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, put, acme_membership_database_put(
-      database, membership_create, NULL,  cancellation,&acme_membership_put_result, &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_database_get_by_iid(
-      database, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, update, acme_membership_database_update(
-      database, iid, membership_create, NULL,  cancellation,&acme_membership_update_result,
-      &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_database_delete_by_iid(
-      database, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_membership_database_count(
-      database, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)acme_membership_read_transaction_get_by_iid(
-      read_tx, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)acme_membership_read_transaction_count(
-      read_tx, NULL,  cancellation, &thing_count, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_write_transaction_insert(
-      write_tx, membership_create, NULL,  cancellation,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, put, acme_membership_write_transaction_put(
-      write_tx, membership_create, NULL,  cancellation,&acme_membership_put_result, &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_write_transaction_get_by_iid(
-      write_tx, iid, NULL,  cancellation, &membership, &diagnostics);
-  (void)TEST_SINGLE_WRITE(acme_membership, update, acme_membership_write_transaction_update(
-      write_tx, iid, membership_create, NULL,  cancellation,&acme_membership_update_result,
-      &diagnostics), &membership, &diagnostics);
-  (void)acme_membership_write_transaction_delete_by_iid(
-      write_tx, iid, NULL,  cancellation, &diagnostics);
-  (void)acme_membership_write_transaction_count(
-      write_tx, NULL,  cancellation, &thing_count, &diagnostics);
 
   (void)acme_container_item_player_close(&item_player);
   (void)acme_membership_member_player_close(&member_player);
@@ -5546,8 +3516,6 @@ int main() {
         for short_enums in [false, true] {
             invocations += 1;
             let mut command = Command::new(compiler);
-            // The legacy authoring layers, until the producers move to steps.
-            command.arg("-DTYPE_BRIDGE_C_LEGACY_V2");
             command.args([
                 "-std=c++17",
                 "-Wall",
@@ -5583,7 +3551,6 @@ int main() {
             stage.path(),
             &[
                 "/nologo".to_owned(),
-                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TP".to_owned(),
                 "/std:c++17".to_owned(),
                 "/W4".to_owned(),
@@ -5660,60 +3627,6 @@ int main(void) {
 "#,
         ),
         (
-            "wrong-transaction.c",
-            r#"#include <acme/models.h>
-
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-int main(void) {
-  type_bridge_status_t write_status;
-  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
-  const type_bridge_read_transaction_t *read_tx = 0;
-  const acme_person_record_create *create = 0;
-  acme_person_record *person = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_write_transaction_insert(
-      read_tx, create, NULL,  0,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-create.c",
-            r#"#include <acme/models.h>
-
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-int main(void) {
-  type_bridge_status_t write_status;
-  acme_person_record_insert_batch_result *acme_person_record_insert_result = NULL;
-  const type_bridge_database_t *database = 0;
-  acme_dual_key_record_create *wrong = 0;
-  acme_person_record *person = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_person_record, insert, acme_person_record_database_insert(
-      database, wrong, NULL,  0,&acme_person_record_insert_result, &diagnostics), &person, &diagnostics);
-}
-"#,
-        ),
-        (
             "wrong-model.c",
             r#"#include <acme/models.h>
 int main(void) {
@@ -5754,60 +3667,6 @@ int main(void) {
 "#,
         ),
         (
-            "wrong-relation-transaction.c",
-            r#"#include <acme/models.h>
-
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-int main(void) {
-  type_bridge_status_t write_status;
-  acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
-  const type_bridge_read_transaction_t *read_tx = 0;
-  const acme_membership_create *create = 0;
-  acme_membership *membership = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_write_transaction_insert(
-      read_tx, create, NULL,  0,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-relation-create.c",
-            r#"#include <acme/models.h>
-
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-int main(void) {
-  type_bridge_status_t write_status;
-  acme_membership_insert_batch_result *acme_membership_insert_result = NULL;
-  const type_bridge_database_t *database = 0;
-  const acme_container_create *wrong = 0;
-  acme_membership *membership = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return TEST_SINGLE_WRITE(acme_membership, insert, acme_membership_database_insert(
-      database, wrong, NULL,  0,&acme_membership_insert_result, &diagnostics), &membership, &diagnostics);
-}
-"#,
-        ),
-        (
             "wrong-relation-model.c",
             r#"#include <acme/models.h>
 int main(void) {
@@ -5815,315 +3674,6 @@ int main(void) {
   acme_membership_member_player *player = 0;
   type_bridge_execution_diagnostics_t *diagnostics = 0;
   return acme_membership_member(wrong, &player, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-session.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const type_bridge_schema_package_t *wrong = 0;
-  acme_person_record_query_exact_binding *binding = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_person_record_query_exact_binding_open(
-      wrong, &binding, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-field-owner.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_dual_key_record_query_exact_binding *wrong = 0;
-  acme_person_record_count_value_query_field *field = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_person_record_count_value_query_field_from_exact(
-      wrong, &field, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-field-scalar-domain.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_person_record_count_value_query_field *integer_field = 0;
-  const acme_actor_display_name_query_field *string_field = 0;
-  acme_query_predicate *predicate = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_query_integer_field_compare_field(
-      acme_person_record_count_value_query_field_integer_field_ref(integer_field),
-      TYPE_BRIDGE_QUERY_COMPARE_EQUAL,
-      acme_actor_display_name_query_field_string_field_ref(string_field),
-      &predicate, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-role-owner.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_person_record_query_exact_binding *wrong = 0;
-  acme_membership_member_query_role *role = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_membership_member_query_role_from_exact(
-      wrong, &role, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-role-player.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_event_query_exact_binding *wrong = 0;
-  acme_membership_member_query_role_player_binding_v1_t player =
-      acme_membership_member_query_role_player_person_record_exact(wrong);
-  (void)player;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-reachability-endpoint.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_session *session = 0;
-  const acme_event_query_exact_binding *event = 0;
-  acme_query_predicate *predicate = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_container_item_query_role_player_binding_v1_t wrong =
-      acme_container_item_query_role_player_event_exact(event);
-  acme_container_query_reachable_endpoint_v1_t endpoint =
-      acme_container_query_reachable_endpoint_v1_t_from_item(wrong);
-  return acme_membership_query_reachable(
-      session, endpoint, endpoint, 1u, 2u, &predicate, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-selection-shape.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_session *session = 0;
-  const acme_person_record_query_exact_one_selection *wrong = 0;
-  acme_query *query = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_query_positional_1(session, wrong, &query, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-root.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_person_record_query_exact_binding *wrong = 0;
-  acme_query_page_terminal *terminal = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_query_page_by(
-      wrong, 0, 0u, 0u, 1u, 0u, &terminal, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-terminal-kind.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const type_bridge_database_t *database = 0;
-  const acme_query_rows_terminal *wrong = 0;
-  acme_query_rows_result *result = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_database_query_execute_first(
-      database, wrong, 0, 0, &result, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-result-family.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_page_result *wrong = 0;
-  acme_person_record_query_exact_one_result_slot_v1_t slot =
-      acme_person_record_query_exact_one_result_slot_v1_t_rows(wrong, 0u);
-  (void)slot;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-remote-terminal-family.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_remote_context *context = 0;
-  const acme_query_page_terminal *wrong = 0;
-  acme_query_rows_remote_pending *pending = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_query_remote_prepare_rows(
-      context, wrong, 0, &pending, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-remote-result-family.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_rows_remote_claim *wrong = 0;
-  acme_query_page_result *result = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  type_bridge_byte_view_t response = {0, 0u};
-  return acme_query_page_remote_claim_decode(
-      wrong, 0, response, &result, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-cardinality-slot.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_rows_result *result = 0;
-  acme_person_record *value = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_person_record_query_exact_collect_result_slot_v1_t wrong =
-      acme_person_record_query_exact_collect_result_slot_v1_t_rows(result, 0u);
-  return acme_person_record_query_exact_one_at(
-      wrong, 0u, &value, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-mode-slot.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_rows_result *result = 0;
-  acme_person_record *value = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_person_record_query_subtypes_one_result_slot_v1_t wrong =
-      acme_person_record_query_subtypes_one_result_slot_v1_t_rows(result, 0u);
-  return acme_person_record_query_exact_one_at(
-      wrong, 0u, &value, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-reducer-field.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_actor_display_name_query_field *wrong = 0;
-  acme_query_reducer_ref_v1_t reducer =
-      acme_person_record_count_value_query_field_reduce_sum_integer_64(wrong);
-  (void)reducer;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-reduction-group-model.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  acme_person_record *value = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_actor_query_exact_reduction_group_slot_v1_t wrong;
-  return acme_person_record_query_exact_reduction_group_slot_v1_t_thing_at(
-      wrong, 0u, &value, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-reduction-group-field.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  acme_count_value *value = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  acme_actor_display_name_query_field_reduction_group_slot_v1_t wrong;
-  return acme_person_record_count_value_query_field_reduction_group_slot_v1_t_value(
-      wrong, 0u, &value, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-reduction-terminal-family.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const type_bridge_database_t *database = 0;
-  const acme_query_field_reduction_terminal *wrong = 0;
-  acme_query_reduction_result *result = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_database_query_execute_reduction(
-      database, wrong, 0, 0, &result, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-reduction-result-family.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_field_reduction_result *wrong = 0;
-  acme_query_reduction_result_ref_v1_t result =
-      acme_query_reduction_result_ref(wrong);
-  (void)result;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-function-model-argument.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_actor_query_exact_binding *wrong = 0;
-  acme_person_query_function_argument_v1_t argument =
-      acme_person_query_function_argument_v1_t_from_person_exact(wrong);
-  (void)argument;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-function-scalar-input.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_session *session = 0;
-  const acme_display_name *wrong = 0;
-  acme_query_function_integer_input *input = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_score_query_function_input_open(
-      session, wrong, &input, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-function-nested-call-domain.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_string_identity_query_call *wrong = 0;
-  acme_query_function_integer_argument_v1_t argument =
-      acme_query_function_integer_argument_from_call(
-          acme_string_identity_query_call_ref(wrong));
-  (void)argument;
-  return 0;
-}
-"#,
-        ),
-        (
-            "wrong-query-function-comparison-domain.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_qualifying_score_query_call *call = 0;
-  const acme_actor_display_name_query_field *wrong = 0;
-  acme_query_predicate *predicate = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_qualifying_score_query_call_eq_field(
-      call, acme_actor_display_name_query_field_function_field(wrong),
-      &predicate, &diagnostics);
-}
-"#,
-        ),
-        (
-            "wrong-query-function-identity.c",
-            r#"#include <acme/models.h>
-int main(void) {
-  const acme_query_session *session = 0;
-  acme_string_identity *wrong = 0;
-  type_bridge_execution_diagnostics_t *diagnostics = 0;
-  return acme_qualifying_score_query_open(
-      session, &wrong, &diagnostics);
 }
 "#,
         ),
@@ -6140,7 +3690,6 @@ int main(void) {
                 let consumer = stage.path().join(name);
                 fs::write(&consumer, source).expect("negative C consumer is written");
                 let output = Command::new(compiler)
-                    .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                     .args([
                         &format!("-std={standard}"),
                         "-Wall",
@@ -6177,7 +3726,6 @@ int main(void) {
             let consumer = stage.path().join(name);
             fs::write(&consumer, source).expect("negative C++ consumer is written");
             let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c++17",
                     "-Wall",
@@ -6220,7 +3768,6 @@ int main(void) {
             stage.path(),
             &[
                 "/nologo".to_owned(),
-                "/DTYPE_BRIDGE_C_LEGACY_V2".to_owned(),
                 "/TC".to_owned(),
                 "/std:c17".to_owned(),
                 "/W4".to_owned(),
@@ -6361,69 +3908,12 @@ fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn abstract_role_player_factories_compile_in_c17_and_cpp17() {
-    let emitter = CEmitter::new();
-    let source = SOURCE.replace("actor", "kind");
-    let (projection, authority) = projected_source(&source, &emitter.code_resources().unwrap());
-    let package = emitter.emit(&projection, &authority).unwrap();
-    let stage = TempDirectory::new();
-    write_package(&package, stage.path());
-    let consumer = stage.path().join("abstract-player.c");
-    fs::write(
-        &consumer,
-        r#"#include <acme/models.h>
-void abstract_players(const acme_kind_query_exact_binding *exact,
-                      const acme_kind_query_subtypes_binding *subtypes) {
-  (void)acme_membership_member_query_role_player_kind_exact(exact);
-  (void)acme_membership_member_query_role_player_kind_subtypes(subtypes);
-}
-"#,
-    )
-    .unwrap();
-    for (compiler, standard, language) in [("cc", "c17", "c"), ("c++", "c++17", "c++")] {
-        let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args([
-                "-x",
-                language,
-                &format!("-std={standard}"),
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-                "-fsyntax-only",
-            ])
-            .arg("-I")
-            .arg(runtime_include())
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg(&consumer)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{compiler}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
-/// The generated header text: `models.h` and the legacy layers it includes
-/// under `TYPE_BRIDGE_C_LEGACY_V2`.
+/// The generated header text, `models.h`.
 fn header_text(package: &GeneratedPackage, prefix: &str) -> String {
-    [
-        format!("include/{prefix}/models.h"),
-        format!("include/{prefix}/legacy.h"),
-    ]
-    .iter()
-    .map(|path| {
-        std::str::from_utf8(package.get(path).expect("generated header exists"))
-            .expect("generated header is UTF-8")
-            .to_owned()
-    })
-    .collect()
+    let path = format!("include/{prefix}/models.h");
+    std::str::from_utf8(package.get(&path).expect("generated header exists"))
+        .expect("generated header is UTF-8")
+        .to_owned()
 }
 
 const STEP_SHOP_SOURCE: &str = include_str!(
@@ -6445,9 +3935,6 @@ fn generated_step_layer_is_strict_and_refuses_wrong_models_players_and_values() 
     let stage = TempDirectory::new();
     write_package(&package, stage.path());
     let models = std::str::from_utf8(package.get("include/acme/models.h").unwrap()).unwrap();
-    // The recording is reached only through legacy.h.
-    assert!(!models.contains("acme_item_match("));
-    assert!(models.contains("#include <acme/legacy.h>"));
     for verb in ["insert_many", "put_many"] {
         assert!(models.contains(&format!("acme_item_{verb}(")));
         assert!(models.contains(&format!("acme_account_{verb}(")));
