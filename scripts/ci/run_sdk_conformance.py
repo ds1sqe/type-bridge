@@ -259,7 +259,9 @@ def query_proofs(directory: Path, environment: dict[str, str], nonce: str) -> No
             ),
         ),
         "c": (
-            cargo_test("type-bridge-c", "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"),
+            cargo_test(
+                "type-bridge-c", "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
+            ),
         ),
     }
     produce_proofs("queries", directory, environment, nonce, commands)
