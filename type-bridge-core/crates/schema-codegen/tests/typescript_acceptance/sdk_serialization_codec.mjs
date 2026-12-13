@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Publish Node's generated provider-free Serialization canonical corpus. */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,39 +19,49 @@ if (foreignPackageValue === undefined || !path.isAbsolute(foreignPackageValue)) 
 }
 const foreign = await import(pathToFileURL(foreignPackageValue));
 
-function hydrate(token, iid, input) {
-  const symbol = Object.getOwnPropertySymbols(token).find(
-    (candidate) => candidate.description === "typebridge.hydrate-complete",
-  );
-  if (symbol === undefined || typeof token[symbol] !== "function") {
-    throw new TypeError("generated token has no test-owned hydration seam");
-  }
-  return token[symbol](iid, input);
-}
-
-function personInput({ aliases = null } = {}) {
-  return {
-    aliases,
-    fooBar: null,
-    identifier: generated.Identifier.create("person-v5"),
-    nickname: null,
-    score: generated.Score.create(42n),
-    scoreGte: generated.ScoreGte.create(7n),
-    valBool: generated.ValBool.create(true),
-    valConstrained: generated.ValConstrained.create(50n),
-    valDate: generated.ValDate.create(new Date("2026-08-22T00:00:00Z")),
-    valDatetime: generated.ValDatetime.create(new Date("2026-08-22T12:34:56Z")),
-    valDatetimeTz: generated.ValDatetimeTz.create(
-      new Date("2026-08-22T12:34:56Z"),
-    ),
-    valDecimal: generated.ValDecimal.create("123.45"),
-    valDouble: generated.ValDouble.create(-0),
-    valDuration: generated.ValDuration.create("P1D"),
-  };
-}
-
 function canonicalJson(value) {
   return JSON.stringify(value);
+}
+
+/** JSON with sorted keys, as the record envelope is sealed. */
+function sortedJson(value) {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${sortedJson(value[key])}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Seal `record` as a store keeps it, under the schema and profile of `like`.
+ *
+ * A model value gets an iid only by decoding a stored record.
+ */
+function stored(like, record) {
+  const { fingerprint: seal, ...envelope } = JSON.parse(Buffer.from(like).toString());
+  envelope.record = record;
+  const field = (value) => {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(value.length));
+    return Buffer.concat([length, value]);
+  };
+  const digest = crypto
+    .createHash("sha256")
+    .update("typebridge.fingerprint/v1\0")
+    .update(field(Buffer.from(seal.domain)))
+    .update(field(Buffer.from(seal.canonicalization)))
+    .update("\x01") // a semantic profile follows
+    .update(field(Buffer.from(seal.semantic_profile)))
+    .update(field(Buffer.from(sortedJson(envelope))))
+    .digest("hex");
+  return Buffer.from(sortedJson({ ...envelope, fingerprint: { ...seal, digest } }));
+}
+
+function recordOf(bytes) {
+  return JSON.parse(Buffer.from(bytes).toString()).record;
 }
 
 function diagnosticFrom(error) {
@@ -103,10 +114,29 @@ const integerKey = generated.RobotId.encodeAttribute(
 const stats = generated.PlayerStats.encode(
   generated.PlayerStats({ nickname: "stable", wins: 3n }),
 );
-const personCreateValue = generated.Person.create(personInput({ aliases: [] }));
+const personCreateValue = generated.Person.create({
+  aliases: [],
+  fooBar: null,
+  identifier: generated.Identifier.create("person-v5"),
+  nickname: null,
+  score: generated.Score.create(42n),
+  scoreGte: generated.ScoreGte.create(7n),
+  valBool: generated.ValBool.create(true),
+  valConstrained: generated.ValConstrained.create(50n),
+  valDate: generated.ValDate.create(new Date("2026-08-22T00:00:00Z")),
+  valDatetime: generated.ValDatetime.create(new Date("2026-08-22T12:34:56Z")),
+  valDatetimeTz: generated.ValDatetimeTz.create(
+    new Date("2026-08-22T12:34:56Z"),
+  ),
+  valDecimal: generated.ValDecimal.create("123.45"),
+  valDouble: generated.ValDouble.create(-0),
+  valDuration: generated.ValDuration.create("P1D"),
+});
 const personCreate = generated.Person.encodeCreate(personCreateValue);
-const personSnapshotValue = hydrate(generated.Person, "0x501", personInput());
-const personSnapshot = generated.Person.encodeSnapshot(personSnapshotValue);
+const storedPerson = { ...recordOf(personCreate), kind: "entity_snapshot", iid: "0x501" };
+const personSnapshot = generated.Person.encodeSnapshot(
+  generated.Person.decodeSnapshot(stored(personCreate, storedPerson)),
+);
 const robot = generated.Robot.create({
   robotId: generated.RobotId.create(9_007_199_254_740_993n),
   valConstrained: generated.ValConstrained.create(50n),
@@ -126,11 +156,20 @@ const event = generated.Event.reference(new generated.Iid("0x700"), {});
 const container = generated.Container.encodeCreate(
   generated.Container.create({ item: [event] }),
 );
-const employmentSnapshotValue = hydrate(generated.Employment, "0x801", {
-  employee: hydrate(generated.Person, "0x501", personInput()),
-});
+// A created relation names its player by key; a stored one embeds its snapshot.
+const employment = {
+  ...recordOf(
+    generated.Employment.encodeCreate(generated.Employment.create({ employee: personCreateValue })),
+  ),
+  kind: "relation_snapshot",
+  iid: "0x801",
+};
+const [player] = employment.roles[0].member.values;
+player.form = "complete";
+player.fields = storedPerson.fields;
+player.reference.iid = "0x501";
 const employmentSnapshot = generated.Employment.encodeSnapshot(
-  employmentSnapshotValue,
+  generated.Employment.decodeSnapshot(stored(personCreate, employment)),
 );
 const playerReference = generated.Event.encodeReference(event);
 
