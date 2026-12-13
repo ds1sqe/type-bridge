@@ -1136,10 +1136,11 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
               "anchors": [
-                "const generatedRemoteSession = new QuerySession(",
-                "assert.equal(error.code, \"remote_application_failure\")",
-                "expected: { kind: \"text_list\", value: [\"person\", \"employee\"] }",
-                "assert.equal(generatedRemoteExchanges, 1)"
+                "const remoteDb = await connectProxy(",
+                "const remoteFailure = await refusedRemoteRead(remoteDb)",
+                "code: \"remote_application_failure\",",
+                "kind: \"query_identity_list\"",
+                "assert.equal(stagedServer.requests.length, 1)"
               ]
             }
           ]
@@ -1431,9 +1432,9 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
               "anchors": [
-                "AliasesTampered",
-                "/fingerprint|canonical/i",
-                "installRuntimeProjection"
+                "OrderedMembership.create({ member: [foreignPerson] })",
+                "\"generated_token_package_mismatch\"",
+                "/connect requires this generated package's DirectConnectionPolicy/"
               ]
             },
             {

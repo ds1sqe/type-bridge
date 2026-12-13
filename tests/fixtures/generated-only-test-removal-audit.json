@@ -44,7 +44,7 @@
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
-          "needles": ["const generatedRemoteSession = new QuerySession(", "remote_application_failure", "assert.equal(generatedRemoteExchanges, 1)"]
+          "needles": ["const remoteDb = await connectProxy(", "remote_application_failure", "assert.equal(stagedServer.requests.length, 1)"]
         },
         {
           "path": "type-bridge-core/crates/node/tests/unit/query-v2-authoring.test.ts",
