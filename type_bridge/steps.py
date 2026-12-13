@@ -325,10 +325,13 @@ def _write_operand(
             return value._reference(b)
         if value._domain != cast(type[mv.Attribute], attr)._domain:
             raise _error("field_value_attribute_mismatch")
+    registry = b._model.__tb_registry__
     try:
-        return _literal(
-            b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns
-        )
+        if not isinstance(value, _Scalar):
+            # Checked as construction checks it: a wrong host value is one
+            # refusal, wrong_scalar_domain, wherever the field is written.
+            registry.validate_attribute_value(attr, value)
+        return _literal(registry, b._model.__tb_step_members__[name][1], value, owns)
     except TypeBridgeError as error:
         _name_the_field(error, owns)
         raise

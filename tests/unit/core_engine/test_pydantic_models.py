@@ -307,23 +307,41 @@ def test_construction_and_registries(generated: ModuleType, foreign: ModuleType)
             m.Item(**bad_input)
 
 
-def test_a_wrong_host_value_names_its_field(generated: ModuleType) -> None:
-    # A bool is no Integer. Wherever it is written, the refusal names the
-    # field it was written to, as an owner constraint's refusal does: the
-    # ownership its abstract parent declares.
+def test_a_wrong_host_value_is_one_refusal_naming_its_field(generated: ModuleType) -> None:
+    # A bool is no Integer, and a datetime (a date subclass in Python) is no
+    # Date. Wherever such a value is written, construction or a step write,
+    # it is one refusal: wrong_scalar_domain, naming the field as an owner
+    # constraint's refusal does (here the ownership the abstract parent
+    # declares).
     item = generated.Item(sku="a", stock=1)
     stock = {"attribute": "stock", "owner": {"kind": "entity", "label": "abstract-item"}}
-    for write in (
-        lambda: generated.Item(sku="b", stock=True),
-        lambda: setattr(item, "stock", True),
-        lambda: generated.Item.insert(sku="b", stock=True),
-        lambda: generated.Item.get("a").set(stock=True),
+    sample = dict(
+        flag=True,
+        amount=Decimal("1.5"),
+        reading=1.5,
+        day=datetime(2024, 1, 2),
+        stamp=datetime(2024, 1, 2, 3, 4),
+        zoned=datetime(2024, 1, 2, tzinfo=UTC),
+        span=timedelta(days=1),
+    )
+    day = {"attribute": "day", "owner": {"kind": "entity", "label": "sample"}}
+    for field, write in (
+        (stock, lambda: generated.Item(sku="b", stock=True)),
+        (stock, lambda: setattr(item, "stock", True)),
+        (stock, lambda: generated.Item.insert(sku="b", stock=True)),
+        (stock, lambda: generated.Item.get("a").set(stock=True)),
+        (day, lambda: generated.Sample(**sample)),
+        (day, lambda: generated.Sample.insert(**sample)),
     ):
         with pytest.raises(TypeBridgeError) as refused:
             write()
+        assert (refused.value.category, refused.value.code) == (
+            "invalid_input",
+            "wrong_scalar_domain",
+        )
         assert refused.value.path == [
-            {"kind": "type", "value": stock["owner"]},
-            {"kind": "field", "value": stock},
+            {"kind": "type", "value": field["owner"]},
+            {"kind": "field", "value": field},
         ]
     assert item.stock == generated.Stock(1)
 
