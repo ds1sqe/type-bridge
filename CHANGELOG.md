@@ -1924,6 +1924,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Node: per-call cancellation as a derived handle, as Python, Rust and
+  C spell it: `Database.withCancellation(token)` and
+  `ProxyConnection.withCancellation(token)`. The record archive codecs
+  are on the package root, as on Python's.
+- C: `type_bridge_rows_result_view_snapshot` encodes a step row's model
+  view as its canonical snapshot record, the bytes
+  `type_bridge_canonical_record_encode_snapshot_v1` gives for the same
+  thing.
+
 - A step read whose selection has value columns and a collected
   column, such as `select((workers.identifier(), collect(&links)))` in
   Rust and the same selection in Python, Node and C, answers instead of
@@ -2439,6 +2448,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   recorded read of the same query produce identical plans.
 
 ### Changed
+
+- Strings are ordered in every SDK, as TypeDB orders them: Python's
+  `String` and `Many[String]` take `<`, `<=`, `>` and `>=`, Rust's
+  string fields are `OrderedValued`, and TypeScript accepts the same.
+- TypeScript step typing: arithmetic is numeric only, as TypeDB
+  refuses it otherwise; an Integer and a Double field mix in arithmetic
+  and comparison and answer a Double; a Decimal or Duration field has
+  no text predicates, as in Python and Rust.
+- Tests: the Node unit, typing, runtime, deadline, proxy and live
+  tests run on the package root and step statements; the tests of the
+  legacy managers, query session, plan builder and eager transactions
+  are removed. `./test.sh` runs the live C step consumers on the
+  library as shipped.
 
 - C: the queries conformance proof measures step reads: cancellation
   through `type_bridge_database_with_cancellation` and
@@ -3037,6 +3059,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `query_plan_answer_shape`.
 
 ### Fixed
+
+- Node answers a host value of the wrong type for a field with
+  `wrong_scalar_domain` naming the declaring owner and field, at
+  construction, a step write, `get` and a literal; a record codec
+  refusal raises its coded error.
+- Node: closing a handle derived with `withLimits` or
+  `withCancellation` no longer closes the connection its parent and
+  siblings share; the last handle to close closes it.
+- Node: a transaction commits under its handle's whole answer policy,
+  as Python's does, so a staged proxy request carries the graph-node,
+  attribute-value, member and role-player limits as well as items and
+  bytes.
 
 - A write through a relation family, and a batch insert of a relation
   subtype, answer their models when the subtype specializes a parent
