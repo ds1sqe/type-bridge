@@ -1454,14 +1454,14 @@ operand!(
     &str,
     String,
     self => AttributeValue::String(self.to_owned()),
-    ordered: false
+    ordered: true
 );
 
 operand!(
     crate::value::Text,
     String,
     self => AttributeValue::String(self.into_string()),
-    ordered: false
+    ordered: true
 );
 operand!(
     crate::value::Double,

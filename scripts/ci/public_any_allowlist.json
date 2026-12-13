@@ -2,9 +2,5 @@
   "annotation type-bridge-core/python/type_bridge_core/__init__.pyi blocking.return": {
     "count": 1,
     "owner": "11.10"
-  },
-  "probe type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/negative.ts unknown-filter exactPersonManager.filter({ nonexistent_field: Score.create(1n) });": {
-    "count": 1,
-    "owner": "11.8"
   }
 }

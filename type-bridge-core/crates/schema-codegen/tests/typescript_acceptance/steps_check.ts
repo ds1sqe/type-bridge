@@ -3,6 +3,7 @@
 // only; the live suite runs the same shapes.
 import type { Binding, Database, Grouped, Many as ManyValues, MigrationTransaction, Model } from "@type-bridge/node";
 import { Many } from "./generated_plan_idioms/src/index.js";
+import { Named } from "./generated_plan_names/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
 import { Actor, Employee, Employment, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
@@ -350,6 +351,14 @@ export async function steps(): Promise<void> {
   actor.set({ score: 0n }).exists();
   // @ts-expect-error startsWith compares strings
   Person.score.startsWith("1");
+  // @ts-expect-error arithmetic takes a value of its own domain
+  Person.score.sub("wrong");
+}
+
+// A field named as a step model's member is spelled with a trailing underscore.
+export function escapedFieldNames(): void {
+  const named = Named.get("key").where(Named.set_.eq("old").and(Named.thing_.isPresent()));
+  void [named.set({ set_: "new" }), Named.recording_, Named.field_, Named.open_, Named.modelType_, Named.byIid_];
 }
 
 // The package root carries no 2.x surface (managers, the query session,

@@ -243,10 +243,8 @@ def main() -> None:
     for accepted, name in ((True, "positive.py"), (False, "negative.py")):
         with (STAGE / name).open("a") as fixture:
             fixture.write(f"\n\ndef operator_parity() -> None:\n{imports}")
-            # Integer against Double has no Python spelling until the TypeScript
-            # column accepts it: TypeDB compares the two, and so does a step.
             for case in parity:
-                if case["accept"] == accepted and "python" in case:
+                if case["accept"] == accepted:
                     marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
                     fixture.write(f"    {case['python']}{marker}\n")
                     recording = case.get("recording", {})

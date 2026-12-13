@@ -243,7 +243,7 @@ class _Fraction(_Numeric):  # pyright: ignore[reportUnusedClass]
         return self._call("round", "integer")
 
 
-class _Text(_Sortable):  # pyright: ignore[reportUnusedClass]
+class _Text(_Ordered):  # pyright: ignore[reportUnusedClass]
     def contains(self, other: object) -> Condition:
         return self._compare("contains", other)
 

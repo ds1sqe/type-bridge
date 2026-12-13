@@ -24,6 +24,10 @@ CURRENT_EVIDENCE = {
             "native steps refuse a model answer without a registry and a thing used before it exists",
         ],
     },
+    "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/positive.ts": {
+        "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/positive.ts",
+        "needles": ["const person = Person.create({", "await proxy.read(Person.all()"],
+    },
     "tests/unit/migration/test_state_reader.py": {
         "path": "tests/unit/compat/test_generated_only_python_root.py",
         "needles": ['"migration.state"', "test_legacy_modules_are_absent"],

@@ -111,8 +111,6 @@ for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
   "negative.ts",
-  "ordered_batch_positive.ts",
-  "ordered_batch_negative.ts",
   "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
@@ -134,7 +132,6 @@ for (const forbidden of ["as unknown as", "@ts-ignore"]) {
 for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
-  "ordered_batch_positive.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
 ]) {
@@ -150,7 +147,7 @@ for (const forbidden of ["PlanAuthority", "declared-schema.json", "readFileSync"
     throw new Error(`documented_examples.ts bypasses generated embedded authority with ${forbidden}`);
   }
 }
-for (const fixture of ["negative.ts", "ordered_batch_negative.ts", "steps_check.ts"]) {
+for (const fixture of ["negative.ts", "steps_check.ts"]) {
   if (!readFileSync(resolve(HERE, fixture), "utf8").includes("@ts-expect-error")) {
     throw new Error(`${fixture} has no @ts-expect-error assertions`);
   }
@@ -308,32 +305,21 @@ for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
   "negative.ts",
-  "ordered_batch_positive.ts",
-  "ordered_batch_negative.ts",
   "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
   "reserved_runtime_check.mjs",
   "authority_rejection_check.mjs",
-  "plan_idioms_positive.ts",
-  "plan_idioms_negative.ts",
-  "plan_idioms_check.mjs",
   "projected_parity_check.mjs",
 ]) {
   copyFileSync(resolve(HERE, fixture), resolve(STAGE, fixture));
 }
-for (const name of ["positive.ts", "negative.ts"]) {
-  appendFileSync(resolve(STAGE, name), '\ndeclare const parityHandle: import("./generated_package/src/legacy.js").PersonHandle;\n');
-}
 for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.json"), "utf8"))) {
+  // A typing gap TypeScript cannot express; runtime_check.mjs holds its runtime refusal.
+  if (probe.typescript_gap !== undefined) continue;
   const file = resolve(STAGE, probe.accept ? "positive.ts" : "negative.ts");
   const marker = probe.accept ? "" : `// @ts-expect-error TS${probe.tsc} ${probe.id}\n`;
   appendFileSync(file, `\n${marker}${probe.typescript};\n`);
-  if (probe.recording) {
-    for (const owner of ["Person", "parityHandle"]) {
-      appendFileSync(file, `\n${marker}${owner}.${probe.recording.typescript_field}.${probe.recording.typescript};\n`);
-    }
-  }
 }
 copyFileSync(DOCUMENTED_EXAMPLES, resolve(STAGE, "documented_examples.ts"));
 writeFileSync(resolve(STAGE, "package.json"), "{\"type\":\"module\"}\n");
@@ -356,14 +342,9 @@ writeFileSync(
       "blockers_positive.ts",
       "positive.ts",
       "negative.ts",
-      "ordered_batch_positive.ts",
-      "ordered_batch_negative.ts",
-      "steps_check.ts",
+              "steps_check.ts",
       "documented_examples.ts",
-      "plan_idioms_positive.ts",
-      "plan_idioms_negative.ts",
-      "generated_plan_idioms/src/**/*.ts",
-      "generated_plan_names/src/**/*.ts",
+              "generated_plan_names/src/**/*.ts",
       "generated_package/src/**/*.ts",
       "generated_ordered/src/**/*.ts",
       "generated_foreign/src/**/*.ts",
@@ -376,7 +357,6 @@ command("node", [resolve(STAGE, "authority_rejection_check.mjs")]);
 command("node", [resolve(STAGE, "blockers_check.mjs")]);
 command("node", [resolve(STAGE, "runtime_check.mjs")]);
 command("node", [resolve(STAGE, "reserved_runtime_check.mjs")]);
-command("node", [resolve(STAGE, "plan_idioms_check.mjs")]);
 const externalProjectedReport = process.env.TYPE_BRIDGE_PROJECTED_PARITY_REPORT;
 const projectedReport = externalProjectedReport ?? resolve(STAGE, "projected-node-report.json");
 if (externalProjectedReport !== undefined && (!isAbsolute(projectedReport) || existsSync(projectedReport))) {

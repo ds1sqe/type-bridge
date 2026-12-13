@@ -46,6 +46,10 @@ class String(Attribute):
     def __init__(self, value: str, /) -> None: ...
     def __eq__(self, other: String | str | Many[String]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
     def __ne__(self, other: String | str | Many[String]) -> Condition: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __gt__(self, other: String | str | Many[String]) -> Condition: ...
+    __ge__ = __gt__
+    __lt__ = __gt__
+    __le__ = __gt__
     def contains(self, other: String | str | Many[String]) -> Condition: ...
     starts_with = contains
     ends_with = contains
@@ -417,6 +421,8 @@ class Many[A: Attribute](_Scalar):
         | float
         | Many[Integer | Decimal | Double],
     ) -> Condition: ...
+    @overload
+    def __gt__(self: Many[String], other: String | str | Many[String]) -> Condition: ...
     @overload
     def __gt__(self: Many[Date], other: Date | date | str | Many[Date]) -> Condition: ...
     @overload

@@ -123,6 +123,13 @@ import {
   assert.equal(StepEmployee.create({ ...eve, rank: 1n }).rank.value, 1n);
 }
 
+// A datetime and a datetime-tz are both a Date in TypeScript, so typing
+// admits comparing them; the statement refuses it when it is built.
+assert.throws(
+  () => StepPerson.where(StepPerson.valDatetime.eq(StepPerson.valDatetimeTz)).explain(),
+  (error) => error instanceof TypeBridgeError && error.code === "query_plan_value_type_mismatch",
+);
+
 // The package root composes its canonical records into one archive and
 // splits it back byte for byte, as Python's root does; a cut archive is
 // refused with its code.

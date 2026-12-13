@@ -659,17 +659,17 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 output,
                 "impl<M: type_bridge::__legacy::plan::recording::WriteMode> From<{name}> for type_bridge::__legacy::plan::recording::FieldInput<{domain}, M, M> where Self: From<{domain}> {{ fn from(value: {name}) -> Self {{ Self::from({raw}) }} }}"
             );
-            let domain_marker = match value_type {
-                ValueTypeTag::String => Some("TextValued"),
+            let domain_markers: &[&str] = match value_type {
+                ValueTypeTag::String => &["TextValued", "OrderedValued"],
                 ValueTypeTag::Long
                 | ValueTypeTag::Double
                 | ValueTypeTag::Decimal
                 | ValueTypeTag::Date
                 | ValueTypeTag::DateTime
-                | ValueTypeTag::DateTimeTz => Some("OrderedValued"),
-                ValueTypeTag::Boolean | ValueTypeTag::Duration => None,
+                | ValueTypeTag::DateTimeTz => &["OrderedValued"],
+                ValueTypeTag::Boolean | ValueTypeTag::Duration => &[],
             };
-            if let Some(marker) = domain_marker {
+            for marker in domain_markers {
                 let _ = writeln!(output, "impl {marker} for {name} {{}}\n");
             }
             let numeric_reduced = match value_type {

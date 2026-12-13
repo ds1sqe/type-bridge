@@ -711,6 +711,7 @@ impl NumericValued for i64 {
 impl NumericValued for CanonicalDouble {
     type Reduced = f64;
 }
+impl OrderedValued for String {}
 impl OrderedValued for i64 {}
 impl OrderedValued for CanonicalDouble {}
 impl OrderedValued for f64 {}

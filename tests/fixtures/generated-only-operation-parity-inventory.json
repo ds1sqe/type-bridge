@@ -919,10 +919,10 @@
             },
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/positive.ts",
+              "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/steps_check.ts",
               "anchors": [
-                "const sixteenQuery = querySession.select(",
-                "void sixteenQuery"
+                "select(target, collect(lines))",
+                "select(target, optional(lines), target.score"
               ]
             }
           ]
