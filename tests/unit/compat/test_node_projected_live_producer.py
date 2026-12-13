@@ -180,7 +180,15 @@ def test_generated_package_requires_exact_sdk_models_semantic_fingerprint() -> N
     validate = """
 const producer = await import(process.argv[1]);
 const semantic = { ...producer.SEMANTIC_SCHEMA_FINGERPRINT };
-const token = (typeKey) => ({ typeKey, create() {}, manager() {} });
+const models = [
+  ["Container", "relation", "container"],
+  ["Event", "relation", "event"],
+  ["Interaction", "relation", "interaction"],
+  ["Person", "entity", "person"],
+  ["PlainActivity", "relation", "plain-activity"],
+  ["Robot", "entity", "robot"],
+].map(([target_name, kind, label]) => ({ id: { kind, label }, target_name }));
+const token = () => ({ insert() {}, where() {} });
 const package_ = {
   SEMANTIC_SCHEMA_FINGERPRINT_JSON: JSON.stringify(semantic),
   PROJECTION_FINGERPRINT_JSON: JSON.stringify(producer.PROJECTION_FINGERPRINT),
@@ -188,13 +196,14 @@ const package_ = {
     projection_fingerprint: producer.PROJECTION_FINGERPRINT,
     semantic_fingerprint: semantic,
     target: "typescript",
+    models,
   }),
-  Container: token('{"kind":"relation","label":"container"}'),
-  Event: token('{"kind":"relation","label":"event"}'),
-  Interaction: token('{"kind":"relation","label":"interaction"}'),
-  Person: token('{"kind":"entity","label":"person"}'),
-  PlainActivity: token('{"kind":"relation","label":"plain-activity"}'),
-  Robot: token('{"kind":"entity","label":"robot"}'),
+  Container: token(),
+  Event: token(),
+  Interaction: token(),
+  Person: token(),
+  PlainActivity: token(),
+  Robot: token(),
 };
 producer.validateGeneratedPackage(package_);
 semantic.digest = "a98b9c10a2942f263eb723a4e532cced5221d0e0ecaf3296ee4017412e8fa5b0";
@@ -219,7 +228,15 @@ def test_generated_package_rejects_foreign_projection_fingerprint() -> None:
     validate = """
 const producer = await import(process.argv[1]);
 const foreign = { ...producer.PROJECTION_FINGERPRINT, digest: "foreign-compatible" };
-const token = (typeKey) => ({ typeKey, create() {}, manager() {} });
+const models = [
+  ["Container", "relation", "container"],
+  ["Event", "relation", "event"],
+  ["Interaction", "relation", "interaction"],
+  ["Person", "entity", "person"],
+  ["PlainActivity", "relation", "plain-activity"],
+  ["Robot", "entity", "robot"],
+].map(([target_name, kind, label]) => ({ id: { kind, label }, target_name }));
+const token = () => ({ insert() {}, where() {} });
 const package_ = {
   SEMANTIC_SCHEMA_FINGERPRINT_JSON: JSON.stringify(producer.SEMANTIC_SCHEMA_FINGERPRINT),
   PROJECTION_FINGERPRINT_JSON: JSON.stringify(foreign),
@@ -227,13 +244,14 @@ const package_ = {
     projection_fingerprint: foreign,
     semantic_fingerprint: producer.SEMANTIC_SCHEMA_FINGERPRINT,
     target: "typescript",
+    models,
   }),
-  Container: token('{"kind":"relation","label":"container"}'),
-  Event: token('{"kind":"relation","label":"event"}'),
-  Interaction: token('{"kind":"relation","label":"interaction"}'),
-  Person: token('{"kind":"entity","label":"person"}'),
-  PlainActivity: token('{"kind":"relation","label":"plain-activity"}'),
-  Robot: token('{"kind":"entity","label":"robot"}'),
+  Container: token(),
+  Event: token(),
+  Interaction: token(),
+  Person: token(),
+  PlainActivity: token(),
+  Robot: token(),
 };
 try {
   producer.validateGeneratedPackage(package_);
