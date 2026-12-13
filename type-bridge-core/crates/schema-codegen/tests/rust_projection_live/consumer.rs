@@ -2760,6 +2760,12 @@ async fn generated_entity_crud_and_scalar_domains() {
     let person = Person::get("p-100");
     assert_eq!(db.read(person.clone().one()).await.unwrap(), written);
 
+    // A field compared with another field of the same person: 42 > 7, not > 50.
+    let above_foo = person.clone().where_(person.score().gt(person.foo__bar()));
+    assert_eq!(db.read(above_foo.count()).await.unwrap(), 1);
+    let above_constrained = person.clone().where_(person.score().gt(person.val_constrained()));
+    assert_eq!(db.read(above_constrained.count()).await.unwrap(), 0);
+
     // One `set` rewrites single-valued fields and clears an optional one;
     // the multi-valued aliases stay as written.
     let updated = db

@@ -774,7 +774,8 @@
                 "Party::PARTY_NAME.contains(\"anag\")",
                 "Party::PARTY_NAME.like(\"^manager$\")",
                 "!Party::PARTY_NAME.ne(\"manager\")",
-                "Employee::RANK.ge(6)"
+                "Employee::RANK.ge(6)",
+                "person.score().gt(person.foo__bar())"
               ]
             }
           ]
