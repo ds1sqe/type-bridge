@@ -49,6 +49,7 @@ use std::sync::Arc;
 use crate::diagnostic::Diagnostic;
 use crate::error_code::ErrorCode;
 use crate::id::{AttributeId, FunctionId, RoleId, TypeId, TypeKind};
+use crate::limits::QueryLimits;
 use crate::migration_assertion::{BindingId, ValueComparator};
 use crate::query_plan::{
     ArithOp, AttachItem, Builtin, DeleteItem, Expr, OrderDirection, OrderTerm, PlanBuilder,
@@ -1469,7 +1470,7 @@ struct Flatten {
 impl StepNode {
     /// A rows step, which is a statement of its own: its thing inserted or
     /// put once per row, its rows bound as literals.
-    fn record_rows(&self) -> Result<Option<Recorded>, Diagnostic> {
+    fn record_rows(&self, limits: QueryLimits) -> Result<Option<Recorded>, Diagnostic> {
         let Some(index) = self
             .stages
             .iter()
@@ -1514,7 +1515,7 @@ impl StepNode {
                     .collect::<Result<Vec<_>, _>>()
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut builder = PlanBuilder::new();
+        let mut builder = PlanBuilder::with_limits(limits);
         let type_id = thing.type_id().clone();
         let binding = if *put {
             builder.put(type_id.clone())
@@ -1532,7 +1533,7 @@ impl StepNode {
                         row.fields.clone(),
                         row.players.clone(),
                     );
-                    let recorded = step.record()?;
+                    let recorded = step.record_with_limits(limits)?;
                     let Models::Written { thing, .. } = recorded.models else {
                         unreachable!("a single insert answers the thing it writes")
                     };
@@ -1712,9 +1713,9 @@ fn reads_thing(value: &Value, thing: usize) -> bool {
 }
 
 impl Flatten {
-    fn new(hoists: BTreeMap<(usize, usize), Hoist>) -> Self {
+    fn new(hoists: BTreeMap<(usize, usize), Hoist>, limits: QueryLimits) -> Self {
         Self {
-            builder: PlanBuilder::new(),
+            builder: PlanBuilder::with_limits(limits),
             things: BTreeMap::new(),
             thing_places: BTreeMap::new(),
             keyed: BTreeSet::new(),
@@ -2727,6 +2728,16 @@ impl Step {
     /// that creates it (`query_plan_step_not_created`); plan validation runs
     /// when the recording is built.
     pub fn record(&self) -> Result<Recorded, Diagnostic> {
+        self.record_with_limits(QueryLimits::CANONICAL)
+    }
+
+    /// [`Self::record`] under the query `limits` its plans are recorded and
+    /// validated with.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::record`], and a plan past `limits`.
+    pub fn record_with_limits(&self, limits: QueryLimits) -> Result<Recorded, Diagnostic> {
         let node = self.0.as_ref();
         // A reduce grouped by a thing answers its groups as rows, a thing
         // as its model: the reduce stage, then those rows as the answer.
@@ -2747,13 +2758,13 @@ impl Step {
                 result_early: node.result_early,
                 answer_select: None,
             }))
-            .record();
+            .record_with_limits(limits);
         }
         if matches!(&node.shape, Shape::Rows(columns) if columns.is_empty()) {
             let code = ErrorCode::QUERY_PLAN_OUTPUT_LIMIT;
             return Err(Diagnostic::new(code, code.message()));
         }
-        if let Some(recorded) = node.record_rows()? {
+        if let Some(recorded) = node.record_rows(limits)? {
             return Ok(recorded);
         }
         if node.stages.iter().enumerate().any(|(index, stage)| {
@@ -2814,7 +2825,7 @@ impl Step {
         // the bound would leave a handle two variables, so it is refused.
         let mut hoisted = BTreeMap::new();
         for _ in 0..=HOIST_RUNS {
-            let (recorded, reads) = node.lower(writes, hoisted.clone())?;
+            let (recorded, reads) = node.lower(writes, hoisted.clone(), limits)?;
             let mut moved = false;
             for (key, hoist) in hoists(&reads) {
                 let known = hoisted.get(&key).is_some_and(|known: &Hoist| {
@@ -2844,9 +2855,10 @@ impl StepNode {
         &self,
         writes: bool,
         hoists: BTreeMap<(usize, usize), Hoist>,
+        limits: QueryLimits,
     ) -> Result<(Recorded, Vec<Read>), Diagnostic> {
         let node = self;
-        let mut flatten = Flatten::new(hoists);
+        let mut flatten = Flatten::new(hoists, limits);
         flatten.declare_reads(node);
         // A literal write value is a `let` on a matched thing's row.
         let anchors: Vec<Thing> = std::iter::once(Reads::result(&node.shape))

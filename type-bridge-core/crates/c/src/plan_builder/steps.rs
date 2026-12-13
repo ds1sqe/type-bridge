@@ -323,8 +323,9 @@ impl TypeBridgePlanBuilder {
         {
             return Err(SdkExecutionDiagnostic::generated_token_package_mismatch());
         }
+        // The query limits the plan captured when it was opened.
         let recorded = statement
-            .record()
+            .record_with_limits(self.core.limits())
             .map_err(|error| contract_error(&error, "the statement cannot be recorded"))?;
         let registry = package
             .installed_projection

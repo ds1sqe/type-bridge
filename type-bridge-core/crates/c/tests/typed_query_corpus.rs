@@ -612,7 +612,10 @@ const TYPED_QUERY_CASES: &[(&str, Option<&str>)] = &[
         "selection.seventeen-slot-rejection",
         Some("query_plan_output_limit"),
     ),
-    ("selection.session-slot-ceiling", None),
+    (
+        "selection.session-slot-ceiling",
+        Some("query_plan_output_limit"),
+    ),
     ("bounds.public-invalid-limit", None),
     ("bounds.public-invalid-offset", None),
     ("bounds.canonical-zero-limit", None),
