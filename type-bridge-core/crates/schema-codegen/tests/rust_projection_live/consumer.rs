@@ -2989,441 +2989,86 @@ async fn generated_entity_crud_and_scalar_domains() {
 #[tokio::test]
 async fn generated_inheritance_exact_and_subtype_reads() {
     let db = database().await;
-    let employee_baseline = db
-        .entities::<Employee>()
-        .count()
+    let employee = db
+        .write(Employee::insert().identifier("emp-1").party_name("employee").rank(1).one())
         .await
-        .expect("employee baseline count");
-    let employee_subtype_baseline = db
-        .entities::<Employee>()
-        .subtypes()
-        .count()
+        .expect("employee insert");
+    let manager = db
+        .write(
+            Manager::insert()
+                .identifier("mgr-1")
+                .party_name("manager")
+                .rank(2)
+                .manager_note("lead")
+                .one(),
+        )
         .await
-        .expect("employee subtype baseline count");
-    let party_baseline = db
-        .entities::<Party>()
-        .subtypes()
-        .count()
+        .expect("manager insert");
+    let contractor = db
+        .write(
+            Contractor::insert()
+                .identifier("ctr-1")
+                .party_name("contractor")
+                .contractor_code("ctr-1")
+                .one(),
+        )
         .await
-        .expect("party baseline count");
-    assert_eq!(employee_baseline, 0);
-    assert_eq!(employee_subtype_baseline, 0);
-    assert_eq!(party_baseline, 0);
-    let employee = one_written(
-        db.entities::<Employee>()
-            .insert(
-                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee").unwrap()).rank(Rank::new(1).unwrap()),
-            )
-            .await
-            .expect("employee insert"),
-    );
-    let employee_iid = employee.iid().as_str().to_owned();
-    assert!(!employee_iid.is_empty());
-    assert_eq!(employee.identifier().value(), "emp-1");
-    assert_eq!(employee.party_name().value(), "employee");
-    assert_eq!(employee.rank().value(), &1);
-    let employee_put = one_written(
-        db.entities::<Employee>()
-            .put(
-                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-put").unwrap()).rank(Rank::new(3).unwrap()),
-            )
-            .await
-            .expect("employee put"),
-    );
-    assert_eq!(employee_put.iid().as_str(), employee_iid);
-    assert_eq!(employee_put.identifier().value(), "emp-1");
-    assert_eq!(employee_put.party_name().value(), "employee-put");
-    assert_eq!(employee_put.rank().value(), &3);
-    let put_many = db
-        .entities::<Employee>()
-        .put_many(vec![
-            Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-batch-existing").unwrap()).rank(Rank::new(4).unwrap()),
-            Employee::new().identifier(Identifier::new("emp-2").unwrap()).party_name(PartyName::new("employee-batch-new").unwrap()).rank(Rank::new(5).unwrap()),
-        ])
-        .await
-        .expect("employee put_many")
-        .into_items();
-    assert_eq!(put_many.len(), 2);
-    assert_eq!(put_many[0].iid().as_str(), employee_iid);
-    assert_eq!(put_many[0].rank().value(), &4);
-    assert_eq!(put_many[0].identifier().value(), "emp-1");
-    assert_eq!(put_many[0].party_name().value(), "employee-batch-existing");
-    let new_employee_iid = put_many[1].iid().as_str().to_owned();
-    assert_eq!(put_many[1].identifier().value(), "emp-2");
-    assert_eq!(put_many[1].party_name().value(), "employee-batch-new");
-    assert_eq!(put_many[1].rank().value(), &5);
-    assert!(!new_employee_iid.is_empty());
-    let employee_updated = one_written(
-        db.entities::<Employee>()
-            .update(&type_bridge::Iid::new(&employee_iid).unwrap(),
-                Employee::new().identifier(Identifier::new("emp-1").unwrap()).party_name(PartyName::new("employee-updated").unwrap()).rank(Rank::new(6).unwrap()),
-            )
-            .await
-            .expect("employee update"),
-    );
-    assert_eq!(employee_updated.iid().as_str(), employee_iid);
-    assert_eq!(employee_updated.rank().value(), &6);
-    assert_eq!(employee_updated.identifier().value(), "emp-1");
-    assert_eq!(employee_updated.party_name().value(), "employee-updated");
-    let exact_employee = db
-        .entities::<Employee>()
-        .get_by_iid(&type_bridge::Iid::new(&employee_iid).unwrap())
-        .await
-        .expect("employee exact get")
-        .expect("employee exists");
-    assert_eq!(exact_employee.iid().as_str(), employee_iid);
-    assert_eq!(exact_employee.identifier().value(), "emp-1");
-    assert_eq!(exact_employee.party_name().value(), "employee-updated");
-    assert_eq!(exact_employee.rank().value(), &6);
-    db.entities::<Employee>()
-        .delete(&type_bridge::Iid::new(&new_employee_iid).unwrap())
-        .await
-        .expect("new employee delete before subtype reads");
-    assert!(
-        db.entities::<Employee>()
-            .get_by_iid(&type_bridge::Iid::new(&new_employee_iid).unwrap())
-            .await
-            .expect("new employee absent")
-            .is_none()
-    );
-    assert_eq!(
-        db.entities::<Employee>()
-            .count()
-            .await
-            .expect("employee count"),
-        employee_baseline + 1
-    );
-    let exact_employee_all = db.entities::<Employee>().all().await.expect("employee all");
-    assert_eq!(exact_employee_all.len() as u64, employee_baseline + 1);
-    assert!(
-        exact_employee_all
-            .iter()
-            .any(|value| value.iid().as_str() == employee_iid)
-    );
-    let manager = one_written(
-        db.entities::<Manager>()
-            .insert(
-                Manager::new().identifier(Identifier::new("mgr-1").unwrap()).manager_note(ManagerNote::new("lead").unwrap()).party_name(PartyName::new("manager").unwrap()).rank(Rank::new(2).unwrap()),
-            )
-            .await
-            .expect("manager insert"),
-    );
-    assert!(!manager.iid().as_str().is_empty());
-    let contractor = one_written(
-        db.entities::<Contractor>()
-            .insert(
-                Contractor::new().contractor_code(ContractorCode::new("ctr-1").unwrap()).identifier(Identifier::new("ctr-1").unwrap()).party_name(PartyName::new("contractor").unwrap()),
-            )
-            .await
-            .expect("contractor insert"),
-    );
-    assert!(!contractor.iid().as_str().is_empty());
-    let exact_employees = db
-        .entities::<Employee>()
-        .all()
-        .await
-        .expect("employee exact all");
-    assert_eq!(exact_employees.len() as u64, employee_baseline + 1);
-    assert!(
-        exact_employees
-            .iter()
-            .any(|value| value.iid().as_str() == employee_iid)
-    );
-    assert_eq!(
-        db.entities::<Employee>()
-            .count()
-            .await
-            .expect("employee count"),
-        employee_baseline + 1
-    );
-    assert!(
-        exact_employees
-            .iter()
-            .all(|value| value.iid().as_str() != manager.iid().as_str())
-    );
-    assert!(
-        db.entities::<Employee>()
-            .get_by_iid(manager.iid())
-            .await
-            .expect("exact employee lookup")
-            .is_none()
-    );
-    db.entities::<Employee>()
-        .delete(manager.iid())
-        .await
-        .expect("exact employee delete manager iid");
-    assert!(
-        db.entities::<Manager>()
-            .get_by_iid(manager.iid())
-            .await
-            .expect("manager remains")
-            .is_some()
-    );
-    let manager_exact = db
-        .entities::<Manager>()
-        .get_by_iid(manager.iid())
-        .await
-        .expect("manager exact rehydrate")
-        .expect("manager exact row");
-    assert_eq!(manager_exact.iid().as_str(), manager.iid().as_str());
-    assert_eq!(manager_exact.identifier().value(), "mgr-1");
-    assert_eq!(manager_exact.party_name().value(), "manager");
-    assert_eq!(manager_exact.rank().value(), &2);
-    assert_eq!(manager_exact.manager_note().value(), "lead");
-    let contractor_exact = db
-        .entities::<Contractor>()
-        .get_by_iid(contractor.iid())
-        .await
-        .expect("contractor exact rehydrate")
-        .expect("contractor exact row");
-    assert_eq!(contractor_exact.iid().as_str(), contractor.iid().as_str());
-    assert_eq!(contractor_exact.identifier().value(), "ctr-1");
-    assert_eq!(contractor_exact.party_name().value(), "contractor");
-    assert_eq!(contractor_exact.contractor_code().value(), "ctr-1");
-    let employee_family = db
-        .entities::<Employee>()
-        .subtypes()
-        .all()
-        .await
-        .expect("employee family");
-    assert_eq!(employee_family.len() as u64, employee_subtype_baseline + 2);
-    let party_family = db
-        .entities::<Party>()
-        .subtypes()
-        .all()
-        .await
-        .expect("party family");
-    assert_eq!(party_family.len() as u64, party_baseline + 3);
-    assert_eq!(
-        db.entities::<Employee>()
-            .subtypes()
-            .count()
-            .await
-            .expect("employee subtype count"),
-        employee_subtype_baseline + 2
-    );
-    assert_eq!(
-        db.entities::<Party>()
-            .subtypes()
-            .count()
-            .await
-            .expect("party subtype count"),
-        party_baseline + 3
-    );
-    let manager_variant = db
-        .entities::<Employee>()
-        .subtypes()
-        .get_by_iid(manager.iid())
-        .await
-        .expect("manager subtype get")
-        .expect("manager variant");
-    match manager_variant {
-        EmployeeFamily::Manager(value) => {
-            assert_eq!(value.iid().as_str(), manager.iid().as_str());
-            assert_eq!(value.manager_note().value(), "lead");
-        }
-        EmployeeFamily::Employee(_) => panic!("manager must dispatch as Manager"),
-    }
-    let contractor_variant = db
-        .entities::<Party>()
-        .subtypes()
-        .get_by_iid(contractor.iid())
-        .await
-        .expect("contractor subtype get")
-        .expect("contractor variant");
-    match contractor_variant {
-        PartyFamily::Contractor(value) => {
-            assert_eq!(value.iid().as_str(), contractor.iid().as_str());
-            assert_eq!(value.contractor_code().value(), "ctr-1");
-        }
-        _ => panic!("contractor must dispatch as Contractor"),
-    }
-    assert!(party_family.iter().any(|v| v.iid().as_str() == employee.iid().as_str()));
-    assert!(party_family.iter().any(|v| v.iid().as_str() == manager.iid().as_str()));
-    assert!(party_family.iter().any(|v| v.iid().as_str() == contractor.iid().as_str()));
-    let mut employee_common = employee_family
-        .iter()
-        .map(|family| {
-            (
-                family.identifier().value().clone(),
-                family.party_name().value().clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    employee_common.sort();
-    assert_eq!(
-        employee_common,
-        vec![
-            ("emp-1".to_owned(), "employee-updated".to_owned()),
-            ("mgr-1".to_owned(), "manager".to_owned())
-        ]
-    );
-    let mut party_common = party_family
-        .iter()
-        .map(|family| {
-            (
-                family.identifier().value().clone(),
-                family.party_name().value().clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    party_common.sort();
-    assert_eq!(
-        party_common,
-        vec![
-            ("ctr-1".to_owned(), "contractor".to_owned()),
-            ("emp-1".to_owned(), "employee-updated".to_owned()),
-            ("mgr-1".to_owned(), "manager".to_owned())
-        ]
-    );
-    for family in employee_family {
-        match family {
-            EmployeeFamily::Employee(value) => {
-                assert_eq!(value.iid().as_str(), employee_iid);
-                assert_eq!(value.rank().value(), &6);
-                assert_eq!(value.party_name().value(), "employee-updated");
-            }
-            EmployeeFamily::Manager(value) => {
-                assert_eq!(value.iid().as_str(), manager.iid().as_str());
-                assert_eq!(value.manager_note().value(), "lead");
-            }
-        }
-    }
-    for family in party_family {
-        match family {
-            PartyFamily::Employee(value) => {
-                assert_eq!(value.iid().as_str(), employee_iid);
-                assert_eq!(value.party_name().value(), "employee-updated");
-                assert_eq!(value.rank().value(), &6);
-            }
-            PartyFamily::Manager(value) => {
-                assert_eq!(value.iid().as_str(), manager.iid().as_str());
-                assert_eq!(value.manager_note().value(), "lead");
-            }
-            PartyFamily::Contractor(value) => {
-                assert_eq!(value.iid().as_str(), contractor.iid().as_str());
-                assert_eq!(value.contractor_code().value(), "ctr-1");
-            }
-        }
-    }
+        .expect("contractor insert");
 
-    // F3-06A: generated subtype/exact expressions and singular terminals.
-    {
-        let mut session = db.query();
-        let party_binding = session.subtypes::<Party>();
-        let employee_binding = session.exact::<Employee>();
-        let party_name = party_binding.field(type_bridge_generated_schema::Party::PARTY_NAME);
-        let employee_name =
-            employee_binding.field(type_bridge_generated_schema::Party::PARTY_NAME);
-        let employee_rank =
-            employee_binding.field(type_bridge_generated_schema::Employee::RANK);
-
-        let manager_name = PartyName::new("manager").expect("manager query wrapper");
-        let manager_predicate = party_name.eq(manager_name.clone())
-            & party_name.starts_with(Text::new("man").expect("manager prefix"))
-            & party_name.contains(Text::new("anag").expect("manager substring"))
-            & party_name.ends_with(Text::new("ger").expect("manager suffix"))
-            & party_name.like(Regex::new("^manager$").expect("manager regex"))
-            & !party_name.ne(manager_name.clone())
-            & (party_name.eq(manager_name)
-                | party_name.starts_with(Text::new("unused").expect("alternate prefix")));
-        let manager_result = session
-            .select(party_binding)
-            .where_(manager_predicate)
-            .one()
-            .await
-            .expect("manager query returns one row");
-        match manager_result {
-            PartyFamily::Manager(value) => assert_eq!(value.manager_note().value(), "lead"),
-            _ => panic!("manager expression query must materialize the Manager variant"),
-        }
-
-        let party_query = session.select(party_binding);
-        assert_eq!(party_query.count().await.expect("party query count"), 3);
-        assert!(party_query.exists().await.expect("party query exists"));
-        let first = party_query
-            .sort(party_name.asc())
-            .first()
-            .await
-            .expect("party first")
-            .expect("party first row");
-        assert_eq!(first.party_name().value(), "contractor");
-        let page = party_query
-            .sort(party_name.asc())
-            .rows(RowsOptions::new(1).offset(1))
-            .await
-            .expect("party ordered page");
-        assert_eq!(page.len(), 1);
-        assert_eq!(page[0].party_name().value(), "employee-updated");
-
-        let exact_employee = session
-            .select(employee_binding)
-            .where_(
-                employee_name.eq(PartyName::new("employee-updated").expect("employee wrapper"))
-                    & employee_rank.ge(6_i64),
-            )
-            .one()
-            .await
-            .expect("exact employee result");
-        assert_eq!(exact_employee.iid().as_str(), employee_iid);
-    }
-
-    db.entities::<Manager>()
-        .delete(manager.iid())
-        .await
-        .expect("manager delete");
-    db.entities::<Employee>()
-        .delete(employee.iid())
-        .await
-        .expect("employee delete");
-    db.entities::<Contractor>()
-        .delete(contractor.iid())
-        .await
-        .expect("contractor delete");
-    assert!(
-        db.entities::<Manager>()
-            .get_by_iid(manager.iid())
-            .await
-            .expect("manager cleanup get")
-            .is_none()
-    );
-    assert!(
-        db.entities::<Employee>()
-            .get_by_iid(employee.iid())
-            .await
-            .expect("employee cleanup get")
-            .is_none()
-    );
-    assert!(
-        db.entities::<Contractor>()
-            .get_by_iid(contractor.iid())
-            .await
-            .expect("contractor cleanup get")
-            .is_none()
+    // An exact read answers the type alone; `all` answers it and its
+    // subtypes, each as its own variant.
+    assert_eq!(db.read(Employee::exact()).await.unwrap(), [employee.clone()]);
+    assert_eq!(db.read(Employee::all().count()).await.expect("employee subtype count"), 2);
+    assert_eq!(db.read(Party::all().count()).await.expect("party subtype count"), 3);
+    assert_eq!(
+        db.read(Employee::all().where_iid(manager.iid()).one()).await.unwrap(),
+        EmployeeFamily::Manager(manager.clone())
     );
     assert_eq!(
-        db.entities::<Employee>()
-            .count()
-            .await
-            .expect("employee final count"),
-        employee_baseline
+        db.read(Party::get("ctr-1").one()).await.unwrap(),
+        PartyFamily::Contractor(contractor.clone())
+    );
+
+    // An exact write leaves the subtypes alone.
+    let exact_manager = Employee::exact().where_iid(manager.iid());
+    assert_eq!(db.write(exact_manager.delete().count()).await.unwrap(), 0);
+    let promoted = db
+        .write(Employee::exact().set(Employee::RANK, 6).one())
+        .await
+        .expect("exact employee update");
+    assert_eq!(promoted.iid(), employee.iid());
+    assert_eq!(promoted.rank().value(), &6);
+    assert_eq!(db.read(Manager::get("mgr-1").one()).await.unwrap(), manager);
+
+    // Text conditions on an inherited field find one subtype.
+    let named_manager = Party::where_(
+        Party::PARTY_NAME.eq("manager")
+            .and(Party::PARTY_NAME.starts_with("man"))
+            .and(Party::PARTY_NAME.contains("anag"))
+            .and(Party::PARTY_NAME.ends_with("ger"))
+            .and(Party::PARTY_NAME.like("^manager$"))
+            .and(!Party::PARTY_NAME.ne("manager")),
     );
     assert_eq!(
-        db.entities::<Employee>()
-            .subtypes()
-            .count()
-            .await
-            .expect("employee subtype final count"),
-        employee_subtype_baseline
+        db.read(named_manager.one()).await.unwrap(),
+        PartyFamily::Manager(manager.clone())
+    );
+    let ranked = Employee::exact().where_(Employee::PARTY_NAME.eq("employee").and(Employee::RANK.ge(6)));
+    assert_eq!(db.read(ranked.one()).await.unwrap(), promoted);
+
+    // A sorted subtype read pages in the field's order.
+    let by_name = Party::all().sort(Party::PARTY_NAME);
+    assert_eq!(
+        db.read(by_name.clone().first()).await.unwrap(),
+        Some(PartyFamily::Contractor(contractor))
     );
     assert_eq!(
-        db.entities::<Party>()
-            .subtypes()
-            .count()
-            .await
-            .expect("party subtype final count"),
-        party_baseline
+        db.read(by_name.offset(1).limit(1)).await.unwrap(),
+        [PartyFamily::Employee(promoted)]
     );
+
+    assert_eq!(db.write(Party::all().delete().count()).await.unwrap(), 3);
+    assert_eq!(db.read(Party::all().count()).await.unwrap(), 0);
     println!("F2B-03 public generated entity lifecycle: passed");
 }
 

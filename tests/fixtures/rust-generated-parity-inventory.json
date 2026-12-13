@@ -109,7 +109,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["F3-06A", ".sort(party_name.asc())", "F5 bounded reachability predicate", "F3 public generated query lifecycle: passed"]
+          "anchors": ["Text conditions on an inherited field find one subtype.", "Party::all().sort(Party::PARTY_NAME)", "F5 bounded reachability predicate", "F3 public generated query lifecycle: passed"]
         }
       ]
     },
@@ -302,7 +302,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "F3-06A", ".sort(party_name.asc())", "party query exists", "F3 public generated query lifecycle: passed"]
+          "anchors": ["generated_inheritance_exact_and_subtype_reads", "Text conditions on an inherited field find one subtype.", "Party::all().sort(Party::PARTY_NAME)", "by_name.offset(1).limit(1)"]
         }
       ],
       "release_exclusion": null

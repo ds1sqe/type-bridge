@@ -709,7 +709,7 @@
           ]
         },
         "rust": {
-          "surface": "generated_query_and_subtype_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
@@ -988,7 +988,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 ".one()",
-                ".sort(party_name.asc())",
+                "Party::all().sort(Party::PARTY_NAME)",
                 "RowsOptions::new(2).offset(1)",
                 ".page_by(",
                 "F4 remote distinct root count",
