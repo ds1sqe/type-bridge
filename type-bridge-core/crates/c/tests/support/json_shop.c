@@ -3,7 +3,8 @@
  * fetch { $x.* } prints for the item, without the many-valued tag the
  * other SDKs' stories carry: C's values struct holds single values only.
  * Coke was sold at 01:30 in London's fall-back hour, the first of the two
- * 01:30s, so the offset beside the zone must survive the round trip. */
+ * 01:30s, so the offset beside the zone must survive the round trip. Its
+ * read view also encodes as its canonical snapshot record. */
 #include <shop/models.h>
 #include "step_checks.h"
 
@@ -28,6 +29,11 @@ int main(int argc, char **argv) {
   type_bridge_record_json_t *record = NULL;
   type_bridge_rows_result_t *stored = NULL, *again = NULL, *reread = NULL;
   type_bridge_canonical_bytes_t *printed = NULL, *restored = NULL;
+  type_bridge_canonical_bytes_t *snapshot = NULL, *reencoded = NULL;
+  type_bridge_projected_thing_t *decoded = NULL;
+  type_bridge_projected_value_t *stock = NULL;
+  type_bridge_byte_view_t snapshot_bytes, reencoded_bytes, decoded_iid;
+  int64_t decoded_stock = 0;
   type_bridge_runtime_config_v1_t runtime_config;
   type_bridge_database_config_t config;
   shop_item_values_t coke;
@@ -79,6 +85,26 @@ int main(int argc, char **argv) {
     fprintf(stderr, "printed %.*s\n", (int)text.length, (const char *)text.data);
   EXPECT(text.length == strlen(FEED) && memcmp(text.data, FEED, text.length) == 0);
 
+  /* The same view encodes as Coke's canonical snapshot record. The projected
+     codec reads those bytes as an item with the view's IID and stock, and
+     encodes that thing to the same bytes. */
+  CHECK(type_bridge_rows_result_view_snapshot(stored, &shop_item_model, coke_read, &snapshot,
+                                              &diagnostics));
+  CHECK(type_bridge_canonical_bytes_view(snapshot, &snapshot_bytes));
+  CHECK(type_bridge_canonical_record_decode_snapshot_v1(package, snapshot_bytes, &shop_item_model,
+                                                        NULL, &decoded, &diagnostics));
+  CHECK(type_bridge_projected_thing_iid(decoded, &decoded_iid));
+  EXPECT(decoded_iid.length == strlen(coke_read->iid) &&
+         memcmp(decoded_iid.data, coke_read->iid, decoded_iid.length) == 0);
+  CHECK(type_bridge_projected_thing_scalar_field_value(decoded, &shop_item_stock_field, &stock,
+                                                       &diagnostics));
+  CHECK(type_bridge_projected_value_integer_64(stock, &decoded_stock));
+  EXPECT(decoded_stock == 19);
+  CHECK(type_bridge_canonical_record_encode_snapshot_v1(decoded, NULL, &reencoded, &diagnostics));
+  CHECK(type_bridge_canonical_bytes_view(reencoded, &reencoded_bytes));
+  EXPECT(reencoded_bytes.length == snapshot_bytes.length &&
+         memcmp(reencoded_bytes.data, snapshot_bytes.data, snapshot_bytes.length) == 0);
+
   /* Coke is taken off the shelf. Its printed read view loads again and is
      put back without naming a field, and the new Coke prints as the feed:
      the put wrote every field. */
@@ -118,6 +144,10 @@ cleanup:
   type_bridge_record_json_close(&record);
   type_bridge_canonical_bytes_close(&printed);
   type_bridge_canonical_bytes_close(&restored);
+  type_bridge_canonical_bytes_close(&snapshot);
+  type_bridge_canonical_bytes_close(&reencoded);
+  type_bridge_projected_value_close(&stock);
+  type_bridge_projected_thing_close(&decoded);
   type_bridge_rows_result_free(&stored);
   type_bridge_rows_result_free(&again);
   type_bridge_rows_result_free(&reread);

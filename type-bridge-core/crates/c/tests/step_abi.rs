@@ -1638,7 +1638,10 @@ fn a_loaded_record_answers_only_its_own_readers_and_tokens() {
 /// A supplier feed's JSON for the shop's Coke becomes a C values struct,
 /// is put, read back and printed from its read view as exactly the feed.
 /// When Coke is removed, that text loads and is put back without naming a
-/// field, and the new Coke prints as the feed again. A feed that writes the
+/// field, and the new Coke prints as the feed again. The read view also
+/// encodes as Coke's canonical snapshot record, which the projected codec
+/// reads back with the view's IID and stock and encodes to the same bytes.
+/// A feed that writes the
 /// name in lowercase is refused while loading with
 /// `regex_constraint_violation`. The program (`support/json_shop.c`) runs under ASan and UBSan with
 /// `TYPE_BRIDGE_C_SANITIZE=1`.

@@ -790,6 +790,48 @@ pub unsafe extern "C" fn type_bridge_rows_result_collect_view(
     }
 }
 
+/// The read model behind `view`, a model view of this result (given by
+/// `model_view` or `collect_view`) for the model `token` names.
+fn thing_at_view(
+    state: &RowsResultState,
+    token: *const TypeBridgeProjectedTokenV1,
+    view: *const c_void,
+) -> Result<&ProjectedThing, SdkExecutionDiagnostic> {
+    // SAFETY: `read` fenced the token before this runs.
+    let declared = unsafe { crate::projected_token::resolve_model_token(&state.package, token) }?;
+    let (column, thing) = state
+        .models
+        .iter()
+        .map(|models| &**models)
+        .chain(state.members.iter().map(|member| &member.models))
+        .find_map(|models| models.thing_at_view(view))
+        .ok_or_else(|| {
+            invalid(
+                ErrorCode::PLAN_ROW_OUT_OF_RANGE,
+                "The view is not a model view of this result",
+            )
+        })?;
+    if column != &declared {
+        return Err(invalid(
+            ErrorCode::PLAN_CELL_MODEL_MISMATCH,
+            "The selected model column has another declared model type",
+        ));
+    }
+    Ok(thing)
+}
+
+/// Owned bytes for a caller, closed with `type_bridge_canonical_bytes_close`.
+fn owned_bytes(
+    bytes: Vec<u8>,
+) -> Result<*mut crate::canonical_archive::TypeBridgeCanonicalBytes, SdkExecutionDiagnostic> {
+    crate::allocation::try_box(
+        crate::allocation::AllocationSite::CanonicalBytesHandle,
+        crate::canonical_archive::TypeBridgeCanonicalBytes { bytes },
+    )
+    .map(Box::into_raw)
+    .map_err(|_| crate::allocation::allocation_exhausted())
+}
+
 /// Print the read model behind `view` (given by `model_view` or
 /// `collect_view` of this result for `token`) as TypeDB's `fetch { $x.* }`
 /// prints it, through the core dumper, into owned UTF-8 bytes.
@@ -812,34 +854,44 @@ pub unsafe extern "C" fn type_bridge_rows_result_view_json(
             ptr::null_mut(),
             diagnostics,
             |state| {
-                let declared = crate::projected_token::resolve_model_token(&state.package, token)?;
-                let (column, thing) = state
-                    .models
-                    .iter()
-                    .map(|models| &**models)
-                    .chain(state.members.iter().map(|member| &member.models))
-                    .find_map(|models| models.thing_at_view(view))
-                    .ok_or_else(|| {
-                        invalid(
-                            ErrorCode::PLAN_ROW_OUT_OF_RANGE,
-                            "The view is not a model view of this result",
-                        )
-                    })?;
-                if column != &declared {
-                    return Err(invalid(
-                        ErrorCode::PLAN_CELL_MODEL_MISMATCH,
-                        "The selected model column has another declared model type",
-                    ));
-                }
-                let json = thing.to_json(&state.package.installed_projection)?;
-                crate::allocation::try_box(
-                    crate::allocation::AllocationSite::CanonicalBytesHandle,
-                    crate::canonical_archive::TypeBridgeCanonicalBytes {
-                        bytes: json.into_bytes(),
-                    },
+                let thing = thing_at_view(state, token, view)?;
+                owned_bytes(
+                    thing
+                        .to_json(&state.package.installed_projection)?
+                        .into_bytes(),
                 )
-                .map(Box::into_raw)
-                .map_err(|_| crate::allocation::allocation_exhausted())
+            },
+        )
+    }
+}
+
+/// Encode the read model behind `view` (as for `view_json`) as its canonical
+/// snapshot record, the bytes `canonical_record_encode_snapshot_v1` gives
+/// for the same thing without options.
+/// # Safety
+/// Result/token are live; output and diagnostics are writable and disjoint from inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_view_snapshot(
+    result: *const TypeBridgeRowsResult,
+    token: *const TypeBridgeProjectedTokenV1,
+    view: *const c_void,
+    output: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/token/output contract; `view` is only compared.
+    unsafe {
+        read(
+            result,
+            token,
+            output,
+            ptr::null_mut(),
+            diagnostics,
+            |state| {
+                let thing = thing_at_view(state, token, view)?;
+                owned_bytes(crate::canonical_archive::encode_snapshot_record(
+                    &state.package.installed_projection,
+                    thing,
+                )?)
             },
         )
     }

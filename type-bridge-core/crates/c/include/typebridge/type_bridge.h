@@ -2406,6 +2406,10 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  * model_view or collect_view gave from `result` for `model`, as `fetch`
  * prints it: keys sorted, empty fields left out. The caller owns the bytes,
  * which outlive the result; close them with type_bridge_canonical_bytes_close.
+ *
+ * rows_result_view_snapshot encodes the same read model as its canonical
+ * snapshot record: the bytes type_bridge_canonical_record_encode_snapshot_v1
+ * gives for that thing without options, which decode_snapshot_v1 reads back.
  */
 typedef struct type_bridge_record_json type_bridge_record_json_t;
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -2442,6 +2446,12 @@ type_bridge_rows_result_view_json(
     const type_bridge_rows_result_t *result,
     const type_bridge_projected_token_v1_t *model, const void *view,
     type_bridge_canonical_bytes_t **out_json,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_view_snapshot(
+    const type_bridge_rows_result_t *result,
+    const type_bridge_projected_token_v1_t *model, const void *view,
+    type_bridge_canonical_bytes_t **out_bytes,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 /* Raw results own provider JSON bytes. The view returned by raw_result_json
  * stays valid until raw_result_close. Numeric JSON tokens retain full precision.

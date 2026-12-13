@@ -364,6 +364,11 @@ and prints it, with the same rules and codes in every SDK.
   view nested in another view, such as a relation's role player, is
   refused with `plan_row_out_of_range`. The caller owns `json`, which
   outlives `rows`: close it with `type_bridge_canonical_bytes_close`.
+- `type_bridge_rows_result_view_snapshot(rows, &<m>_model, view, &bytes,
+  &diagnostics)` encodes the same view as its canonical snapshot record,
+  the bytes `type_bridge_canonical_record_encode_snapshot_v1` gives for
+  that thing, which `type_bridge_canonical_record_decode_snapshot_v1`
+  reads back. The caller owns `bytes`, as for the JSON.
 
 A read view goes back to values through its JSON, so it is written again
 without naming its fields. This stores a supplier's feed for Coke, reads it

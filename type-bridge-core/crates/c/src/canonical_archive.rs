@@ -481,6 +481,29 @@ fn encode_bytes(
     })
 }
 
+/// The canonical snapshot record of `thing`, a read model of `installed`,
+/// under the default single-record limits that `encode_snapshot_v1` applies
+/// without options.
+pub(crate) fn encode_snapshot_record(
+    installed: &type_bridge_orm::InstalledRuntimeProjection,
+    thing: &type_bridge_orm::ProjectedThing,
+) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+    // SAFETY: null options select the default limits and read nothing.
+    let control = unsafe { canonical_control(ptr::null(), false) }
+        .expect("the default canonical limits are valid");
+    let record =
+        type_bridge_orm::record_from_snapshot(installed, thing).map_err(|_| invalid_value())?;
+    let bytes = encode_bytes(
+        AllocationSite::CanonicalRecordEncodeBytes,
+        || record.encode_with_limits(control.output_limits()),
+        invalid_value,
+    )?;
+    if bytes.len() > control.max_output_bytes {
+        return Err(canonical_output_limit());
+    }
+    Ok(bytes)
+}
+
 /// Encode one exact package-branded projected attribute value as canonical bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_canonical_record_encode_attribute_v1(
