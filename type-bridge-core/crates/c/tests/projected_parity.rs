@@ -643,7 +643,6 @@ fn generated_c17_projected_parity_producer_is_exact_and_comparator_accepted() {
         compiler_count += 1;
         let executable = stage.path().join(format!("projected-parity-{compiler}"));
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 "-std=c17",
                 "-O2",

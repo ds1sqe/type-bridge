@@ -300,7 +300,7 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
         ),
         "Run C ABI 3.0 builder purchase race": (
             "live_c17_consumer_builds_stages_and_races_the_purchase",
-            "-p type-bridge-c --test schema_package_abi",
+            "-p type-bridge-c --no-default-features --test schema_package_abi",
         ),
         "Apply and verify the unchanged documented initial constraints": (
             "documented_examples_initial_constraints_apply_and_verify_live",

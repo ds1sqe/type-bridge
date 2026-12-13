@@ -323,33 +323,31 @@ jobs:
           cargo test --locked -p type-bridge-c
           --test query_diagnostic_abi
 
-      - name: Build C ABI shared library
+      - name: Build C ABI shared library as shipped
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
-        run: cargo build --locked -p type-bridge-c --lib
+        run: cargo build --locked -p type-bridge-c --no-default-features --lib
 
       - name: Check C provider-free Projected parity producer
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --test projected_parity
+        run: cargo test --locked -p type-bridge-c --no-default-features --test projected_parity
 
       - name: Check C ABI header, exports, and package
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --test abi
+        run: cargo test --locked -p type-bridge-c --no-default-features --test abi
 
       - name: Check C ABI and standalone consumer
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: |
-          cargo build --locked -p type-bridge-c --no-default-features --lib
-          cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
+        run: cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: cargo clippy
         working-directory: type-bridge-core
@@ -445,12 +443,10 @@ jobs:
           if errorlevel 1 exit /b 1
           cmake --version
           if errorlevel 1 exit /b 1
-          cargo build --locked -p type-bridge-c --lib
+          cargo build --locked -p type-bridge-c --no-default-features --lib
           if errorlevel 1 exit /b 1
           set "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1"
-          cargo test --locked -p type-bridge-c --test abi
-          if errorlevel 1 exit /b 1
-          cargo build --locked -p type-bridge-c --no-default-features --lib
+          cargo test --locked -p type-bridge-c --no-default-features --test abi
           if errorlevel 1 exit /b 1
           cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
@@ -645,11 +641,11 @@ jobs:
           TYPE_BRIDGE_C_INTG_DATABASE: type_bridge_c_runtime_live
         run: |
           cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --lib
+            -p type-bridge-c --no-default-features --lib
           bash scripts/ci/run_exact_ignored_rust_test.sh \
             live_c17_consumer_exercises_profile_server_transaction_lifecycle \
             --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --test schema_package_abi
+            -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: Prepare C queries evidence outputs
         id: prepare-c-queries
@@ -1141,11 +1137,11 @@ jobs:
           TYPE_BRIDGE_C_INTG_DATABASE: type_bridge_c_builder_live
         run: |
           cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --lib
+            -p type-bridge-c --no-default-features --lib
           bash scripts/ci/run_exact_ignored_rust_test.sh \
             live_c17_consumer_builds_stages_and_races_the_purchase \
             --manifest-path type-bridge-core/Cargo.toml --locked \
-            -p type-bridge-c --test schema_package_abi
+            -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: Run SDK writes in four languages
         timeout-minutes: 45

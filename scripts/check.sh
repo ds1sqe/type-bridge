@@ -251,21 +251,15 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --no-default-features --test schema_package_abi
 
-    run_step "C runtime as shipped, without the removed surfaces" \
-        cargo clippy --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --lib --no-default-features -- -D warnings
-
-    # The consumers below still use the removed surfaces (legacy-v2).
-    run_step "build the isolated C ABI shared library" \
-        env CARGO_TARGET_DIR="$c_shared_target" \
-        cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --lib
-
     run_step "C provider-free Projected parity producer" \
         env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
         TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --test projected_parity
+        -p type-bridge-c --no-default-features --test projected_parity
+
+    run_step "C runtime as shipped, without the removed surfaces" \
+        cargo clippy --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --lib --no-default-features -- -D warnings
 
     run_step "C foundation on MSRV 1.88" \
         cargo +1.88.0 check --locked --manifest-path type-bridge-core/Cargo.toml \

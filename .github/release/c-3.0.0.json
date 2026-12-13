@@ -872,7 +872,7 @@
     },
     "Rust macos-latest": {
       "Audit all maintained Rust lockfiles": "skipped",
-      "Build C ABI shared library": "success",
+      "Build C ABI shared library as shipped": "success",
       "Build Rust tests": "success",
       "Check C ABI and standalone consumer": "success",
       "Check C ABI header, exports, and package": "success",
@@ -977,7 +977,7 @@
     },
     "Rust ubuntu-24.04": {
       "Audit all maintained Rust lockfiles": "success",
-      "Build C ABI shared library": "success",
+      "Build C ABI shared library as shipped": "success",
       "Build Rust tests": "success",
       "Check C ABI and standalone consumer": "success",
       "Check C ABI header, exports, and package": "success",
@@ -1016,7 +1016,7 @@
     },
     "Rust windows-2022": {
       "Audit all maintained Rust lockfiles": "skipped",
-      "Build C ABI shared library": "skipped",
+      "Build C ABI shared library as shipped": "skipped",
       "Build Rust tests": "success",
       "Check C ABI and standalone consumer": "skipped",
       "Check C ABI header, exports, and package": "skipped",
@@ -1156,7 +1156,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "945ff42a11b3590209156c886fe720c26258d7de8bbeb27a4207c4e66d11b68c",
+  "ci_workflow_sha256": "282f5cbc1cfee36967c88291d52f09e858d33977517f6ab7b23464f749f7550f",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
