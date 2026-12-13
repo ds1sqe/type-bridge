@@ -1924,6 +1924,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Rust: a generated crate's create inputs (`PersonNew`, a relation's
+  `XNew` with its players, a role's player union) are exported from the
+  crate root and are each model's `Create` type, so `encode_create` and
+  `decode_create` take the same value. A model with an ordered member
+  has step `insert` and `put`; setting the ordered member is refused
+  before IO with `query_plan_ordered_collection_unsupported`, since
+  TypeDB has no ordered list write.
 - Per-call cancellation as a derived handle in Rust and C, as Python
   spells it: Rust `Database`, `ProxyDatabase` and `Connection` take
   `with_cancellation(token)`; C adds
@@ -2425,6 +2432,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Rust's compile probes, projected parity, projected live and
+  serialization producers, and the live consumer's own stories run on
+  the public generated crate and step statements; the probes and
+  stories of the removed manager, query-session, hook and
+  eager-transaction surfaces are removed. A model's construction names
+  a non-finite double by its declaring owner and field, as a step
+  write does.
 - Rust's remote proofs, transport tests and deadline consumer, and
   C's ABI probes, step tests, typed-query corpus, deadline consumer,
   transaction lifecycle and purchase race run on step statements and
@@ -3003,6 +3017,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A write through a relation family, and a batch insert of a relation
+  subtype, answer their models when the subtype specializes a parent
+  role (`relates employee as member`); they refused with
+  `plan_returning_models_after_write`. TypeDB answers the parent role
+  with the specializing role's players, and the fetch check and
+  hydration follow it.
 - Rust and C refuse a non-finite double (and, in C, a Boolean other
   than 0 or 1) as `wrong_scalar_domain` wherever it is written; a step
   insert, `set`, key lookup or field comparison names the declaring
