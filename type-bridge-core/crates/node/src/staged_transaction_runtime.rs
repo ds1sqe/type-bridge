@@ -394,8 +394,9 @@ impl NodeStagedTransaction {
         );
         let work = async move {
             let mut transaction = inner.lock().await;
-            let deadline =
-                type_bridge_orm::QueryExecutionDeadline::from_timeout(type_bridge_orm::QueryTimeout::NONE);
+            let deadline = type_bridge_orm::QueryExecutionDeadline::from_timeout(
+                type_bridge_orm::QueryTimeout::NONE,
+            );
             let result = transaction.commit_with_policy(deadline, &policy).await;
             result.map_err(|error| crate::match_runtime::napi_sdk_diagnostic(error.diagnostic()))
         };
