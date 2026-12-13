@@ -87,6 +87,9 @@ pub(crate) struct StepValues {
     /// The value whose refused literal is the plan's recorded error, until
     /// a field-bound statement names the field it is written to.
     refused: Option<u32>,
+    /// The field each field-read value reads, so a refused literal compared
+    /// with it names that field.
+    reads: Vec<(u32, OwnsFactId)>,
     conditions: Vec<Option<Condition>>,
     steps: Vec<Option<Step>>,
 }
@@ -198,18 +201,39 @@ impl TypeBridgePlanBuilder {
     /// and the field.
     fn field_value(&mut self, field: &OwnsFactId, value: u32) -> Option<Value> {
         let found = self.step_value(value);
-        if found.is_none()
-            && self.steps.refused == Some(value)
-            && let Some(error) = self.error.take()
-        {
+        if found.is_none() && self.steps.refused == Some(value) {
             self.steps.refused = None;
+            self.name_field(field);
+        }
+        found
+    }
+
+    /// Prefix the recorded error's path with the declaring owner and
+    /// `field`.
+    pub(super) fn name_field(&mut self, field: &OwnsFactId) {
+        if let Some(error) = self.error.take() {
             let path = [
                 SdkDiagnosticPathSegment::Type(field.owner().clone()),
                 SdkDiagnosticPathSegment::Field(field.clone()),
             ];
             self.error = Some(error.clone().try_with_path_prefix(path).unwrap_or(error));
         }
-        found
+    }
+
+    /// A value reading `field`.
+    pub(super) fn push_field_read(&mut self, value: Value, field: OwnsFactId) -> u32 {
+        let id = self.push_value(Some(value));
+        self.steps.reads.push((id, field));
+        id
+    }
+
+    /// The field the step value `value` reads, when it is a field read.
+    pub(super) fn read_field(&self, value: u32) -> Option<OwnsFactId> {
+        self.steps
+            .reads
+            .iter()
+            .find(|(id, _)| *id == value)
+            .map(|(_, field)| field.clone())
     }
 
     pub(super) fn push_condition(&mut self, condition: Option<Condition>) -> u32 {
@@ -1966,13 +1990,14 @@ pub(crate) mod tests {
 
     /// A double that is not finite and a Boolean other than zero or one
     /// are one refusal, `wrong_scalar_domain`, wherever they are written:
-    /// a step insert, set or lookup names the declaring owner and the
-    /// field, and construction names the attribute.
+    /// a step insert, set, lookup or field comparison names the declaring
+    /// owner and the field, and construction names the attribute.
     #[test]
     fn a_wrong_host_value_is_one_refusal_naming_its_field() {
         use crate::plan_builder::idioms::{
             type_bridge_plan_bool_literal, type_bridge_plan_bool_step_value,
-            type_bridge_plan_double_64_literal, type_bridge_plan_double_64_step_value,
+            type_bridge_plan_double_64_gt, type_bridge_plan_double_64_literal,
+            type_bridge_plan_double_64_step_field, type_bridge_plan_double_64_step_value,
         };
         let package = crate::entity_crud::tests::package_from_source(
             "hostvalue",
@@ -2068,6 +2093,18 @@ entities:
             type_bridge_plan_step_of(&mut *b, thing, &mut step);
         }
         assert_eq!(explained(&mut b, step), named("level"), "get");
+
+        let (mut b, gauge, level, _) = builder();
+        unsafe {
+            type_bridge_plan_step_thing(&mut *b, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, gauge, &mut thing);
+            let above = type_bridge_plan_double_64_gt(
+                type_bridge_plan_double_64_literal(f64::NAN),
+                type_bridge_plan_double_64_step_field(&mut *b, thing, level),
+            );
+            type_bridge_plan_step_thing_and(&mut *b, thing, above, &mut thing);
+            type_bridge_plan_step_of(&mut *b, thing, &mut step);
+        }
+        assert_eq!(explained(&mut b, step), named("level"), "comparison");
 
         for (attribute, open) in [("level", f64::NAN.to_bits()), ("flag", 2)] {
             let token = crate::entity_crud::tests::model_token(

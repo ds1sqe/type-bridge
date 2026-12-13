@@ -161,8 +161,8 @@ Firing or explaining a statement with `"1.50"` or `"PT2H"` reports
 value one representation in a recorded plan. A double that is not finite
 (`NAN`, `INFINITY`) or a Boolean other than 0 or 1 reports
 `wrong_scalar_domain`, as construction does; written to a field by
-`<m>_insert`, `<m>_set` or `<m>_get`, its path names the declaring owner and
-the field.
+`<m>_insert`, `<m>_set` or `<m>_get`, or compared with one, its path names
+the declaring owner and the field.
 
 `<m>_set_t` takes carriers, so an update can compute from the matched row; a
 zero member leaves its field unchanged. Set an optional member to

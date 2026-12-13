@@ -418,18 +418,23 @@ impl TypeBridgePlanBuilder {
         } else {
             let first = self.error.is_none();
             let value = self.step_operand(&value);
-            if value.is_none()
-                && first
-                && self
-                    .error
-                    .as_ref()
-                    .is_some_and(|error| error.code() == ErrorCode::WRONG_SCALAR_DOMAIN)
-            {
+            if value.is_none() && self.literal_refused(first) {
                 return self.push_refused_value();
             }
             value
         };
         self.push_value(value)
+    }
+
+    /// Whether the recorded error is a literal's `wrong_scalar_domain`
+    /// refusal that was recorded by this call (`first`: the plan held no
+    /// error before it).
+    fn literal_refused(&self, first: bool) -> bool {
+        first
+            && self
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code() == ErrorCode::WRONG_SCALAR_DOMAIN)
     }
 }
 
@@ -725,9 +730,24 @@ fn comparison(
             return TypeBridgePlanCondition::poison(constructor);
         }
         if left.base.kind == STEP || right.base.kind == STEP {
+            let first = builder.error.is_none();
             let condition = match (builder.step_operand(&left), builder.step_operand(&right)) {
                 (Some(lhs), Some(rhs)) => lhs.compare(comparator, &rhs),
-                _ => return TypeBridgePlanCondition::poison(constructor),
+                _ => {
+                    // A literal refused against a field read names the field.
+                    let read = [(&left, &right), (&right, &left)]
+                        .into_iter()
+                        .find(|(read, literal)| {
+                            read.base.kind == STEP && literal.base.kind == LITERAL
+                        })
+                        .and_then(|(read, _)| builder.read_field(read.base.id));
+                    if let Some(field) = read
+                        && builder.literal_refused(first)
+                    {
+                        builder.name_field(&field);
+                    }
+                    return TypeBridgePlanCondition::poison(constructor);
+                }
             };
             return TypeBridgePlanCondition {
                 builder: source.builder,
@@ -824,14 +844,16 @@ fn step_field(builder: *mut TypeBridgePlanBuilder, thing: u32, field: u32) -> Va
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the caller lends its live, exclusively used builder.
         let recorder = unsafe { &mut *builder };
-        let value = match (recorder.step_thing(thing), recorder.field_id(field)) {
-            (Some(thing), Some(field)) => thing.field(field.attribute().clone()),
+        let id = match (recorder.step_thing(thing), recorder.field_id(field)) {
+            (Some(thing), Some(field)) => {
+                recorder.push_field_read(thing.field(field.attribute().clone()), field)
+            }
             _ => return ValueBase::poison(9),
         };
         ValueBase {
             builder: builder.cast(),
             kind: STEP,
-            id: recorder.push_value(Some(value)),
+            id,
             owner: 0,
             field: 0,
         }
