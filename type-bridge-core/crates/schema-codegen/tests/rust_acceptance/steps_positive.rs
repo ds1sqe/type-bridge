@@ -196,8 +196,7 @@ fn main() {
 
     // A non-finite double is the one value of the right host type outside
     // its field's domain. Wherever it is written it is one refusal,
-    // wrong_scalar_domain: construction names the field as its other
-    // refusals do, and a step names it with its declaring owner, as an
+    // wrong_scalar_domain, naming the field with its declaring owner, as an
     // owner constraint's refusal does.
     let built = Person::new()
         .aliases(["first"])
@@ -213,7 +212,10 @@ fn main() {
         .val_duration(Duration::try_new("P1D").expect("duration"))
         .build()
         .unwrap_err();
-    assert_eq!((built.code().as_str(), built.field()), ("wrong_scalar_domain", "val_double"));
+    assert_eq!(
+        (built.code().as_str(), built.field()),
+        ("wrong_scalar_domain", "entity:person.person:val_double"),
+    );
     let field = [
         type_bridge::ErrorPathSegment::Identifier("entity:person".into()),
         type_bridge::ErrorPathSegment::Identifier("person:val_double".into()),

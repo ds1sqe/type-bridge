@@ -5,6 +5,9 @@ struct Slot<'a> {
     member: &'a Member,
     domain: String,
     players: Option<String>,
+    /// A field's diagnostic path: its declaring owner, then the field, as a
+    /// step write names it (`entity:person.person:score`).
+    path: String,
 }
 
 impl Slot<'_> {
@@ -41,10 +44,21 @@ pub(super) fn render(
     let (fields, roles) = members.split_at(model.create().fields().len());
     for (member, field) in fields.iter().zip(model.create().fields()) {
         let domain = super::super::plan::scalar(projection, field.token())?;
+        let declared = model.query_tokens().fields()[field.token()].declaring_id();
+        let owner = declared.owner();
+        let kind = match owner.kind() {
+            TypeKind::Relation => "relation",
+            _ => "entity",
+        };
         slots.push(Slot {
             member,
             domain: domain.to_owned(),
             players: None,
+            path: format!(
+                "{kind}:{0}.{0}:{1}",
+                owner.label().as_str(),
+                declared.attribute().label().as_str()
+            ),
         });
     }
     for (member, id) in roles.iter().zip(model.create().roles().keys()) {
@@ -54,6 +68,7 @@ pub(super) fn render(
             member,
             domain: member.value.clone(),
             players: Some(players.to_owned()),
+            path: member.name.clone(),
         });
     }
     let mut required_domains = BTreeSet::new();
@@ -222,10 +237,12 @@ pub(super) fn render(
             val.push_str(".unwrap_or_default()");
         }
         if s.players.is_none() {
-            // A non-finite double is refused at its field, as a step write's is.
+            // A non-finite double is refused at its field, named as a step
+            // write names it.
+            let path = &s.path;
             let double = |v: &str| {
                 format!(
-                    "CanonicalDouble::try_new({v}).map_err(|e| prefix_validation_path(e, &ValidationPath::root().join({field:?})))"
+                    "CanonicalDouble::try_new({v}).map_err(|e| prefix_validation_path(e, &ValidationPath::root().join({path:?})))"
                 )
             };
             let make = if s.domain == "f64" {

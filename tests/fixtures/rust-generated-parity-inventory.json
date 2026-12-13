@@ -31,7 +31,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["generated_external_manager_contract_compiles_exact_matrix", "\"type-bridge-orm\"", "assert_eq!(entries.len(), 2)"]
+          "anchors": ["generated_step_layer_types_plans_and_refuses_misuse", "\"type-bridge-orm\"", "assert_eq!(dependencies.len(), 2"]
         },
         {
           "path": "tests/unit/compat/test_rust_generated_parity_inventory.py",
@@ -75,7 +75,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["fn narrow(value: PartyFamily)", "child-before-narrow", "family_child_only_fields_fail_at_compile_time"]
+          "anchors": ["generated_subtype_closures_cover_entity_and_relation_roots", "family_child_only_fields_fail_at_compile_time"]
         }
       ]
     },
@@ -85,7 +85,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["query-specialized-away-ancestor-role", "query-role-rejects-non-player"]
+          "anchors": ["wrong-role-player", "wrong-role-condition"]
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
@@ -129,7 +129,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["wrong-value-type", "query-cross-owner-field", "query-specialized-away-ancestor-role", "query-role-rejects-non-player", "query-equality-rejects-wrong-domain"]
+          "anchors": ["wrong-value-type", "other-model-condition", "wrong-role-condition", "compare-with-a-wrong-value"]
         }
       ]
     },

@@ -1475,9 +1475,9 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
               "anchors": [
                 "wrong-value-type",
-                "query-cross-owner-field",
-                "query-role-rejects-non-player",
-                "query-equality-rejects-wrong-domain"
+                "other-model-condition",
+                "wrong-role-condition",
+                "compare-with-a-wrong-value"
               ]
             }
           ]
