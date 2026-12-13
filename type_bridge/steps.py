@@ -338,10 +338,12 @@ def _write_operand(
 
 
 def _name_the_field(error: TypeBridgeError, owns: str) -> None:
-    # A host value is converted where no field is known; its refusal names the
-    # field as an owner constraint's refusal does.
-    if not error.path:
-        field = json.loads(owns)
+    # A host value is checked against its attribute, where no field is known;
+    # given for a field, its refusal (a wrong domain or a broken attribute
+    # rule) names the field as an owner constraint's refusal does.
+    field = json.loads(owns)
+    attribute = {"kind": "type", "value": {"kind": "attribute", "label": field["attribute"]}}
+    if not error.path or error.path == [attribute]:
         error.path = [{"kind": "type", "value": field["owner"]}, {"kind": "field", "value": field}]
 
 

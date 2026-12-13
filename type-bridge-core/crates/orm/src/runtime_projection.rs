@@ -639,7 +639,11 @@ fn stored_value_at(
     )
 }
 
-pub(crate) fn replace_sdk_path(
+/// Root a value refusal at `path`, keeping its code, message and details.
+/// A binding uses it to name the field a value was given for, as
+/// [`InstalledRuntimeProjection::validate_canonical_field_value`] does.
+#[doc(hidden)]
+pub fn replace_sdk_path(
     diagnostic: SdkExecutionDiagnostic,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {

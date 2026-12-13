@@ -307,15 +307,17 @@ def test_construction_and_registries(generated: ModuleType, foreign: ModuleType)
             m.Item(**bad_input)
 
 
-def test_a_wrong_host_value_is_one_refusal_naming_its_field(generated: ModuleType) -> None:
+def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
     # A bool is no Integer, an int is no String, and a datetime (a date
     # subclass in Python) is no Date. Wherever such a value is given,
     # construction, a step write or a key lookup, it is one refusal:
     # wrong_scalar_domain, naming the field as an owner constraint's refusal
-    # does (here the ownership the abstract parent declares).
+    # does (here the ownership the abstract parent declares). A tag breaking
+    # its attribute's own rule (tags are lower case) names its field too.
     item = generated.Item(sku="a", stock=1)
     stock = {"attribute": "stock", "owner": {"kind": "entity", "label": "abstract-item"}}
     sku = {"attribute": "sku", "owner": {"kind": "entity", "label": "abstract-item"}}
+    tags = {"attribute": "tags", "owner": {"kind": "entity", "label": "abstract-item"}}
     sample = dict(
         flag=True,
         amount=Decimal("1.5"),
@@ -326,26 +328,37 @@ def test_a_wrong_host_value_is_one_refusal_naming_its_field(generated: ModuleTyp
         span=timedelta(days=1),
     )
     day = {"attribute": "day", "owner": {"kind": "entity", "label": "sample"}}
-    for field, write in (
-        (stock, lambda: generated.Item(sku="b", stock=True)),
-        (stock, lambda: setattr(item, "stock", True)),
-        (stock, lambda: generated.Item.insert(sku="b", stock=True)),
-        (stock, lambda: generated.Item.get("a").set(stock=True)),
-        (sku, lambda: generated.Item.get(1)),
-        (day, lambda: generated.Sample(**sample)),
-        (day, lambda: generated.Sample.insert(**sample)),
+    wrong, regex = "wrong_scalar_domain", "regex_constraint_violation"
+    for field, code, write in (
+        (stock, wrong, lambda: generated.Item(sku="b", stock=True)),
+        (stock, wrong, lambda: setattr(item, "stock", True)),
+        (stock, wrong, lambda: generated.Item.insert(sku="b", stock=True)),
+        (stock, wrong, lambda: generated.Item.get("a").set(stock=True)),
+        (sku, wrong, lambda: generated.Item.get(1)),
+        (day, wrong, lambda: generated.Sample(**sample)),
+        (day, wrong, lambda: generated.Sample.insert(**sample)),
+        (tags, regex, lambda: generated.Item(sku="b", stock=1, tags=["Loud"])),
+        (tags, regex, lambda: generated.Item.insert(sku="b", stock=1, tags=["Loud"])),
     ):
         with pytest.raises(TypeBridgeError) as refused:
             write()
-        assert (refused.value.category, refused.value.code) == (
-            "invalid_input",
-            "wrong_scalar_domain",
-        )
+        assert (refused.value.category, refused.value.code) == ("invalid_input", code)
         assert refused.value.path == [
             {"kind": "type", "value": field["owner"]},
             {"kind": "field", "value": field},
         ]
     assert item.stock == generated.Stock(1)
+    # An attribute built alone has no field: its refusal names the attribute.
+    for attribute, code, build in (
+        ("tags", regex, lambda: generated.Tags("Loud")),
+        ("reading", wrong, lambda: generated.Reading(float("nan"))),
+    ):
+        with pytest.raises(TypeBridgeError) as refused:
+            build()
+        assert (refused.value.code, refused.value.path) == (
+            code,
+            [{"kind": "type", "value": {"kind": "attribute", "label": attribute}}],
+        )
 
 
 def test_a_foreign_package_player_is_refused_with_its_code(

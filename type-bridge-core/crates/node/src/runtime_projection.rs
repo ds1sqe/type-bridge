@@ -51,6 +51,7 @@ use type_bridge_orm::_dynamic::{
     DynamicRolePlayer,
 };
 use type_bridge_orm::projected_batch::ProjectedBatchBindingBudget;
+use type_bridge_orm::runtime_projection::replace_sdk_path;
 use type_bridge_orm::{
     AnswerCancellation, AttributeValue, Database, HydratedAttribute, InstalledRuntimeProjection,
     ManagerLookup, OwnedQueryTarget, ProjectedAttributeValue, ProjectedBatch,
@@ -2510,9 +2511,10 @@ impl NodeRuntimeProjection {
 
     /// Check one host value of a generated attribute, as Python's
     /// `validate_attribute_value` does: its scalar domain, then, unless
-    /// `domain_only`, the attribute's constraints. A value outside the domain
-    /// is `wrong_scalar_domain`, naming the field `owns` (`{owner,
-    /// attribute}`, the declaring ownership) when given, else the attribute.
+    /// `domain_only`, the attribute's constraints. A refusal, a value outside
+    /// the domain or one breaking the attribute's `@regex`, `@range` or
+    /// `@values`, names the field `owns` (`{owner, attribute}`, the declaring
+    /// ownership) when given, else the attribute.
     #[napi(js_name = "validateAttributeValueJson")]
     pub fn validate_attribute_value_json(
         &self,
@@ -2557,13 +2559,13 @@ impl NodeRuntimeProjection {
         } else {
             scalar_to_attribute(&wire, expected)
         }
-        .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path)))?;
+        .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path.clone())))?;
         let canonical = if domain_only == Some(true) {
             canonical_struct_scalar(&value)?
         } else if ordered {
             ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
                 .map(|value| value.value().clone())
-                .map_err(napi_sdk_diagnostic)?
+                .map_err(|diagnostic| napi_sdk_diagnostic(replace_sdk_path(diagnostic, path)))?
         } else {
             self.package
                 .projection
@@ -9637,7 +9639,7 @@ entities:
     }
 
     #[test]
-    fn a_wrong_scalar_names_the_attribute_or_the_field_in_every_package() {
+    fn a_refused_value_names_the_attribute_or_the_field_in_every_package() {
         let runtime = runtime_for_schema(UNORDERED_SCHEMA, "node-legacy-admission.yaml");
         let score = type_key(TypeKind::Attribute, "score");
         let overflow = serde_json::to_string(&ScalarWire {
@@ -9676,6 +9678,35 @@ entities:
                     {"kind": "field", "value": {"owner": {"kind": "entity", "label": "person"}, "attribute": "score"}},
                 ])
             );
+        }
+        // A value breaking its attribute's own rule (a tag is lower case) is
+        // refused the same way: given for a field, at the field (here the
+        // one the abstract actor declares), else at the attribute.
+        let runtime = ordered_runtime();
+        let tag = type_key(TypeKind::Attribute, "tag");
+        let shouted = serde_json::to_string(&ScalarWire {
+            value_type: ValueTypeTag::String,
+            value: Value::String("LOUD".into()),
+        })
+        .unwrap();
+        let actor = serde_json::json!({"kind": "entity", "label": "actor"});
+        let field = serde_json::json!({"owner": actor, "attribute": "tag"});
+        for (owns, path) in [
+            (
+                None,
+                serde_json::json!([{"kind": "type", "value": {"kind": "attribute", "label": "tag"}}]),
+            ),
+            (
+                Some(field.to_string()),
+                serde_json::json!([{"kind": "type", "value": actor}, {"kind": "field", "value": field}]),
+            ),
+        ] {
+            let error = runtime
+                .validate_attribute_value_json(tag.clone(), shouted.clone(), owns, None)
+                .unwrap_err();
+            let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(diagnostic["code"], "regex_constraint_violation");
+            assert_eq!(diagnostic["path"], path);
         }
     }
 

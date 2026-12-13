@@ -2,7 +2,10 @@ format: typebridge.schema/v2
 attributes:
   sku: { value: string }
   stock: { value: integer }
-  tags: { value: string }
+  tags:
+    value:
+      type: string
+      regex: '^[a-z]+$'
   flag: { value: boolean }
   amount: { value: decimal }
   reading: { value: double }

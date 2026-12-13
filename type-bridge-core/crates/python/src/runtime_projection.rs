@@ -50,6 +50,7 @@ use type_bridge_orm::_dynamic::{DynamicComparisonOp, DynamicExpr};
 use type_bridge_orm::_dynamic::{DynamicEntityRow, DynamicRelationRow, DynamicRolePlayer};
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::projected_batch::ProjectedBatchBindingBudget;
+use type_bridge_orm::runtime_projection::replace_sdk_path;
 #[cfg(test)]
 use type_bridge_orm::session::TransactionContext;
 use type_bridge_orm::session::{Database, TransactionContextState};
@@ -1814,6 +1815,8 @@ impl PyRuntimeProjection {
     }
 
     /// Validate one exact generated attribute scalar through the Rust projection contract.
+    /// A refusal names the attribute; a caller that gives the value for a
+    /// field names the field instead.
     fn validate_attribute_value(
         &self,
         py: Python<'_>,
@@ -1821,15 +1824,17 @@ impl PyRuntimeProjection {
         value: Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let (id, domain) = self.attribute_domain(py, model.bind(py))?;
-        let value = canonical_attribute_value_from_py(
+        let path = vec![SdkDiagnosticPathSegment::Type(id.clone())];
+        let value = canonical_attribute_value_from_py_at(
             py,
             &value,
             domain,
             self.package.named_zone_marker.as_ref(),
+            &path,
         )?;
         ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
             .map(|_| ())
-            .map_err(py_sdk_diagnostic)
+            .map_err(|diagnostic| py_sdk_diagnostic(replace_sdk_path(diagnostic, path)))
     }
 
     /// Lower a generated query or function input through the attribute scalar codec.
