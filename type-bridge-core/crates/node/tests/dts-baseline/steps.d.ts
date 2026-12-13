@@ -352,8 +352,10 @@ export declare function bindStepPackage<C extends object>(connection: C, pkg: St
 export interface StepFieldSpec {
     /** Attribute label. */
     readonly attribute: string;
-    /** `{owner, attribute}` identity JSON. */
+    /** `{owner, attribute}` identity JSON of the declaring ownership, as a plan writes it. */
     readonly owns: string;
+    /** `{owner, attribute}` identity JSON of the field in its own model, which a refused value names. */
+    readonly field: string;
     /** Plan value type. */
     readonly kind: string;
     /** Attribute model type key, for group keys. */

@@ -7,14 +7,14 @@
     "query-remote": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "02cedf74be205f10fbf5b7eb20625d32d4562049d74613c5d32578867c1cc516"},
+        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "01ec647835e6b1920f0d4d3ef2a7231aedd6d61f0c1aae8768e9bf37d0b88f8f"},
         {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "b90920bb1867b1d89eb2b80bb0082ab85a9e8ce06203271d9482ee46a9223109"}
       ]
     },
     "data-model": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "8a26db783247d27a0e97e15f56d750a3be5b43c56467c76471c2ab61576fd316"},
+        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "9d41b6e949e183d23427523622eb1e585467ea985610662b0b4190e796c922a6"},
         {"path": "tests/contracts/sdk_conformance/models/journey.json", "sha256": "ba4c18d9df2441eafdf30c7f5e2281ed7406948e937ea9f6435dfb346ba90a0f"}
       ]
     },

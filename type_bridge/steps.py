@@ -317,9 +317,18 @@ def _ownership(model: type[mv.Model], name: str) -> tuple[type[object], str]:
     return field
 
 
+def _field_of(owner: str, owns: str) -> str:
+    # The field as the model `owner` owns it. A value given for it is checked and named
+    # there: TypeDB names the instance's own type, not the supertype that
+    # declares the ownership, which a plan writes.
+    attribute = json.loads(owns)["attribute"]
+    return json.dumps({"attribute": attribute, "owner": json.loads(owner)})
+
+
 def _write_operand(
     b: _Context, name: str, attr: type[object], owns: str, value: object
 ) -> _StepValue:
+    field = _field_of(b._model.__type_id__, owns)
     if isinstance(value, _Scalar):
         if value._reference is not None:
             return value._reference(b)
@@ -331,20 +340,23 @@ def _write_operand(
             # Checked as construction checks it: a wrong host value is one
             # refusal, wrong_scalar_domain, wherever the field is written.
             registry.validate_attribute_value(attr, value)
-        return _literal(registry, b._model.__tb_step_members__[name][1], value, owns)
+        return _literal(registry, b._model.__tb_step_members__[name][1], value, field)
     except TypeBridgeError as error:
-        _name_the_field(error, owns)
+        _name_the_field(error, field)
         raise
 
 
-def _name_the_field(error: TypeBridgeError, owns: str) -> None:
+def _name_the_field(error: TypeBridgeError, field: str) -> None:
     # A host value is checked against its attribute, where no field is known;
     # given for a field, its refusal (a wrong domain or a broken attribute
     # rule) names the field as an owner constraint's refusal does.
-    field = json.loads(owns)
-    attribute = {"kind": "type", "value": {"kind": "attribute", "label": field["attribute"]}}
+    identity = json.loads(field)
+    attribute = {"kind": "type", "value": {"kind": "attribute", "label": identity["attribute"]}}
     if not error.path or error.path == [attribute]:
-        error.path = [{"kind": "type", "value": field["owner"]}, {"kind": "field", "value": field}]
+        error.path = [
+            {"kind": "type", "value": identity["owner"]},
+            {"kind": "field", "value": identity},
+        ]
 
 
 def _player(value: object) -> _Bound:
@@ -467,7 +479,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
         try:
             model.__tb_registry__.validate_attribute_value(attribute, value)
         except TypeBridgeError as error:
-            _name_the_field(error, _ownership(model, key)[1])
+            _name_the_field(error, _field_of(model.__type_id__, _ownership(model, key)[1]))
             raise
     _, domain, label = model.__tb_step_members__[key]
     literal = _literal(model.__tb_registry__, domain, value)
@@ -475,7 +487,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
 
 
 def _literal(
-    registry: _ModelRegistry, domain: str, value: object, owns: str | None = None
+    registry: _ModelRegistry, domain: str, value: object, field: str | None = None
 ) -> _StepValue:
     if isinstance(value, mv.Attribute):
         if hasattr(type(value), "__tb_registry__"):
@@ -494,8 +506,8 @@ def _literal(
         else:
             if converted == value:
                 value = converted
-    if owns is not None:
-        return registry.field_literal(owns, domain, value)
+    if field is not None:
+        return registry.field_literal(field, domain, value)
     return _StepValue.literal(domain, value)
 
 

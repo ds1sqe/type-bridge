@@ -312,12 +312,15 @@ def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
     # subclass in Python) is no Date. Wherever such a value is given,
     # construction, a step write or a key lookup, it is one refusal:
     # wrong_scalar_domain, naming the field as an owner constraint's refusal
-    # does (here the ownership the abstract parent declares). A tag breaking
-    # its attribute's own rule (tags are lower case) names its field too.
+    # does. A tag breaking its attribute's own rule (tags are lower case) and
+    # a colour breaking its ownership's (red, green or blue) name the field
+    # too. The abstract parent declares these ownerships; the refusal names
+    # the item, as TypeDB names the instance's own type.
     item = generated.Item(sku="a", stock=1)
-    stock = {"attribute": "stock", "owner": {"kind": "entity", "label": "abstract-item"}}
-    sku = {"attribute": "sku", "owner": {"kind": "entity", "label": "abstract-item"}}
-    tags = {"attribute": "tags", "owner": {"kind": "entity", "label": "abstract-item"}}
+    stock, sku, tags, colour = (
+        {"attribute": attribute, "owner": {"kind": "entity", "label": "item"}}
+        for attribute in ("stock", "sku", "tags", "colour")
+    )
     sample = dict(
         flag=True,
         amount=Decimal("1.5"),
@@ -328,7 +331,11 @@ def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
         span=timedelta(days=1),
     )
     day = {"attribute": "day", "owner": {"kind": "entity", "label": "sample"}}
-    wrong, regex = "wrong_scalar_domain", "regex_constraint_violation"
+    wrong, regex, values = (
+        "wrong_scalar_domain",
+        "regex_constraint_violation",
+        "values_constraint_violation",
+    )
     for field, code, write in (
         (stock, wrong, lambda: generated.Item(sku="b", stock=True)),
         (stock, wrong, lambda: setattr(item, "stock", True)),
@@ -339,6 +346,9 @@ def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
         (day, wrong, lambda: generated.Sample.insert(**sample)),
         (tags, regex, lambda: generated.Item(sku="b", stock=1, tags=["Loud"])),
         (tags, regex, lambda: generated.Item.insert(sku="b", stock=1, tags=["Loud"])),
+        (colour, values, lambda: generated.Item(sku="b", stock=1, colour="pink")),
+        (colour, values, lambda: generated.Item.insert(sku="b", stock=1, colour="pink")),
+        (colour, values, lambda: generated.Item.get("a").set(colour="pink")),
     ):
         with pytest.raises(TypeBridgeError) as refused:
             write()

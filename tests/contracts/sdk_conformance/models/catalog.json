@@ -61,7 +61,7 @@
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
         "semantic_profile": "typedb-3.13.6/v1",
-        "digest": "c8f15d4371759e557cb755681a13a41968286717cf56b68e4b7971efde12d6e8"
+        "digest": "d50eb543b8b6b021a9b94741c9c3b30bf593154e57b8dce4cb57ed10cdd2653c"
       },
       "rust": {
         "domain": "typebridge.binding.projection",

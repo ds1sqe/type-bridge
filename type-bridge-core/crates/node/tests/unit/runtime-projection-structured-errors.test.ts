@@ -45,6 +45,7 @@ test("class fields, roles and IIDs are checked against the receiving model while
   const qty = {
     attribute: "qty", kind: "integer", attributeType: '{"kind":"attribute","label":"qty"}',
     owns: '{"owner":{"kind":"entity","label":"device"},"attribute":"qty"}',
+    field: '{"owner":{"kind":"entity","label":"device"},"attribute":"qty"}',
   };
   type Fields = { qty: One<{ value: bigint }, bigint> };
   const model = (label: string) => defineModel<unknown, Fields, null, unknown, true>(pkg, {

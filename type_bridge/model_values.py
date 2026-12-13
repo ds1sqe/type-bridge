@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from copy import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
@@ -476,24 +477,39 @@ class Model(BaseModel):
             )
             field.metadata.extend(current.metadata)
             setattr(cls, name, field)
+        # A value given for a field names this model's field, an inherited one
+        # too: TypeDB names the instance's own type, not the declaring supertype.
         writes: dict[str, tuple[type[object], str]] = cls.__dict__.get("__tb_write_fields__", {})
+        inherited: dict[str, FieldInfo] = getattr(cls, "__pydantic_fields__", {})
         for name, (_, owns) in writes.items():
-            if name not in annotations:
+            if name in annotations:
+                current = cls.__dict__.get(name, PydanticUndefined)
+                if not isinstance(current, FieldInfo):
+                    current = FieldInfo(default=current)
+            elif name in inherited:
+                current = copy(inherited[name])
+                current.metadata = [m for m in current.metadata if not _names_a_field(m)]
+            else:
                 continue
-            current = cls.__dict__.get(name, PydanticUndefined)
-            if not isinstance(current, FieldInfo):
-                current = FieldInfo(default=current)
-            current.metadata.append(WrapValidator(partial(_validate_at_field, owns)))
+            field = _s._field_of(cls.__type_id__, owns)  # pyright: ignore[reportPrivateUsage]
+            current.metadata.append(WrapValidator(partial(_validate_at_field, field)))
             setattr(cls, name, current)
         super().__init_subclass__(**kwargs)
 
 
-def _validate_at_field(owns: str, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+def _validate_at_field(field: str, value: object, handler: ValidatorFunctionWrapHandler) -> object:
     try:
         return handler(value)
     except TypeBridgeError as error:
-        _s._name_the_field(error, owns)  # pyright: ignore[reportPrivateUsage]
+        _s._name_the_field(error, field)  # pyright: ignore[reportPrivateUsage]
         raise
+
+
+def _names_a_field(marker: object) -> bool:
+    return (
+        isinstance(marker, WrapValidator)
+        and getattr(marker.func, "func", None) is _validate_at_field
+    )
 
 
 class _Members(tuple[tuple[str, object], ...]):

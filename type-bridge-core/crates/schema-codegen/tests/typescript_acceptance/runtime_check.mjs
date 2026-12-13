@@ -67,8 +67,9 @@ import {
 // A wrong host value (a number for an Integer, a boolean for an Integer, a
 // Date that is no UTC midnight for a Date) is one refusal wherever it is
 // given: construction, a step write, a key lookup or a compared value. It
-// is wrong_scalar_domain, naming the declaring owner and the field; the
-// key `identifier` is declared by the abstract `party`.
+// is wrong_scalar_domain, naming the owner and the field. `identifier` and
+// `party_name` are declared by the abstract `party`; an employee's value
+// names the employee, as TypeDB names the instance's own type.
 {
   const field = (owner, attribute) => [
     { kind: "type", value: { kind: "entity", label: owner } },
@@ -83,7 +84,9 @@ import {
     [rank, () => Employee.put([{ ...eve, rank: true }])],
     [rank, () => Employee.get("E1").set({ rank: 1.5 })],
     [rank, () => Employee.where(Employee.rank.gt(1.5))],
-    [field("party", "identifier"), () => Employee.get(7n)],
+    [field("employee", "identifier"), () => Employee.get(7n)],
+    [field("employee", "party_name"), () => Employee.create({ ...eve, partyName: 7n, rank: 1n })],
+    [field("employee", "party_name"), () => Employee.get("E1").set({ partyName: 7n })],
     [field("person", "val_date"), () => Person.insert({ identifier: "P1", valDate: notMidnight })],
   ]) {
     assert.throws(give, (error) => {

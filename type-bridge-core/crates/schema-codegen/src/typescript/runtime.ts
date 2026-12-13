@@ -736,10 +736,19 @@ function checkAttributeValue(typeKey: string, value: unknown, owns: string | nul
   return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, domainOnly)) as ScalarWire;
 }
 
-/** A field's declaring ownership, `{owner, attribute}`: an inherited field's owner is a supertype. */
+/** A field's declaring ownership, `{owner, attribute}`, as a plan writes it: an inherited field's owner is a supertype. */
 function fieldOwns(field: FieldTokenDefinition<string, string>): string {
   const declaring = (field.metadata as { readonly declaring_id?: unknown } | null)?.declaring_id;
-  return JSON.stringify(declaring ?? { owner: JSON.parse(field.owner) as unknown, attribute: JSON.parse(field.attribute) as unknown });
+  return declaring === undefined ? fieldIdentity(field) : JSON.stringify(declaring);
+}
+
+/**
+ * A field as its own model owns it, `{owner, attribute}`. A value given for it
+ * is refused there: TypeDB names the instance's own type, not the supertype
+ * that declares the ownership.
+ */
+function fieldIdentity(field: FieldTokenDefinition<string, string>): string {
+  return JSON.stringify({ owner: JSON.parse(field.owner) as unknown, attribute: JSON.parse(field.attribute) as unknown });
 }
 
 /** Each attribute's constructor taking the field its value is given for. */
@@ -853,7 +862,7 @@ export function defineModel<
             const wrap = (item: unknown): unknown =>
               typeof item === "object" && item !== null && Object.hasOwn(item, "__typebridgeModel")
                 ? item
-                : create(item, fieldOwns(field));
+                : create(item, fieldIdentity(field));
             value = Array.isArray(value) ? value.map(wrap) : wrap(value);
           }
         }
@@ -2468,7 +2477,7 @@ export const __stepPackage: StepPackage = {
   projection: () => requireProjection().nativeHandle(),
   literal: (kind, value, field) => {
     // A field's value is checked as construction checks it; a comparison takes any value of the domain.
-    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.owns, !field.write);
+    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.field, !field.write);
     try {
       return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
     } catch (error) {
@@ -2564,8 +2573,8 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     if (field === undefined || attributeType === undefined) continue;
     fields[name] = {
       attribute: JSON.parse(field.attribute) as string,
-      // Writes name the declaring ownership.
       owns: fieldOwns(field),
+      field: fieldIdentity(field),
       kind: stepKind(attributeType),
       attributeType,
     };

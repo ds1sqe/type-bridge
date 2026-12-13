@@ -2513,8 +2513,8 @@ impl NodeRuntimeProjection {
     /// `validate_attribute_value` does: its scalar domain, then, unless
     /// `domain_only`, the attribute's constraints. A refusal, a value outside
     /// the domain or one breaking the attribute's `@regex`, `@range` or
-    /// `@values`, names the field `owns` (`{owner, attribute}`, the declaring
-    /// ownership) when given, else the attribute.
+    /// `@values`, names the field `owns` (`{owner, attribute}`, the field as
+    /// its model owns it) when given, else the attribute.
     #[napi(js_name = "validateAttributeValueJson")]
     pub fn validate_attribute_value_json(
         &self,
@@ -9657,8 +9657,8 @@ entities:
             diagnostic["path"],
             serde_json::json!([{"kind": "type", "value": {"kind": "attribute", "label": "score"}}])
         );
-        // Given a field, the refusal names its declaring owner and the field,
-        // whether or not the attribute's constraints are checked.
+        // Given a field, the refusal names its owner and the field, whether or
+        // not the attribute's constraints are checked.
         let owns = r#"{"owner":{"kind":"entity","label":"person"},"attribute":"score"}"#;
         for domain_only in [None, Some(true)] {
             let error = runtime
@@ -9680,8 +9680,9 @@ entities:
             );
         }
         // A value breaking its attribute's own rule (a tag is lower case) is
-        // refused the same way: given for a field, at the field (here the
-        // one the abstract actor declares), else at the attribute.
+        // refused the same way: given for a field, at the field (a person's
+        // tag, though the abstract actor declares it: TypeDB names the
+        // instance's own type), else at the attribute.
         let runtime = ordered_runtime();
         let tag = type_key(TypeKind::Attribute, "tag");
         let shouted = serde_json::to_string(&ScalarWire {
@@ -9689,8 +9690,8 @@ entities:
             value: Value::String("LOUD".into()),
         })
         .unwrap();
-        let actor = serde_json::json!({"kind": "entity", "label": "actor"});
-        let field = serde_json::json!({"owner": actor, "attribute": "tag"});
+        let person = serde_json::json!({"kind": "entity", "label": "person"});
+        let field = serde_json::json!({"owner": person, "attribute": "tag"});
         for (owns, path) in [
             (
                 None,
@@ -9698,7 +9699,7 @@ entities:
             ),
             (
                 Some(field.to_string()),
-                serde_json::json!([{"kind": "type", "value": actor}, {"kind": "field", "value": field}]),
+                serde_json::json!([{"kind": "type", "value": person}, {"kind": "field", "value": field}]),
             ),
         ] {
             let error = runtime
