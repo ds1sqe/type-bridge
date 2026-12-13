@@ -2444,6 +2444,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(error.code(), "ordered_distinct_duplicate");
     assert_eq!(error.field(), "type.participant[1].type");
 
+    // TypeDB has no ordered list write: a step write that sets an ordered
+    // member is refused before IO, and one that leaves it unset is planned.
+    use type_bridge::step::IntoPlan as _;
+    Person::insert().explain()?;
+    let refused = Person::insert().tag(["first"]).explain().unwrap_err();
+    assert_eq!(refused.code().as_str(), "query_plan_ordered_collection_unsupported");
+
     let error = CanonicalDouble::try_new(f64::INFINITY).unwrap_err();
     assert_eq!((error.code().as_str(), error.field()), ("wrong_scalar_domain", ""));
 

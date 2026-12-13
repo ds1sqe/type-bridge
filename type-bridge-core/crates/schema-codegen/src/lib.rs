@@ -253,23 +253,6 @@ fn abstract_role_players(
     Ok(players)
 }
 
-/// Whether a model has step inserts: a create input whose fields and roles
-/// are unordered (a multi-valued field takes its values as a list; ordered
-/// lists have no TypeQL write yet).
-fn supports_step_inserts(model: &ModelProjection) -> bool {
-    model.create().enabled()
-        && model
-            .create()
-            .fields()
-            .iter()
-            .all(|field| field.multiplicity().collection_mode().is_unordered())
-        && model
-            .create()
-            .roles()
-            .values()
-            .all(|role| role.multiplicity().collection_mode().is_unordered())
-}
-
 fn supports_scalar_plan_writes(model: &ModelProjection) -> bool {
     model.create().enabled()
         && model.create().fields().iter().all(|field| {

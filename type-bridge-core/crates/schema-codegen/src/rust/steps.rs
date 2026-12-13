@@ -192,7 +192,9 @@ fn render_model(
             "/// Every thing of exactly [`{name}`].\npub fn exact() -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__exact() }}"
         );
     }
-    let setters = if concrete && crate::supports_step_inserts(model) {
+    // Every constructible model has inserts. TypeDB has no ordered list
+    // write, so the plan refuses one that sets an ordered member.
+    let setters = if concrete && model.create().enabled() {
         let (constructors, setters) = render_creates(projection, model)?;
         output.push_str(&constructors);
         setters
