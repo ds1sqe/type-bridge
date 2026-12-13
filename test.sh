@@ -584,6 +584,11 @@ run_step "C diagnostic ABI and typed-query corpus" \
     -p type-bridge-c \
     --test query_diagnostic_abi \
     --test typed_query_corpus
+# The export audit reads the shared library in the profile directory, which
+# any later default-feature build replaces: build the shipped one first.
+run_step "C shipped runtime library" \
+    cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+    -p type-bridge-c --no-default-features --lib
 run_step "C schema-package ABI and standalone consumer" \
     env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \

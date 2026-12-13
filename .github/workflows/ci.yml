@@ -347,7 +347,9 @@ jobs:
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
+        run: |
+          cargo build --locked -p type-bridge-c --no-default-features --lib
+          cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: cargo clippy
         working-directory: type-bridge-core
@@ -447,6 +449,8 @@ jobs:
           if errorlevel 1 exit /b 1
           set "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1"
           cargo test --locked -p type-bridge-c --test abi
+          if errorlevel 1 exit /b 1
+          cargo build --locked -p type-bridge-c --no-default-features --lib
           if errorlevel 1 exit /b 1
           cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
