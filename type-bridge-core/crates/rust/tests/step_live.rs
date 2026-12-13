@@ -19,19 +19,8 @@ use router_exchange::RouterExchange;
 use staged_live::{LivePolicy, connect_options, drop_database, proxy_with, seeded, state};
 use step_models::*;
 use type_bridge::step::{
-    IntoPlan, RowStage, Rows, Write, collect, count, cross, max, mean, optional, plan, select, sum,
+    IntoPlan, RowStage, collect, count, cross, max, mean, optional, plan, select, sum,
 };
-
-/// The design's purchase: take the item, charge the buyer, record it.
-fn purchase(order: &str) -> Rows<Purchase, Write, Shop> {
-    let item = Item::get("I1").where_(Item::STOCK.gt(0));
-    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
-    plan((
-        item.set(Item::STOCK, item.stock() - 1),
-        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
-        Purchase::insert().order_id(order).buyer(&buyer).item(&item),
-    ))
-}
 
 async fn database(name: String) -> type_bridge::Database<Shop> {
     let options = type_bridge::ConnectionOptions::new(

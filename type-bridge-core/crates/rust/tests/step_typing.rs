@@ -14,8 +14,7 @@ use std::marker::PhantomData;
 use step_models::*;
 
 use type_bridge::step::{
-    Decode, IntoPlan, RowStage, Rows, Write, collect, count, cross, max, mean, optional, plan,
-    select, sum,
+    Decode, IntoPlan, RowStage, collect, count, cross, max, mean, optional, plan, select, sum,
 };
 
 /// The core's recorded result for `plan`, checked against its type.
@@ -35,17 +34,6 @@ fn fits<P: IntoPlan>(plan: &P, name: &str) -> String {
         .next()
         .unwrap()
         .to_owned()
-}
-
-fn purchase(order: &str) -> Rows<Purchase, Write, Shop> {
-    let item = Item::get("I1").where_(Item::STOCK.gt(0));
-    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
-    plan((
-        buyer.clone(),
-        item.set(Item::STOCK, item.stock() - 1),
-        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
-        Purchase::insert().order_id(order).buyer(&buyer).item(&item),
-    ))
 }
 
 fn out<P: IntoPlan>(_: &P) -> PhantomData<P::Out> {

@@ -10,7 +10,7 @@ use type_bridge::__codegen::{
 };
 use type_bridge::schema::sealed;
 use type_bridge::step::{
-    Arg, Binding, Card, Cond, Expr, Insert, One, Optional, Plan, Put, Verb, Write,
+    Arg, Binding, Card, Cond, Expr, Insert, One, Optional, Plan, Put, Rows, Verb, Write, plan,
 };
 use type_bridge::{ErrorCode, Iid};
 
@@ -339,4 +339,17 @@ impl<C: Card, V: Verb> DoctorInsert<C, V> for Insert<Doctor, C, V> {
     fn on_call<A: Arg<bool, Shop>>(self, value: A) -> Insert<Doctor, C::Join<A::Card>, V> {
         self.__field(Doctor::ON_CALL, value)
     }
+}
+
+/// The design's purchase: take the item, charge the buyer who can pay
+/// its price, record the order. It records the native step purchase.
+pub fn purchase(order: &str) -> Rows<Purchase, Write, Shop> {
+    let item = Item::get("I1").where_(Item::STOCK.gt(0));
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    plan((
+        buyer.clone(),
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().order_id(order).buyer(&buyer).item(&item),
+    ))
 }
