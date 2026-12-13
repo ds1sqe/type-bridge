@@ -353,6 +353,11 @@ export async function steps(): Promise<void> {
   Person.score.startsWith("1");
   // @ts-expect-error arithmetic takes a value of its own domain
   Person.score.sub("wrong");
+  // @ts-expect-error arithmetic is numeric, as in TypeDB
+  Person.identifier.add("x");
+  // @ts-expect-error arithmetic is numeric, as in TypeDB
+  Person.valDate.sub(new Date("2026-07-29"));
+  void [Person.valDecimal.add("1.5"), Person.valDouble.mul(2.5)];
 }
 
 // A field named as a step model's member is spelled with a trailing underscore.

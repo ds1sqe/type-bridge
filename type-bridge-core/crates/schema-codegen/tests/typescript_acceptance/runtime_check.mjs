@@ -130,6 +130,19 @@ assert.throws(
   (error) => error instanceof TypeBridgeError && error.code === "query_plan_value_type_mismatch",
 );
 
+// Arithmetic is numeric, as in TypeDB. Typing refuses a text field's sum;
+// past it, the statement refuses it when built, and a text operand to a
+// number is refused when given.
+assert.throws(
+  () => StepPerson.where(StepPerson.identifier.add("x").eq("y")).explain(),
+  (error) => error instanceof TypeBridgeError && error.code === "query_plan_expression_type",
+);
+assert.throws(
+  () => StepPerson.score.add("1"),
+  (error) => error instanceof TypeBridgeError && error.code === "wrong_scalar_domain",
+);
+assert.doesNotThrow(() => StepPerson.where(StepPerson.valDecimal.add("1.5").gt("2")).explain());
+
 // The package root composes its canonical records into one archive and
 // splits it back byte for byte, as Python's root does; a cut archive is
 // refused with its code.
