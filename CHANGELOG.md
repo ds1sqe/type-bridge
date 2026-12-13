@@ -2449,6 +2449,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Tests: the cross-SDK queries journey keeps only what TypeDB answers
+  (query-handle lifecycle, explanation pins, page totals, named rows
+  and collection order go); a remote cancellation and replay are
+  `after_reply` and `replayed_reply_refused`, measured by every SDK;
+  the cardinality diagnostic is a step `one()` over two rows, its plan
+  twin captured from the conformance build on the direct route too.
+  The queries and models journeys record a binding's measured gaps
+  (`binding_gaps`). Python's queries journey, serialization evidence
+  and models single-row lanes run on step statements; Node's codec
+  corpus, projected parity and projected live journey run on the
+  package root. The serialization evidence no longer asks for the
+  legacy detached-snapshot refusal, and the queries oracle names the
+  TypeDB and commit it was recorded from.
 - Strings are ordered in every SDK, as TypeDB orders them: Python's
   `String` and `Many[String]` take `<`, `<=`, `>` and `>=`, Rust's
   string fields are `OrderedValued`, and TypeScript accepts the same.
@@ -3060,8 +3073,23 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A stored record whose value breaks its attribute's `@regex`,
+  `@range` or `@values` is refused as `stored_value_constraint_violation`
+  (`integrity`), naming the rule and the owner's field, as every other
+  rule a stored record breaks already was. Rust decoding a canonical
+  record the installed projection refuses answers that refusal, with
+  its path, instead of `canonical_projected_codec_failure`.
+- Python and Node: a host value for a model field that breaks its
+  attribute's `@regex`, `@range` or `@values` is refused at the field;
+  an attribute built alone names the attribute. A refused field names
+  the instance's own type, as TypeDB does, not the supertype that
+  declares the ownership. Python's bare attribute given a non-finite
+  double or a wrong host value names the attribute.
+- Node: a step `insert`, `put` or `set` whose value breaks a rule of
+  its ownership is refused before anything is sent, with the same code,
+  category and path as construction and Python's step write.
 - Node answers a host value of the wrong type for a field with
-  `wrong_scalar_domain` naming the declaring owner and field, at
+  `wrong_scalar_domain` naming the instance's own type and field, at
   construction, a step write, `get` and a literal; a record codec
   refusal raises its coded error.
 - Node: closing a handle derived with `withLimits` or
