@@ -756,23 +756,24 @@ fn generated_builder_setters_preserve_reserved_methods_and_name_overlapping_role
     write_package(&package, &stage.path().join("generated"));
     let consumer = stage.path().join("consumer");
     let manifest = consumer.join("Cargo.toml");
-    let positive = r#"use models::*; use models::__legacy::*;
+    let positive = r#"use models::*;
 fn main() {
     let _ = Shared::X;
     let _ = Shared::X_2;
     let iid = type_bridge::Iid::new("0x1234").unwrap();
     let matched = HelperNames::all().where_iid(&iid);
     let _: type_bridge::step::Expr<Option<String>, AppSchema> = matched.where_iid_();
-    let _: Plan<Vec<Shared>> = Plan::build(|p| {
-        let account = Account::matching(p);
-        Shared::__insert(p, Shared::new().x("text").x_2(&account))
-    }).unwrap();
-    HelperNames::new().into_("a").from_("b").clone_("c").into_encoded_create_("d").build().unwrap();
-    let _: Plan<Vec<Transfer>> = Plan::build(|p| {
-        let sender = Account::matching(p);
-        let receiver = Account::matching(p);
-        Transfer::__insert(p, Transfer::new().sender(&sender).receiver(&receiver))
-    }).unwrap();
+}
+// A field or role named like a builder method gets a trailing `_`; an
+// insert answers its model only once every required role is set.
+#[allow(dead_code)]
+async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
+    let account = Account::all();
+    let _: Shared = db.write(Shared::insert().x("text").x_2(&account).one()).await?;
+    let names = HelperNames::insert().into_("a").from_("b").clone_("c").into_encoded_create_("d");
+    let _: HelperNames = db.write(names.one()).await?;
+    let _: Transfer = db.write(Transfer::insert().sender(&account).receiver(&account).one()).await?;
+    Ok(())
 }"#;
     write_consumer(&consumer, positive);
     let check = || {
@@ -794,13 +795,14 @@ fn main() {
     );
     fs::write(
         consumer.join("src/main.rs"),
-        positive.replace(
-            "Transfer::new().sender(&sender).receiver(&receiver)",
-            "Transfer::new(&sender, &receiver)",
-        ),
+        positive.replace(".receiver(&account)", ""),
     )
     .unwrap();
     let output = check();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("0 arguments"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the method `one` exists for struct `Insert<Transfer"),
+        "{stderr}"
+    );
 }
