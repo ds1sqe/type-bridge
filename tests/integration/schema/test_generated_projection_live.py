@@ -1289,7 +1289,7 @@ def sdk_models_package(
     monkeypatch: pytest.MonkeyPatch,
     clean_db: Database,
 ) -> Iterator[ModuleType]:
-    """Import the exact Models Python projection generated for this run."""
+    """Import the public root of the Models Python projection generated for this run."""
     _, _, semantic_profile = _acceptance_contract(clean_db)
     if semantic_profile not in _profile_matrix().supported_profiles("models"):
         pytest.skip(f"models has no matrix entry for {semantic_profile}")
@@ -1326,7 +1326,7 @@ def sdk_models_package(
         )
     monkeypatch.syspath_prepend(str(stage))
     importlib.invalidate_caches()
-    generated = importlib.import_module("generated_ordered._legacy")
+    generated = importlib.import_module("generated_ordered")
     semantics = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)
     assert semantics["semantic_profile"] == semantic_profile
     try:
@@ -1591,6 +1591,7 @@ def sdk_models_data_model_runtime_live(
         SDK_MODELS_PROVIDER_SCHEMA.read_text(encoding="utf-8"),
         transaction_type="schema",
     )
+    generated = importlib.import_module(f"{sdk_models_package.__name__}._legacy")
 
     _sdk_models_counter_plan_lifecycle(generated, clean_db)
     _sdk_models_empty_ordered_lifecycle(generated, clean_db)
@@ -2067,55 +2068,43 @@ def test_sdk_models_data_model_runtime_live(
 def test_sdk_serialization_live(
     clean_db: Database,
     sdk_models_package: ModuleType,
+    tmp_path: Path,
 ) -> None:
     raw_evidence = os.environ.get("TYPE_BRIDGE_SDK_SERIALIZATION_PYTHON_EVIDENCE")
     if raw_evidence is None:
         pytest.skip("Serialization Python live evidence was not requested")
-    generated = sdk_models_package
+    m = sdk_models_package
     _requested_sdk_profile(
-        "serialization", _generated_profile(generated), clean_db.detected_server_version()
+        "serialization", _generated_profile(m), clean_db.detected_server_version()
     )
     clean_db.execute_query(
         SDK_MODELS_PROVIDER_SCHEMA.read_text(encoding="utf-8"),
         transaction_type="schema",
     )
-    person_manager = generated.Person.manager(clean_db)
-    employment_manager = generated.Employment.manager(clean_db)
-    person = generated.Person(
+    person = m.Person(
         aliases=[],
-        identifier=generated.Identifier("v5-live-person"),
-        score=generated.Score(70),
-        val_bool=generated.ValBool(True),
-        val_constrained=generated.ValConstrained(55),
-        val_date=generated.ValDate(date(2026, 8, 3)),
-        val_datetime=generated.ValDatetime(datetime(2026, 8, 3, 3, 55)),
-        val_datetime_tz=generated.ValDatetimeTz(datetime(2026, 8, 3, 3, 55, tzinfo=UTC)),
-        val_decimal=generated.ValDecimal(Decimal("128.45")),
-        val_double=generated.ValDouble(8.14),
-        val_duration=generated.ValDuration(timedelta(days=6)),
+        identifier=m.Identifier("v5-live-person"),
+        score=m.Score(70),
+        val_bool=m.ValBool(True),
+        val_constrained=m.ValConstrained(55),
+        val_date=m.ValDate(date(2026, 8, 3)),
+        val_datetime=m.ValDatetime(datetime(2026, 8, 3, 3, 55)),
+        val_datetime_tz=m.ValDatetimeTz(datetime(2026, 8, 3, 3, 55, tzinfo=UTC)),
+        val_decimal=m.ValDecimal(Decimal("128.45")),
+        val_double=m.ValDouble(8.14),
+        val_duration=m.ValDuration(timedelta(days=6)),
     )
-    employment = generated.Employment(employee=person)
-    person_manager.insert(person)
-    employment_manager.insert(employment)
+    clean_db.write(m.Person.insert(person))
+    employee = m.Person.get("v5-live-person")
+    clean_db.write(m.Employment.insert(employee=employee))
+    # The employment and its employee, read as one row of a step select.
+    pair = m.select(m.Employment.where(m.Employment.employee == employee), employee)
 
-    direct_session = generated._adapters.blocking(generated.Employment.query(clean_db))
-    direct_employment_var = direct_session.exact(generated.Employment)
-    direct_person_var = direct_session.exact(generated.Person)
-    direct_employment, direct_person = (
-        direct_session.select(direct_employment_var, direct_person_var)
-        .where(
-            direct_employment_var.role(generated.Employment.employee).links(direct_person_var),
-            direct_person_var.field(generated.Person.identifier).eq(
-                generated.Identifier("v5-live-person")
-            ),
-        )
-        .one()
-    )
+    ((direct_employment, direct_person),) = clean_db.read(pair)
     direct_person_bytes = direct_person.encode_snapshot()
     direct_employment_bytes = direct_employment.encode_snapshot()
 
-    models = importlib.import_module("..models", generated.__package__)
-    hydrated = models.Person.decode_snapshot(direct_person_bytes)
+    hydrated = m.Person.decode_snapshot(direct_person_bytes)
     assert hydrated.iid == direct_person.iid
     assert hydrated.encode_snapshot() == direct_person_bytes
     assert hydrated.model_dump(exclude_none=True) == {
@@ -2131,92 +2120,22 @@ def test_sdk_serialization_live(
         "val_double": 8.14,
         "val_duration": timedelta(days=6),
     }
-    link = models.Employment.decode_snapshot(direct_employment_bytes)
+    link = m.Employment.decode_snapshot(direct_employment_bytes)
     assert link.employee.iid == hydrated.iid
     copied = link.model_copy(deep=True)
     assert copied == link and copied.employee is not link.employee
     assert copied.employee.iid is link.employee.iid
     assert link.encode_snapshot() == direct_employment_bytes
 
-    generated_file = generated.__file__
-    assert generated_file is not None
-    stage = Path(generated_file).resolve().parents[2]
-    authority = (stage / "schema-authority-ordered.json").read_bytes()
-    remote_port = _free_port()
-    server = subprocess.Popen(
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "-p",
-            "type-bridge-server",
-            "--example",
-            "staged_smoke_server",
-        ],
-        cwd=CORE,
-        env={
-            **os.environ,
-            "SMOKE_TYPEDB_ADDRESS": clean_db.address,
-            "SMOKE_TYPEDB_USERNAME": clean_db.username or "admin",
-            "SMOKE_TYPEDB_PASSWORD": clean_db.password or "password",
-            "SMOKE_TYPEDB_HTTP_PORT": str(clean_db.http_port),
-            "SMOKE_DATABASE": clean_db.database_name,
-            "SMOKE_AUTHORITY_B64": base64.b64encode(authority).decode(),
-            "SMOKE_PORT": str(remote_port),
-            "SMOKE_ALLOW_STAGED_WRITES": "true",
-        },
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    # The same row over a proxy to the staged server encodes the same bytes,
+    # in one request the server's trace counts.
+    trace = tmp_path / "requests.jsonl"
+    with _generated_proxy_server(clean_db, m, tmp_path, trace) as endpoint:
+        ((remote_employment, remote_person),) = m.connect_proxy(endpoint).read(pair)
+    remote_exchange_count = sum(
+        json.loads(line)["event"] == "request" for line in trace.read_text().splitlines()
     )
-    requests: list[bytes] = []
-    try:
-        _wait_for_port(remote_port, server, timeout=300)
-        with urllib_request.urlopen(
-            f"http://127.0.0.1:{remote_port}/v3/capabilities", timeout=30
-        ) as response:
-            advertisement = response.read()
-
-        async def exchange(request: bytes) -> bytes:
-            requests.append(request)
-
-            def post() -> bytes:
-                http_request = urllib_request.Request(
-                    f"http://127.0.0.1:{remote_port}/v3/staged",
-                    data=request,
-                    headers={"content-type": "application/json"},
-                    method="POST",
-                )
-                with urllib_request.urlopen(http_request, timeout=30) as response:
-                    return response.read()
-
-            return await asyncio.to_thread(post)
-
-        remote_session = generated.QuerySession(
-            generated.ExchangeConnection(advertisement, exchange),
-            resources=_REMOTE_RESOURCES,
-        )
-        remote_employment_var = remote_session.exact(generated.Employment)
-        remote_person_var = remote_session.exact(generated.Person)
-        remote_employment, remote_person = asyncio.run(
-            remote_session.select(remote_employment_var, remote_person_var)
-            .where(
-                remote_employment_var.role(generated.Employment.employee).links(remote_person_var),
-                remote_person_var.field(generated.Person.identifier).eq(
-                    generated.Identifier("v5-live-person")
-                ),
-            )
-            .one()
-        )
-        remote_session.close()
-    finally:
-        server.terminate()
-        try:
-            server.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait(timeout=30)
-
-    assert len(requests) == 1
+    assert remote_exchange_count == 1
     assert remote_person.encode_snapshot() == direct_person_bytes
     assert remote_employment.encode_snapshot() == direct_employment_bytes
 
@@ -2228,11 +2147,11 @@ def test_sdk_serialization_live(
             "entity_snapshot_b64": base64.b64encode(direct_person_bytes).decode(),
             "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
             "relation_snapshot_b64": base64.b64encode(direct_employment_bytes).decode(),
-            "remote_exchange_count": len(requests),
+            "remote_exchange_count": remote_exchange_count,
         },
     )
-    employment_manager.delete(employment)
-    person_manager.delete(person)
+    clean_db.write(m.Employment.where(m.Employment.employee == employee).delete())
+    clean_db.write(employee.delete())
 
 
 def test_generated_step_subtype_default_live(
