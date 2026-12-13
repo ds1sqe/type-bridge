@@ -347,6 +347,48 @@ def test_native_identities_keep_the_measured_write_stack(tmp_path: Path) -> None
         )
 
 
+def test_a_traced_call_joins_the_producers_own_witness(tmp_path: Path) -> None:
+    # Queries producers witness their proxy exchanges themselves; a step call
+    # comes from the capture build's trace, and one witness holds both.
+    profile = "typedb-3.13.6/v1"
+    plan = {
+        "format": "typebridge.query-plan/v3",
+        "managed_semantics": {"semantic_profile": profile},
+        "bindings": [{"id": 0, "variable": "person"}],
+        "pipeline": [{"kind": "match", "patterns": [{"kind": "iid", "binding": 0, "iid": "0x01"}]}],
+        "output": {"kind": "rows", "columns": [0]},
+    }
+    produced = tmp_path / "python-exchange.json"
+    produced.write_text(
+        json.dumps(
+            {
+                "format": parity.FORMAT,
+                "suite": "queries",
+                "binding": "python",
+                "semantic_profile": profile,
+                "records": {"query-ada": ["0x01"]},
+                "calls": {"terminals.one": {"source": "trace", "plans": [plan]}},
+            }
+        )
+    )
+    trace = tmp_path / "python-native.jsonl"
+    output = tmp_path / "python.json"
+    parity.native_witness("queries", profile, "python", trace, output, exchange=produced)
+    assert json.loads(output.read_text())["calls"].keys() == {"terminals.one"}
+    trace.write_text(json.dumps({"call": "structured_query_diagnostic.one", "plans": [plan]}))
+    merged = tmp_path / "merged.json"
+    parity.native_witness("queries", profile, "python", trace, merged, exchange=produced)
+    calls = parity.witness_calls(json.loads(merged.read_text()), "queries", profile, "python")
+    assert calls.keys() == {"terminals.one", "structured_query_diagnostic.one"}
+    pattern = calls["structured_query_diagnostic.one"][0]["plan"]["pipeline"][0]["patterns"][0]
+    assert pattern["iid"] == "@record/query-ada"
+    trace.write_text(json.dumps({"call": "terminals.one", "plans": [plan]}))
+    with pytest.raises(parity.ContractError, match="plan_witness_call"):
+        parity.native_witness(
+            "queries", profile, "python", trace, tmp_path / "twice.json", exchange=produced
+        )
+
+
 def test_plan_comparator_requires_every_binding_and_the_exact_committed_bytes(
     tmp_path: Path,
 ) -> None:

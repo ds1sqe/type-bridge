@@ -148,10 +148,9 @@ pub(crate) fn lower_statement(
         inline_inputs,
     );
     if result.is_ok() {
+        // As the proxy route records, whether or not a subscriber listens.
         #[cfg(type_bridge_test_plan_capture)]
-        if !span.is_disabled() {
-            crate::debug::plan_capture::record(plan, None);
-        }
+        crate::debug::plan_capture::record(plan, None);
         span.record(
             "statements",
             plan.statement_counts().0 + plan.statement_counts().1,

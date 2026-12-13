@@ -523,10 +523,29 @@ def native_witness(
     output: Path,
     *,
     identities: Path | None = None,
+    exchange: Path | None = None,
 ) -> None:
-    """Publish the exact selected native lowerings from the private conformance sink."""
+    """Publish the exact selected native lowerings from the private conformance sink.
+
+    ``exchange`` is the producer's own witness of proxy exchanges: its calls
+    and records join the traced ones. A call has one source, and a trace no
+    selected call wrote is empty.
+    """
     calls: dict[str, Any] = {}
-    for line in _regular_bytes(trace, "native trace", 16 * 1024 * 1024).splitlines():
+    records: dict[str, list[str]] = {}
+    if exchange is not None:
+        produced = _json_value(
+            _regular_bytes(exchange, "exchange plan witness", 16 * 1024 * 1024), "plan witness"
+        )
+        witness_calls(produced, suite, profile, binding)
+        calls, records = dict(produced["calls"]), dict(produced["records"])
+    traced: dict[str, Any] = {}
+    lines = (
+        _regular_bytes(trace, "native trace", 16 * 1024 * 1024).splitlines()
+        if trace.exists()
+        else []
+    )
+    for line in lines:
         frame = _json_value(line, "native trace frame")
         if (
             type(frame) is not dict
@@ -536,14 +555,16 @@ def native_witness(
             or type(frame["plans"]) is not list
         ):
             _fail("plan_trace_frame", "native trace must retain named calls and ordered plans")
-        plans = calls.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
+        if frame["call"] in calls:
+            _fail("plan_witness_call", "a call is witnessed by its exchange or its trace, not both")
+        plans = traced.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
         if "hydration" in frame:
             if len(frame["plans"]) != 1:
                 _fail("plan_trace_frame", "a hydration dependency belongs to one native plan")
             plans.append({"plan": frame["plans"][0], "hydration": frame["hydration"]})
         else:
             plans.extend(frame["plans"])
-    records: dict[str, list[str]] = {}
+    calls |= traced
     if identities is not None:
         for line in _regular_bytes(identities, "named native identities", 1024 * 1024).splitlines():
             identity = _json_value(line, "named native identity")

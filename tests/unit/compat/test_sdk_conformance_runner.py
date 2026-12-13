@@ -536,7 +536,8 @@ def test_live_suites_keep_all_four_producers(
     if function == "query_live":
         args.append("0" * 64)
     getattr(RUNNER, function)(*args)
-    assert len(native_calls) == (4 if function == "model_live" else 0)
+    # Queries and models dispatch from a capture build; serialization does not.
+    assert len(native_calls) == (0 if function == "codec_live" else 4)
     assert (
         sum(any(item.endswith(f"::{python_test}") for item in command) for command in commands) == 1
     )

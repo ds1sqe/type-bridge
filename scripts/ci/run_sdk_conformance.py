@@ -273,18 +273,25 @@ def query_environment(
     fragments = sorted((directory / "fragments").glob(f"{binding}-*.json"))
     if not fragments:
         raise RunnerError(f"{binding} queries proof fragments are missing")
-    result = environment | {
-        "TYPE_BRIDGE_SDK_QUERIES_REPORT": str(directory / f"reports/{binding}.json"),
-        "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS": os.pathsep.join(str(path) for path in fragments),
-        "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE": nonce,
-        "TYPE_BRIDGE_SDK_PLAN_WITNESS": str(directory / f"plans/{binding}.json"),
-    }
+    result = (
+        environment
+        | {
+            "TYPE_BRIDGE_SDK_QUERIES_REPORT": str(directory / f"reports/{binding}.json"),
+            "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS": os.pathsep.join(
+                str(path) for path in fragments
+            ),
+            "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE": nonce,
+            "TYPE_BRIDGE_SDK_PLAN_WITNESS": str(directory / f"capture/{binding}-exchange.json"),
+        }
+        | plan_capture_environment(directory / "capture", binding)
+    )
     return result
 
 
 def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None:
     (directory / "reports").mkdir()
     (directory / "plans").mkdir()
+    (directory / "capture").mkdir()
     python_env = query_environment(environment, directory, "python", nonce) | {
         "USE_DOCKER": "false",
         "TYPEDB_DATABASE": database_name(environment, "queries", "python"),
@@ -347,6 +354,18 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
         ),
         env=c_env,
     )
+    profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+    capture = directory / "capture"
+    for binding in BINDINGS:
+        plan_parity.native_witness(
+            "queries",
+            profile,
+            binding,
+            capture / f"{binding}-native.jsonl",
+            directory / f"plans/{binding}.json",
+            identities=capture / f"{binding}-records.jsonl",
+            exchange=capture / f"{binding}-exchange.json",
+        )
 
 
 def compare_queries(directory: Path, environment: dict[str, str]) -> None:
@@ -448,16 +467,7 @@ def model_live(directory: Path, environment: dict[str, str]) -> None:
     plans.mkdir()
 
     def capture(binding: str) -> dict[str, str]:
-        label = plans / f"{binding}-label"
-        identities = plans / f"{binding}-records.jsonl"
-        label.write_text("")
-        identities.write_text("")
-        return {
-            "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(plans / f"{binding}-native.jsonl"),
-            "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
-            "TYPE_BRIDGE_TEST_PLAN_CAPTURE_RECORDS": str(identities),
-            "RUST_LOG": "type_bridge.plan=debug",
-        }
+        return plan_capture_environment(plans, binding) | {"RUST_LOG": "type_bridge.plan=debug"}
 
     python_env = (
         environment
@@ -1013,6 +1023,19 @@ def plan_capture_flags(environment: Mapping[str, str]) -> dict[str, str]:
         "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture",
         "CARGO_TARGET_DIR": str(cargo_target(environment) / "plan-capture"),
         "UV_NO_SYNC": "1",
+    }
+
+
+def plan_capture_environment(directory: Path, binding: str) -> dict[str, str]:
+    """Where a capture build records the plans a producer labels, and its records."""
+    label = directory / f"{binding}-label"
+    identities = directory / f"{binding}-records.jsonl"
+    label.write_text("")
+    identities.write_text("")
+    return {
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(directory / f"{binding}-native.jsonl"),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_RECORDS": str(identities),
     }
 
 
@@ -1667,12 +1690,19 @@ def execute(
     if suite == "writes":
         return writes(directory, environment, live=not arguments.offline)
     if suite == "queries":
-        nonce = secrets.token_hex(32)
-        run(["npm", "run", "build"], cwd=NODE, env=environment)
-        query_proofs(directory, environment, nonce)
-        query_live(directory, environment, nonce)
-        compare_queries(directory, environment)
-        reports = tuple(directory / f"reports/{binding}.json" for binding in BINDINGS)
+        with plain_builds_after(environment):
+            environment = environment | plan_capture_flags(environment)
+            nonce = secrets.token_hex(32)
+            run(["npm", "run", "build"], cwd=NODE, env=environment)
+            run(
+                ["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"],
+                cwd=CORE,
+                env=environment,
+            )
+            query_proofs(directory, environment, nonce)
+            query_live(directory, environment, nonce)
+            compare_queries(directory, environment)
+            reports = tuple(directory / f"reports/{binding}.json" for binding in BINDINGS)
     elif suite == "models":
         with plain_builds_after(environment):
             environment = environment | plan_capture_flags(environment)
