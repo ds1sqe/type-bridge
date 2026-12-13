@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
+from functools import partial
 from typing import ClassVar, Self, Unpack, cast
 
 from pydantic import (
@@ -15,6 +16,8 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     PrivateAttr,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
     model_validator,
 )
 from pydantic.config import ExtraValues
@@ -22,6 +25,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, core_schema
 from type_bridge_core import (
     Iid,
+    TypeBridgeError,
     _error,
     _ModelRegistry,  # pyright: ignore[reportPrivateUsage]
     _StepValue,
@@ -421,6 +425,10 @@ class Model(BaseModel):
     def _requires_loaded_model(cls, value: object) -> object:
         if isinstance(value, _s._Query):
             raise _error("step_binding_requires_loaded_model")
+        # A model of another generated package is refused by its package, as
+        # every binding refuses a foreign token, before Pydantic's type check.
+        if isinstance(value, Model) and type(value).__tb_registry__ is not cls.__tb_registry__:
+            raise _error("generated_token_package_mismatch")
         return value
 
     @model_validator(mode="after")
@@ -468,7 +476,24 @@ class Model(BaseModel):
             )
             field.metadata.extend(current.metadata)
             setattr(cls, name, field)
+        writes: dict[str, tuple[type[object], str]] = cls.__dict__.get("__tb_write_fields__", {})
+        for name, (_, owns) in writes.items():
+            if name not in annotations:
+                continue
+            current = cls.__dict__.get(name, PydanticUndefined)
+            if not isinstance(current, FieldInfo):
+                current = FieldInfo(default=current)
+            current.metadata.append(WrapValidator(partial(_validate_at_field, owns)))
+            setattr(cls, name, current)
         super().__init_subclass__(**kwargs)
+
+
+def _validate_at_field(owns: str, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    try:
+        return handler(value)
+    except TypeBridgeError as error:
+        _s._name_the_field(error, owns)  # pyright: ignore[reportPrivateUsage]
+        raise
 
 
 class _Members(tuple[tuple[str, object], ...]):

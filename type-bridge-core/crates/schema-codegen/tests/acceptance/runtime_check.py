@@ -153,10 +153,13 @@ assert Employment(employee=person).employee is person
 interaction = Interaction(identifier="interaction-1", actor=person, target=person)
 assert interaction.actor is person and interaction.target is person
 foreign_person = generated_variant.Person(identifier="foreign-person", **RAW_INPUTS)
+foreign_player = refused(
+    lambda: Employment(employee=foreign_person), "generated_token_package_mismatch"
+)
+assert foreign_player.category == "integrity"
 for invalid_construction in (
     lambda: Employment(employee=event),
     lambda: Employment(employee=person, member=person),
-    lambda: Employment(employee=foreign_person),
     lambda: make_person("person-1", aliases="not-a-sequence-value"),
 ):
     try:

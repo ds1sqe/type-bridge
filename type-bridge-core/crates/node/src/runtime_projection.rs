@@ -2871,7 +2871,7 @@ impl NodeRuntimeProjection {
         let record = type_bridge_contract::projected_record::ProjectedRecord::decode(&bytes)
             .map_err(diagnostic_error)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| invalid_error(error.to_string()))?;
+            .map_err(node_canonical_codec_error)?;
         let ProjectedCodecValue::Attribute(value) = value else {
             return Err(invalid_error("canonical record is not an attribute value"));
         };
@@ -2929,7 +2929,7 @@ impl NodeRuntimeProjection {
         let record = type_bridge_contract::projected_record::ProjectedRecord::decode(&bytes)
             .map_err(diagnostic_error)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| invalid_error(error.to_string()))?;
+            .map_err(node_canonical_codec_error)?;
         let ProjectedCodecValue::Create(value) = value else {
             return Err(invalid_error("canonical record is not a create payload"));
         };
@@ -2969,7 +2969,7 @@ impl NodeRuntimeProjection {
         let record = type_bridge_contract::projected_record::ProjectedRecord::decode(&bytes)
             .map_err(diagnostic_error)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| invalid_error(error.to_string()))?;
+            .map_err(node_canonical_codec_error)?;
         let ProjectedCodecValue::Reference(value) = value else {
             return Err(invalid_error("canonical record is not a reference"));
         };
@@ -3042,7 +3042,7 @@ impl NodeRuntimeProjection {
         let record = type_bridge_contract::projected_record::ProjectedRecord::decode(&bytes)
             .map_err(diagnostic_error)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| invalid_error(error.to_string()))?;
+            .map_err(node_canonical_codec_error)?;
         let ProjectedCodecValue::Snapshot(value) = value else {
             return Err(invalid_error("canonical record is not a snapshot"));
         };
@@ -3130,7 +3130,7 @@ impl NodeRuntimeProjection {
         let record = type_bridge_contract::projected_record::ProjectedRecord::decode(&bytes)
             .map_err(diagnostic_error)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| invalid_error(error.to_string()))?;
+            .map_err(node_canonical_codec_error)?;
         let ProjectedCodecValue::Struct(value) = value else {
             return Err(invalid_error("canonical record is not a struct"));
         };

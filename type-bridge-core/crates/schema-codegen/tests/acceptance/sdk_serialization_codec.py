@@ -213,6 +213,16 @@ def main() -> None:
         raise AssertionError("foreign-schema diagnostic path drifted")
     if getattr(foreign_error, "details", None) != {}:
         raise AssertionError("foreign-schema diagnostic exposed payload details")
+    # A foreign record alone is refused as it is in an archive.
+    foreign_alone = expect_code(
+        lambda: generated.RobotId.decode_attribute(foreign_record),
+        "projected_record_schema_mismatch",
+    )
+    if any(
+        getattr(foreign_alone, name, None) != getattr(foreign_error, name, None)
+        for name in ("category", "path")
+    ):
+        raise AssertionError("a foreign record alone was refused differently")
 
     sibling_archive = generated.encode_archive(records)
     sibling_records = generated.decode_archive(sibling_archive)

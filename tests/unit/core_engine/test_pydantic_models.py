@@ -111,6 +111,18 @@ def test_step_stock_equal_to_itself_reads_the_stock_twice(generated: ModuleType)
     assert "$item_stock_2 == $item_stock;" in statement
 
 
+def test_step_comparing_a_number_with_text_is_refused_before_sending(
+    generated: ModuleType,
+) -> None:
+    # TypeDB 3.16.0-rc0 refuses `$stock >= $sku` (INF6, no value type fits
+    # both), so the step refuses it before sending; the type checker does too.
+    item = generated.Item
+    condition = item.stock >= item.sku  # pyright: ignore[reportOperatorIssue]
+    with pytest.raises(TypeBridgeError) as refused:
+        item.where(condition).explain()  # pyright: ignore[reportUnknownArgumentType]
+    assert refused.value.code == "query_plan_value_type_mismatch"
+
+
 def test_step_scalar_function_operands(generated: ModuleType) -> None:
     item = generated.Item.all()
     increment = generated.functions.increment
@@ -293,8 +305,38 @@ def test_construction_and_registries(generated: ModuleType, foreign: ModuleType)
     ]:
         with pytest.raises(refused):
             m.Item(**bad_input)
-    with pytest.raises(refused):
-        m.Purchase(product=foreign.Item(sku="a", stock=1))
+
+
+def test_a_wrong_host_value_names_its_field(generated: ModuleType) -> None:
+    # A bool is no Integer. Wherever it is written, the refusal names the
+    # field it was written to, as an owner constraint's refusal does: the
+    # ownership its abstract parent declares.
+    item = generated.Item(sku="a", stock=1)
+    stock = {"attribute": "stock", "owner": {"kind": "entity", "label": "abstract-item"}}
+    for write in (
+        lambda: generated.Item(sku="b", stock=True),
+        lambda: setattr(item, "stock", True),
+        lambda: generated.Item.insert(sku="b", stock=True),
+        lambda: generated.Item.get("a").set(stock=True),
+    ):
+        with pytest.raises(TypeBridgeError) as refused:
+            write()
+        assert refused.value.path == [
+            {"kind": "type", "value": stock["owner"]},
+            {"kind": "field", "value": stock},
+        ]
+    assert item.stock == generated.Stock(1)
+
+
+def test_a_foreign_package_player_is_refused_with_its_code(
+    generated: ModuleType, foreign: ModuleType
+) -> None:
+    # One schema generated twice is two packages: a player of one is refused
+    # by the other with the code every binding reports for a foreign token.
+    with pytest.raises(TypeBridgeError) as player:
+        generated.Purchase(product=foreign.Item(sku="a", stock=1))
+    assert player.value.category == "integrity"
+    assert player.value.code == "generated_token_package_mismatch"
 
 
 @pytest.mark.parametrize("direct", [True, False], ids=["direct", "model_construct"])

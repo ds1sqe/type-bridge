@@ -7,6 +7,7 @@ also provide `exact()` to restrict a scan to the named type.
 # pyright: strict, reportPrivateUsage=false
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, ClassVar, Generic, Never, Protocol, Self, Type
 
 from type_bridge_core import (
     Iid,
+    TypeBridgeError,
     _error,
     _ModelRegistry,
     _Step,
@@ -323,7 +325,21 @@ def _write_operand(
             return value._reference(b)
         if value._domain != cast(type[mv.Attribute], attr)._domain:
             raise _error("field_value_attribute_mismatch")
-    return _literal(b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns)
+    try:
+        return _literal(
+            b._model.__tb_registry__, b._model.__tb_step_members__[name][1], value, owns
+        )
+    except TypeBridgeError as error:
+        _name_the_field(error, owns)
+        raise
+
+
+def _name_the_field(error: TypeBridgeError, owns: str) -> None:
+    # A host value is converted where no field is known; its refusal names the
+    # field as an owner constraint's refusal does.
+    if not error.path:
+        field = json.loads(owns)
+        error.path = [{"kind": "type", "value": field["owner"]}, {"kind": "field", "value": field}]
 
 
 def _player(value: object) -> _Bound:

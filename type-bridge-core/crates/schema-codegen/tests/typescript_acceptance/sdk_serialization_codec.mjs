@@ -228,6 +228,17 @@ if (
 ) {
   throw new Error("Node foreign-schema diagnostic shape drifted");
 }
+// A foreign record alone is refused as it is in an archive.
+const foreignAlone = expectCode(
+  () => generated.RobotId.decodeAttribute(foreignRecord),
+  "projected_record_schema_mismatch",
+);
+if (
+  foreignAlone.category !== foreignError.category ||
+  JSON.stringify(foreignAlone.path) !== JSON.stringify(foreignError.path)
+) {
+  throw new Error("Node foreign record alone was refused differently");
+}
 
 let siblingArchive = generated.encodeArchive(records);
 let siblingRecords = generated.decodeArchive(siblingArchive);

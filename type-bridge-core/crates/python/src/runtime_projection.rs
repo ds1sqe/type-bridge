@@ -2045,7 +2045,7 @@ impl PyRuntimeProjection {
             type_bridge_contract::projected_record::ProjectedRecord::decode(bytes.as_bytes())
                 .map_err(py_diagnostic)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let ProjectedCodecValue::Attribute(value) = value else {
             return Err(py_value_error("canonical record is not an attribute value"));
         };
@@ -2110,7 +2110,7 @@ impl PyRuntimeProjection {
             type_bridge_contract::projected_record::ProjectedRecord::decode(bytes.as_bytes())
                 .map_err(py_diagnostic)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let ProjectedCodecValue::Create(value) = value else {
             return Err(py_value_error("canonical record is not a create payload"));
         };
@@ -2150,7 +2150,7 @@ impl PyRuntimeProjection {
             type_bridge_contract::projected_record::ProjectedRecord::decode(bytes.as_bytes())
                 .map_err(py_diagnostic)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let ProjectedCodecValue::Reference(value) = value else {
             return Err(py_value_error("canonical record is not a reference"));
         };
@@ -2199,7 +2199,7 @@ impl PyRuntimeProjection {
             type_bridge_contract::projected_record::ProjectedRecord::decode(bytes.as_bytes())
                 .map_err(py_diagnostic)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let ProjectedCodecValue::Snapshot(value) = value else {
             return Err(py_value_error("canonical record is not a snapshot"));
         };
@@ -2271,7 +2271,7 @@ impl PyRuntimeProjection {
             type_bridge_contract::projected_record::ProjectedRecord::decode(bytes.as_bytes())
                 .map_err(py_diagnostic)?;
         let value = type_bridge_orm::materialize_record(&self.package.projection, &record)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let ProjectedCodecValue::Struct(value) = value else {
             return Err(py_value_error("canonical record is not a struct"));
         };

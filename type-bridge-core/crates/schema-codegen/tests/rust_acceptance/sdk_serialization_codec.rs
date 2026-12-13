@@ -278,6 +278,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_slice()
     );
     assert!(foreign_error.details().is_empty());
+    // A foreign record alone is refused as it is in an archive.
+    let alone = expect_code(
+        SCHEMA.decode_attribute::<RobotId>(&foreign_record),
+        "projected_record_schema_mismatch",
+    );
+    assert_eq!(alone.category(), foreign_error.category());
+    assert_eq!(alone.path(), foreign_error.path());
 
     let sibling_archive = SCHEMA.encode_archive(records.iter().map(Vec::as_slice))?;
     let sibling_records = SCHEMA.decode_archive(&sibling_archive)?;
