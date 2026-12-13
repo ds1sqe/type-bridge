@@ -84,7 +84,7 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         "Run raw TypeQL HTTP parity and host policy",
         "Run staged writes races across processes",
         "Run concurrency guide races as staged plans",
-        "Run C ABI 3.0 staged contract plans",
+        "Run C ABI 3.0 builder purchase race",
         "Run SDK writes in four languages",
         "Upload SDK writes reports",
     ):

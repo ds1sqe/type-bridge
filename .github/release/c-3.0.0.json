@@ -1073,7 +1073,6 @@
       "Install uv": "success",
       "Restore cargo build cache": "success",
       "Run C ABI 3.0 builder purchase race": "success",
-      "Run C ABI 3.0 staged contract plans": "success",
       "Run Rust SDK step plans over the staged proxy": "success",
       "Run SDK administration in four languages": "success",
       "Run SDK serialization in four languages": "success",
@@ -1157,7 +1156,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "1516635fefd6beb8a71710380364b1045b05d878a51e06f42cd4c10c875ebf59",
+  "ci_workflow_sha256": "505fc4f38b84b6716245b6513396145cb1599cdc98c6b7f2b3fd1317699de0e6",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

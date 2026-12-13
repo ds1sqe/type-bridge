@@ -124,7 +124,6 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     lane_tests = {
         "concurrency_guide_snippets_run_as_documented",
         "staged_plans_race_like_the_concurrency_guide",
-        "live_c17_consumer_stages_and_commits_contract_plans",
         "live_c17_consumer_builds_stages_and_races_the_purchase",
         "lowering::tests::native_ordered_formatter_exports_and_removes_schema_live",
         "racing_lease_acquirers_serialize_on_the_control_row",
@@ -148,7 +147,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
         assert workflow.count(selector) == 1
     # The retired-server migration probe left with its local server branch; the
     # wide manager proxy story runs locally beside the C step stories' smoke server.
-    assert local.count(gate_call) == 20
+    assert local.count(gate_call) == 19
     assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
     for selector in lane_tests:
         assert _name_count(workflow, selector) == 1, selector
@@ -299,10 +298,6 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
             "staged_plans_race_like_the_concurrency_guide",
             "-p type-bridge-orm --test plan_race_live",
         ),
-        "Run C ABI 3.0 staged contract plans": (
-            "live_c17_consumer_stages_and_commits_contract_plans",
-            "-p type-bridge-c --test schema_package_abi",
-        ),
         "Run C ABI 3.0 builder purchase race": (
             "live_c17_consumer_builds_stages_and_races_the_purchase",
             "-p type-bridge-c --test schema_package_abi",
@@ -326,11 +321,10 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
         assert f"scripts/ci/run_exact_ignored_rust_test.sh {test_name} " in command
         assert target in command
         assert steps[name]["env"]["TYPEDB_HTTP_PORT"] == "8000"
-    for name in (
-        "Run C ABI 3.0 staged contract plans",
-        "Run C ABI 3.0 builder purchase race",
-    ):
-        assert steps[name]["env"]["TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER"] == "1"
+    assert (
+        steps["Run C ABI 3.0 builder purchase race"]["env"]["TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER"]
+        == "1"
+    )
     for name in (
         "Apply and verify the unchanged documented initial constraints",
         "Run racing lease acquirers on the control row",

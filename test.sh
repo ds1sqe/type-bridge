@@ -587,7 +587,7 @@ run_step "C diagnostic ABI and typed-query corpus" \
 run_step "C schema-package ABI and standalone consumer" \
     env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-    -p type-bridge-c --test schema_package_abi
+    -p type-bridge-c --no-default-features --test schema_package_abi
 
 printf "${BOLD}━━━ Python (unit) ━━━${RESET}\n\n"
 run_step "pytest tests/unit/" \
@@ -923,15 +923,6 @@ run_live_lane() {
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
-        run_step "C ABI 3.0 staged contract plans (TypeDB $typedb_server_version)" \
-            run_with_timeout 10m \
-            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-                TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
-                TYPE_BRIDGE_C_INTG_DATABASE="type_bridge_c_staged_live_${$}" \
-            bash scripts/ci/run_exact_ignored_rust_test.sh \
-                live_c17_consumer_stages_and_commits_contract_plans \
-                --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
         run_step "C ABI 3.0 builder purchase race (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \

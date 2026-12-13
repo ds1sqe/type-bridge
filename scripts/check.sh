@@ -245,6 +245,12 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --test abi
 
+    run_step "C schema-package ABI and standalone consumer" \
+        env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
+        TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
+        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --no-default-features --test schema_package_abi
+
     run_step "C runtime as shipped, without the removed surfaces" \
         cargo clippy --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --lib --no-default-features -- -D warnings
@@ -260,12 +266,6 @@ run_c() {
         TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --test projected_parity
-
-    run_step "C schema-package ABI and standalone consumer" \
-        env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
-        TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
-        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --test schema_package_abi
 
     run_step "C foundation on MSRV 1.88" \
         cargo +1.88.0 check --locked --manifest-path type-bridge-core/Cargo.toml \

@@ -38,7 +38,7 @@ static void report(type_bridge_execution_diagnostics_t *diagnostics) {
             (const char *)item.message.data);
 }
 
-static int has_code(type_bridge_execution_diagnostics_t *diagnostics, const char *code) {
+static inline int has_code(type_bridge_execution_diagnostics_t *diagnostics, const char *code) {
   type_bridge_execution_diagnostic_view_v1_t item;
   return diagnostics != NULL &&
          type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &item) == TYPE_BRIDGE_STATUS_OK &&
