@@ -141,7 +141,11 @@ assert.throws(
   () => StepPerson.score.add("1"),
   (error) => error instanceof TypeBridgeError && error.code === "wrong_scalar_domain",
 );
-assert.doesNotThrow(() => StepPerson.where(StepPerson.valDecimal.add("1.5").gt("2")).explain());
+// A decimal sum builds, and so does a Double times an Integer: TypeDB
+// mixes the two, answering a Double.
+for (const value of [StepPerson.valDecimal.add("1.5").gt("2"), StepPerson.valDouble.mul(StepPerson.score).gt(2.5)]) {
+  assert.doesNotThrow(() => StepPerson.where(value).explain());
+}
 
 // The package root composes its canonical records into one archive and
 // splits it back byte for byte, as Python's root does; a cut archive is

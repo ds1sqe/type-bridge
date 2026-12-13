@@ -78,16 +78,19 @@ export interface Expr<S, V> extends Comparisons<S, V extends Date ? V | string :
   readonly [selfOf]: S;
   readonly [valueOf]: V;
   add(other: V): Expr<S, V>;
-  add<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  add<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
   sub(other: V): Expr<S, V>;
-  sub<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  sub<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
   mul(other: V): Expr<S, V>;
-  mul<S2>(other: Expr<S2, V>): Expr<S | S2, V>;
+  mul<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
   div(other: V): Expr<S, number>;
-  div<S2>(other: Expr<S2, V>): Expr<S | S2, number>;
+  div<S2>(other: Expr<S2, Comparable<V>>): Expr<S | S2, number>;
   mod(other: V): Expr<S, V extends string ? number : V>;
-  mod<S2>(other: Expr<S2, V>): Expr<S | S2, V extends string ? number : V>;
+  mod<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, V extends string ? number : Mixed<V, V2>>;
 }
+
+/** Arithmetic of an Integer and a Double gives a Double, as in TypeDB. */
+type Mixed<V, V2> = V extends bigint ? V2 : V;
 
 /** The TypeDB domain of a generated attribute, including domains with the same JS type. */
 export interface StepAttributeDomain<D extends string> { readonly [domainOf]: D }

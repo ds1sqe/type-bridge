@@ -233,6 +233,9 @@ export async function steps(): Promise<void> {
   is<typeof values, [bigint, bigint, Date, Date, Date][]>(true);
   const numeric = await db.read(select(target.score.div(2n).add(0.25), target.valDecimal.mod("2"), target.score.mod(2n)));
   is<typeof numeric, [number, number, bigint][]>(true);
+  // An Integer and a Double mix in arithmetic as they do in comparisons; TypeDB answers a Double.
+  const mixed = await db.read(select(target.valDouble.mul(target.score), target.score.add(target.valDouble), target.score.mod(target.score)));
+  is<typeof mixed, [number, number, bigint][]>(true);
   // @ts-expect-error an object with an optional property is not an optional column
   select({ optional: target });
   const times = await db.read(target.reduce(min(Person.valDatetime), max(Person.valDatetime)));
