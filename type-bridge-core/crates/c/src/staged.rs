@@ -102,6 +102,8 @@ pub struct TypeBridgeStagedTransaction {
     pending_views: Vec<Weak<PendingState>>,
     /// The owner's limits, which bound each staged statement's answer.
     limits: type_bridge_orm::QueryExecutionResourceLimits,
+    /// The owner's cancellation, which interrupts the commit.
+    cancellation: type_bridge_orm::AnswerCancellation,
 }
 
 /// What a staged transaction runs on: a direct database, or a proxy
@@ -198,6 +200,7 @@ impl TypeBridgeStagedTransaction {
             owner: StagedOwner::Database(guard),
             pending_views: Vec::new(),
             limits: database.answer_ceiling(),
+            cancellation: database.cancellation(),
         })
     }
 
@@ -213,6 +216,7 @@ impl TypeBridgeStagedTransaction {
             owner: StagedOwner::Proxy(guard),
             pending_views: Vec::new(),
             limits: proxy.answer_limits(),
+            cancellation: proxy.cancellation(),
         })
     }
 
@@ -236,9 +240,18 @@ impl TypeBridgeStagedTransaction {
             return Err(poisoned_transaction_diagnostic());
         }
         self.poisoned = true;
+        let limits = type_bridge_orm::MatchExecutionLimits::from_policy(
+            self.limits,
+            self.cancellation.clone(),
+        );
         let outcome = self.owner.block_on(
             self.transaction
-                .commit()
+                .commit_with_policy(
+                    type_bridge_orm::QueryExecutionDeadline::from_timeout(
+                        type_bridge_orm::QueryTimeout::NONE,
+                    ),
+                    &limits,
+                )
                 // The provider may poll on another thread; the span follows it.
                 .instrument(span.clone()),
         );
@@ -1188,7 +1201,9 @@ mod tests {
 
     use type_bridge_contract::capability::CapabilityId;
     use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
-    use type_bridge_contract::query_remote::{CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_WRITE};
+    use type_bridge_contract::query_remote::{
+        CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_WRITE,
+    };
     use type_bridge_contract::query_remote::{
         RemoteCapabilities, RemoteExecutorBinding, RemoteSigningPublicKey,
     };
@@ -2235,7 +2250,13 @@ mod tests {
             })
         });
         let mut capabilities = query_plan_capability_vocabulary();
-        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_WRITE] {
+        // A commit sends its handle's answer policy, which the server's
+        // answer dimensions admit.
+        for capability in [
+            CAP_QUERY_REMOTE_STAGED,
+            CAP_QUERY_REMOTE_WRITE,
+            CAP_QUERY_REMOTE_ANSWER_DIMENSIONS,
+        ] {
             capabilities.insert(CapabilityId::new(capability).unwrap());
         }
         let advertisement = RemoteCapabilities::new(

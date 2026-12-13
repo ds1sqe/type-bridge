@@ -113,6 +113,9 @@ pub(crate) struct DatabaseState {
     /// Open handles over this connection, shared with the handles derived
     /// from it: the last one to close closes the connection.
     connection_handles: Arc<AtomicUsize>,
+    /// Set by `type_bridge_database_with_cancellation`: interrupts this
+    /// handle's step statements and transactions.
+    cancellation: Option<AnswerCancellation>,
     debug_dispatch: std::sync::Mutex<Option<tracing::Dispatch>>,
     debug_listener: Arc<std::sync::Mutex<Option<(TypeBridgeDebugListener, usize)>>>,
 }
@@ -170,6 +173,30 @@ pub struct TypeBridgeCancellation {
 }
 
 impl DatabaseState {
+    /// A handle over this connection running on `database` (this one's,
+    /// re-limited) and answering to `cancellation`.
+    fn derive(
+        &self,
+        database: Database,
+        cancellation: Option<AnswerCancellation>,
+    ) -> Result<TypeBridgeDatabase, SdkExecutionDiagnostic> {
+        increment_child(&self.runtime.database_children)?;
+        self.connection_handles.fetch_add(1, Ordering::AcqRel);
+        Ok(TypeBridgeDatabase {
+            state: Arc::new(DatabaseState {
+                runtime: Arc::clone(&self.runtime),
+                _package: Arc::clone(&self._package),
+                database: Arc::new(database),
+                server_version: self.server_version.clone(),
+                transaction_children: AtomicUsize::new(0),
+                connection_handles: Arc::clone(&self.connection_handles),
+                cancellation,
+                debug_dispatch: std::sync::Mutex::new(None),
+                debug_listener: Arc::new(std::sync::Mutex::new(None)),
+            }),
+        })
+    }
+
     fn debug_dispatch(&self) -> Option<tracing::Dispatch> {
         self.debug_dispatch
             .lock()
@@ -224,6 +251,11 @@ impl TypeBridgeDatabase {
         Ok((transaction, guard))
     }
 
+    /// The token this handle's step statements and transactions answer to.
+    pub(crate) fn cancellation(&self) -> AnswerCancellation {
+        self.state.cancellation.clone().unwrap_or_default()
+    }
+
     pub(crate) fn runtime_handle(&self) -> tokio::runtime::Handle {
         self.state.runtime.runtime.handle().clone()
     }
@@ -241,6 +273,8 @@ impl TypeBridgeDatabase {
         SdkExecutionDiagnostic,
     > {
         increment_child(&self.state.transaction_children)?;
+        let mut options = options;
+        options.answer_limits.answer.cancellation = self.cancellation();
         Ok((
             self.state.database.transaction(options),
             StagedDatabaseGuard {
@@ -374,6 +408,7 @@ impl TypeBridgeDatabase {
                 server_version: b"3.14.0".to_vec(),
                 transaction_children: AtomicUsize::new(0),
                 connection_handles: Arc::new(AtomicUsize::new(1)),
+                cancellation: None,
                 debug_dispatch: std::sync::Mutex::new(None),
                 debug_listener: Arc::new(std::sync::Mutex::new(None)),
             }),
@@ -1632,6 +1667,7 @@ unsafe fn database_open_with_query_limits(
             server_version,
             transaction_children: AtomicUsize::new(0),
             connection_handles: Arc::new(AtomicUsize::new(1)),
+            cancellation: None,
             debug_dispatch: std::sync::Mutex::new(None),
             debug_listener: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -1691,21 +1727,69 @@ pub unsafe extern "C" fn type_bridge_database_with_limits(
                 Ok(limits) => limits,
                 Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
             };
-        if let Err(diagnostic) = increment_child(&state.runtime.database_children) {
-            return return_execution_error(diagnostic, out_diagnostics);
+        let derived = match state.derive(
+            state.database.with_answer_limits(limits),
+            state.cancellation.clone(),
+        ) {
+            Ok(derived) => derived,
+            Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
+        };
+        // SAFETY: the output slot was fenced and initialized above.
+        unsafe { out_database.write_unaligned(Box::into_raw(Box::new(derived))) };
+        TypeBridgeStatus::Ok
+    })
+}
+
+/// A handle over the same connection whose step reads, writes and
+/// transactions stop when `cancellation`, or a token this handle was
+/// derived with, is requested: a statement cancelled before it is sent
+/// sends nothing, and a read cancelled while TypeDB answers answers
+/// `provider_cancelled`. It keeps this handle's limits, has its own debug
+/// listener and closes with `type_bridge_database_close`, before or after
+/// its parent; the cancellation may close first.
+/// # Safety
+/// The database and cancellation are readable; both output slots are
+/// writable, distinct and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_database_with_cancellation(
+    database: *const TypeBridgeDatabase,
+    cancellation: *const TypeBridgeCancellation,
+    out_database: *mut *mut TypeBridgeDatabase,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let inputs = |outputs: &DirectOutputPreflight| {
+        if !cancellation.is_null() {
+            outputs.check_bytes(cancellation.cast(), size_of::<TypeBridgeCancellation>())?;
         }
-        state.connection_handles.fetch_add(1, Ordering::AcqRel);
-        let derived = TypeBridgeDatabase {
-            state: Arc::new(DatabaseState {
-                runtime: Arc::clone(&state.runtime),
-                _package: Arc::clone(&state._package),
-                database: Arc::new(state.database.with_answer_limits(limits)),
-                server_version: state.server_version.clone(),
-                transaction_children: AtomicUsize::new(0),
-                connection_handles: Arc::clone(&state.connection_handles),
-                debug_dispatch: std::sync::Mutex::new(None),
-                debug_listener: Arc::new(std::sync::Mutex::new(None)),
-            }),
+        if !database.is_null() {
+            outputs.check_bytes(database.cast(), size_of::<TypeBridgeDatabase>())?;
+            // SAFETY: the complete database handle was fenced above.
+            check_database_borrowed_ranges(outputs, unsafe { &*database })?;
+        }
+        Ok(())
+    };
+    // SAFETY: the outputs are fenced against the database and cancellation first.
+    if let Err(status) =
+        unsafe { crate::staged::prepare_handle_outputs(out_database, out_diagnostics, inputs) }
+    {
+        return status;
+    }
+    if database.is_null() || cancellation.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: both inputs are live and were fenced above.
+        let (state, token) = (
+            &unsafe { &*database }.state,
+            unsafe { &*cancellation }.answer_cancellation(),
+        );
+        let token = match &state.cancellation {
+            Some(own) => own.join(&token),
+            None => token,
+        };
+        let derived = match state.derive((*state.database).clone(), Some(token)) {
+            Ok(derived) => derived,
+            Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
         // SAFETY: the output slot was fenced and initialized above.
         unsafe { out_database.write_unaligned(Box::into_raw(Box::new(derived))) };

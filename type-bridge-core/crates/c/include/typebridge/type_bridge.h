@@ -841,8 +841,10 @@ type_bridge_runtime_close(
 /*
  * Cancellation is thread-safe and sticky. Every operation checks it before
  * provider dispatch. Typed-query execution additionally propagates it to the
- * provider's in-flight answer stream. CRUD operations remain pre-dispatch
- * only and never relabel a provider result that won the dispatch race.
+ * provider's in-flight answer stream. Step statements answer to the
+ * cancellation of the handle they run on (*_with_cancellation). CRUD
+ * operations remain pre-dispatch only and never relabel a provider result
+ * that won the dispatch race.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_cancellation_open(type_bridge_cancellation_t **out_cancellation);
@@ -872,6 +874,19 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_with_limits(
     const type_bridge_database_t *database,
     const type_bridge_query_execution_limits_v1_t *limits,
+    type_bridge_database_t **out_database,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A handle over the same connection whose step reads, writes and
+ * transactions stop when `cancellation`, or a token this handle was derived
+ * with, is requested: a statement cancelled before it is sent sends nothing,
+ * and a read cancelled while TypeDB answers answers provider_cancelled. It
+ * keeps this handle's limits, has its own debug listener and closes with
+ * type_bridge_database_close, before or after its parent; the cancellation
+ * may close first. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_with_cancellation(
+    const type_bridge_database_t *database,
+    const type_bridge_cancellation_t *cancellation,
     type_bridge_database_t **out_database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 typedef struct type_bridge_staged_transaction type_bridge_staged_transaction_t;
@@ -1380,6 +1395,19 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_proxy_connection_with_limits(
     const type_bridge_proxy_connection_t *proxy,
     const type_bridge_query_execution_limits_v1_t *limits,
+    type_bridge_proxy_connection_t **out_proxy,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A handle over the same proxy connection whose step reads, writes and
+ * transactions stop when `cancellation`, or a token this handle was derived
+ * with, is requested: a statement cancelled before its exchange sends
+ * nothing, and a read cancelled while its reply is pending answers
+ * provider_cancelled (a write stays commit_outcome_unknown). It keeps this
+ * handle's limits and closes with type_bridge_proxy_connection_close, before
+ * or after its parent; the cancellation may close first. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_with_cancellation(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_cancellation_t *cancellation,
     type_bridge_proxy_connection_t **out_proxy,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 

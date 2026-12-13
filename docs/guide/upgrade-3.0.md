@@ -954,6 +954,10 @@ Also changed:
   concrete subtypes plays the role, as TypeDB narrows it to those. Where that
   admits more models than a write, the condition takes
   `<rel>_plan_<role>_match_t`.
+- A per-call `cancellation` argument becomes a handle from
+  `type_bridge_database_with_cancellation` /
+  `type_bridge_proxy_connection_with_cancellation`, whose statements and
+  transactions stop when the cancellation is requested.
 - A handle derived with `*_with_limits` runs its statements and
   transactions under limits clamped, dimension by dimension, to its
   parent's; it never widens them.

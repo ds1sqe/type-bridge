@@ -429,6 +429,14 @@ parent's: a derived handle never widens its parent. It closes with
 `type_bridge_database_close` or `type_bridge_proxy_connection_close`, before
 or after its parent.
 
+To stop statements from another thread, derive a handle with
+`type_bridge_database_with_cancellation(db, cancellation, &derived,
+&diagnostics)` or `type_bridge_proxy_connection_with_cancellation`, and call
+`type_bridge_cancellation_request(cancellation)`. Its step reads, writes and
+transactions then stop: one not yet sent sends nothing, and a read whose
+answer is pending answers `provider_cancelled`. A handle derived from it
+answers to both cancellations.
+
 Independent connection query limits use
 `type_bridge_database_open_with_query_limits` or
 `type_bridge_proxy_connection_open_with_query_limits_v1`. Pass the existing

@@ -1734,7 +1734,7 @@ pub unsafe extern "C" fn type_bridge_staged_step_free(staged: *mut *mut TypeBrid
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::entity_crud::tests::{COMMIT_SUCCESS, fixture, package};
     use crate::execution_diagnostic::{
@@ -1752,7 +1752,7 @@ mod tests {
     }
 
     /// The first diagnostic's code; closes the handle.
-    fn code(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> String {
+    pub(crate) fn code(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> String {
         let mut view = MaybeUninit::<TypeBridgeExecutionDiagnosticViewV1>::uninit();
         // SAFETY: a live diagnostics handle owned here; the view borrows it.
         unsafe {
@@ -1768,7 +1768,7 @@ mod tests {
     }
 
     /// Rows of every person, on a plan captured under `package`.
-    fn people(
+    pub(crate) fn people(
         package: &crate::abi::TypeBridgeSchemaPackage,
     ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
         let mut builder = Box::new(TypeBridgePlanBuilder::new());
@@ -1793,6 +1793,87 @@ mod tests {
             );
         }
         (builder, rows)
+    }
+
+    /// A read staged on a handle derived with a cancellation that is
+    /// requested before the commit: the commit answers `provider_cancelled`
+    /// and opens no transaction, so nothing is sent.
+    #[test]
+    fn a_step_read_cancelled_before_dispatch_sends_nothing() {
+        use crate::runtime::{
+            type_bridge_cancellation_close, type_bridge_cancellation_open,
+            type_bridge_cancellation_request, type_bridge_database_close,
+            type_bridge_database_with_cancellation,
+        };
+        let fixture = fixture(vec![], COMMIT_SUCCESS);
+        let (mut builder, rows) = people(&fixture.package);
+        let (mut cancellation, mut cancelled, mut tx, mut staged, mut diagnostics) = (
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        // SAFETY: live handles and distinct writable slots; each owner is
+        // released here.
+        unsafe {
+            assert_eq!(
+                type_bridge_cancellation_open(&mut cancellation),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_database_with_cancellation(
+                    &*fixture.database,
+                    cancellation,
+                    &mut cancelled,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                crate::staged::type_bridge_database_transaction(
+                    cancelled,
+                    crate::staged::TYPE_BRIDGE_TRANSACTION_READ,
+                    &mut tx,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_staged_transaction_stage_step(
+                    tx,
+                    &mut *builder,
+                    &rows,
+                    1,
+                    TYPE_BRIDGE_PLAN_STEP_COUNT,
+                    &mut staged,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_cancellation_request(cancellation),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                crate::staged::type_bridge_staged_transaction_commit(tx, &mut diagnostics),
+                TypeBridgeStatus::Cancelled
+            );
+            assert_eq!(code(diagnostics), "provider_cancelled");
+            type_bridge_staged_step_free(&mut staged);
+            crate::staged::type_bridge_staged_transaction_close(&mut tx);
+            let mut diagnostics = ptr::null_mut();
+            assert_eq!(
+                type_bridge_database_close(&mut cancelled, &mut diagnostics),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_cancellation_close(&mut cancellation),
+                TypeBridgeStatus::Ok
+            );
+        }
+        assert!(fixture.state.opened_transactions().is_empty());
+        assert_eq!(fixture.state.query_count(), 0);
     }
 
     #[test]

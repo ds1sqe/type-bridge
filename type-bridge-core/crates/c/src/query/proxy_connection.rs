@@ -68,6 +68,9 @@ pub struct TypeBridgeProxyConnection {
     runtime: Arc<tokio::runtime::Runtime>,
     /// Limits tighter than the connection's, on a derived handle.
     limits: Option<type_bridge_orm::QueryExecutionResourceLimits>,
+    /// Set by `type_bridge_proxy_connection_with_cancellation`: interrupts
+    /// this handle's step statements and transactions.
+    cancellation: Option<type_bridge_orm::AnswerCancellation>,
 }
 
 /// What a staged transaction opened on a proxy connection keeps: the I/O
@@ -114,7 +117,13 @@ impl TypeBridgeProxyConnection {
             connection: Arc::new(connection),
             runtime,
             limits: None,
+            cancellation: None,
         }
+    }
+
+    /// The token this handle's step statements and transactions answer to.
+    pub(crate) fn cancellation(&self) -> type_bridge_orm::AnswerCancellation {
+        self.cancellation.clone().unwrap_or_default()
     }
 
     /// The limits this handle's statements run under: the connection's, or
@@ -173,7 +182,8 @@ impl TypeBridgeProxyConnection {
                     .constrained_by(limits.timeout_milliseconds),
             );
         }
-        let cancellation = type_bridge_orm::AnswerCancellation::default();
+        let cancellation = self.cancellation();
+        options.answer_limits.answer.cancellation = cancellation.clone();
         let transaction = self
             .runtime
             .block_on(self.connection.staged_transaction(options, &cancellation))?;
@@ -627,6 +637,66 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_with_limits(
             connection: Arc::clone(&proxy.connection),
             runtime: Arc::clone(&proxy.runtime),
             limits: Some(limits.constrained_by(proxy.answer_limits())),
+            cancellation: proxy.cancellation.clone(),
+        };
+        // SAFETY: the output slot was fenced and initialized above.
+        unsafe { out_proxy.write_unaligned(Box::into_raw(Box::new(derived))) };
+        TypeBridgeStatus::Ok
+    })
+}
+
+/// A handle over the same proxy connection whose step reads, writes and
+/// transactions stop when `cancellation`, or a token this handle was
+/// derived with, is requested: a statement cancelled before its exchange
+/// sends nothing, and a read cancelled while its reply is pending answers
+/// `provider_cancelled` (a write stays `commit_outcome_unknown`). It keeps
+/// this handle's limits and closes with `type_bridge_proxy_connection_close`,
+/// before or after its parent; the cancellation may close first.
+/// # Safety
+/// The connection and cancellation are readable; both output slots are
+/// writable, distinct and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_proxy_connection_with_cancellation(
+    proxy: *const TypeBridgeProxyConnection,
+    cancellation: *const TypeBridgeCancellation,
+    out_proxy: *mut *mut TypeBridgeProxyConnection,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let inputs = |outputs: &DirectOutputPreflight| {
+        if !cancellation.is_null() {
+            outputs.check_bytes(cancellation.cast(), size_of::<TypeBridgeCancellation>())?;
+        }
+        if !proxy.is_null() {
+            outputs.check_bytes(proxy.cast(), size_of::<TypeBridgeProxyConnection>())?;
+            // SAFETY: the complete connection handle was fenced above.
+            unsafe { &*proxy }.check_borrowed_ranges(outputs)?;
+        }
+        Ok(())
+    };
+    // SAFETY: the outputs are fenced against the connection and cancellation first.
+    if let Err(status) =
+        unsafe { crate::staged::prepare_handle_outputs(out_proxy, out_diagnostics, inputs) }
+    {
+        return status;
+    }
+    if proxy.is_null() || cancellation.is_null() {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    guarded(|| {
+        // SAFETY: both inputs are live and were fenced above.
+        let (proxy, token) = (
+            unsafe { &*proxy },
+            unsafe { &*cancellation }.answer_cancellation(),
+        );
+        let derived = TypeBridgeProxyConnection {
+            package: Arc::clone(&proxy.package),
+            connection: Arc::clone(&proxy.connection),
+            runtime: Arc::clone(&proxy.runtime),
+            limits: proxy.limits,
+            cancellation: Some(match &proxy.cancellation {
+                Some(own) => own.join(&token),
+                None => token,
+            }),
         };
         // SAFETY: the output slot was fenced and initialized above.
         unsafe { out_proxy.write_unaligned(Box::into_raw(Box::new(derived))) };
@@ -1032,3 +1102,133 @@ mod admission_tests {
 #[cfg(test)]
 #[path = "proxy_authority_tests.rs"]
 mod authority_tests;
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use crate::plan_builder::steps::tests::{code, people};
+    use crate::plan_builder::steps::{
+        TYPE_BRIDGE_PLAN_STEP_COUNT, type_bridge_proxy_connection_read,
+    };
+    use crate::runtime::{
+        type_bridge_cancellation_close, type_bridge_cancellation_open,
+        type_bridge_cancellation_request,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use type_bridge_contract::capability::CapabilityId;
+    use type_bridge_contract::query_remote::{
+        CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, RemoteCapabilities,
+        RemoteExecutorBinding, RemoteSigningPublicKey,
+    };
+    use type_bridge_orm::QueryTargetError;
+    use type_bridge_orm::session::StagedTransport;
+    use type_bridge_orm::session::backend::BoxFuture;
+
+    /// A proxy that takes the exchange and never replies.
+    #[derive(Default)]
+    struct Silent {
+        sent: AtomicBool,
+    }
+
+    impl StagedTransport for Silent {
+        fn staged_capabilities(&self) -> BoxFuture<'_, Result<Vec<u8>, QueryTargetError>> {
+            panic!("the advertisement is pinned")
+        }
+        fn exchange_staged<'a>(
+            &'a self,
+            _bytes: &'a [u8],
+        ) -> BoxFuture<'a, Result<Vec<u8>, QueryTargetError>> {
+            self.sent.store(true, Ordering::Release);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A step read on a handle derived with a cancellation, cancelled while
+    /// the proxy's reply is pending, answers `provider_cancelled`.
+    #[test]
+    fn a_proxy_step_read_cancelled_while_pending_answers_provider_cancelled() {
+        let package = crate::entity_crud::tests::package("proxycancel");
+        let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
+        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
+            capabilities.insert(CapabilityId::new(capability).unwrap());
+        }
+        let advertisement = RemoteCapabilities::new(
+            capabilities,
+            RemoteExecutorBinding::new("c-proxy-cancel-tests", "epoch-00000000001").unwrap(),
+            RemoteSigningPublicKey::from_bytes([5; 32]),
+        )
+        .encode()
+        .unwrap();
+        let transport = Arc::new(Silent::default());
+        let connection = ProxyQueryConnection::with_exchange(
+            advertisement,
+            remote_authority(package.state()).unwrap().0,
+            QueryExecutionResourceLimits::default(),
+        )
+        .unwrap()
+        .with_staged_transport(transport.clone());
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let proxy =
+            TypeBridgeProxyConnection::new(Arc::clone(package.state()), connection, runtime);
+        let (mut builder, rows) = people(&package);
+        let (mut cancellation, mut cancelled, mut out, mut diagnostics) = (
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        // SAFETY: live handles and distinct writable slots; each owner is
+        // released here. The requester only touches the cancellation, which
+        // outlives it.
+        unsafe {
+            assert_eq!(
+                type_bridge_cancellation_open(&mut cancellation),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_proxy_connection_with_cancellation(
+                    &proxy,
+                    cancellation,
+                    &mut cancelled,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            let (signal, sent) = (cancellation as usize, Arc::clone(&transport));
+            let requester = std::thread::spawn(move || {
+                while !sent.sent.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                type_bridge_cancellation_request(signal as *const TypeBridgeCancellation)
+            });
+            assert_eq!(
+                type_bridge_proxy_connection_read(
+                    cancelled,
+                    &mut *builder,
+                    &rows,
+                    1,
+                    TYPE_BRIDGE_PLAN_STEP_COUNT,
+                    &mut out,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Cancelled
+            );
+            assert_eq!(requester.join().unwrap(), TypeBridgeStatus::Ok);
+            assert!(out.is_null());
+            assert_eq!(code(diagnostics), "provider_cancelled");
+            assert_eq!(
+                type_bridge_proxy_connection_close(&mut cancelled),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_cancellation_close(&mut cancellation),
+                TypeBridgeStatus::Ok
+            );
+        }
+    }
+}
