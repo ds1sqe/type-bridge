@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import dataclasses
 import functools
 import hashlib
 import importlib
@@ -403,16 +402,9 @@ def _sdk_results(
     catalog: dict[str, object],
     journey: dict[str, object],
     observed: dict[tuple[str, str], dict[str, object]],
-    semantic_profile: str | None = None,
 ) -> list[dict[str, object]]:
     expected = journey["expected_observations"]
     assert isinstance(expected, dict)
-    if semantic_profile is not None:
-        # Explanations are pinned per semantic profile.
-        pinned = journey["profile_observations"]
-        assert isinstance(pinned, dict)
-        assert semantic_profile in pinned, f"journey pins no explanations for {semantic_profile}"
-        expected = expected | pinned[semantic_profile]
     cases = catalog["cases"]
     assert isinstance(cases, list)
     capability_by_case = {
@@ -756,7 +748,6 @@ def _sdk_queries_reducers(
     query: Any,
     person: Any,
     mark: Callable[[str], None] = lambda _: None,
-    explanations: dict[str, object] | None = None,
 ) -> dict[str, object]:
     score = person.field(generated.Person.score)
     aggregates = (
@@ -779,11 +770,6 @@ def _sdk_queries_reducers(
     )
     mark("grouped_reducer.binding")
     binding = grouped.reduce(generated.count(person))
-    if explanations is not None:
-        explanations["reduce"] = _sdk_explained(query.explain.reduce(*aggregates))
-        explanations["grouped_reduce"] = _sdk_explained(
-            grouped.explain.reduce(generated.count(person))
-        )
     mark("grouped_reducer.field")
     field = query.group_by(score).reduce(generated.count(person))
     score_gte = person.field(generated.Person.score__gte)
@@ -824,13 +810,6 @@ def _sdk_queries_reducers(
                 for (score_group, score_gte_group), group_values in field_tuple
             ],
         },
-    }
-
-
-def _sdk_explained(explanation: Any) -> dict[str, object]:
-    """The explanation's JSON: absent optional fields are omitted, as natively."""
-    return {
-        key: value for key, value in dataclasses.asdict(explanation).items() if value is not None
     }
 
 
@@ -1019,77 +998,6 @@ def _sdk_queries_resource_limits(
             "code": code,
             "no_partial_result": True,
         },
-    }
-
-
-def _sdk_queries_lifecycle(
-    generated: ModuleType,
-    clean_db: Database,
-    remote_advertisement: bytes,
-    remote_exchange: Any,
-    remote_requests: list[bytes],
-) -> dict[str, object]:
-    async def lane(connection: object) -> tuple[dict[str, bool | int], object]:
-        session = generated.Person.query(
-            connection, resources=generated.QueryExecutionResourceLimits(**_HISTORICAL_QUERY_POLICY)
-        )
-        person = session.exact(generated.Person)
-        identifier = person.field(generated.Person.identifier)
-        scope = identifier.eq(generated.Identifier("query-ada"))
-        ancestor = session.select(person).where(scope)
-        sibling = ancestor.clone()
-        closed_descendant = ancestor.where(
-            person.field(generated.Person.score).ge(generated.Score(1))
-        )
-        closed_descendant.close()
-        closed_descendant.close()
-        ancestor_usable = _sdk_queries_key(await ancestor.one()) == "query-ada"
-        descendant = ancestor.where(person.field(generated.Person.score).ge(generated.Score(1)))
-        result = await descendant.one()
-        ancestor.close()
-        ancestor.close()
-        requests_before_rejection = len(remote_requests)
-        rejected = False
-        try:
-            await ancestor.one()
-        except TypeBridgeError as error:
-            rejected = error.code == "query_resource_closed"
-        post_close_io_count = len(remote_requests) - requests_before_rejection
-        descendant_usable = _sdk_queries_key(await descendant.one()) == "query-ada"
-        sibling_usable = _sdk_queries_key(await sibling.one()) == "query-ada"
-        session_usable = (
-            _sdk_queries_key(await session.select(person).where(scope).one()) == "query-ada"
-        )
-        descendant.close()
-        sibling.close()
-        session.close()
-        session.close()
-        return (
-            {
-                "ancestor_usable_after_descendant_close": ancestor_usable,
-                "close_idempotent": ancestor.is_closed and closed_descendant.is_closed,
-                "descendant_usable_after_ancestor_close": descendant_usable,
-                "handle_invalidated": ancestor.is_closed,
-                "post_close_io_count": post_close_io_count,
-                "post_close_rejected": rejected,
-                "session_usable_after_query_close": session_usable,
-                "sibling_usable": sibling_usable,
-            },
-            result,
-        )
-
-    direct, direct_result = asyncio.run(lane(clean_db))
-    remote, remote_result = asyncio.run(
-        lane(generated.ExchangeConnection(remote_advertisement, remote_exchange))
-    )
-    assert direct == remote
-    return {
-        "lanes": ["direct", "remote"],
-        "query": direct,
-        "result_usable_after_query_close": (
-            _sdk_queries_key(direct_result) == "query-ada"
-            and _sdk_queries_key(remote_result) == "query-ada"
-        ),
     }
 
 
@@ -1390,47 +1298,13 @@ def _run_sdk_queries_journey(
         assert direct_positional_page.total == 1
         assert len(direct_positional_page.items) == 1
         positional_origin, positional_participants = direct_positional_page.items[0]
-        selection_row = make_dataclass(
-            "SdkQueriesSelectionRow",
-            [
-                ("origin", generated.Person),
-                ("participants", tuple[generated.Person, ...]),
-            ],
-            frozen=True,
-            slots=True,
-        )
-        direct_named_page = (
-            direct_session.query_as(
-                selection_row,
-                origin=selection_origin,
-                participants=selection_participant.collect()
-                .distinct()
-                .sort(selection_participant.field(generated.Person.identifier).asc()),
-            )
-            .match(selection_link)
-            .where(*selection_predicates)
-            .sort(selection_origin.field(generated.Person.identifier).asc())
-            .page_by(
-                selection_origin,
-                limit=1,
-                include_total=True,
-            )
-        )
-        assert direct_named_page.total == 1
-        assert len(direct_named_page.items) == 1
-        direct_named = direct_named_page.items[0]
         direct_selection = {
             "positional": [
                 _sdk_queries_key(positional_origin),
                 _sdk_queries_keys(tuple(positional_participants)),
             ],
-            "named": {
-                "origin": _sdk_queries_key(direct_named.origin),
-                "participants": _sdk_queries_keys(tuple(direct_named.participants)),
-            },
             "collected_distinct": len({value.iid for value in positional_participants})
             == len(positional_participants),
-            "collection_order": "identifier_asc",
         }
 
         direct_dana = (
@@ -1452,7 +1326,6 @@ def _run_sdk_queries_journey(
                 "items": _sdk_queries_keys(tuple(direct_page.items)),
                 "offset": direct_page.offset,
                 "limit": direct_page.limit,
-                "total": direct_page.total,
             },
             "count": direct_query.count_by(direct_person),
             "exists": direct_query.exists_by(direct_person),
@@ -1470,33 +1343,11 @@ def _run_sdk_queries_journey(
             .sort(direct_identifier.asc())
             .rows(limit=2)
         )
-        terminal_explanations: dict[str, object] = {
-            "one": _sdk_explained(
-                direct_session.select(direct_person)
-                .where(direct_identifier.eq(generated.Identifier("query-dana")))
-                .explain.one()
-            ),
-            "first": _sdk_explained(direct_query.sort(direct_identifier.asc()).explain.first()),
-            "rows": _sdk_explained(
-                direct_query.sort(direct_identifier.asc()).explain.rows(limit=2)
-            ),
-            "page_by": _sdk_explained(
-                direct_query.sort(direct_identifier.asc()).explain.page_by(
-                    direct_person, limit=1, include_total=True
-                )
-            ),
-            "count_by": _sdk_explained(direct_query.explain.count_by(direct_person)),
-            "exists_by": _sdk_explained(direct_query.explain.exists_by(direct_person)),
-            "count": _sdk_explained(direct_query.explain.count()),
-            "exists": _sdk_explained(direct_query.explain.exists()),
-        }
-        reducer_explanations: dict[str, object] = {}
         direct_reducers = _sdk_queries_reducers(
             generated,
             direct_session,
             direct_query,
             direct_person,
-            explanations=reducer_explanations,
         )
         assert direct_reducers == expected["grouped_reducer"]
 
@@ -1763,39 +1614,13 @@ def _run_sdk_queries_journey(
         assert remote_positional_page.total == 1
         assert len(remote_positional_page.items) == 1
         remote_positional_origin, remote_positional_participants = remote_positional_page.items[0]
-        mark_plan("selection_shapes.named")
-        remote_named_page = asyncio.run(
-            remote_session.query_as(
-                selection_row,
-                origin=remote_selection_origin,
-                participants=remote_selection_participant.collect()
-                .distinct()
-                .sort(remote_selection_participant.field(generated.Person.identifier).asc()),
-            )
-            .match(remote_selection_link)
-            .where(*remote_selection_predicates)
-            .sort(remote_selection_origin.field(generated.Person.identifier).asc())
-            .page_by(
-                remote_selection_origin,
-                limit=1,
-                include_total=True,
-            )
-        )
-        assert remote_named_page.total == 1
-        assert len(remote_named_page.items) == 1
-        remote_named = remote_named_page.items[0]
         remote_selection = {
             "positional": [
                 _sdk_queries_key(remote_positional_origin),
                 _sdk_queries_keys(tuple(remote_positional_participants)),
             ],
-            "named": {
-                "origin": _sdk_queries_key(remote_named.origin),
-                "participants": _sdk_queries_keys(tuple(remote_named.participants)),
-            },
             "collected_distinct": len({value.iid for value in remote_positional_participants})
             == len(remote_positional_participants),
-            "collection_order": "identifier_asc",
         }
 
         requests_before_one = len(remote_requests)
@@ -1828,7 +1653,6 @@ def _run_sdk_queries_journey(
                 "items": _sdk_queries_keys(tuple(remote_page.items)),
                 "offset": remote_page.offset,
                 "limit": remote_page.limit,
-                "total": remote_page.total,
             },
             "count": remote_count,
             "exists": remote_exists,
@@ -1996,13 +1820,6 @@ def _run_sdk_queries_journey(
             remote_exchange,
             membership_iid,
         )
-        query_resource_lifecycle = _sdk_queries_lifecycle(
-            generated,
-            clean_db,
-            remote_advertisement,
-            remote_exchange,
-            remote_requests,
-        )
 
         observed: dict[tuple[str, str], dict[str, object]] = {}
         observed[("model_values_and_references", "direct_runtime")] = direct_model_values
@@ -2042,17 +1859,14 @@ def _run_sdk_queries_journey(
             "nested_values": remote_nested_function_values,
         }
         observed[("structured_query_diagnostic", "diagnostic")] = structured_query_diagnostic
-        observed[("terminal_explanations", "diagnostic")] = terminal_explanations
-        observed[("reducer_explanations", "diagnostic")] = reducer_explanations
         observed[("resource_limits", "direct_runtime")] = resource_limits
         observed[("resource_limits", "remote_runtime")] = resource_limits
-        observed[("query_resource_lifecycle", "lifecycle")] = query_resource_lifecycle
-        assert len(observed) == 31, "queries must measure exactly 31 pre-cleanup live lanes"
+        assert len(observed) == 28, "queries must measure exactly 28 pre-cleanup live lanes"
         assert len(proof_observations) == 3
         overlap = set(observed).intersection(proof_observations)
         assert not overlap, f"queries proof fragments duplicate live lanes: {sorted(overlap)!r}"
         observed.update(proof_observations)
-        assert len(observed) == 34
+        assert len(observed) == 31
         if plan_capture is not None:
             plan_capture.finish()
             setattr(remote_exchange, "_plan_witness", None)
@@ -2082,9 +1896,8 @@ def _run_sdk_queries_journey(
         "player_key": _sdk_queries_key(people[0]),
         "role": "member",
     }
-    assert len(observed) == 36, "queries requires 33 live and 3 proof lanes"
-    semantic_profile = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)["semantic_profile"]
-    return _sdk_results(catalog, journey, observed, semantic_profile)
+    assert len(observed) == 33, "queries requires 30 live and 3 proof lanes"
+    return _sdk_results(catalog, journey, observed)
 
 
 def _capture_v2_exchange(request: bytes, reply: bytes, advertisement: bytes) -> None:

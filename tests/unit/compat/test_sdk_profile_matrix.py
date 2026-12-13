@@ -61,7 +61,7 @@ def _reports(module: ModuleType, contracts: Any, profile: str) -> dict[str, dict
     fingerprints = matrix.select(
         contracts.catalog.value["fixture"]["id"], profile
     ).expected_fingerprints
-    expected = contracts.observations | contracts.profile_observations[profile]
+    expected = contracts.observations
     reports = {}
     for binding in module.REPORT_BINDINGS:
         results = [

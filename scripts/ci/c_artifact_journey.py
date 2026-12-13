@@ -40,7 +40,7 @@ JOURNEY_CONTRACT = ROOT / "tests/contracts/c-artifact-journey-v1.json"
 PREDECESSOR_CATALOGS = tuple(
     ROOT / profile_matrix.catalog_relative(version) for version in tuple(profile_matrix.SUITES)[:-1]
 )
-FULL_MARKER_COUNT = 63
+FULL_MARKER_COUNT = 62
 QUERY_MARKER_COUNT = 8
 CODEC_MARKER = "Serialization C live codec direct/remote parity: passed"
 # Until 12.7 rewrites them on steps, the canonical live sources (FULL_CONSUMER,
@@ -182,10 +182,8 @@ def adapted_fixture(path: Path) -> bytes:
                 "participant input",
             ),
             (
-                """if (observation == NULL || observation->named_participant_count != 2u ||
-      observation->positional_participant_count != 2u ||""",
-                """if (observation == NULL || observation->named_participant_count != 0u ||
-      observation->positional_participant_count != 0u ||""",
+                """if (observation == NULL || observation->positional_participant_count != 2u ||""",
+                """if (observation == NULL || observation->positional_participant_count != 0u ||""",
                 "participant observation",
             ),
         ):
@@ -205,9 +203,9 @@ def adapted_fixture(path: Path) -> bytes:
             + source[index + len(old_rows) :]
         )
         begin = source.find("CHECK(check_selection_shape_result(")
-        end = source.find('puts("C18 positional/named one+collect shapes', begin)
+        end = source.find('puts("C18 positional one+collect shapes', begin)
         region = source[begin:end]
-        if begin < 0 or end < 0 or region.count("CHECK(row_count == 1u);") != 3:
+        if begin < 0 or end < 0 or region.count("CHECK(row_count == 1u);") != 1:
             raise JourneyError("full consumer ordered-participant shape rows seam drifted")
         source = (
             source[:begin]

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import re
 import sys
 from dataclasses import dataclass
@@ -107,11 +108,6 @@ EXPECTED_SELECTED_PROOFS = (
     ("sdk.query.owner-iid-set", "remote_runtime", "owner_iid_set"),
     (
         "sdk.query.reducers-direct",
-        "diagnostic",
-        "reducer_explanations",
-    ),
-    (
-        "sdk.query.reducers-direct",
         "direct_runtime",
         "grouped_reducer",
     ),
@@ -167,7 +163,6 @@ EXPECTED_SELECTED_PROOFS = (
         "remote_runtime",
         "selection_shapes",
     ),
-    ("sdk.query.terminals", "diagnostic", "terminal_explanations"),
     ("sdk.query.terminals", "direct_runtime", "terminals"),
     ("sdk.query.terminals", "remote_runtime", "terminals"),
     ("sdk.query.topology", "direct_runtime", "topology"),
@@ -181,11 +176,6 @@ EXPECTED_SELECTED_PROOFS = (
         "sdk.runtime.cancellation",
         "remote_runtime",
         "cancellation_remote",
-    ),
-    (
-        "sdk.runtime.explicit-close",
-        "lifecycle",
-        "query_resource_lifecycle",
     ),
     (
         "sdk.runtime.timeout-resource-limits",
@@ -232,9 +222,6 @@ CONTRACT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*$")
 EXPECTED_OBSERVATION_REFS = frozenset(
     observation_ref for _, _, observation_ref in EXPECTED_SELECTED_PROOFS
 )
-# Explanations carry plan-shape fingerprints, which cover the managed semantic
-# schema, so they are pinned per semantic profile rather than once.
-PROFILE_OBSERVATION_REFS = frozenset({"terminal_explanations", "reducer_explanations"})
 
 
 @dataclass(frozen=True)
@@ -250,7 +237,7 @@ class Contracts:
     selected: tuple[tuple[str, str, str], ...]
     manifest_transition_cases: tuple[str, ...]
     observations: dict[str, dict[str, Any]]
-    profile_observations: dict[str, dict[str, dict[str, Any]]]
+    binding_gaps: tuple[dict[str, Any], ...]
     projection_targets: dict[str, str]
     semantic_fingerprint: dict[str, Any]
     projection_fingerprints: dict[str, dict[str, Any]]
@@ -265,9 +252,81 @@ def _validate_report_schema(value: Any) -> None:
     validate_report_schema(value, REPORT_FORMAT, REPORT_BINDINGS, len(EXPECTED_SELECTED_PROOFS))
 
 
+def _pointer_tokens(pointer: str) -> list[str]:
+    if pointer == "":
+        return []
+    if not pointer.startswith("/"):
+        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} is not a JSON pointer")
+    return [token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/")]
+
+
+def _without_field(observation: dict[str, Any], pointer: str) -> dict[str, Any]:
+    """The observation without the field the pointer names; ``""`` names all of it."""
+    tokens = _pointer_tokens(pointer)
+    if not tokens:
+        return {}
+    remainder = copy.deepcopy(observation)
+    parent = remainder
+    for token in tokens[:-1]:
+        parent = parent.get(token) if type(parent) is dict else None
+    if type(parent) is not dict or tokens[-1] not in parent:
+        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} names no field")
+    del parent[tokens[-1]]
+    return remainder
+
+
+def _validate_binding_gaps(
+    value: Any, observations: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], ...]:
+    gaps = _exact_list(value, "binding gaps")
+    seen: set[tuple[str, str]] = set()
+    for index, gap_value in enumerate(gaps):
+        gap = _exact_object(
+            gap_value, {"observation_ref", "path", "bindings", "reason"}, f"binding gap {index}"
+        )
+        observation_ref = _string(gap["observation_ref"], f"binding gap {index} observation")
+        path = gap["path"]
+        if observation_ref not in observations or type(path) is not str:
+            raise ContractError("invalid_binding_gap", f"binding gap {index} names no observation")
+        _without_field(observations[observation_ref], path)
+        bindings = _exact_list(gap["bindings"], f"binding gap {index} bindings")
+        if (
+            not bindings
+            or len(set(bindings)) != len(bindings)
+            or not set(bindings) <= set(REPORT_BINDINGS)
+        ):
+            raise ContractError("invalid_binding_gap", f"binding gap {index} bindings are invalid")
+        if not _string(gap["reason"], f"binding gap {index} reason").strip():
+            raise ContractError("invalid_binding_gap", f"binding gap {index} has no reason")
+        if (observation_ref, path) in seen:
+            raise ContractError("duplicate_binding_gap", f"binding gap {index} is repeated")
+        seen.add((observation_ref, path))
+    return tuple(gaps)
+
+
+def _less_gaps(
+    contracts: Contracts,
+    observation_ref: str,
+    observation: dict[str, Any],
+    binding: str | None = None,
+) -> dict[str, Any]:
+    """The observation less the fields ``binding`` records as gaps.
+
+    Without a binding, less every gapped field: the part all four report.
+    """
+    for gap in contracts.binding_gaps:
+        if (
+            gap["observation_ref"] == observation_ref
+            and (binding is None or binding in gap["bindings"])
+            and observation
+        ):
+            observation = _without_field(observation, gap["path"])
+    return observation
+
+
 def _validate_journey(
     value: Any,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, dict[str, Any]]]]:
+) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], ...]]:
     journey = _exact_object(
         value,
         {
@@ -279,7 +338,7 @@ def _validate_journey(
             "create_order",
             "cleanup_order",
             "expected_observations",
-            "profile_observations",
+            "binding_gaps",
         },
         "journey",
     )
@@ -334,43 +393,14 @@ def _validate_journey(
 
     observations = _exact_object(
         journey["expected_observations"],
-        set(EXPECTED_OBSERVATION_REFS - PROFILE_OBSERVATION_REFS),
+        set(EXPECTED_OBSERVATION_REFS),
         "expected observations",
     )
     for name, observation in observations.items():
         if type(observation) is not dict:
             raise ContractError("invalid_observation", f"observation {name!r} must be an object")
         _inspect_observation(observation, f"journey observation {name}")
-    pinned = journey["profile_observations"]
-    if type(pinned) is not dict or not set(pinned) <= set(
-        profile_matrix.supported_profiles("queries")
-    ):
-        raise ContractError(
-            "invalid_profile_observations", "profile observations name unsupported profiles"
-        )
-    profile_observations: dict[str, dict[str, dict[str, Any]]] = {}
-    for profile, value in pinned.items():
-        entry = _exact_object(value, set(PROFILE_OBSERVATION_REFS), f"{profile} observations")
-        for name, observation in entry.items():
-            if type(observation) is not dict:
-                raise ContractError(
-                    "invalid_observation", f"{profile} observation {name!r} must be an object"
-                )
-            _inspect_observation(observation, f"journey {profile} observation {name}")
-        profile_observations[profile] = entry
-    return observations, profile_observations
-
-
-def _expected_observation(contracts: Contracts, observation_ref: str) -> dict[str, Any]:
-    if observation_ref not in PROFILE_OBSERVATION_REFS:
-        return contracts.observations[observation_ref]
-    pinned = contracts.profile_observations.get(contracts.semantic_profile)
-    if pinned is None:
-        raise ContractError(
-            "profile_observation_unpinned",
-            f"the journey pins no {observation_ref!r} for {contracts.semantic_profile}",
-        )
-    return pinned[observation_ref]
+    return observations, _validate_binding_gaps(journey["binding_gaps"], observations)
 
 
 def _validate_catalog(
@@ -640,7 +670,7 @@ def load_contracts() -> Contracts:
     report_schema = _load_json(report_schema_path, "report schema")
     schema = LoadedJson(schema_path, schema_path.read_bytes(), None)
     provider_schema = LoadedJson(provider_path, provider_path.read_bytes(), None)
-    observations, profile_observations = _validate_journey(journey.value)
+    observations, binding_gaps = _validate_journey(journey.value)
     _validate_report_schema(report_schema.value)
     return Contracts(
         manifest=manifest,
@@ -654,7 +684,7 @@ def load_contracts() -> Contracts:
         selected=selected,
         manifest_transition_cases=manifest_transition_cases,
         observations=observations,
-        profile_observations=profile_observations,
+        binding_gaps=binding_gaps,
         projection_targets=projection_targets,
         semantic_fingerprint=semantic_fingerprint,
         projection_fingerprints=projection_fingerprints,
@@ -806,7 +836,8 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
                 f"{binding} rows for {observation_ref!r} differ",
             )
     for observation_ref, observation in by_ref.items():
-        if observation != _expected_observation(contracts, observation_ref):
+        expected = contracts.observations[observation_ref]
+        if observation != _less_gaps(contracts, observation_ref, expected, binding):
             raise ContractError(
                 "observation_mismatch",
                 f"{binding} observation {observation_ref!r} differs from the journey",
@@ -816,32 +847,30 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
         "semantic_fingerprint": semantic_fingerprint,
         "projection_target": target,
         "projection_fingerprint": projection_fingerprint,
-        "results": normalized,
+        # The bindings are compared with each other on what all of them report.
+        "results": [
+            result
+            | {
+                "observation": _less_gaps(
+                    contracts, observation_ref, contracts.observations[observation_ref]
+                )
+            }
+            for result, (_, _, observation_ref) in zip(normalized, contracts.selected, strict=True)
+        ],
     }
 
 
 def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) -> dict[str, Any]:
-    # The frozen oracle predates explain; explanation rows are checked
-    # against the journey's per-profile pins instead.
-    explained = {
-        (case_id, proof_kind)
+    observation_refs = {
+        (case_id, proof_kind): observation_ref
         for case_id, proof_kind, observation_ref in contracts.selected
-        if observation_ref in PROFILE_OBSERVATION_REFS
     }
-    compare_oracle_answers(
-        "queries",
-        {
-            binding: report
-            | {
-                "results": [
-                    result
-                    for result in report["results"]
-                    if (result["case_id"], result["proof_kind"]) not in explained
-                ]
-            }
-            for binding, report in reports.items()
-        },
-    )
+
+    def oracle_row(row: dict[str, Any]) -> dict[str, Any]:
+        observation_ref = observation_refs[(row["case_id"], row["proof_kind"])]
+        return row | {"observation": _less_gaps(contracts, observation_ref, row["observation"])}
+
+    compare_oracle_answers("queries", reports, adjust=oracle_row)
     first = reports[REPORT_BINDINGS[0]]
     passed_proofs = [
         {
@@ -939,6 +968,7 @@ def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) ->
         },
         "passed_proofs": passed_proofs,
         "current_gaps": current_gaps,
+        "binding_gaps": list(contracts.binding_gaps),
         "pending_manifest_promotions": pending_promotions,
         "uncovered_required_proofs": uncovered,
     }

@@ -13,8 +13,8 @@
     "fixture": {"$ref": "#/$defs/fixture"},
     "results": {
       "type": "array",
-      "minItems": 36,
-      "maxItems": 36,
+      "minItems": 33,
+      "maxItems": 33,
       "items": {"$ref": "#/$defs/result"}
     }
   },

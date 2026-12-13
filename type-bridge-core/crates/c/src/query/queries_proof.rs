@@ -524,7 +524,7 @@ fn observe_remote_cancellation() -> serde_json::Value {
             "partial_result": before_exchange.partial_result,
         },
         // Cancelled after the proxy's reply arrived, before it was read.
-        "during_decode": {
+        "after_reply": {
             "category": after_reply.category,
             "code": after_reply.code,
             "exchange_count": after_reply_count,
@@ -721,13 +721,13 @@ fn observe_remote_structured_diagnostic() -> serde_json::Value {
     // bound to another request is refused.
     let replayed = proxy_count(&package, &proxy, ptr::null_mut());
     assert_eq!(proxy.requests.load(Ordering::Acquire), 2);
-    let claim_consumed = replayed.status == TypeBridgeStatus::ExecutionFailed
+    let replayed_reply_refused = replayed.status == TypeBridgeStatus::ExecutionFailed
         && replayed.code == "provider_operation_failed"
         && !replayed.partial_result;
 
     let mut observation = observation;
     observation["redacted"] = redacted.into();
-    observation["claim_consumed"] = claim_consumed.into();
+    observation["replayed_reply_refused"] = replayed_reply_refused.into();
     observation
 }
 

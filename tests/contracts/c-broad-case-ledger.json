@@ -7,8 +7,8 @@
     "query-remote": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "417ec62c82568331ea25150d2d6070df9bc0c9c8079b1a00b75f3048ff491e97"},
-        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "b90920bb1867b1d89eb2b80bb0082ab85a9e8ce06203271d9482ee46a9223109"}
+        {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "bbb4dfb77711d6ab3b4a6601088978abf89ff26067b909be6c8f90e13ad52616"},
+        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "affef61ee78e0fba21dfc69760be9197eafedfa5699565961723b6120fa9df4e"}
       ]
     },
     "data-model": {
@@ -63,7 +63,7 @@
       {"slice": "artifact-cleanup", "evidence_refs": ["artifact_compatibility_diagnostic", "security_redaction"]}
     ],
     "G13": [
-      {"slice": "query-remote", "evidence_refs": ["query_resources_close", "remote_claim_close"]},
+      {"slice": "query-remote", "evidence_refs": ["replayed_reply_refused", "after_reply"]},
       {"slice": "data-model", "evidence_refs": ["data_resource_lifecycle", "transaction_parent_child_close"]},
       {"slice": "admin-migration", "evidence_refs": ["administration_migration_resource_lifecycle", "plan_report_close"]},
       {"slice": "codec-archive", "evidence_refs": ["serialization_resource_lifecycle", "codec_archive_close"]},

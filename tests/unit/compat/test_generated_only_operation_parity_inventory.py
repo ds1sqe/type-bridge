@@ -91,9 +91,21 @@ def test_generated_only_operation_inventory_is_complete_and_source_tied() -> Non
 
         for binding, support in operation["support"].items():
             assert support["surface"], (operation["id"], binding)
+            # A binding that cannot yet spell the operation records a gap with
+            # its reason; its evidence anchors stay checked.
+            gap = support.get("status") == "gap"
+            assert set(support) <= {"surface", "evidence", "status", "reason"}, (
+                operation["id"],
+                binding,
+            )
+            assert ("status" in support) == gap == ("reason" in support), (
+                operation["id"],
+                binding,
+            )
+            assert not gap or support["reason"].strip(), (operation["id"], binding)
             evidence_items = support["evidence"]
             assert evidence_items, (operation["id"], binding)
-            if operation["status"] == "accepted_live":
+            if operation["status"] == "accepted_live" and not gap:
                 assert any(item["mode"] == "live" for item in evidence_items), (
                     operation["id"],
                     binding,

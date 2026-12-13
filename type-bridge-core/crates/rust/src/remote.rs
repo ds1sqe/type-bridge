@@ -1746,6 +1746,9 @@ mod tests {
         exchanges: Arc<Mutex<Vec<Vec<u8>>>>,
         failure: Option<Diagnostic>,
         signer: RemoteReplySigningKey,
+        /// While set, every request is answered with the first reply sent.
+        replay: Arc<AtomicBool>,
+        first_reply: Mutex<Option<Vec<u8>>>,
     }
 
     impl ProxyExchange for Transport {
@@ -1760,6 +1763,12 @@ mod tests {
             request: &'a [u8],
         ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
             self.exchanges.lock().unwrap().push(request.to_vec());
+            if self.replay.load(AtomicOrdering::SeqCst) {
+                let replayed = self.first_reply.lock().unwrap().clone();
+                if let Some(reply) = replayed {
+                    return Box::pin(async move { Ok(reply) });
+                }
+            }
             let response = (|| {
                 let authority = remote_fixture_authority();
                 let request = StagedRequest::decode(
@@ -1937,6 +1946,12 @@ mod tests {
                     })
                     .map_err(remote_diagnostic)
             })();
+            if let Ok(reply) = &response {
+                self.first_reply
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(|| reply.clone());
+            }
             Box::pin(async move { response })
         }
     }
@@ -2120,6 +2135,8 @@ mod tests {
                 exchanges: Arc::clone(&exchanges),
                 failure: None,
                 signer,
+                replay: Arc::default(),
+                first_reply: Mutex::default(),
             },
             exchanges,
         )
@@ -2226,7 +2243,7 @@ mod tests {
                 "exchange_count": pre_exchange_count,
                 "partial_result": pre_partial_result,
             },
-            "during_decode": {
+            "after_reply": {
                 "category": decode_error.category().as_str(),
                 "code": decode_error.code().as_str(),
                 "exchange_count": decode_exchange_count,
@@ -2239,7 +2256,7 @@ mod tests {
 
     fn sdk_queries_remote_diagnostic_observation(
         error: &crate::Error,
-        claim_consumed: bool,
+        replayed_reply_refused: bool,
     ) -> serde_json::Value {
         let path = error
             .path()
@@ -2285,7 +2302,7 @@ mod tests {
             "path": path,
             "details": details,
             "redacted": redacted,
-            "claim_consumed": claim_consumed,
+            "replayed_reply_refused": replayed_reply_refused,
         })
     }
 
@@ -2302,6 +2319,7 @@ mod tests {
         );
         let advertisement = advertisement_contract.encode().unwrap();
         let exchanges = Arc::new(Mutex::new(Vec::new()));
+        let replay = Arc::new(AtomicBool::new(false));
         let failure = Diagnostic::new(
             ErrorCode::REMOTE_APPLICATION_FAILURE,
             "provider-secret remote query literal and endpoint",
@@ -2323,6 +2341,8 @@ mod tests {
             exchanges: Arc::clone(&exchanges),
             failure: Some(failure),
             signer,
+            replay: Arc::clone(&replay),
+            first_reply: Mutex::default(),
         };
         let remote = ProxyDatabase::connect(
             ProxyConnectionPolicy::with_exchange(transport).answer_limits(small_limits()),
@@ -2360,9 +2380,16 @@ mod tests {
         ]);
         assert_eq!(error.details(), &expected);
         assert_eq!(exchanges.lock().unwrap().len(), 1);
-        let claim_consumed = error.code() == "remote_application_failure";
-        assert!(claim_consumed);
-        let observation = sdk_queries_remote_diagnostic_observation(&error, claim_consumed);
+        // A signed reply answers its own request only: the same bytes sent
+        // back for the next read are refused.
+        replay.store(true, AtomicOrdering::SeqCst);
+        let replayed = remote
+            .read(crate::step::Binding::<Person>::__all().one())
+            .await
+            .expect_err("a replayed reply is refused");
+        assert_eq!(exchanges.lock().unwrap().len(), 2);
+        let replayed_reply_refused = replayed.code() == "provider_operation_failed";
+        let observation = sdk_queries_remote_diagnostic_observation(&error, replayed_reply_refused);
         assert_eq!(observation["redacted"], true);
         observation
     }
@@ -2492,6 +2519,8 @@ mod tests {
             exchanges: Arc::clone(&exchanges),
             failure: None,
             signer,
+            replay: Arc::default(),
+            first_reply: Mutex::default(),
         };
         let connection_resources =
             QueryExecutionResourceLimits::tightened(20_000, 10, 1_000_000, 90, 80, 70, 60, 2);

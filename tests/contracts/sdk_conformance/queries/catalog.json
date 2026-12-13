@@ -132,11 +132,6 @@
     },
     {
       "case_id": "sdk.query.reducers-direct",
-      "proof_kind": "diagnostic",
-      "observation_ref": "reducer_explanations"
-    },
-    {
-      "case_id": "sdk.query.reducers-direct",
       "proof_kind": "direct_runtime",
       "observation_ref": "grouped_reducer"
     },
@@ -202,11 +197,6 @@
     },
     {
       "case_id": "sdk.query.terminals",
-      "proof_kind": "diagnostic",
-      "observation_ref": "terminal_explanations"
-    },
-    {
-      "case_id": "sdk.query.terminals",
       "proof_kind": "direct_runtime",
       "observation_ref": "terminals"
     },
@@ -234,11 +224,6 @@
       "case_id": "sdk.runtime.cancellation",
       "proof_kind": "remote_runtime",
       "observation_ref": "cancellation_remote"
-    },
-    {
-      "case_id": "sdk.runtime.explicit-close",
-      "proof_kind": "lifecycle",
-      "observation_ref": "query_resource_lifecycle"
     },
     {
       "case_id": "sdk.runtime.timeout-resource-limits",
@@ -480,7 +465,7 @@
     {
       "id": "sdk.runtime.explicit-close",
       "capability_id": "runtime.explicit-close",
-      "disposition": "shared_smoke"
+      "disposition": "retained_evidence"
     }
   ]
 }

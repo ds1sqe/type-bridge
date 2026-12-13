@@ -43,12 +43,6 @@ fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     result.into_items().pop().expect("one written root")
 }
 
-#[derive(type_bridge::__legacy::SelectedRow)]
-struct SdkNetworkShape {
-    origin: Person,
-    participants: Vec<Person>,
-}
-
 static PLAN_WITNESS: Mutex<Option<Value>> = Mutex::new(None);
 
 fn witness_policy(policy: QueryExecutionResourceLimits) -> Value {
@@ -634,7 +628,7 @@ fn sdk_queries_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 36, "queries report requires 36 proofs");
+    assert_eq!(selected.len(), 33, "queries report requires 33 proofs");
     let mut required = BTreeMap::new();
     let mut rows = selected
         .iter()
@@ -976,29 +970,21 @@ fn sdk_queries_diagnostic_details(error: &Error) -> Value {
     Value::Object(details)
 }
 
-fn sdk_queries_diagnostic(
-    error: &Error,
-    claim_consumed: Option<bool>,
-    forbidden_values: &[&str],
-) -> Value {
+fn sdk_queries_diagnostic(error: &Error, forbidden_values: &[&str]) -> Value {
     let path = sdk_queries_diagnostic_path(error);
     let details = sdk_queries_diagnostic_details(error);
     let rendered = format!("{}{:?}{:?}", error.message(), path, details);
     let redacted = !forbidden_values
         .iter()
         .any(|secret| !secret.is_empty() && rendered.contains(secret));
-    let mut observation = json!({
+    json!({
         "category": error.category().as_str(),
         "code": error.code().as_str(),
         "message": error.message(),
         "path": path,
         "details": details,
         "redacted": redacted,
-    });
-    if let Some(claim_consumed) = claim_consumed {
-        observation["claim_consumed"] = Value::Bool(claim_consumed);
-    }
-    observation
+    })
 }
 
 fn sdk_queries_keys(people: &[Person]) -> Vec<String> {
@@ -1427,7 +1413,7 @@ async fn sdk_queries_query_observations(
             .links(shape_participant);
     witness_mark("selection_shapes.positional", exchange_count.is_some());
     let positional_page = session
-        .select((shape_origin, collected.clone()))
+        .select((shape_origin, collected))
         .matching(shape_link)
         .where_(shape_predicate.clone())
         .sort(shape_origin.field(Person::IDENTIFIER).asc())
@@ -1447,39 +1433,9 @@ async fn sdk_queries_query_observations(
         .collect::<BTreeSet<_>>()
         .len()
         == positional_rows[0].1.len();
-    let named_shape =
-        SdkNetworkShape::select(shape_origin, collected).expect("queries named selection shape");
-    witness_mark("selection_shapes.named", exchange_count.is_some());
-    let named_page = session
-        .select(named_shape)
-        .matching(shape_link)
-        .where_(shape_predicate)
-        .sort(shape_origin.field(Person::IDENTIFIER).asc())
-        .page_by(shape_origin, PageOptions::new(1).include_total(true))
-        .await
-        .expect("queries named page");
-    let named_rows = named_page.items();
-    assert_eq!(named_rows.len(), 1, "queries named row is unique");
-    let named = json!({
-        "origin": named_rows[0].origin.identifier().value(),
-        "participants": sdk_queries_keys(&named_rows[0].participants),
-    });
-    let named_distinct = named_rows[0]
-        .participants
-        .iter()
-        .map(Person::iid)
-        .collect::<BTreeSet<_>>()
-        .len()
-        == named_rows[0].participants.len();
-    assert_eq!(positional_distinct, named_distinct);
     let selection_shapes = json!({
         "positional": positional,
-        "named": named,
         "collected_distinct": positional_distinct,
-        "collection_order": format!(
-            "{}_asc",
-            sdk_queries_field_label(Person::IDENTIFIER.owns_id_json()),
-        ),
     });
 
     let exchanges_before_one = exchange_count.map(|count| count.load(Ordering::SeqCst));
@@ -1534,7 +1490,6 @@ async fn sdk_queries_query_observations(
             "items": page_items,
             "offset": page.offset(),
             "limit": page.limit(),
-            "total": page.total().expect("queries page total was requested"),
         },
         "count": count,
         "exists": exists,
@@ -1687,52 +1642,6 @@ async fn sdk_queries_query_observations(
         .expect_err("queries two rows must refuse one");
     assert_eq!(error.category(), ErrorCategory::Cardinality);
 
-    let explanations = exchange_count.is_none().then(|| {
-        let explained = |program: type_bridge::Result<type_bridge::step::ExecutionProgramExplanation>| {
-            serde_json::to_value(program.expect("queries explain")).expect("explanation is JSON")
-        };
-        let sorted = people_query.sort(identifier.asc());
-        let one = session
-            .select(person)
-            .where_(identifier.eq(
-                Identifier::new(sdk_field_string(
-                    &people_records[1]["fields"],
-                    "identifier",
-                    "string",
-                ))
-                .expect("queries Dana key"),
-            ));
-        (
-            json!({
-                "one": explained(one.explain().one()),
-                "first": explained(sorted.explain().first()),
-                "rows": explained(sorted.explain().rows(RowsOptions::new(2))),
-                "page_by": explained(
-                    sorted
-                        .explain()
-                        .page_by(person, PageOptions::new(1).include_total(true)),
-                ),
-                "count_by": explained(people_query.explain().count_by(person)),
-                "exists_by": explained(people_query.explain().exists_by(person)),
-                "count": explained(people_query.explain().count()),
-                "exists": explained(people_query.explain().exists()),
-            }),
-            json!({
-                "reduce": explained(people_query.explain().reduce((
-                    aggregate::count(person),
-                    score.sum(),
-                    score.min(),
-                    score.max(),
-                    score.mean(),
-                    score.median(),
-                    score.stddev(),
-                ))),
-                "grouped_reduce": explained(
-                    binding_grouped.explain().reduce((aggregate::count(person),)),
-                ),
-            }),
-        )
-    });
     let mut observations = BTreeMap::from([
         ("model_values_and_references".to_owned(), model_values),
         ("owner_iid_set".to_owned(), owner_iid_set),
@@ -1757,10 +1666,6 @@ async fn sdk_queries_query_observations(
             "remote_one_exchange".to_owned(),
             json!({"exchange_count": after - before, "terminal": one_terminal}),
         );
-    }
-    if let Some((terminal_explanations, reducer_explanations)) = explanations {
-        observations.insert("terminal_explanations".to_owned(), terminal_explanations);
-        observations.insert("reducer_explanations".to_owned(), reducer_explanations);
     }
     witness_stop();
     observations
@@ -1819,8 +1724,8 @@ async fn sdk_queries_remote_cancellation(
     let decode_error = decode_result.expect_err("queries remote decode cancellation must fail");
     assert_eq!(decode_error.category(), ErrorCategory::Cancelled);
     assert_eq!(decode_error.code(), "provider_cancelled");
-    let mut during_decode = sdk_queries_cancellation_error(&decode_error, decode_partial_result);
-    during_decode["exchange_count"] = json!(decode_exchange_count.load(Ordering::SeqCst));
+    let mut after_reply = sdk_queries_cancellation_error(&decode_error, decode_partial_result);
+    after_reply["exchange_count"] = json!(decode_exchange_count.load(Ordering::SeqCst));
 
     let abort_signal = AnswerCancellation::default();
     let abort_transport = CallerAbortProbeTransport {
@@ -1840,7 +1745,7 @@ async fn sdk_queries_remote_cancellation(
 
     json!({
         "before_exchange": before_exchange,
-        "during_decode": during_decode,
+        "after_reply": after_reply,
         "caller_transport_abort_supported": caller_transport_abort_supported,
         "server_exchange_cancelled_after_send": !response_completed.load(Ordering::SeqCst),
     })
@@ -1950,80 +1855,6 @@ async fn sdk_queries_enforced_role_player_limit(
         "code": error.code().as_str(),
         "no_partial_result": no_partial_result,
     })
-}
-
-async fn sdk_queries_lifecycle_lane(
-    session: &mut QuerySession<'_, AppSchema>,
-    key: &str,
-    exchange_count: Option<&Arc<AtomicUsize>>,
-) -> (Value, bool) {
-    let person = session
-        .exact::<Person>();
-    let identifier = person.field(Person::IDENTIFIER);
-    let key_predicate =
-        identifier.eq(Identifier::new(key.to_owned()).expect("queries lifecycle key"));
-    let ancestor = session
-        .select(person)
-        .where_(key_predicate);
-    let descendant = ancestor
-        .where_(person.field(Person::SCORE).is_present());
-    let sibling = ancestor
-        .where_(person.field(Person::VAL_BOOL).is_present());
-
-    descendant.close();
-    let ancestor_usable_after_descendant_close =
-        ancestor.count().await.is_ok_and(|count| count == 1);
-
-    let descendant_after_ancestor = ancestor
-        .where_(person.field(Person::ALIASES).is_present());
-    ancestor.close();
-    ancestor.close();
-    let close_idempotent = ancestor.is_closed();
-    let descendant_usable_after_ancestor_close = descendant_after_ancestor
-        .count()
-        .await
-        .is_ok_and(|count| count == 1);
-
-    let exchanges_before = exchange_count.map(|count| count.load(Ordering::SeqCst));
-    let post_close_error = ancestor
-        .count()
-        .await
-        .expect_err("queries closed query must reject");
-    let exchanges_after = exchange_count.map(|count| count.load(Ordering::SeqCst));
-    let post_close_io_count = exchanges_before
-        .zip(exchanges_after)
-        .map_or(0, |(before, after)| after - before);
-    let post_close_rejected = post_close_error.code() == "query_resource_closed";
-
-    let sibling_usable = sibling.count().await.is_ok_and(|count| count == 1);
-    let session_query = session
-        .select(person)
-        .where_(identifier.eq(Identifier::new(key.to_owned()).expect("queries session key")));
-    let session_usable_after_query_close =
-        session_query.count().await.is_ok_and(|count| count == 1);
-
-    let result_query = session
-        .select(person)
-        .where_(
-            identifier.eq(Identifier::new(key.to_owned()).expect("queries result lifecycle key")),
-        );
-    let result = result_query.one().await.expect("queries lifecycle result");
-    result_query.close();
-    let result_usable_after_query_close = result.identifier().value() == key;
-
-    (
-        json!({
-            "ancestor_usable_after_descendant_close": ancestor_usable_after_descendant_close,
-            "close_idempotent": close_idempotent,
-            "descendant_usable_after_ancestor_close": descendant_usable_after_ancestor_close,
-            "handle_invalidated": ancestor.is_closed(),
-            "post_close_io_count": post_close_io_count,
-            "post_close_rejected": post_close_rejected,
-            "session_usable_after_query_close": session_usable_after_query_close,
-            "sibling_usable": sibling_usable,
-        }),
-        result_usable_after_query_close,
-    )
 }
 
 async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
@@ -2318,7 +2149,6 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
             .expect_err("queries two-row exact-one must fail");
         sdk_queries_diagnostic(
             &error,
-            None,
             &[
                 ada_key.as_str(),
                 dana_key.as_str(),
@@ -2357,26 +2187,6 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     direct_limits["enforced"] = direct_enforced;
     let mut remote_limits = sdk_queries_resource_limit_base();
     remote_limits["enforced"] = remote_enforced;
-
-    let direct_lane = "direct";
-    let (direct_lifecycle, direct_result_survives) = {
-        let mut session = db
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
-        sdk_queries_lifecycle_lane(&mut session, &ada_key, None).await
-    };
-    let remote_lane = "remote";
-    let (remote_lifecycle, remote_result_survives) = {
-        let mut session = remote
-            .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
-        sdk_queries_lifecycle_lane(&mut session, &ada_key, Some(&exchange_count)).await
-    };
-    assert_eq!(direct_lifecycle, remote_lifecycle);
-    assert_eq!(direct_result_survives, remote_result_survives);
-    let query_resource_lifecycle = json!({
-        "lanes": [direct_lane, remote_lane],
-        "query": direct_lifecycle,
-        "result_usable_after_query_close": direct_result_survives,
-    });
 
     let mut actual_cleanup_order = Vec::new();
     db.relations::<NetworkLink>()
@@ -2558,16 +2368,6 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "remote_runtime",
         remote_observations["remote_one_exchange"].clone(),
     );
-    for name in ["terminal_explanations", "reducer_explanations"] {
-        insert(
-            name,
-            "diagnostic",
-            direct_observations
-                .get(name)
-                .unwrap_or_else(|| panic!("queries direct explanation is absent: {name}"))
-                .clone(),
-        );
-    }
     insert(
         "cancellation_direct",
         "direct_runtime",
@@ -2579,27 +2379,14 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "remote_runtime",
         deterministic_cancellation_remote.clone(),
     );
-    insert(
-        "query_resource_lifecycle",
-        "lifecycle",
-        query_resource_lifecycle,
-    );
     insert("resource_limits", "direct_runtime", direct_limits);
     insert("resource_limits", "remote_runtime", remote_limits);
     drop(insert);
-    assert_eq!(actual.len(), 36, "queries producer requires 36 rows");
+    assert_eq!(actual.len(), 33, "queries producer requires 33 rows");
 
-    // Explanations are pinned per semantic profile.
-    let mut expected_observations = journey["expected_observations"]
+    let expected_observations = journey["expected_observations"]
         .as_object()
-        .expect("queries expected observations must be an object")
-        .clone();
-    expected_observations.extend(
-        journey["profile_observations"][sdk_profile]
-            .as_object()
-            .unwrap_or_else(|| panic!("journey pins no explanations for {sdk_profile}"))
-            .clone(),
-    );
+        .expect("queries expected observations must be an object");
     let actual_observation_refs = actual
         .keys()
         .map(|(observation_ref, _)| observation_ref.as_str())

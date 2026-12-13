@@ -50,7 +50,7 @@ QUERY_RESULTS = [
         "outcome": "passed",
         "observation": {
             "before_exchange": {"exchange_count": 0},
-            "during_decode": {"exchange_count": 1},
+            "after_reply": {"exchange_count": 1},
         },
     },
     {
@@ -58,7 +58,7 @@ QUERY_RESULTS = [
         "proof_kind": "diagnostic",
         "test_id": "python.generated.remote-diagnostic",
         "outcome": "passed",
-        "observation": {"claim_consumed": True, "redacted": True},
+        "observation": {"redacted": True, "replayed_reply_refused": True},
     },
 ]
 

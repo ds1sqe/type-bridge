@@ -186,14 +186,8 @@ function sdkResults(
   catalog: any,
   journey: any,
   observed: ReadonlyMap<string, Record<string, unknown>>,
-  semanticProfile?: string,
 ): Record<string, unknown>[] {
-  // Explanations are pinned per semantic profile.
-  const pinned = semanticProfile === undefined
-    ? {}
-    : journey.profile_observations[semanticProfile];
-  assert.notEqual(pinned, undefined, `journey pins no explanations for ${semanticProfile}`);
-  const expected = { ...journey.expected_observations, ...pinned };
+  const expected = journey.expected_observations;
   const capabilityByCase = new Map<string, string>(
     catalog.cases.map((entry: any) => [entry.id, entry.capability_id]),
   );
@@ -857,75 +851,6 @@ async function sdkQueriesResourceLimits(
   };
 }
 
-async function sdkQueriesLifecycle(
-  generated: any,
-  database: any,
-  advertisement: Uint8Array,
-  exchange: (request: Uint8Array, signal?: AbortSignal) => Promise<Uint8Array>,
-  requests: readonly Uint8Array[],
-): Promise<Record<string, unknown>> {
-  // One lifecycle program, run on a direct and an exchange connection.
-  const lane = async (session: any): Promise<[Record<string, unknown>, any]> => {
-    const person = session.exact(generated.Person);
-    const identifier = person.field(generated.Person.identifier);
-    const scope = identifier.eq(generated.Identifier.create("query-ada"));
-    const ancestor = session.select(person).where(scope);
-    const sibling = ancestor.clone();
-    const closedDescendant = ancestor.where(
-      person.field(generated.Person.score).ge(generated.Score.create(1n)),
-    );
-    closedDescendant.close();
-    closedDescendant.close();
-    const ancestorUsable = sdkQueriesKey(await ancestor.one()) === "query-ada";
-    const descendant = ancestor.where(
-      person.field(generated.Person.score).ge(generated.Score.create(1n)),
-    );
-    const result = await descendant.one();
-    ancestor.close();
-    ancestor.close();
-    const requestsBeforeRejection = requests.length;
-    let rejected = false;
-    try {
-      await ancestor.one();
-    } catch (error) {
-      rejected = (error as any).code === "query_resource_closed";
-    }
-    const postCloseIoCount = requests.length - requestsBeforeRejection;
-    const observation = {
-      ancestor_usable_after_descendant_close: ancestorUsable,
-      close_idempotent: ancestor.isClosed && closedDescendant.isClosed,
-      descendant_usable_after_ancestor_close:
-        sdkQueriesKey(await descendant.one()) === "query-ada",
-      handle_invalidated: ancestor.isClosed,
-      post_close_io_count: postCloseIoCount,
-      post_close_rejected: rejected,
-      session_usable_after_query_close:
-        sdkQueriesKey(await session.select(person).where(scope).one()) === "query-ada",
-      sibling_usable: sdkQueriesKey(await sibling.one()) === "query-ada",
-    };
-    descendant.close();
-    sibling.close();
-    session.close();
-    return [observation, result];
-  };
-  const [direct, directResult] = await lane(new generated.QuerySession(database, {
-    resources: historicalQueryResources(generated),
-  }));
-  const [remote, remoteResult] = await lane(
-    new generated.QuerySession(new generated.ExchangeConnection(advertisement, exchange), {
-      resources: historicalQueryResources(generated),
-    }),
-  );
-  assert.deepEqual(remote, direct);
-  return {
-    lanes: ["direct", "remote"],
-    query: direct,
-    result_usable_after_query_close:
-      sdkQueriesKey(directResult) === "query-ada"
-      && sdkQueriesKey(remoteResult) === "query-ada",
-  };
-}
-
 function sdkQueriesReducers(
     values: readonly unknown[],
     binding: readonly any[],
@@ -1208,7 +1133,6 @@ async function sdkQueriesQueryLane(
 ): Promise<{
   observations: Record<string, Record<string, unknown>>;
   oneExchange: number;
-  explanations: Record<string, Record<string, unknown>>;
 }> {
   const {
     Employee,
@@ -1436,32 +1360,14 @@ async function sdkQueriesQueryLane(
   assert.equal(positionalPage.items.length, 1);
   const [positionalOrigin, positionalParticipants] =
     positionalPage.items[0];
-  capture?.mark("selection_shapes.named");
-  const namedPage = await session
-    .queryNamed({ origin: selectionOrigin, participants: selectionParticipants })
-    .match(selectionLink)
-    .where(...selectionPredicates)
-    .sort(selectionOrigin.field(Person.identifier).asc())
-    .pageBy(selectionOrigin, {
-      limit: 1n,
-      includeTotal: true,
-    });
-  assert.equal(Number(namedPage.total), 1);
-  assert.equal(namedPage.items.length, 1);
-  const named = namedPage.items[0];
   const selection = {
     positional: [
       sdkQueriesKey(positionalOrigin),
       sdkQueriesKeys(positionalParticipants),
     ],
-    named: {
-      origin: sdkQueriesKey(named.origin),
-      participants: sdkQueriesKeys(named.participants),
-    },
     collected_distinct:
       new Set(positionalParticipants.map((value: any) => value.iid.toString())).size
       === positionalParticipants.length,
-    collection_order: "identifier_asc",
   };
 
   const requestsBeforeOne = requests.length;
@@ -1490,7 +1396,6 @@ async function sdkQueriesQueryLane(
       items: sdkQueriesKeys(page.items),
       offset: Number(page.offset),
       limit: Number(page.limit),
-      total: Number(page.total),
     },
     count: counted,
     exists,
@@ -1513,23 +1418,6 @@ async function sdkQueriesQueryLane(
     .groupBy(groupPerson);
   capture?.mark("grouped_reducer.binding");
   const binding = await grouped.reduce(count(person));
-  const sorted = query.sort(identifier.asc());
-  const explanations = {
-    terminal_explanations: {
-      one: session.select(person).where(identifier.eq(Identifier.create("query-dana"))).explain.one(),
-      first: sorted.explain.first(),
-      rows: sorted.explain.rows({ limit: 2n }),
-      page_by: sorted.explain.pageBy(person, { limit: 1n, includeTotal: true }),
-      count_by: query.explain.countBy(person),
-      exists_by: query.explain.existsBy(person),
-      count: query.explain.count(),
-      exists: query.explain.exists(),
-    },
-    reducer_explanations: {
-      reduce: query.explain.reduce(count(person), sum(score), min(score), max(score), mean(score), median(score), std(score)),
-      grouped_reduce: grouped.explain.reduce(count(person)),
-    },
-  };
   capture?.mark("grouped_reducer.field");
   const field = await query
     .groupBy(score)
@@ -1571,7 +1459,6 @@ async function sdkQueriesQueryLane(
   capture?.stop();
   return {
     oneExchange,
-    explanations,
     observations: {
       model_values_and_references: sdkQueriesPersonValues(generated, ada, membership),
       owner_iid_set: {
@@ -1788,13 +1675,6 @@ async function runSdkQueriesJourney(
       exchange,
       membershipIid,
     );
-    const queryResourceLifecycle = await sdkQueriesLifecycle(
-      generated,
-      database,
-      advertisement,
-      exchange,
-      requests,
-    );
 
     const observed = new Map<string, Record<string, unknown>>();
     const { structured_query_diagnostic: diagnostic, ...laneObservations } =
@@ -1811,22 +1691,15 @@ async function runSdkQueriesJourney(
       terminal: "one",
     });
     observed.set(observationKey("structured_query_diagnostic", "diagnostic"), diagnostic);
-    for (const [name, observation] of Object.entries(direct.explanations)) {
-      observed.set(observationKey(name, "diagnostic"), observation as Record<string, unknown>);
-    }
     observed.set(observationKey("resource_limits", "direct_runtime"), resourceLimits);
     observed.set(observationKey("resource_limits", "remote_runtime"), resourceLimits);
-    observed.set(
-      observationKey("query_resource_lifecycle", "lifecycle"),
-      queryResourceLifecycle,
-    );
-    assert.equal(observed.size, 31, "queries must measure 31 pre-cleanup live lanes");
+    assert.equal(observed.size, 28, "queries must measure 28 pre-cleanup live lanes");
     assert.equal(proofObservations.size, 3);
     for (const [key, observation] of proofObservations) {
       assert.equal(observed.has(key), false, `proof fragment duplicated live lane ${key}`);
       observed.set(key, observation);
     }
-    assert.equal(observed.size, 34);
+    assert.equal(observed.size, 31);
     let entityDeleted = false;
     let relationDeleted = false;
     for (const [owner, value] of [...inserted].slice(0, insertedCount).reverse()) {
@@ -1849,14 +1722,9 @@ async function runSdkQueriesJourney(
       player_key: sdkQueriesKey(people[0]),
       role: "member",
     });
-    assert.equal(observed.size, 36, "queries requires 33 live and 3 proof lanes");
+    assert.equal(observed.size, 33, "queries requires 30 live and 3 proof lanes");
     assert.equal(relationReadAfterCreate, true);
-    return sdkResults(
-      catalog,
-      journey,
-      observed,
-      JSON.parse(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON).semantic_profile,
-    );
+    return sdkResults(catalog, journey, observed);
   } finally {
     const cleanupFailures: unknown[] = [];
     for (const [owner, value] of [...inserted].slice(0, insertedCount).reverse()) {

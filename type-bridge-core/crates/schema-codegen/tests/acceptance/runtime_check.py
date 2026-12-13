@@ -580,7 +580,7 @@ remote_diagnostic_observation: dict[str, object] = {
 # the next read are refused.
 staged_server.replay = staged_server.replies[0]
 remote_replayed = _refused_remote_read(remote_db)
-remote_diagnostic_observation["claim_consumed"] = (
+remote_diagnostic_observation["replayed_reply_refused"] = (
     remote_replayed.code == "provider_operation_failed"
 )
 staged_server.replay = None
@@ -617,7 +617,7 @@ remote_cancellation_observation = {
         "exchange_count": before_exchange_count,
         "partial_result": False,
     },
-    "during_decode": {
+    "after_reply": {
         "category": after_exchange_error.category,
         "code": after_exchange_error.code,
         "exchange_count": after_exchange_count,

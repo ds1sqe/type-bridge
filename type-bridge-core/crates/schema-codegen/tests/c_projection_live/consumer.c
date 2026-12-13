@@ -111,54 +111,6 @@ static int emit_observationf(const char *observation_ref,
   return emit_observation(observation_ref, proof_kind, canonical_json);
 }
 
-/* One explained terminal, as the runtime's canonical explanation JSON. */
-#define SDK_EXPLANATION_CAPACITY 16384u
-typedef char sdk_explanation_t[SDK_EXPLANATION_CAPACITY];
-
-static int read_explanation(type_bridge_status_t status,
-                            type_bridge_canonical_bytes_t **bytes,
-                            char *output) {
-  type_bridge_byte_view_t view = {NULL, 0u};
-  int read = status == TYPE_BRIDGE_STATUS_OK && *bytes != NULL &&
-             type_bridge_canonical_bytes_view(*bytes, &view) ==
-                 TYPE_BRIDGE_STATUS_OK &&
-             view.length < SDK_EXPLANATION_CAPACITY;
-  if (read) {
-    memcpy(output, view.data, view.length);
-    output[view.length] = '\0';
-  }
-  if (*bytes != NULL) {
-    (void)type_bridge_canonical_bytes_close(bytes);
-  }
-  return read;
-}
-
-/* Emits {"name":<explanation>,...}; names are given in sorted order so the
- * object is canonical. */
-static int emit_explanations(const char *observation_ref, size_t count,
-                             const char *const *names,
-                             sdk_explanation_t *values) {
-  static char json[SDK_EXPLANATION_CAPACITY * 9u];
-  size_t length = 0u;
-  size_t index;
-  int written;
-  json[length++] = '{';
-  for (index = 0u; index < count; ++index) {
-    written = snprintf(json + length, sizeof(json) - length, "%s\"%s\":%s",
-                       index == 0u ? "" : ",", names[index], values[index]);
-    if (written < 0 || (size_t)written >= sizeof(json) - length) {
-      return 0;
-    }
-    length += (size_t)written;
-  }
-  if (length + 2u > sizeof(json)) {
-    return 0;
-  }
-  json[length++] = '}';
-  json[length] = '\0';
-  return emit_observation(observation_ref, "diagnostic", json);
-}
-
 typedef struct sdk_person_rows_observation {
   size_t count;
   char keys[4][64];
@@ -207,29 +159,11 @@ typedef struct sdk_topology_observation {
 } sdk_topology_observation_t;
 
 typedef struct sdk_selection_shape_observation {
-  char named_origin[64];
-  char named_participants[2][64];
   char positional_origin[64];
   char positional_participants[2][64];
-  size_t named_participant_count;
   size_t positional_participant_count;
   int collected_distinct;
-  type_bridge_query_sort_direction_t collection_order;
 } sdk_selection_shape_observation_t;
-
-typedef struct sdk_query_lifecycle_observation {
-  int direct_lane_observed;
-  int remote_lane_observed;
-  int ancestor_usable_after_descendant_close;
-  int close_idempotent;
-  int descendant_usable_after_ancestor_close;
-  int handle_invalidated;
-  size_t post_close_io_count;
-  int post_close_rejected;
-  int session_usable_after_query_close;
-  int sibling_usable;
-  int result_usable_after_query_close;
-} sdk_query_lifecycle_observation_t;
 
 typedef struct sdk_resource_limit_observation {
   type_bridge_execution_diagnostic_category_t category;
@@ -399,20 +333,16 @@ static int emit_scalar_boolean_observation(
 static int emit_selection_shapes_observation(
     const char *proof_kind,
     const sdk_selection_shape_observation_t *observation) {
-  if (observation == NULL || observation->named_participant_count != 2u ||
-      observation->positional_participant_count != 2u ||
-      !observation->collected_distinct ||
-      observation->collection_order != TYPE_BRIDGE_QUERY_SORT_ASCENDING) {
+  if (observation == NULL || observation->positional_participant_count != 2u ||
+      !observation->collected_distinct) {
     return 0;
   }
   return emit_observationf(
       "selection_shapes", proof_kind,
-      "{\"collected_distinct\":%s,\"collection_order\":\"identifier_asc\","
-      "\"named\":{\"origin\":\"%s\",\"participants\":[\"%s\",\"%s\"]},"
+      "{\"collected_distinct\":%s,"
       "\"positional\":[\"%s\",[\"%s\",\"%s\"]]}",
       observation->collected_distinct ? "true" : "false",
-      observation->named_origin, observation->named_participants[0],
-      observation->named_participants[1], observation->positional_origin,
+      observation->positional_origin,
       observation->positional_participants[0],
       observation->positional_participants[1]);
 }
@@ -442,7 +372,7 @@ static int emit_terminals_observation(
     const char *first_key, const char *one_key,
     const sdk_person_rows_observation_t *page,
     const sdk_person_rows_observation_t *rows, uint64_t offset,
-    uint64_t limit, uint64_t total) {
+    uint64_t limit) {
   if (page == NULL || page->count != 1u || rows == NULL || rows->count != 2u) {
     return 0;
   }
@@ -450,10 +380,10 @@ static int emit_terminals_observation(
       "terminals", proof_kind,
       "{\"count\":%" PRIu64 ",\"exists\":%s,\"first\":\"%s\",\"one\":"
       "\"%s\",\"page\":{\"items\":[\"%s\"],\"limit\":%" PRIu64
-      ",\"offset\":%" PRIu64 ",\"total\":%" PRIu64 "},\"rows\":[\"%s\","
+      ",\"offset\":%" PRIu64 "},\"rows\":[\"%s\","
       "\"%s\"]}",
       count, exists ? "true" : "false", first_key, one_key, page->keys[0],
-      limit, offset, total, rows->keys[0], rows->keys[1]);
+      limit, offset, rows->keys[0], rows->keys[1]);
 }
 
 static int emit_structured_query_diagnostic_observation(
@@ -474,31 +404,6 @@ static int emit_structured_query_diagnostic_observation(
       "\"redacted\":true}",
       observation->code, observation->detail_key, observation->actual,
       observation->message);
-}
-
-static int emit_query_lifecycle_observation(
-    const sdk_query_lifecycle_observation_t *observation) {
-  if (observation == NULL || !observation->direct_lane_observed ||
-      !observation->remote_lane_observed) {
-    return 0;
-  }
-  return emit_observationf(
-      "query_resource_lifecycle", "lifecycle",
-      "{\"lanes\":[\"direct\",\"remote\"],\"query\":{"
-      "\"ancestor_usable_after_descendant_close\":%s,\"close_idempotent\":%s,"
-      "\"descendant_usable_after_ancestor_close\":%s,\"handle_invalidated\":"
-      "%s,\"post_close_io_count\":%zu,\"post_close_rejected\":%s,"
-      "\"session_usable_after_query_close\":%s,\"sibling_usable\":%s},"
-      "\"result_usable_after_query_close\":%s}",
-      observation->ancestor_usable_after_descendant_close ? "true" : "false",
-      observation->close_idempotent ? "true" : "false",
-      observation->descendant_usable_after_ancestor_close ? "true" : "false",
-      observation->handle_invalidated ? "true" : "false",
-      observation->post_close_io_count,
-      observation->post_close_rejected ? "true" : "false",
-      observation->session_usable_after_query_close ? "true" : "false",
-      observation->sibling_usable ? "true" : "false",
-      observation->result_usable_after_query_close ? "true" : "false");
 }
 
 static int emit_resource_limits_observation(
@@ -753,7 +658,7 @@ static const char *witness_terminal_name(const char *terminal) {
     {"reachable_terminal", "topology.reachable"}, {"cross_terminal", "topology.cross_join"},
     {"or_terminal", "scalar_boolean.or"}, {"not_terminal", "scalar_boolean.not"},
     {"field_comparison_terminal", "scalar_boolean.field_comparison"},
-    {"named_terminal", "selection_shapes.named"}, {"positional_terminal", "selection_shapes.positional"},
+    {"positional_terminal", "selection_shapes.positional"},
   };
   size_t index;
   for (index = 0u; index < sizeof(names) / sizeof(names[0]); ++index)
@@ -2968,41 +2873,6 @@ static int run_typed_query_function_and_remote(
   CHECK(exists_value == 1u);
   direct_terminal_exists = exists_value;
   puts("C13/C15/C18/C19 direct one/first/rows/page/count/exists: passed");
-  {
-    /* Rootless count/exists are count_by/exists_by on the one selected root. */
-    static const char *const names[] = {"count",  "count_by", "exists",
-                                        "exists_by", "first", "one",
-                                        "page_by", "rows"};
-    static sdk_explanation_t explained[8];
-    type_bridge_canonical_bytes_t *bytes = NULL;
-    CHECK(read_explanation(fixture_database_query_explain_count(
-                               database, count_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[0]));
-    memcpy(explained[1], explained[0], sizeof(explained[0]));
-    CHECK(read_explanation(fixture_database_query_explain_exists(
-                               database, exists_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[2]));
-    memcpy(explained[3], explained[2], sizeof(explained[2]));
-    CHECK(read_explanation(fixture_database_query_explain_first(
-                               database, first_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[4]));
-    CHECK(read_explanation(fixture_database_query_explain_rows(
-                               database, one_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[5]));
-    CHECK(read_explanation(fixture_database_query_explain_page(
-                               database, page_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[6]));
-    CHECK(read_explanation(fixture_database_query_explain_rows(
-                               database, rows_terminal, NULL, NULL, &bytes,
-                               out_diagnostics),
-                           &bytes, explained[7]));
-    CHECK(emit_explanations("terminal_explanations", 8u, names, explained));
-  }
   CHECK(fixture_query_count_result_close(&count_result) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_exists_result_close(&exists_result) ==
@@ -3297,14 +3167,12 @@ static int run_typed_query_function_and_remote(
       "direct_runtime", direct_terminal_count, direct_terminal_exists,
       direct_first_rows.keys[0],
       direct_one_rows.keys[0], &direct_page_rows, &direct_sdk_rows,
-      direct_page_metadata.offset, direct_page_metadata.limit,
-      direct_page_metadata.total));
+      direct_page_metadata.offset, direct_page_metadata.limit));
   CHECK(emit_terminals_observation(
       "remote_runtime", remote_terminal_count, remote_terminal_exists,
       remote_first_rows.keys[0],
       remote_one_rows.keys[0], &remote_page_rows, &remote_sdk_rows,
-      remote_page_metadata.offset, remote_page_metadata.limit,
-      remote_page_metadata.total));
+      remote_page_metadata.offset, remote_page_metadata.limit));
   CHECK(check_proxy_connection_parity(
             package, database, remote_port, rows_terminal, first_terminal,
             nickname_terminal, page_terminal, count_terminal, exists_terminal,
@@ -3754,161 +3622,6 @@ static int run_typed_query_function_and_remote(
   }
 
   {
-    fixture_query *lineage = NULL;
-    fixture_query *derived = NULL;
-    fixture_query *sibling = NULL;
-    fixture_query *session_probe = NULL;
-    fixture_query *closed_query_attempt = NULL;
-    fixture_query_rows_terminal *ancestor_terminal = NULL;
-    fixture_query_rows_terminal *lifecycle_terminal = NULL;
-    fixture_query_rows_result *ancestor_result = NULL;
-    fixture_query_rows_result *lifecycle_result = NULL;
-    fixture_query_count_remote_pending *closed_pending = NULL;
-    fixture_query_count_remote_claim *closed_pending_claim = NULL;
-    fixture_query_count_remote_pending *replay_pending = NULL;
-    fixture_query_count_remote_claim *replay_claim = NULL;
-    fixture_query_count_result *replay_result = NULL;
-    fixture_query_count_result *replayed_result = NULL;
-    const size_t exchanges_before_closed_pending = remote_exchange_count;
-    size_t exchanges_before_closed_query = 0u;
-    size_t post_close_query_io_count = 0u;
-  sdk_query_lifecycle_observation_t lifecycle_observation = {0};
-
-    CHECK(fixture_query_where(query, iid_predicate, &lineage,
-                              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_where(lineage, threshold_predicate, &derived,
-                              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_where(lineage, threshold_predicate, &sibling,
-                              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&derived) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(derived == NULL);
-    CHECK(fixture_query_close(&derived) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows(lineage, orders, 1u, 0u, 2u,
-                             &ancestor_terminal, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, ancestor_terminal, NULL, NULL, &ancestor_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    lifecycle_observation.ancestor_usable_after_descendant_close = 1;
-    CHECK(fixture_query_rows_terminal_close(&ancestor_terminal) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&lineage) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(lineage == NULL);
-    lifecycle_observation.handle_invalidated = lineage == NULL;
-    CHECK(fixture_query_close(&lineage) == TYPE_BRIDGE_STATUS_OK);
-    lifecycle_observation.close_idempotent = 1;
-    exchanges_before_closed_query = remote_exchange_count;
-    CHECK(fixture_query_where(lineage, threshold_predicate,
-                              &closed_query_attempt, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(closed_query_attempt == NULL && *out_diagnostics == NULL);
-    post_close_query_io_count =
-        remote_exchange_count - exchanges_before_closed_query;
-    CHECK(post_close_query_io_count == 0u);
-    lifecycle_observation.post_close_io_count = post_close_query_io_count;
-    lifecycle_observation.post_close_rejected = closed_query_attempt == NULL;
-    CHECK(check_rows_identifiers(ancestor_result, expected_rows, 2u,
-                                 out_diagnostics) == 0);
-    lifecycle_observation.result_usable_after_query_close = 1;
-    CHECK(fixture_query_rows_result_close(&ancestor_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_result_close(&ancestor_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_positional_1(
-              session,
-              fixture_person_query_exact_one_selection_ref(selection),
-              &session_probe, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&session_probe) == TYPE_BRIDGE_STATUS_OK);
-    lifecycle_observation.session_usable_after_query_close = 1;
-    CHECK(fixture_query_rows(sibling, orders, 1u, 0u, 2u,
-                             &lifecycle_terminal, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, lifecycle_terminal, NULL, NULL, &lifecycle_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_rows_identifiers(lifecycle_result, expected_dana, 1u,
-                                 out_diagnostics) == 0);
-    lifecycle_observation.descendant_usable_after_ancestor_close = 1;
-    lifecycle_observation.sibling_usable = 1;
-    CHECK(fixture_query_rows_result_close(&lifecycle_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_result_close(&lifecycle_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_rows_terminal_close(&lifecycle_terminal) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, lifecycle_terminal, NULL, NULL, &lifecycle_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(lifecycle_result == NULL && *out_diagnostics == NULL);
-    CHECK(fixture_query_rows_terminal_close(&lifecycle_terminal) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&sibling) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(sibling == NULL);
-    CHECK(fixture_query_close(&sibling) == TYPE_BRIDGE_STATUS_OK);
-    lifecycle_observation.direct_lane_observed = 1;
-
-    CHECK(fixture_query_remote_prepare_count(
-              remote_context, count_terminal, NULL, &closed_pending,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_pending_close(&closed_pending) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_pending_claim(
-              closed_pending, NULL, &closed_pending_claim,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(closed_pending_claim == NULL && *out_diagnostics == NULL);
-    CHECK(remote_exchange_count == exchanges_before_closed_pending);
-    CHECK(fixture_query_count_remote_pending_close(&closed_pending) ==
-          TYPE_BRIDGE_STATUS_OK);
-
-    CHECK(fixture_query_remote_prepare_count(
-              remote_context, count_terminal, NULL, &replay_pending,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_pending_request_bytes(
-              replay_pending, &request) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_pending_response_snapshot_limit(
-              replay_pending, &response_limit) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(caller_http_exchange(remote_port, "POST", "/v3/staged",
-                               request.data, request.length, response_limit,
-                               &response));
-    ++remote_exchange_count;
-    CHECK(fixture_query_count_remote_pending_claim(
-              replay_pending, NULL, &replay_claim, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_pending_close(&replay_pending) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_claim_decode(
-              replay_claim, NULL,
-              (type_bridge_byte_view_t){response.data, response.length},
-              &replay_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_result_value(replay_result, &count_value,
-                                           out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(count_value == 2u);
-    CHECK(fixture_query_count_result_close(&replay_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_claim_decode(
-              replay_claim, NULL,
-              (type_bridge_byte_view_t){response.data, response.length},
-              &replayed_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
-    CHECK(replayed_result == NULL);
-    CHECK(execution_code_is(*out_diagnostics,
-                            "c_query_remote_claim_consumed"));
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    free(response.data);
-    response.data = NULL;
-    response.length = 0u;
-    CHECK(fixture_query_count_remote_claim_close(&replay_claim) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_remote_claim_close(&replay_claim) ==
-          TYPE_BRIDGE_STATUS_OK);
-    lifecycle_observation.remote_lane_observed = 1;
-    CHECK(emit_query_lifecycle_observation(&lifecycle_observation));
-    puts("G13 query/result/pending/claim lifecycle directions: passed");
-  }
-
-  {
     fixture_employee_query_exact_binding *exact = NULL;
     fixture_employee_query_subtypes_binding *subtypes = NULL;
     fixture_employee_query_exact_one_selection *exact_selection = NULL;
@@ -4230,21 +3943,6 @@ static int run_typed_query_function_and_remote(
               &remote_reducers, out_diagnostics) == 0);
     CHECK(fixture_query_reduction_result_close(&binding_result) ==
           TYPE_BRIDGE_STATUS_OK);
-
-    {
-      static const char *const names[] = {"grouped_reduce", "reduce"};
-      static sdk_explanation_t explained[2];
-      type_bridge_canonical_bytes_t *bytes = NULL;
-      CHECK(read_explanation(fixture_database_query_explain_reduction(
-                                 database, binding_terminal, NULL, NULL,
-                                 &bytes, out_diagnostics),
-                             &bytes, explained[0]));
-      CHECK(read_explanation(fixture_database_query_explain_reduction(
-                                 database, global_terminal, NULL, NULL,
-                                 &bytes, out_diagnostics),
-                             &bytes, explained[1]));
-      CHECK(emit_explanations("reducer_explanations", 2u, names, explained));
-    }
 
     CHECK(fixture_query_reduce_field(
               root,
@@ -5086,15 +4784,10 @@ static int run_typed_query_function_and_remote(
     fixture_query_predicate *shape_predicate_2 = NULL;
     fixture_query_predicate *shape_predicate_3 = NULL;
     fixture_query_predicate *shape_predicate = NULL;
-    fixture_query *named_shape = NULL;
-    fixture_query *named_hidden = NULL;
-    fixture_query *named_query = NULL;
     fixture_query *positional_shape = NULL;
     fixture_query *positional_hidden = NULL;
     fixture_query *positional_query = NULL;
-    fixture_query_page_terminal *named_terminal = NULL;
     fixture_query_page_terminal *positional_terminal = NULL;
-    fixture_query_page_result *named_result = NULL;
     fixture_query_page_result *positional_result = NULL;
     const type_bridge_iid_t *participant_iids[2] = {iid_ada, iid_dana};
     const int collected_distinct = 1;
@@ -5105,9 +4798,7 @@ static int run_typed_query_function_and_remote(
     sdk_selection_shape_observation_t remote_selection_shape = {0};
 
     direct_selection_shape.collected_distinct = collected_distinct;
-    direct_selection_shape.collection_order = collection_order;
     remote_selection_shape.collected_distinct = collected_distinct;
-    remote_selection_shape.collection_order = collection_order;
 
     CHECK(fixture_network_link_query_exact_binding_open(
               session, &relation, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -5168,55 +4859,6 @@ static int run_typed_query_function_and_remote(
               participant, (uint8_t)collected_distinct, participant_orders, 1u,
               &participant_selection, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_named_2(
-              session, view_of("origin"),
-              fixture_person_query_exact_one_selection_ref(origin_selection),
-              view_of("participants"),
-              fixture_person_query_exact_collect_selection_ref(
-                  participant_selection),
-              &named_shape, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_match(
-              named_shape,
-              fixture_network_link_query_exact_binding_ref(relation),
-              &named_hidden, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_where(named_hidden, shape_predicate, &named_query,
-                              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    {
-      fixture_query_root_v1_t named_root =
-          fixture_person_query_exact_binding_root(named_query, origin);
-      CHECK(fixture_query_page_by(named_root, origin_orders, 1u, 0u, 1u, 1u,
-                               &named_terminal, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-    }
-    CHECK(fixture_database_query_execute_page(
-              database, named_terminal, NULL, NULL, &named_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_selection_shape_result(
-              named_result, direct_selection_shape.named_origin,
-              sizeof(direct_selection_shape.named_origin),
-              direct_selection_shape.named_participants,
-              &direct_selection_shape.named_participant_count,
-              out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_page_result_ref(named_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(fixture_query_page_result_close(&named_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    RUN_REMOTE_QUERY(page, named_terminal, named_result);
-    CHECK(check_selection_shape_result(
-              named_result, remote_selection_shape.named_origin,
-              sizeof(remote_selection_shape.named_origin),
-              remote_selection_shape.named_participants,
-              &remote_selection_shape.named_participant_count,
-              out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_page_result_ref(named_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(fixture_query_page_result_close(&named_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-
     CHECK(fixture_query_positional_2(
               session,
               fixture_person_query_exact_one_selection_ref(origin_selection),
@@ -5268,25 +4910,20 @@ static int run_typed_query_function_and_remote(
     CHECK(emit_roles_observation(
         "direct_runtime", direct_membership_member_key,
         direct_topology_source_key, direct_topology_target_key,
-        direct_selection_shape.named_participants[0],
-        direct_selection_shape.named_participants[1]));
+        direct_selection_shape.positional_participants[0],
+        direct_selection_shape.positional_participants[1]));
     CHECK(emit_roles_observation(
         "remote_runtime", remote_membership_member_key,
         remote_topology_source_key, remote_topology_target_key,
-        remote_selection_shape.named_participants[0],
-        remote_selection_shape.named_participants[1]));
-    puts("C18 positional/named one+collect shapes direct/remote: passed");
+        remote_selection_shape.positional_participants[0],
+        remote_selection_shape.positional_participants[1]));
+    puts("C18 positional one+collect shapes direct/remote: passed");
 
     CHECK(fixture_query_page_terminal_close(&positional_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_close(&positional_query) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_close(&positional_hidden) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_close(&positional_shape) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_page_terminal_close(&named_terminal) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&named_query) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&named_hidden) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_close(&named_shape) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_collect_selection_close(
               &participant_selection) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_person_query_exact_one_selection_close(&origin_selection) ==

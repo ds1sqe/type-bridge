@@ -641,7 +641,7 @@ const remoteDiagnosticObservation = {
 // A signed reply answers its own request only: the same bytes sent back for
 // the next read are refused.
 stagedServer.replay = stagedServer.replies[0];
-remoteDiagnosticObservation.claim_consumed =
+remoteDiagnosticObservation.replayed_reply_refused =
   (await refusedRemoteRead(remoteDb)).code === "provider_operation_failed";
 stagedServer.replay = undefined;
 
@@ -686,7 +686,7 @@ const remoteCancellationObservation = {
     exchange_count: beforeExchangeCount,
     partial_result: false,
   },
-  during_decode: {
+  after_reply: {
     category: afterExchangeError.category,
     code: afterExchangeError.code,
     exchange_count: afterExchangeCount,

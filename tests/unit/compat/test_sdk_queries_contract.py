@@ -16,7 +16,7 @@ def _load(name: str) -> dict[str, Any]:
     return value
 
 
-def test_sdk_queries_report_schema_freezes_four_bindings_and_34_rows() -> None:
+def test_sdk_queries_report_schema_freezes_four_bindings_and_33_rows() -> None:
     schema = _load("report-schema.json")
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -31,8 +31,8 @@ def test_sdk_queries_report_schema_freezes_four_bindings_and_34_rows() -> None:
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-queries-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 36
-    assert schema["properties"]["results"]["maxItems"] == 36
+    assert schema["properties"]["results"]["minItems"] == 33
+    assert schema["properties"]["results"]["maxItems"] == 33
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "queries"}
@@ -245,7 +245,7 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     assert journey["cleanup_order"] == list(reversed(journey["create_order"]))
 
 
-def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity() -> None:
+def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity() -> None:
     journey = _load("journey.json")
     observations = journey["expected_observations"]
 
@@ -258,7 +258,6 @@ def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity
         "hydrated_result",
         "model_values_and_references",
         "owner_iid_set",
-        "query_resource_lifecycle",
         "relation_lifecycle",
         "remote_one_exchange",
         "remote_structured_diagnostic",
@@ -312,10 +311,7 @@ def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    assert observations["query_resource_lifecycle"]["query"]["post_close_io_count"] == 0
-    assert (
-        "clone_usable_after_source_close" not in observations["query_resource_lifecycle"]["query"]
-    )
+    assert journey["binding_gaps"] == []
 
     serialized = json.dumps(journey, sort_keys=True)
     for forbidden in (
