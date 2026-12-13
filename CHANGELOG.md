@@ -1924,6 +1924,16 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Per-call cancellation as a derived handle in Rust and C, as Python
+  spells it: Rust `Database`, `ProxyDatabase` and `Connection` take
+  `with_cancellation(token)`; C adds
+  `type_bridge_database_with_cancellation` and
+  `type_bridge_proxy_connection_with_cancellation`. A statement
+  cancelled before it is sent sends nothing; one cancelled while
+  TypeDB or the proxy answers answers `provider_cancelled`.
+- Rust `group_by` takes a tuple of fields and answers a tuple key per
+  group; Rust relation bindings gain `link(role, &player)` and
+  `unlink(role, &player)`.
 - Rust step expressions take `*`, `/` and `%`, like the Python,
   TypeScript and C step APIs. As in TypeDB, `/` gives a double, and
   `%` gives an integer for two integers and a double otherwise.
@@ -2415,6 +2425,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Rust's remote proofs, transport tests and deadline consumer, and
+  C's ABI probes, step tests, typed-query corpus, deadline consumer,
+  transaction lifecycle and purchase race run on step statements and
+  the shipped library; C's legacy query-session, plan-answer and
+  plan-fixture tests are removed. A direct connection's no-deadline
+  policy is set with the connection policy's answer limits:
+  `with_limits` only tightens the connection's ceiling.
 - The generated-live `manager` and `manager-tls` parity modes, their
   comparator and recorded manager filter explanations are gone with the
   legacy managers they compared; the TLS lane and the release artifact
@@ -2986,6 +3003,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- Rust and C refuse a non-finite double (and, in C, a Boolean other
+  than 0 or 1) as `wrong_scalar_domain` wherever it is written; a step
+  insert, `set`, key lookup or field comparison names the declaring
+  owner and field. They answered `noncanonical_double`,
+  `invalid_canonical_scalar`, `c_projected_value_double_non_finite`,
+  `c_projected_value_boolean_invalid` or `c_plan_builder_value_invalid`
+  with no path.
+- C: closing a handle derived with `*_with_limits` or
+  `*_with_cancellation` no longer closes the connection its parent and
+  siblings share; the last handle to close closes it.
+- C: reversed reachable bounds answer the core's
+  `query_plan_reachable_bounds`, and the query limits a plan captures
+  in `<package>_plan_open` govern its statements (a five-column select
+  under `selected_slots = 4` answers `query_plan_output_limit`).
 - Python answers a host value of the wrong type for a field with one
   refusal, `wrong_scalar_domain` naming the field, at construction,
   assignment, a step `insert`, `put` or `set`, and a key lookup;
