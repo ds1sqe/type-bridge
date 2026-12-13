@@ -11240,7 +11240,10 @@ plays:
         let malformed: Value = serde_json::from_str(&malformed.reason).unwrap();
         assert_eq!(
             (&malformed["category"], &malformed["code"]),
-            (&json!("invalid_contract"), &json!("malformed_canonical_json"))
+            (
+                &json!("invalid_contract"),
+                &json!("malformed_canonical_json")
+            )
         );
 
         let emitter = TypeScriptEmitter::new();
