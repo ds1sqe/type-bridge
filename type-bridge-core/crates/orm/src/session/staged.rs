@@ -2855,7 +2855,7 @@ impl Transaction {
     ) -> Result<(), CommitError> {
         let (request, bytes) = encoded;
         let writes = request.kind() == type_bridge_contract::query_remote::StagedKind::Write;
-        let unverified = |message| {
+        let unverified = move |message| {
             if writes {
                 CommitError::unknown(message)
             } else {
@@ -2869,41 +2869,32 @@ impl Transaction {
                 )
             }
         };
-        let projection_error = |(index, error): (usize, OrmError)| {
+        let projection_error = move |(index, error): (usize, OrmError)| {
             if writes {
                 CommitError::unknown("proxy model projection failed after commit")
             } else {
                 CommitError::new(error.into(), Some(index), Default::default())
             }
         };
-        // A read has no outcome to lose: its caller's cancellation is the
-        // answer. A cancelled write stays unknown, since it may have landed.
-        let tokens = limits
-            .into_iter()
-            .chain(execution.0.iter().filter_map(|item| match &item.slot {
-                Slot::Program(program) => program.remote_limits(),
-                _ => None,
-            }))
-            .map(|limits| limits.cancellation().clone())
-            .collect::<Vec<_>>();
-        let read_cancelled = || {
-            (!writes && tokens.iter().any(super::backend::AnswerCancellation::is_cancelled)).then(|| {
-                CommitError::new(
-                    OrmError::ExecutionDiagnostic(Box::new(
-                        SdkExecutionDiagnostic::data_operation_cancelled(),
-                    ))
-                    .into(),
-                    None,
-                    Default::default(),
-                )
-            })
-        };
+        // Recomputed after the send rather than kept across its await, so the
+        // proxy future stays small.
+        fn cancellations<'a>(
+            limits: Option<&'a MatchExecutionLimits>,
+            execution: &'a Execution,
+        ) -> impl Iterator<Item = &'a super::backend::AnswerCancellation> {
+            limits
+                .into_iter()
+                .chain(execution.0.iter().filter_map(|item| match &item.slot {
+                    Slot::Program(program) => program.remote_limits(),
+                    _ => None,
+                }))
+                .map(MatchExecutionLimits::cancellation)
+        }
         // Unknown from before the first byte is sent: a cancelled commit
         // leaves its handles unknown.
         execution.fail(unverified("the proxy commit outcome is not known").pending());
         let sent = {
-            let mut cancellations = tokens
-                .iter()
+            let mut cancellations = cancellations(limits, &execution)
                 .map(|token| Box::pin(token.cancelled()))
                 .collect::<Vec<_>>();
             let cancelled = std::future::poll_fn(|context| {
@@ -3006,9 +2997,22 @@ impl Transaction {
                 },
             },
         };
-        let outcome = match read_cancelled() {
-            Some(cancelled) => Err(cancelled),
-            None => outcome,
+        // A read has no outcome to lose: its caller's cancellation is the
+        // answer. A cancelled write stays unknown, since it may have landed.
+        let outcome = if !writes
+            && cancellations(limits, &execution)
+                .any(super::backend::AnswerCancellation::is_cancelled)
+        {
+            Err(CommitError::new(
+                OrmError::ExecutionDiagnostic(Box::new(
+                    SdkExecutionDiagnostic::data_operation_cancelled(),
+                ))
+                .into(),
+                None,
+                Default::default(),
+            ))
+        } else {
+            outcome
         };
         let outcome = outcome.and_then(|answers| {
             if limits.is_some_and(|limits| {
