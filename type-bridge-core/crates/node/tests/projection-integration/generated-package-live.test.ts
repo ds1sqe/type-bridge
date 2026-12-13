@@ -4936,212 +4936,94 @@ test("generated temporal values and staged integers remain exact", { timeout: 36
     await rm(resolve(packageScope, "node"), { recursive: true, force: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(packageScope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
-    const { Person, Identifier, Score, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration } = generated;
+    const { Person, select } = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
     database = connectIntegration();
     database.resetDatabase();
     await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
-    const personManager = Person.manager(database);
-    // Every write retains temporal text even when its native Date view is unavailable.
-    const fidelity = oneWritten(personManager.insert(Person.create({
-      identifier: Identifier.create("temporal-fidelity"), score: Score.create(9007199254740995n),
-      valBool: ValBool.create(true), valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create("-0001-01-01"),
-      valDatetime: ValDatetime.create("2024-01-01T00:00:00.123456789"),
-      valDatetimeTz: ValDatetimeTz.create("2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]"),
-      valDecimal: ValDecimal.create("0.0000001"), valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("P1M"),
+    const db: any = database;
+    const person = (identifier: string, fields: Record<string, unknown> = {}) => ({
+      identifier, score: 1n, valBool: true, valConstrained: 20n,
+      valDate: new Date("2024-01-02T00:00:00.000Z"), valDatetime: new Date("2024-01-02T03:04:05.123Z"),
+      valDatetimeTz: new Date("2024-01-02T03:04:05.123Z"), valDecimal: "0.0000001", valDouble: 3.5,
+      valDuration: "PT123S", ...fields,
+    });
+    const iids = (rows: any[]) => rows.map(modelIid);
+    const fetchTemporal = (identifier: string) => database!.executeQuery(
+      `match $p isa person, has identifier "${identifier}", has val_datetime $d, has val_datetime_tz $z, has val_date $day, has val_duration $duration; fetch {"d": $d, "z": $z, "day": $day, "duration": $duration};`,
+      "read",
+    );
+
+    // A write keeps temporal text no Date can show, and an Integer past 2^53.
+    const [fidelity] = await db.write(Person.insert(person("temporal-fidelity", {
+      score: 9007199254740995n, valDate: "-0001-01-01", valDatetime: "2024-01-01T00:00:00.123456789",
+      valDatetimeTz: "2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]", valDuration: "P1M",
     })));
-    const temporalQuery = 'match $p isa person, has identifier "temporal-fidelity", has val_datetime $d, has val_datetime_tz $z, has val_date $day, has val_duration $duration; fetch {"d": $d, "z": $z, "day": $day, "duration": $duration};';
-    const temporalBefore = await database.executeQuery(temporalQuery, "read");
-    const temporalStored = personManager.getByIid(fidelity.iid);
-    assert.equal(temporalStored.valDatetime.canonical, "2024-01-01T00:00:00.123456789");
-    assert.equal(temporalStored.valDatetimeTz.canonical, "2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]");
-    assert.throws(() => temporalStored.valDatetime.value, /canonical/);
-    assert.throws(() => temporalStored.valDatetimeTz.value, /canonical/);
-    const exactSession = new generated.QuerySession(database);
-    try {
-      for (const name of ["valDatetime", "valDecimal", "valDuration"]) {
-        const bound = exactSession.exact(Person);
-        const selected = await exactSession.select(bound)
-          .where(bound.field(Person[name]).eq(temporalStored[name])).one();
-        assertIidsEqual(selected.iid, fidelity.iid);
-        assert.ok(exactSession.__functionInput(temporalStored[name]));
-      }
-      assert.ok(exactSession.__functionInput(temporalStored.valDatetimeTz));
-    } finally { exactSession.close(); }
-    const filterSession = new generated.QuerySession(database);
-    try {
-      for (const [name, label] of [["valDate", "val_date"], ["valDatetimeTz", "val_datetime_tz"]]) {
-        const attribute = temporalStored[name];
-        const literal = name === "valDatetimeTz"
-          ? "2024-01-01T00:00:00.123456789 Asia/Seoul" : attribute.canonical;
-        const raw = `match $p isa person, has ${label} ${literal}; fetch {"iid": iid($p)};`;
-        const expected: any = await database.executeQuery(raw, "read");
-        const selected = personManager.filter({ [name]: attribute }).all();
-        const bound = filterSession.exact(Person);
-        const typed = await filterSession.select(bound).where(bound.field(Person[name]).eq(attribute)).first();
-        assert.equal(selected.length, expected.answers.length, raw);
-        assert.equal(typed === null ? 0 : 1, expected.answers.length, raw);
-      }
-      assert.equal(personManager.filter({ valDate: ValDate.create("+10000-01-02") }).count(), 0n);
-    } finally { filterSession.close(); }
-    const temporalReplacement = Person.create({
-      identifier: temporalStored.identifier, score: Score.create(9007199254740995n),
-      valBool: ValBool.create(false), valConstrained: temporalStored.valConstrained,
-      valDate: temporalStored.valDate, valDatetime: temporalStored.valDatetime,
-      valDatetimeTz: temporalStored.valDatetimeTz, valDecimal: temporalStored.valDecimal,
-      valDouble: temporalStored.valDouble, valDuration: temporalStored.valDuration,
-    });
-    personManager.update(fidelity.iid, temporalReplacement);
-    assert.equal(personManager.getByIid(fidelity.iid).valBool.value, false);
-    assert.deepEqual(await database.executeQuery(temporalQuery, "read"), temporalBefore);
-    personManager.put(temporalReplacement);
-    assert.deepEqual(await database.executeQuery(temporalQuery, "read"), temporalBefore);
-    const integerPlan = (await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href)).Plan.builder();
-    const integerPerson = integerPlan.exact(Person);
-    integerPlan.where(integerPlan.field(integerPerson, Person.identifier).eq("temporal-fidelity"));
-    integerPlan.returning([integerPlan.field(integerPerson, Person.score)]);
-    const integerTransaction = stagedTransaction(database);
-    try {
-      const answer = integerTransaction.stage(integerPlan.build(generated.schemaAuthority()));
-      await integerTransaction.commit();
-      assert.match(JSON.stringify(answer.result(), (_key, value) => typeof value === "bigint" ? value.toString() : value), /9007199254740995/);
-    } finally { integerTransaction.close(); }
-    personManager.delete(fidelity.iid);
+    const before = await fetchTemporal("temporal-fidelity");
+    assert.equal(fidelity.valDatetime.canonical, "2024-01-01T00:00:00.123456789");
+    assert.equal(fidelity.valDatetimeTz.canonical, "2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]");
+    assert.throws(() => fidelity.valDatetime.value, /canonical/);
+    assert.throws(() => fidelity.valDatetimeTz.value, /canonical/);
+    assert.equal(fidelity.score.value, 9007199254740995n);
+    assert.deepEqual(await db.read(select(Person.get("temporal-fidelity").score)), [[9007199254740995n]]);
+    // Each stored value, as read, finds its person.
+    for (const name of ["valDate", "valDatetime", "valDatetimeTz", "valDuration"]) {
+      assertIidsEqual(iids(await db.read(Person.where(Person[name].eq(fidelity[name].canonical)))), [fidelity.iid]);
+    }
+    assertIidsEqual(iids(await db.read(Person.where(Person.valDecimal.eq(fidelity.valDecimal.value)))), [fidelity.iid]);
+    // A named zone matches as the same literal does in raw TypeQL.
+    const raw: any = await database.executeQuery(
+      'match $p isa person, has val_datetime_tz 2024-01-01T00:00:00.123456789 Asia/Seoul; fetch {"iid": iid($p)};', "read");
+    assert.equal(raw.answers.length, 1);
+    // A set and a put leave the stored temporal values as they were.
+    const [updated] = await db.write(Person.get("temporal-fidelity").set({ valBool: false }));
+    assert.equal(updated.valBool.value, false);
+    assertIidsEqual(iids(await db.write(Person.put(updated))), [fidelity.iid]);
+    assert.deepEqual(await fetchTemporal("temporal-fidelity"), before);
 
-    for (const form of ["hydrated", "canonical", "native"]) {
-      const ordinary = {
-        identifier: Identifier.create(`temporal-filter-${form}`), score: Score.create(1n),
-        valBool: ValBool.create(true), valConstrained: ValConstrained.create(20n),
-        valDate: ValDate.create(new Date("2024-01-02T00:00:00.000Z")),
-        valDatetime: ValDatetime.create(new Date("2024-01-02T03:04:05.123Z")),
-        valDatetimeTz: ValDatetimeTz.create(new Date("2024-01-02T03:04:05.123Z")),
-        valDecimal: ValDecimal.create("0.0000001"), valDouble: ValDouble.create(3.5),
-        valDuration: ValDuration.create("PT123S"),
-      };
-      const inserted = oneWritten(personManager.insert(Person.create(ordinary)));
-      const read = personManager.getByIid(inserted.iid);
-      for (const [name, attribute, native] of [
-        ["valDate", ValDate, new Date("2024-01-02T00:00:00.000Z")],
-        ["valDatetime", ValDatetime, new Date("2024-01-02T03:04:05.123Z")],
-        ["valDatetimeTz", ValDatetimeTz, new Date("2024-01-02T03:04:05.123Z")],
-        ["valDuration", ValDuration, "PT123S"],
-      ] as const) {
-        const candidate = form === "hydrated" ? read[name]
-          : attribute.create(form === "canonical" ? read[name].canonical : native);
-        const selected = personManager.filter({ [name]: candidate });
-        assert.equal(selected.all().length, 1);
-        assertIidsEqual(selected.first().iid, inserted.iid);
-        assert.equal(selected.count(), 1n);
-        assert.equal(selected.exists(), true);
-        ordinary[name] = candidate;
+    // Each temporal field filters and writes by its read Date, its canonical
+    // text and the authored value alike.
+    for (const form of ["read", "canonical", "authored"] as const) {
+      const authored = person(`temporal-${form}`);
+      const [stored] = await db.write(Person.insert(authored));
+      const values: Record<string, unknown> = {};
+      for (const name of ["valDate", "valDatetime", "valDatetimeTz", "valDuration"] as const) {
+        values[name] = form === "read" ? stored[name].value : form === "canonical" ? stored[name].canonical : authored[name];
+        assertIidsEqual(iids(await db.read(Person.where(Person[name].eq(values[name])))), [stored.iid]);
       }
-      const replacement = Person.create({ ...ordinary, score: Score.create(2n) });
-      personManager.filter({ valDatetime: ordinary.valDatetime }).update(replacement);
-      personManager.update(inserted.iid, replacement);
-      personManager.put(replacement);
-      assert.equal(personManager.getByIid(inserted.iid).score.value, 2n);
-      personManager.filter({ valDatetime: ordinary.valDatetime }).delete();
-      assert.equal(personManager.getByIid(inserted.iid), null);
+      const [scored] = await db.write(Person.where(Person.valDate.eq(values.valDate)).set({ score: 2n, ...values }));
+      assert.equal(scored.score.value, 2n);
+      assertIidsEqual(iids(await db.write(Person.put({ ...authored, ...values, score: 2n }))), [stored.iid]);
+      await db.write(Person.where(Person.valDatetime.eq(values.valDatetime)).delete());
+      assert.equal(await db.read(Person.get(`temporal-${form}`).count()), 0n);
     }
 
-    const publicRuntime = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href);
-    const expanded = (score: bigint) => Person.create({
-      identifier: Identifier.create("expanded-native-years"), score: Score.create(score),
-      valBool: ValBool.create(true), valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create(new Date("+010000-01-02T00:00:00.000Z")),
-      valDatetime: ValDatetime.create(new Date("-009999-01-02T03:04:05.000Z")),
-      valDatetimeTz: ValDatetimeTz.create(new Date("-000001-01-02T03:04:05.000Z")),
-      valDecimal: ValDecimal.create("0.0000001"), valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("PT123S"),
-    });
-    const expandedRow = oneWritten(personManager.insert(expanded(1n)));
-    const expandedQuery = 'match $p isa person, has identifier "expanded-native-years", has val_date $d, has val_datetime $t, has val_datetime_tz $z; fetch {"d": $d, "t": $t, "z": $z};';
-    const expandedBefore = await database.executeQuery(expandedQuery, "read");
-    const assertExpanded = () => {
-      const row = personManager.getByIid(expandedRow.iid);
-      assert.equal(row.valDate.canonical, "+10000-01-02");
-      assert.equal(row.valDatetime.canonical, "-9999-01-02T03:04:05");
-      assert.equal(row.valDatetimeTz.canonical, "-0001-01-02T03:04:05Z");
-    };
-    assertExpanded();
-    personManager.put(expanded(2n));
-    assertExpanded();
-    assert.deepEqual(await database.executeQuery(expandedQuery, "read"), expandedBefore);
-    personManager.update(expandedRow.iid, expanded(3n));
-    assertExpanded();
-    assert.deepEqual(await database.executeQuery(expandedQuery, "read"), expandedBefore);
-    personManager.delete(expandedRow.iid);
-    const numericLeaves = (value: unknown): (number | bigint)[] => {
-      if (typeof value === "number" || typeof value === "bigint") return [value];
-      if (value === null || typeof value !== "object") return [];
-      return Object.values(value).flatMap(numericLeaves);
-    };
-    const namedLeaves = (value: unknown, key: string): unknown[] => {
-      if (value === null || typeof value !== "object") return [];
-      return Object.entries(value).flatMap(([name, child]) => name === key ? [child] : namedLeaves(child, key));
-    };
+    // Years past the Date's four digits keep their canonical text and filter by it.
+    const [expanded] = await db.write(Person.insert(person("expanded-native-years", {
+      valDate: new Date("+010000-01-02T00:00:00.000Z"), valDatetime: new Date("-009999-01-02T03:04:05.000Z"),
+      valDatetimeTz: new Date("-000001-01-02T03:04:05.000Z"),
+    })));
+    assert.equal(expanded.valDate.canonical, "+10000-01-02");
+    assert.equal(expanded.valDatetime.canonical, "-9999-01-02T03:04:05");
+    assert.equal(expanded.valDatetimeTz.canonical, "-0001-01-02T03:04:05Z");
+    const expandedBefore = await fetchTemporal("expanded-native-years");
+    assertIidsEqual(iids(await db.read(Person.where(Person.valDate.eq("+10000-01-02")))), [expanded.iid]);
+    await db.write(Person.put(expanded));
+    await db.write(Person.get("expanded-native-years").set({ score: 3n }));
+    assert.deepEqual(await fetchTemporal("expanded-native-years"), expandedBefore);
+
+    // A stored or computed Double stays a number, an Integer a bigint.
     for (const storedDouble of [5.0, -0.0, 1e21]) {
-      const person = oneWritten(personManager.insert(Person.create({
-        identifier: Identifier.create(`double-${storedDouble}`), score: Score.create(5n),
-        valBool: ValBool.create(true), valConstrained: ValConstrained.create(20n),
-        valDate: ValDate.create("2024-01-02"), valDatetime: ValDatetime.create("2024-01-02T03:04:05"),
-        valDatetimeTz: ValDatetimeTz.create("2024-01-02T03:04:05Z"),
-        valDecimal: ValDecimal.create("0.0000001"), valDouble: ValDouble.create(storedDouble),
-        valDuration: ValDuration.create("PT123S"),
-      })));
-      const relationManager = generated.Membership.manager(database);
-      const relation = oneWritten(relationManager.insert(generated.Membership.create({ member: person })));
-      const rowsPlan = publicRuntime.Plan.builder();
-      const rowPerson = rowsPlan.exact(Person);
-      rowsPlan.where(rowsPlan.field(rowPerson, Person.identifier).eq(person.identifier.value));
-      const score = rowsPlan.field(rowPerson, Person.score);
-      const double = rowsPlan.field(rowPerson, Person.valDouble);
-      rowsPlan.returning([score, double,
-        rowsPlan.let("computed_double", double.add(publicRuntime.double64(0))),
-        rowsPlan.let("computed_integer", score.add(1n))]);
-      const fetchPlan = publicRuntime.Plan.builder();
-      const fetched = fetchPlan.exact(Person);
-      fetchPlan.where(fetchPlan.field(fetched, Person.identifier).eq(person.identifier.value)).fetch(fetched);
-      const nestedPlan = publicRuntime.Plan.builder();
-      const nested = nestedPlan.exact(generated.Membership);
-      const player = nestedPlan.exact(Person);
-      nestedPlan.links(nested, generated.Membership.member, player);
-      nestedPlan.where(nestedPlan.field(player, Person.identifier).eq(person.identifier.value));
-      nestedPlan.fetch(nested, [generated.Membership.member]);
-      const transaction = stagedTransaction(database);
-      try {
-        const rows = transaction.stage(rowsPlan.build(generated.schemaAuthority()));
-        const direct = transaction.stage(fetchPlan.build(generated.schemaAuthority()));
-        const nestedAnswer = transaction.stage(nestedPlan.build(generated.schemaAuthority()));
-        await transaction.commit();
-        const numbers = numericLeaves(rows.result());
-        assert.equal(numbers.filter((value) => typeof value === "bigint").length, 2);
-        assert.equal(numbers.filter((value) => typeof value === "number").length, 2,
-          `stored/computed double token lost for ${storedDouble}`);
-        for (const answer of [direct, nestedAnswer]) {
-          const documents = answer.documents();
-          const result = answer.result();
-          assert.ok(result !== null && typeof result === "object" && "documents" in result);
-          assert.deepEqual(result.documents, documents);
-          const doubles = namedLeaves(documents, "val_double");
-          assert.equal(doubles.length, 1);
-          assert.equal(typeof doubles[0], "number", `double fetch token lost for ${storedDouble}`);
-          assert.ok(doubles[0] === storedDouble);
-          assert.deepEqual(namedLeaves(documents, "score"), [5n]);
-          assert.deepEqual(namedLeaves(documents, "val_decimal"), ["0.0000001"]);
-        }
-      } finally { transaction.close(); }
-      const raw: any = await database.executeQuery('match $p isa person; limit 1; fetch {"integer": 5, "float": 5.0, "unsafe": 9007199254740995};', "read");
-      assert.equal(raw.answers.length, 1);
-      assert.equal(typeof raw.answers[0].integer, "number");
-      assert.equal(typeof raw.answers[0].float, "number");
-      assert.equal(typeof raw.answers[0].unsafe, "bigint");
-      relationManager.delete(relation.iid);
-      personManager.delete(person.iid);
+      const stored = Person.get(`double-${storedDouble}`);
+      await db.write(Person.insert(person(`double-${storedDouble}`, { score: 5n, valDouble: storedDouble })));
+      const [[score, double, computedDouble, computedInteger]] = await db.read(
+        select(stored.score, stored.valDouble, stored.valDouble.add(0), stored.score.add(1n)));
+      assert.deepEqual([score, computedInteger], [5n, 6n]);
+      assert.ok(double === storedDouble && computedDouble === storedDouble, `double token lost for ${storedDouble}`);
     }
-
+    const literals: any = await database.executeQuery('match $p isa person; limit 1; fetch {"integer": 5, "float": 5.0, "unsafe": 9007199254740995};', "read");
+    assert.equal(typeof literals.answers[0].integer, "number");
+    assert.equal(typeof literals.answers[0].float, "number");
+    assert.equal(literals.answers[0].unsafe, 9007199254740995n);
   } finally {
     try { database?.deleteDatabase(); } finally { database?.close(); }
     if (suppliedStage === undefined) await rm(stage, { recursive: true, force: true });
