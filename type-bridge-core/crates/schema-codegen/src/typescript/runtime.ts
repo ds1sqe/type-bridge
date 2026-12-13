@@ -724,16 +724,19 @@ function freezeValue(value: unknown): unknown {
 
 /**
  * Check a host value of attribute `typeKey` natively, as construction does:
- * its scalar domain, then, unless `domainOnly`, the attribute's constraints.
- * A value outside the domain is `wrong_scalar_domain`, naming the field
- * `owns` when given, else the attribute.
+ * its scalar domain, then, unless `check` is `"domain"`, the attribute's
+ * constraints, and, when it is `"field"`, the constraints of the ownership
+ * `owns` too. A value outside the domain is `wrong_scalar_domain`; a refusal
+ * names the field `owns` when given, else the attribute.
  */
-function checkAttributeValue(typeKey: string, value: unknown, owns: string | null = null, domainOnly = false): ScalarWire {
+function checkAttributeValue(
+  typeKey: string, value: unknown, owns: string | null = null, check: "domain" | "attribute" | "field" = "attribute",
+): ScalarWire {
   const valueType = runtimeModels.get(typeKey)?.definition.valueType;
   if (valueType == null) throw tableError("internal_failure", "the attribute is not registered by this package");
   // A host value of another domain has no wire; the native check refuses it.
   const wire = matchesScalar(value, valueType) ? scalarToWire(valueType, value) : { valueType, value: null };
-  return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, domainOnly)) as ScalarWire;
+  return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, check)) as ScalarWire;
 }
 
 /** A field's declaring ownership, `{owner, attribute}`, as a plan writes it: an inherited field's owner is a supertype. */
@@ -2477,7 +2480,7 @@ export const __stepPackage: StepPackage = {
   projection: () => requireProjection().nativeHandle(),
   literal: (kind, value, field) => {
     // A field's value is checked as construction checks it; a comparison takes any value of the domain.
-    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.field, !field.write);
+    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.field, field.check);
     try {
       return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
     } catch (error) {

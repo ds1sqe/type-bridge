@@ -328,10 +328,12 @@ export interface StepPackage {
   projection(): NativeProjectionHandle;
   /**
    * A host value as the native literal of plan type `kind`. A value given for
-   * a field is checked as construction checks it: a value written or looked up
-   * also against the attribute's constraints, a compared value by its domain.
+   * a field is checked as construction checks it: a compared value by its
+   * domain (`"domain"`), a looked-up key also against the attribute's
+   * constraints (`"attribute"`), a written value also against its
+   * ownership's (`"field"`).
    */
-  literal(kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly write: boolean }): unknown;
+  literal(kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly check: StepValueCheck }): unknown;
   /** A value cell of plan type `kind`. */
   value(kind: string, raw: unknown): unknown;
   /** An attribute model `typeKey` holding `raw`. */
@@ -353,6 +355,9 @@ function inPackage<T extends { readonly pkg: StepPackage }>(value: T, expected: 
   if (expected !== undefined && value.pkg !== expected) throw tableError("generated_token_package_mismatch");
   return value;
 }
+
+/** @internal What a value given for a field is checked against; see {@link StepPackage.literal}. */
+export type StepValueCheck = "domain" | "attribute" | "field";
 
 /** @internal One generated field. */
 export interface StepFieldSpec {
@@ -418,7 +423,7 @@ class StepPred {
  * literal, checked now (for `field` as the package checks a field's value).
  */
 function operand(
-  pkg: StepPackage, kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly write: boolean },
+  pkg: StepPackage, kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly check: StepValueCheck },
 ): (self: Self) => NativeStepValue {
   if (value instanceof StepExpr) {
     const expr = inPackage(value, pkg);
@@ -439,7 +444,7 @@ class StepExpr {
   ) {}
 
   compare(comparator: string, other: unknown): StepPred {
-    const field = this instanceof StepField ? { spec: this.spec, write: false } : undefined;
+    const field = this instanceof StepField ? { spec: this.spec, check: "domain" as const } : undefined;
     const right = operand(this.pkg, this.kind, other, field);
     return new StepPred(this.pkg, (self) => call(() => this.lower(self).compare(comparator, right(self))));
   }
@@ -751,7 +756,7 @@ class StepBinding extends StepRows {
         continue;
       }
       owns.push(spec.owns);
-      lowered.push(operand(this.pkg, spec.kind, value, { spec, write: true }));
+      lowered.push(operand(this.pkg, spec.kind, value, { spec, check: "field" }));
     }
     return this.written((step) => {
       const fields = lowered.map((lower) => lower(this));
@@ -877,7 +882,7 @@ class StepModel {
     const name = this.spec.key;
     if (name === null) throw tableError("internal_failure", "get is only defined on a model with one key");
     const field = this.field(name);
-    const value = operand(this.pkg, field.kind, key, { spec: field, write: true })(null);
+    const value = operand(this.pkg, field.kind, key, { spec: field, check: "attribute" })(null);
     return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
   }
 
@@ -906,7 +911,7 @@ class StepModel {
       for (const item of Array.isArray(value) ? value : [value]) {
         if (item instanceof StepExpr) matched = true;
         owns.push(field.owns);
-        fieldValues.push(operand(this.pkg, field.kind, item, { spec: field, write: true })(null));
+        fieldValues.push(operand(this.pkg, field.kind, item, { spec: field, check: "field" })(null));
       }
     }
     for (const name of Object.keys(this.spec.roles)) {

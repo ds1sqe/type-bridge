@@ -329,12 +329,14 @@ export interface StepPackage {
     projection(): NativeProjectionHandle;
     /**
      * A host value as the native literal of plan type `kind`. A value given for
-     * a field is checked as construction checks it: a value written or looked up
-     * also against the attribute's constraints, a compared value by its domain.
+     * a field is checked as construction checks it: a compared value by its
+     * domain (`"domain"`), a looked-up key also against the attribute's
+     * constraints (`"attribute"`), a written value also against its
+     * ownership's (`"field"`).
      */
     literal(kind: string, value: unknown, field?: {
         readonly spec: StepFieldSpec;
-        readonly write: boolean;
+        readonly check: StepValueCheck;
     }): unknown;
     /** A value cell of plan type `kind`. */
     value(kind: string, raw: unknown): unknown;
@@ -348,6 +350,8 @@ export interface StepPackage {
 /** The generated factories and their derived handles retain the issuing package. */
 export declare const connectionPackages: WeakMap<object, StepPackage>;
 export declare function bindStepPackage<C extends object>(connection: C, pkg: StepPackage | undefined): C;
+/** @internal What a value given for a field is checked against; see {@link StepPackage.literal}. */
+export type StepValueCheck = "domain" | "attribute" | "field";
 /** @internal One generated field. */
 export interface StepFieldSpec {
     /** Attribute label. */

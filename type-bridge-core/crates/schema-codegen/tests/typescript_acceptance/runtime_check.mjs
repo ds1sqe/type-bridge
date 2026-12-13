@@ -308,10 +308,21 @@ assert.deepEqual(duplicateField.details, {
   duplicate_index: { kind: "count", value: "1" },
   first_index: { kind: "count", value: "0" },
 });
-const constrainedField = captureNativeDiagnostic(() =>
-  OrderedPerson.create({ identifier: "ordered-range", score: 6n, tag: [] }),
-);
-assert.deepEqual([constrainedField.category, constrainedField.code], ["invalid_input", "range_constraint_violation"]);
+// A score breaks its ownership's range (1 to 5). A step write refuses it
+// as construction does, before anything is sent: one refusal at the field.
+{
+  const person = { kind: "entity", label: "person" };
+  const score = [{ kind: "type", value: person }, { kind: "field", value: { owner: person, attribute: "score" } }];
+  for (const give of [
+    () => OrderedPerson.create({ identifier: "ordered-range", score: 6n, tag: [] }),
+    () => OrderedPerson.insert({ identifier: "ordered-range", score: 6n }),
+    () => OrderedPerson.put([{ identifier: "ordered-range", score: 6n }]),
+    () => OrderedPerson.get("ordered-range").set({ score: 6n }),
+  ]) {
+    const refused = captureNativeDiagnostic(give);
+    assert.deepEqual([refused.category, refused.code, refused.path], ["invalid_input", "range_constraint_violation", score]);
+  }
+}
 assert.throws(() => OrderedScore.create(1n << 63n), { code: "wrong_scalar_domain" });
 assert.throws(() => OrderedValDouble.create(Number.POSITIVE_INFINITY), { code: "wrong_scalar_domain" });
 

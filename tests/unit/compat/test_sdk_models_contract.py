@@ -301,7 +301,7 @@ def test_sdk_models_catalog_freezes_final_fingerprint_authority() -> None:
             }
             for binding, digest in {
                 "python": "50de6fde267db1fd066177a7ff1a70227e9dc120ab503c49c72ef3cd439364e5",
-                "node": "d50eb543b8b6b021a9b94741c9c3b30bf593154e57b8dce4cb57ed10cdd2653c",
+                "node": "b6e45f2fe0f34e73213fe1d980dc2e95747009130af9743a003f69322846026a",
                 "rust": "351dc22cb3d713428d4fda6941824fe6c688c199ea243965a6d498d524d7f90c",
                 "c": "011d0bab6cb78bf93e9f50ff66238beb7ca0772b0edf0b7347f49103a181f178",
             }.items()

@@ -2509,21 +2509,32 @@ impl NodeRuntimeProjection {
         Ok(id.label().as_str().to_owned())
     }
 
-    /// Check one host value of a generated attribute, as Python's
-    /// `validate_attribute_value` does: its scalar domain, then, unless
-    /// `domain_only`, the attribute's constraints. A refusal, a value outside
-    /// the domain or one breaking the attribute's `@regex`, `@range` or
-    /// `@values`, names the field `owns` (`{owner, attribute}`, the field as
-    /// its model owns it) when given, else the attribute.
+    /// Check one host value of a generated attribute, as Python does: its
+    /// scalar domain, then, unless `check` is `"domain"`, the attribute's
+    /// constraints (`validate_attribute_value`), and, when `check` is
+    /// `"field"`, also the constraints of the ownership `owns`, as the core's
+    /// field check does for a written value (`field_literal`). A refusal names
+    /// the field `owns` (`{owner, attribute}`, the field as its model owns it)
+    /// when given, else the attribute.
     #[napi(js_name = "validateAttributeValueJson")]
     pub fn validate_attribute_value_json(
         &self,
         type_key: String,
         value_json: String,
         owns: Option<String>,
-        domain_only: Option<bool>,
+        check: Option<String>,
     ) -> napi::Result<String> {
         let id = type_id_from_key(&type_key)?;
+        let field = owns
+            .as_deref()
+            .map(crate::step_runtime::owns_id)
+            .transpose()?;
+        let (domain_only, ownership) = match check.as_deref() {
+            Some("domain") => (true, false),
+            None | Some("attribute") => (false, false),
+            Some("field") if field.is_some() => (false, true),
+            _ => return Err(invalid_error("unknown generated value check")),
+        };
         if id.kind() != TypeKind::Attribute {
             return Err(invalid_error(
                 "generated scalar validation requires an attribute token",
@@ -2543,14 +2554,11 @@ impl NodeRuntimeProjection {
         let wire: ScalarWire = serde_json::from_str(&value_json)
             .map_err(|error| invalid_error(format!("invalid projected scalar wire: {error}")))?;
         let expected = ValueType::from(value_type);
-        let path = match owns.as_deref() {
-            Some(owns) => {
-                let field = crate::step_runtime::owns_id(owns)?;
-                vec![
-                    SdkDiagnosticPathSegment::Type(field.owner().clone()),
-                    SdkDiagnosticPathSegment::Field(field),
-                ]
-            }
+        let path = match &field {
+            Some(field) => vec![
+                SdkDiagnosticPathSegment::Type(field.owner().clone()),
+                SdkDiagnosticPathSegment::Field(field.clone()),
+            ],
             None => vec![SdkDiagnosticPathSegment::Type(id.clone())],
         };
         let ordered = projection_uses_ordered_collections(self.package.projection.projection());
@@ -2560,7 +2568,7 @@ impl NodeRuntimeProjection {
             scalar_to_attribute(&wire, expected)
         }
         .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path.clone())))?;
-        let canonical = if domain_only == Some(true) {
+        let canonical = if domain_only {
             canonical_struct_scalar(&value)?
         } else if ordered {
             ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
@@ -2573,6 +2581,12 @@ impl NodeRuntimeProjection {
                 .map_err(|error| invalid_error(error.to_string()))?;
             canonical_struct_scalar(&value)?
         };
+        if let (true, Some(field)) = (ownership, &field) {
+            self.package
+                .projection
+                .validate_canonical_field_value(field.owner(), field, &canonical)
+                .map_err(napi_sdk_diagnostic)?;
+        }
         let mut output = FallibleJsonWriter::default();
         write_projected_scalar(&mut output, &canonical)
             .map_err(|_| napi_sdk_diagnostic(ProjectedBatch::binding_allocation_failure()))?;
@@ -9660,13 +9674,13 @@ entities:
         // Given a field, the refusal names its owner and the field, whether or
         // not the attribute's constraints are checked.
         let owns = r#"{"owner":{"kind":"entity","label":"person"},"attribute":"score"}"#;
-        for domain_only in [None, Some(true)] {
+        for check in [None, Some("domain".into())] {
             let error = runtime
                 .validate_attribute_value_json(
                     score.clone(),
                     overflow.clone(),
                     Some(owns.into()),
-                    domain_only,
+                    check,
                 )
                 .unwrap_err();
             let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();

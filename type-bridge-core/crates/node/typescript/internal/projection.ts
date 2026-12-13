@@ -478,7 +478,7 @@ export interface NativeProjectionHandle {
     queryLimits?: NativeQueryLimits | null,
   ): RuntimeProjectionMatchSession;
   matchModelType(typeKey: string): string;
-  validateAttributeValueJson(typeKey: string, valueJson: string, owns?: string | null, domainOnly?: boolean): string;
+  validateAttributeValueJson(typeKey: string, valueJson: string, owns?: string | null, check?: "domain" | "attribute" | "field"): string;
   validateHydratedAttributeValueJson(typeKey: string, valueJson: string): void;
   validateFieldValueJson(typeKey: string, fieldName: string, valueJson: string): void;
   validateMemberCardinality(typeKey: string, memberName: string, count: number): void;
@@ -643,8 +643,10 @@ export class InstalledRuntimeProjection {
   }
 
   /** @internal Validate one generated attribute scalar against projected constraints. */
-  validateAttributeValueJson(typeKey: string, valueJson: string, owns: string | null = null, domainOnly = false): string {
-    return planNativeCall(() => this.#native.validateAttributeValueJson(typeKey, valueJson, owns, domainOnly));
+  validateAttributeValueJson(
+    typeKey: string, valueJson: string, owns: string | null = null, check: "domain" | "attribute" | "field" = "attribute",
+  ): string {
+    return planNativeCall(() => this.#native.validateAttributeValueJson(typeKey, valueJson, owns, check));
   }
 
   /** @internal Validate one provider-hydrated attribute scalar. */
