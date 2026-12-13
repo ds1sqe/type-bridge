@@ -2415,6 +2415,17 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- Statements TypeDB runs are no longer refused: a lookup by a field
+  that is no key (`get` and its SDK bindings) answers every thing it
+  matches, as TypeQL's `has` does (`query_plan_step_get_non_key` is
+  removed); a handle reads a field any type it can be owns, so a
+  parent reads its subtypes' fields with or without `is(..)` (a field
+  no such type owns is still `query_plan_undeclared_owns`, as TypeDB
+  refuses it, `INF11`); a relation may be inserted or put with no
+  player, or with only a player that may be absent under
+  `optional(..)`, in a step and in a bulk write row, and TypeDB drops
+  a relation left without players at commit
+  (`query_plan_insert_relation_players` is removed).
 - A statement that answers models no longer merges equal rows: the
   model's type label, and the IID of an optional thing's document
   scalar from TypeDB 3.15, are read inside the fetch rather than in a
