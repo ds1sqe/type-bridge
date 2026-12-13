@@ -1253,14 +1253,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_models_managers_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_integer_keys_and_polymorphic_role_parity",
-                "assert!(surviving.actor().is_none())",
+                "Interaction::ACTOR.eq(&shared_nickname)",
+                "Deleting the robot leaves its interaction without the optional actor.",
                 "generated integer keys and polymorphic role parity: passed"
               ]
             }

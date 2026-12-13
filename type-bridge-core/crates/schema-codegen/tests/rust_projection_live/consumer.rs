@@ -4179,273 +4179,117 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
 #[tokio::test]
 async fn generated_integer_keys_and_polymorphic_role_parity() {
     let db = database().await;
-    let person_baseline = db
-        .entities::<Person>()
-        .count()
+    let person_actor = Person::get("parity-person-actor");
+    let target = Person::get("parity-person-target");
+    db.write(person_insert!("parity-person-actor").nickname("parity-actor-person"))
         .await
-        .expect("person baseline");
-    let robot_baseline = db
-        .entities::<Robot>()
-        .count()
+        .expect("person actor insert");
+    db.write(person_insert!("parity-person-target").nickname("parity-target"))
         .await
-        .expect("robot baseline");
-    let membership_baseline = db
-        .relations::<Membership>()
-        .count()
-        .await
-        .expect("membership baseline");
-    let interaction_baseline = db
-        .relations::<Interaction>()
-        .count()
-        .await
-        .expect("interaction baseline");
-
-    let person_actor = one_written(
-        db.entities::<Person>()
-            .insert(ownership_edge_person_input(
-                "parity-person-actor",
-                &["parity-person-actor"],
-                Some("parity-actor-person"),
-            ))
-            .await
-            .expect("person actor insert"),
-    );
-    let target = one_written(
-        db.entities::<Person>()
-            .insert(ownership_edge_person_input(
-                "parity-person-target",
-                &["parity-person-target"],
-                Some("parity-target"),
-            ))
-            .await
-            .expect("interaction target insert"),
-    );
-
+        .expect("interaction target insert");
     let robots = db
-        .entities::<Robot>()
-        .insert_many(
-            [
-                (-42_i64, "parity-actor-robot"),
-                (1_i64, "parity-robot-one"),
-                (100_i64, "parity-robot-hundred"),
-                (9_999_i64, "parity-robot-large"),
-            ]
-            .into_iter()
-            .map(|(robot_id, nickname)| {
-                Robot::new().nickname(Nickname::new(nickname).expect("robot nickname")).robot_id(RobotId::new(robot_id).expect("integer robot key")).val_constrained(ValConstrained::new(20).expect("robot constrained value"))
-            })
-            .collect(),
+        .write(Robot::insert_many(
+            [(-42, "parity-actor-robot"), (1, "parity-robot-one"), (100, "parity-robot-hundred"), (9_999, "parity-robot-large")]
+                .map(|(robot_id, nickname)| {
+                    Robot::insert().robot_id(robot_id).val_constrained(20).nickname(nickname)
+                }),
+        ))
+        .await
+        .expect("integer-key robot insert batch");
+    assert_eq!(robots.len(), 4);
+
+    // An integer key reads back exactly, negative values and ranges included.
+    let robot = Robot::get(-42);
+    assert_eq!(db.read(robot.clone().one()).await.unwrap().robot_id().value(), &-42);
+    let ranged = db
+        .read(Robot::where_(Robot::ROBOT_ID.ge(1).and(Robot::ROBOT_ID.le(100))).sort(Robot::ROBOT_ID))
+        .await
+        .expect("ordered integer-key rows");
+    assert_eq!(ranged.iter().map(|robot| *robot.robot_id().value()).collect::<Vec<_>>(), [1, 100]);
+
+    // A role that a person or a robot plays takes either player.
+    let robot_membership = db
+        .write(Membership::insert(&robot).one())
+        .await
+        .expect("robot membership insert");
+    let robot_members = Membership::where_(Membership::MEMBER.eq(&Robot::all()));
+    assert_eq!(db.read(robot_members.count()).await.unwrap(), 1);
+    let person_interaction = db
+        .write(
+            Interaction::insert("parity-interaction-person", &target)
+                .nickname("drop-person")
+                .actor(&person_actor)
+                .one(),
         )
         .await
-        .expect("integer-key robot insert batch")
-        .into_items();
-    assert_eq!(robots.len(), 4);
-    let negative_robot = robots
+        .expect("person interaction insert");
+    let robot_interaction = db
+        .write(
+            Interaction::insert("parity-interaction-robot", &target)
+                .nickname("keep-robot")
+                .actor(&robot)
+                .one(),
+        )
+        .await
+        .expect("robot interaction insert");
+
+    // A condition on the abstract actor matches both players' relations.
+    let shared_nickname = Actor::where_(Actor::NICKNAME.contains("parity-actor"));
+    let identifiers = db
+        .read(
+            Interaction::where_(Interaction::ACTOR.eq(&shared_nickname))
+                .sort(Interaction::IDENTIFIER),
+        )
+        .await
+        .expect("polymorphic interaction rows")
         .iter()
-        .find(|robot| robot.robot_id().value() == &-42)
-        .expect("negative integer-key robot");
+        .map(|interaction| interaction.identifier().value().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(identifiers, ["parity-interaction-person", "parity-interaction-robot"]);
 
-    let robot_membership = one_written(
-        db.relations::<Membership>()
-            .insert(
-                Membership::new(MembershipMemberRef::Robot(negative_robot.reference())),
-            )
-            .await
-            .expect("robot membership insert"),
+    // Role and field conditions together read the relation with its players.
+    let kept = Interaction::where_(
+        Interaction::ACTOR
+            .eq(&robot)
+            .and(Interaction::TARGET.eq(&target))
+            .and(Interaction::NICKNAME.contains("keep")),
     );
-    match robot_membership.member() {
-        MembershipMemberPlayer::Robot(reference) => {
-            assert_eq!(reference.robot_id().expect("robot key").value(), &-42);
-        }
-        MembershipMemberPlayer::Person(_) => panic!("robot membership hydrated as a person"),
-    }
-
-    let person_interaction = one_written(
-        db.relations::<Interaction>()
-            .insert(
-                Interaction::new(Identifier::new("parity-interaction-person").expect("interaction key"), target.reference()).nickname(Nickname::new("drop-person").expect("interaction nickname")).actor(InteractionActorRef::Person(person_actor.reference())),
-            )
-            .await
-            .expect("person interaction insert"),
-    );
-    let robot_interaction = one_written(
-        db.relations::<Interaction>()
-            .insert(
-                Interaction::new(Identifier::new("parity-interaction-robot").expect("interaction key"), target.reference()).nickname(Nickname::new("keep-robot").expect("interaction nickname")).actor(InteractionActorRef::Robot(negative_robot.reference())),
-            )
-            .await
-            .expect("robot interaction insert"),
-    );
-    match robot_interaction.actor().expect("robot actor") {
-        InteractionActorPlayer::Robot(reference) => {
-            assert_eq!(reference.robot_id().expect("actor robot key").value(), &-42);
-        }
-        InteractionActorPlayer::Person(_) => panic!("robot interaction hydrated as a person"),
-    }
-    assert_eq!(
-        robot_interaction.target().identifier().value(),
-        "parity-person-target"
-    );
-
-    {
-        let mut session = db.query();
-        let robot = session.exact::<Robot>();
-        let robot_id = robot.field(Robot::ROBOT_ID);
-        let exact = session
-            .select(robot)
-            .where_(robot_id.eq(RobotId::new(-42).expect("wrapped integer operand")))
-            .one()
-            .await
-            .expect("negative integer-key row");
-        assert_eq!(exact.robot_id().value(), &-42);
-
-        let ranged = session
-            .select(robot)
-            .where_(robot_id.ge(1_i64) & robot_id.le(100_i64))
-            .sort(robot_id.asc())
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("ordered integer-key rows");
-        assert_eq!(
-            ranged
-                .iter()
-                .map(|value| *value.robot_id().value())
-                .collect::<Vec<_>>(),
-            vec![1, 100]
-        );
-    }
-
-    {
-        let mut session = db.query();
-        let actor = session.subtypes::<Actor>();
-        let interaction = session.exact::<Interaction>();
-        let identifiers = session
-            .select(interaction)
-            .matching(actor)
-            .where_(
-                interaction.role(Interaction::ACTOR).links(actor)
-                    & actor
-                        .field(Actor::NICKNAME)
-                        .contains(Text::new("parity-actor").expect("shared actor nickname")),
-            )
-            .sort(interaction.field(Interaction::IDENTIFIER).asc())
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("polymorphic interaction rows")
-            .into_iter()
-            .map(|value| value.identifier().value().clone())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            identifiers,
-            vec!["parity-interaction-person", "parity-interaction-robot"]
-        );
-    }
-
-    {
-        let mut session = db.query();
-        let interaction = session.exact::<Interaction>();
-        let robot = session.exact::<Robot>();
-        let person = session.exact::<Person>();
-        let rows = session
-            .select((interaction, robot, person))
-            .where_(
-                interaction.role(Interaction::ACTOR).links(robot)
-                    & interaction.role(Interaction::TARGET).links(person)
-                    & interaction
-                        .field(Interaction::NICKNAME)
-                        .contains(Text::new("keep").expect("relation nickname predicate"))
-                    & robot.field(Robot::ROBOT_ID).eq(-42_i64)
-                    & person
-                        .field(Person::IDENTIFIER)
-                        .eq(Identifier::new("parity-person-target").expect("target key predicate")),
-            )
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("combined role rows");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0.iid().as_str(), robot_interaction.iid().as_str());
-        assert_eq!(rows[0].1.robot_id().value(), &-42);
-        assert_eq!(rows[0].2.iid().as_str(), target.iid().as_str());
-    }
-
-    let filtered_interactions = {
-        let mut session = db.query();
-        let interaction = session.exact::<Interaction>();
-        session
-            .select(interaction)
-            .where_(
-                interaction
-                    .field(Interaction::NICKNAME)
-                    .starts_with(Text::new("drop-").expect("delete prefix")),
-            )
-            .rows(RowsOptions::new(10))
-            .await
-            .expect("filtered delete rows")
-    };
-    assert_eq!(filtered_interactions.len(), 1);
-    assert_eq!(filtered_interactions[0].iid().as_str(), person_interaction.iid().as_str());
-    for interaction in filtered_interactions {
-        db.relations::<Interaction>()
-            .delete(interaction.iid())
-            .await
-            .expect("filtered interaction delete");
-    }
-
-    db.relations::<Membership>()
-        .delete(robot_membership.iid())
+    let (interaction, actor, player) = db
+        .read(select((&kept, &robot, &target)).one())
         .await
-        .expect("robot membership cleanup before entity delete");
-    db.entities::<Robot>()
-        .delete(negative_robot.iid())
+        .expect("combined role row");
+    assert_eq!(interaction.iid(), robot_interaction.iid());
+    assert_eq!(actor.robot_id().value(), &-42);
+    assert_eq!(player.identifier().value(), "parity-person-target");
+
+    let dropped = db
+        .write(Interaction::where_(Interaction::NICKNAME.starts_with("drop-")).delete())
         .await
-        .expect("negative-key robot delete");
+        .expect("filtered interaction delete");
+    assert_eq!(dropped.iter().map(Interaction::iid).collect::<Vec<_>>(), [person_interaction.iid()]);
+
+    // Deleting the robot leaves its interaction without the optional actor.
+    let membership = Membership::all().where_iid(robot_membership.iid());
+    assert_eq!(db.write(membership.delete().count()).await.unwrap(), 1);
+    db.write(robot.delete()).await.expect("negative-key robot delete");
+    let robot_actors = Interaction::where_(Interaction::ACTOR.eq(&Robot::all()));
+    assert_eq!(db.read(robot_actors.count()).await.unwrap(), 0);
     let surviving = db
-        .relations::<Interaction>()
-        .get_by_iid(robot_interaction.iid())
+        .read(Interaction::where_(Interaction::TARGET.eq(&target)).one())
         .await
-        .expect("surviving interaction read")
         .expect("interaction survives optional actor deletion");
-    assert!(surviving.actor().is_none());
-    assert_eq!(surviving.target().iid().as_str(), target.iid().as_str());
+    assert_eq!(surviving.iid(), robot_interaction.iid());
 
-    db.relations::<Interaction>()
-        .delete(surviving.iid())
+    db.write(Interaction::all().where_iid(surviving.iid()).delete())
         .await
         .expect("surviving interaction cleanup");
-    for robot in robots
-        .iter()
-        .filter(|value| value.robot_id().value() != &-42)
-    {
-        db.entities::<Robot>()
-            .delete(robot.iid())
-            .await
-            .expect("remaining robot cleanup");
-    }
-    db.entities::<Person>()
-        .delete(person_actor.iid())
+    db.write(Robot::all().where_iids(robots.iter().map(Robot::iid)).delete())
         .await
-        .expect("person actor cleanup");
-    db.entities::<Person>()
-        .delete(target.iid())
+        .expect("remaining robot cleanup");
+    db.write(Person::where_(Person::IDENTIFIER.starts_with("parity-person-")).delete())
         .await
-        .expect("target cleanup");
-
-    assert_eq!(
-        db.entities::<Person>().count().await.unwrap(),
-        person_baseline
-    );
-    assert_eq!(
-        db.entities::<Robot>().count().await.unwrap(),
-        robot_baseline
-    );
-    assert_eq!(
-        db.relations::<Membership>().count().await.unwrap(),
-        membership_baseline
-    );
-    assert_eq!(
-        db.relations::<Interaction>().count().await.unwrap(),
-        interaction_baseline
-    );
+        .expect("person cleanup");
+    assert_eq!(db.read(Robot::all().count()).await.unwrap(), 0);
     println!("generated integer keys and polymorphic role parity: passed");
 }
 
