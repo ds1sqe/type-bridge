@@ -246,7 +246,12 @@ fn python_canonical_codec_error(error: type_bridge_orm::ProjectedCodecError) -> 
     if let Some(diagnostic) = error.record_schema_mismatch() {
         return py_sdk_diagnostic(diagnostic);
     }
-    py_value_error(error.to_string())
+    match error {
+        type_bridge_orm::ProjectedCodecError::Contract(diagnostic) => py_diagnostic(diagnostic),
+        type_bridge_orm::ProjectedCodecError::Materialization(diagnostic) => {
+            py_sdk_diagnostic(diagnostic)
+        }
+    }
 }
 
 struct RegisteredModel {
@@ -2023,7 +2028,7 @@ impl PyRuntimeProjection {
             ])));
         }
         let record = type_bridge_orm::record_from_attribute(&self.package.projection, &projected)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let bytes = record.encode().map_err(py_diagnostic)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -2093,7 +2098,7 @@ impl PyRuntimeProjection {
         let id = self.package.model_id_for_class(py, &model)?;
         let projected = project_create(py, self.package.as_ref(), &id, &instance)?;
         let record = type_bridge_orm::record_from_create(&self.package.projection, &projected)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let bytes = record.encode().map_err(py_diagnostic)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -2133,7 +2138,7 @@ impl PyRuntimeProjection {
         let allowed = BTreeSet::from([ProjectedModelUse::new(id, ProjectedModelForm::Reference)]);
         let projected = project_reference(py, self.package.as_ref(), &instance, &allowed, &[])?;
         let record = type_bridge_orm::record_from_reference(&self.package.projection, &projected)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let bytes = record.encode().map_err(py_diagnostic)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -2182,7 +2187,7 @@ impl PyRuntimeProjection {
         let projected =
             project_hydrated_thing(py, self.package.as_ref(), &id, values, iid.as_deref())?;
         let record = type_bridge_orm::record_from_snapshot(&self.package.projection, &projected)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let bytes = record.encode().map_err(py_diagnostic)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -2252,9 +2257,9 @@ impl PyRuntimeProjection {
             .collect::<PyResult<Vec<_>>>()?;
         let projected =
             type_bridge_orm::ProjectedStructValue::try_new(&self.package.projection, id, members)
-                .map_err(|error| py_value_error(error.to_string()))?;
+                .map_err(python_canonical_codec_error)?;
         let record = type_bridge_orm::record_from_struct(&self.package.projection, &projected)
-            .map_err(|error| py_value_error(error.to_string()))?;
+            .map_err(python_canonical_codec_error)?;
         let bytes = record.encode().map_err(py_diagnostic)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -10401,6 +10406,27 @@ plays:
                     .unwrap(),
                 3.0
             );
+        });
+    }
+
+    #[test]
+    fn a_record_refusal_is_the_coded_error_every_binding_reports() {
+        // A record naming one field twice: the contract's own category and
+        // code, as a TypeBridgeError, never a bare ValueError.
+        let refusal = type_bridge_orm::ProjectedCodecError::Contract(
+            type_bridge_contract::diagnostic::Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_DUPLICATE_FIELD,
+                "projected record fields must be unique",
+            ),
+        );
+        crate::test_python::initialize();
+        Python::attach(|py| {
+            let error = python_canonical_codec_error(refusal);
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
+            let value = error.value(py);
+            let text = |name: &str| value.getattr(name).unwrap().extract::<String>().unwrap();
+            assert_eq!(text("category"), "invalid_contract");
+            assert_eq!(text("code"), "projected_record_duplicate_field");
         });
     }
 
