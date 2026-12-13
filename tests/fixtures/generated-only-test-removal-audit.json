@@ -195,7 +195,7 @@
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/negative.py",
-          "needles": ["missing_event_subject:reportCallIssue", "wrong_query_value:reportCallIssue,reportArgumentType"]
+          "needles": ["pydantic_missing_field:reportCallIssue", "step_value:reportOperatorIssue"]
         }
       ],
       "removed_paths": [

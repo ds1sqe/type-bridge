@@ -229,24 +229,31 @@ def main() -> None:
     standard_config["typeCheckingMode"] = "standard"
     (STAGE / "pyrightconfig-standard.json").write_text(json.dumps(standard_config))
     parity = json.loads((HERE.parent / "operator_parity.json").read_text())
+    # The redundant aliases keep strict Pyright from flagging a name one file leaves unused.
+    names = (
+        "Identifier Person Score ValBool ValDate ValDatetime ValDatetimeTz ValDecimal ValDouble"
+        " ValDuration"
+    ).split()
+    imports = (
+        "    from datetime import UTC as UTC, date as date, datetime as datetime\n"
+        "    from datetime import timedelta as timedelta\n"
+        "    from decimal import Decimal as Decimal\n"
+        + "".join(f"    from generated_package import {name} as {name}\n" for name in names)
+    )
     for accepted, name in ((True, "positive.py"), (False, "negative.py")):
         with (STAGE / name).open("a") as fixture:
-            fixture.write("\nfrom generated_package._legacy import PersonHandle\n\n")
-            fixture.write(
-                "def operator_parity(person_var: BoundVar[Person], handle: PersonHandle) -> None:\n"
-            )
+            fixture.write(f"\n\ndef operator_parity() -> None:\n{imports}")
+            # Integer against Double has no Python spelling until the TypeScript
+            # column accepts it: TypeDB compares the two, and so does a step.
             for case in parity:
-                if case["accept"] == accepted:
+                if case["accept"] == accepted and "python" in case:
                     marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
                     fixture.write(f"    {case['python']}{marker}\n")
-                    if recording := case.get("recording"):
+                    recording = case.get("recording", {})
+                    if "python" in recording:
                         if not accepted and "pyright" in recording:
                             marker = f"  # E: {case['id']}:{recording['pyright']}"
-                        for owner in ("Person", "handle"):
-                            expression = (
-                                f"{owner}.{recording['python_field']}.{recording['python']}"
-                            )
-                            fixture.write(f"    {expression}{marker}\n")
+                        fixture.write(f"    {recording['python']}{marker}\n")
     shutil.copy2(DOCUMENTED_EXAMPLES, STAGE / "documented_examples.py")
 
     command(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE)
@@ -461,16 +468,7 @@ def main() -> None:
         raise AssertionError(f"documented Pyright fixture failed: {documented}")
 
     negative_path = STAGE / "negative.py"
-    negative = pyright(negative_path, expected_exit=1)
-    check_negative(negative, negative_path)
-    deprecations = {
-        diagnostic["message"]
-        for diagnostic in negative["generalDiagnostics"]
-        if diagnostic.get("rule") == "reportDeprecated"
-    }
-    for replacement in ("is_missing()", "is_present()"):
-        if not any(replacement in message for message in deprecations):
-            raise AssertionError(f"no None comparison points to {replacement}: {deprecations}")
+    check_negative(pyright(negative_path, expected_exit=1), negative_path)
 
     step_functions = STAGE / "step_functions.py"
     check_negative(pyright(step_functions, expected_exit=1), step_functions)

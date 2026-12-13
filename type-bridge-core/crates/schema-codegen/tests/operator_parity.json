@@ -3,13 +3,12 @@
     "operator_class": "equality",
     "id": "boolean_eq",
     "accept": true,
-    "python": "person_var.field(Person.val_bool).eq(ValBool(True))",
+    "python": "Person.where(Person.val_bool == ValBool(True))",
     "typescript": "personVar.field(Person.valBool).eq(ValBool.create(true))",
     "rust": "person.field(Person::VAL_BOOL).eq(true)",
     "recording": {
-      "python_field": "val_bool",
       "typescript_field": "valBool",
-      "python": "eq(True)",
+      "python": "Person.where(Person.val_bool == True)",
       "typescript": "eq(true)",
       "rust": "eq(true)"
     }
@@ -18,16 +17,15 @@
     "operator_class": "equality",
     "id": "wrong_operand",
     "accept": false,
-    "python": "person_var.field(Person.score).eq(ValBool(True))",
+    "python": "Person.where(Person.score == ValBool(True))",
     "typescript": "personVar.field(Person.score).eq(ValBool.create(true))",
     "rust": "person.field(Person::SCORE).eq(true)",
-    "pyright": "reportArgumentType,reportCallIssue",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2345,
     "recording": {
       "pyright": "reportArgumentType",
-      "python_field": "val_bool",
       "typescript_field": "valBool",
-      "python": "eq(2)",
+      "python": "Person.where(Person.val_bool == 2)",
       "typescript": "eq(2n)",
       "rust": "eq(2_i64)"
     }
@@ -36,13 +34,12 @@
     "operator_class": "text",
     "id": "text_contains",
     "accept": true,
-    "python": "person_var.field(Person.identifier).contains(Identifier(\"s\"))",
+    "python": "Person.where(Person.identifier.contains(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.identifier).contains(Identifier.create(\"s\"))",
     "rust": "person.field(Person::IDENTIFIER).contains(type_bridge::value::Text::new(\"s\").unwrap())",
     "recording": {
-      "python_field": "identifier",
       "typescript_field": "identifier",
-      "python": "contains(\"x\")",
+      "python": "Person.where(Person.identifier.contains(\"x\"))",
       "typescript": "contains(\"x\")",
       "rust": "contains(\"x\")"
     }
@@ -51,15 +48,14 @@
     "operator_class": "text",
     "id": "integer_contains",
     "accept": false,
-    "python": "person_var.field(Person.score).contains(Score(1))",
+    "python": "Person.where(Person.score.contains(Score(1)))",
     "typescript": "personVar.field(Person.score).contains(Score.create(2n))",
     "rust": "person.field(Person::SCORE).contains(type_bridge::value::Text::new(\"s\").unwrap())",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684,
     "recording": {
-      "python_field": "score",
       "typescript_field": "score",
-      "python": "contains(\"x\")",
+      "python": "Person.where(Person.score.contains(\"x\"))",
       "typescript": "contains(\"x\")",
       "rust": "contains(\"x\")"
     }
@@ -68,13 +64,12 @@
     "operator_class": "ordering",
     "id": "integer_ge",
     "accept": true,
-    "python": "person_var.field(Person.score).ge(Score(1))",
+    "python": "Person.where(Person.score >= Score(1))",
     "typescript": "personVar.field(Person.score).ge(Score.create(1n))",
     "rust": "person.field(Person::SCORE).ge(1_i64)",
     "recording": {
-      "python_field": "score",
       "typescript_field": "score",
-      "python": "ge(1)",
+      "python": "Person.where(Person.score >= 1)",
       "typescript": "ge(1n)",
       "rust": "ge(1_i64)"
     }
@@ -83,15 +78,14 @@
     "operator_class": "ordering",
     "id": "boolean_order",
     "accept": false,
-    "python": "person_var.field(Person.val_bool).lt(ValBool(True))",
+    "python": "Person.where(Person.val_bool < ValBool(True))",
     "typescript": "personVar.field(Person.valBool).lt(ValBool.create(true))",
     "rust": "person.field(Person::VAL_BOOL).lt(1_i64)",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2684,
     "recording": {
-      "python_field": "val_bool",
       "typescript_field": "valBool",
-      "python": "lt(True)",
+      "python": "Person.where(Person.val_bool < True)",
       "typescript": "lt(true)",
       "rust": "lt(true)"
     }
@@ -100,15 +94,14 @@
     "operator_class": "ordering",
     "id": "string_order",
     "accept": false,
-    "python": "person_var.field(Person.identifier).gt(Identifier(\"s\"))",
+    "python": "Person.where(Person.identifier > Identifier(\"s\"))",
     "typescript": "personVar.field(Person.identifier).gt(Identifier.create(\"s\"))",
     "rust": "person.field(Person::IDENTIFIER).gt(1_i64)",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2684,
     "recording": {
-      "python_field": "identifier",
       "typescript_field": "identifier",
-      "python": "gt(\"x\")",
+      "python": "Person.where(Person.identifier > \"x\")",
       "typescript": "gt(\"x\")",
       "rust": "gt(\"x\")"
     }
@@ -117,7 +110,7 @@
     "operator_class": "presence",
     "id": "boolean_present",
     "accept": true,
-    "python": "person_var.field(Person.val_bool).is_present()",
+    "python": "Person.where(Person.val_bool.present())",
     "typescript": "personVar.field(Person.valBool).isPresent()",
     "rust": "person.field(Person::VAL_BOOL).is_present()"
   },
@@ -125,23 +118,22 @@
     "operator_class": "presence",
     "id": "extra_operand",
     "accept": false,
-    "python": "person_var.field(Person.score).is_missing(1)",
+    "python": "Person.where(Person.score.absent(1))",
     "typescript": "personVar.field(Person.score).isMissing(1)",
     "rust": "person.field(Person::SCORE).is_missing(1)",
-    "pyright": "reportCallIssue",
+    "pyright": "reportCallIssue,reportUnknownArgumentType",
     "tsc": 2554
   },
   {
     "operator_class": "ordering",
     "id": "val_decimal_ge",
     "accept": true,
-    "python": "person_var.field(Person.val_decimal).ge(ValDecimal(Decimal(\"1\")))",
+    "python": "Person.where(Person.val_decimal >= ValDecimal(Decimal(\"1\")))",
     "typescript": "personVar.field(Person.valDecimal).ge(ValDecimal.create(\"1\"))",
     "rust": "person.field(Person::VAL_DECIMAL).ge(type_bridge::value::Decimal::new(\"1\").unwrap())",
     "recording": {
-      "python_field": "val_decimal",
       "typescript_field": "valDecimal",
-      "python": "ge(Decimal(\"1\"))",
+      "python": "Person.where(Person.val_decimal >= Decimal(\"1\"))",
       "typescript": "ge(\"1\")",
       "rust": "ge(type_bridge::__codegen::Decimal::try_new(\"1\").unwrap())"
     }
@@ -150,58 +142,55 @@
     "operator_class": "text",
     "id": "val_decimal_contains",
     "accept": false,
-    "python": "person_var.field(Person.val_decimal).contains(ValDecimal(Decimal(\"1\")))",
+    "python": "Person.where(Person.val_decimal.contains(ValDecimal(Decimal(\"1\"))))",
     "typescript": "personVar.field(Person.valDecimal).contains(ValDecimal.create(\"1\"))",
     "rust": "person.field(Person::VAL_DECIMAL).contains(type_bridge::value::Text::new(\"s\").unwrap())",
     "recording": {
-      "python_field": "val_decimal",
       "typescript_field": "valDecimal",
-      "python": "contains(\"s\")",
+      "python": "Person.where(Person.val_decimal.contains(\"s\"))",
       "typescript": "contains(\"1\")",
       "rust": "contains(\"s\")"
     },
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684
   },
   {
     "operator_class": "ordering",
     "id": "val_duration_ge",
     "accept": false,
-    "python": "person_var.field(Person.val_duration).ge(ValDuration(timedelta(days=1)))",
+    "python": "Person.where(Person.val_duration >= ValDuration(timedelta(days=1)))",
     "typescript": "personVar.field(Person.valDuration).ge(ValDuration.create(\"P1D\"))",
     "rust": "person.field(Person::VAL_DURATION).ge(type_bridge::value::Duration::new(\"P1D\").unwrap())",
     "recording": {
-      "python_field": "val_duration",
       "typescript_field": "valDuration",
-      "python": "ge(timedelta(days=1))",
+      "python": "Person.where(Person.val_duration >= timedelta(days=1))",
       "typescript": "ge(\"P1D\")",
       "rust": "ge(type_bridge::__codegen::Duration::try_new(\"P1D\").unwrap())"
     },
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2684
   },
   {
     "operator_class": "text",
     "id": "val_duration_contains",
     "accept": false,
-    "python": "person_var.field(Person.val_duration).contains(ValDuration(timedelta(days=1)))",
+    "python": "Person.where(Person.val_duration.contains(ValDuration(timedelta(days=1))))",
     "typescript": "personVar.field(Person.valDuration).contains(ValDuration.create(\"P1D\"))",
     "rust": "person.field(Person::VAL_DURATION).contains(type_bridge::value::Text::new(\"s\").unwrap())",
     "recording": {
-      "python_field": "val_duration",
       "typescript_field": "valDuration",
-      "python": "contains(\"s\")",
+      "python": "Person.where(Person.val_duration.contains(\"s\"))",
       "typescript": "contains(\"P1D\")",
       "rust": "contains(\"s\")"
     },
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684
   },
   {
     "operator_class": "ordering",
     "id": "val_double_ordered",
     "accept": true,
-    "python": "person_var.field(Person.val_double).lt(ValDouble(3.5))",
+    "python": "Person.where(Person.val_double < ValDouble(3.5))",
     "typescript": "personVar.field(Person.valDouble).lt(ValDouble.create(3.5))",
     "rust": "person.field(Person::VAL_DOUBLE).lt(type_bridge::value::Double::new(3.5).unwrap())"
   },
@@ -209,7 +198,7 @@
     "operator_class": "ordering",
     "id": "val_date_ordered",
     "accept": true,
-    "python": "person_var.field(Person.val_date).lt(ValDate(date(2026, 7, 29)))",
+    "python": "Person.where(Person.val_date < ValDate(date(2026, 7, 29)))",
     "typescript": "personVar.field(Person.valDate).lt(ValDate.create(new Date(\"2026-07-29\")))",
     "rust": "person.field(Person::VAL_DATE).lt(type_bridge::value::Date::new(\"2026-07-29\").unwrap())"
   },
@@ -217,7 +206,7 @@
     "operator_class": "ordering",
     "id": "val_datetime_ordered",
     "accept": true,
-    "python": "person_var.field(Person.val_datetime).lt(ValDatetime(datetime(2026, 7, 29)))",
+    "python": "Person.where(Person.val_datetime < ValDatetime(datetime(2026, 7, 29)))",
     "typescript": "personVar.field(Person.valDatetime).lt(ValDatetime.create(new Date(\"2026-07-29\")))",
     "rust": "person.field(Person::VAL_DATETIME).lt(type_bridge::value::DateTime::new(\"2026-07-29T00:00:00\").unwrap())"
   },
@@ -225,7 +214,7 @@
     "operator_class": "ordering",
     "id": "val_datetime_tz_ordered",
     "accept": true,
-    "python": "person_var.field(Person.val_datetime_tz).lt(ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)))",
+    "python": "Person.where(Person.val_datetime_tz < ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)))",
     "typescript": "personVar.field(Person.valDatetimeTz).lt(ValDatetimeTz.create(new Date(\"2026-07-29T00:00:00Z\")))",
     "rust": "person.field(Person::VAL_DATETIME_TZ).lt(type_bridge::value::DateTimeTz::new(\"2026-07-29T00:00:00Z\").unwrap())"
   },
@@ -233,7 +222,7 @@
     "operator_class": "text",
     "id": "starts_with",
     "accept": true,
-    "python": "person_var.field(Person.identifier).starts_with(Identifier(\"s\"))",
+    "python": "Person.where(Person.identifier.starts_with(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.identifier).startsWith(Identifier.create(\"s\"))",
     "rust": "person.field(Person::IDENTIFIER).starts_with(type_bridge::value::Text::new(\"s\").unwrap())"
   },
@@ -241,7 +230,7 @@
     "operator_class": "text",
     "id": "ends_with",
     "accept": true,
-    "python": "person_var.field(Person.identifier).ends_with(Identifier(\"s\"))",
+    "python": "Person.where(Person.identifier.ends_with(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.identifier).endsWith(Identifier.create(\"s\"))",
     "rust": "person.field(Person::IDENTIFIER).ends_with(type_bridge::value::Text::new(\"s\").unwrap())"
   },
@@ -249,7 +238,7 @@
     "operator_class": "text",
     "id": "like",
     "accept": true,
-    "python": "person_var.field(Person.identifier).like(Identifier(\"s\"))",
+    "python": "Person.where(Person.identifier.like(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.identifier).like(Identifier.create(\"s\"))",
     "rust": "person.field(Person::IDENTIFIER).like(type_bridge::value::Regex::new(\"s\").unwrap())"
   },
@@ -257,7 +246,7 @@
     "operator_class": "presence",
     "id": "missing",
     "accept": true,
-    "python": "person_var.field(Person.score).is_missing()",
+    "python": "Person.where(Person.score.absent())",
     "typescript": "personVar.field(Person.score).isMissing()",
     "rust": "person.field(Person::SCORE).is_missing()"
   },
@@ -265,37 +254,37 @@
     "operator_class": "text",
     "id": "val_double_text",
     "accept": false,
-    "python": "person_var.field(Person.val_double).contains(Identifier(\"s\"))",
+    "python": "Person.where(Person.val_double.contains(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.valDouble).contains(Identifier.create(\"s\"))",
     "rust": "person.field(Person::VAL_DOUBLE).contains(type_bridge::value::Text::new(\"s\").unwrap())",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684
   },
   {
     "operator_class": "text",
     "id": "val_date_text",
     "accept": false,
-    "python": "person_var.field(Person.val_date).contains(Identifier(\"s\"))",
+    "python": "Person.where(Person.val_date.contains(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.valDate).contains(Identifier.create(\"s\"))",
     "rust": "person.field(Person::VAL_DATE).contains(type_bridge::value::Text::new(\"s\").unwrap())",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684
   },
   {
     "operator_class": "text",
     "id": "val_bool_text",
     "accept": false,
-    "python": "person_var.field(Person.val_bool).contains(Identifier(\"s\"))",
+    "python": "Person.where(Person.val_bool.contains(Identifier(\"s\")))",
     "typescript": "personVar.field(Person.valBool).contains(Identifier.create(\"s\"))",
     "rust": "person.field(Person::VAL_BOOL).contains(type_bridge::value::Text::new(\"s\").unwrap())",
-    "pyright": "reportUnknownMemberType,reportAttributeAccessIssue",
+    "pyright": "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType",
     "tsc": 2684
   },
   {
     "operator_class": "equality",
     "id": "score_eq_field_foo__bar",
     "accept": true,
-    "python": "person_var.field(Person.score).eq_field(person_var.field(Person.foo__bar))",
+    "python": "Person.where(Person.score == Person.foo__bar)",
     "typescript": "personVar.field(Person.score).eqField(personVar.field(Person.fooBar))",
     "rust": "person.field(Person::SCORE).eq_field(person.field(Person::FOO__BAR))"
   },
@@ -303,7 +292,7 @@
     "operator_class": "ordering",
     "id": "score_ge_field_foo__bar",
     "accept": true,
-    "python": "person_var.field(Person.score).ge_field(person_var.field(Person.foo__bar))",
+    "python": "Person.where(Person.score >= Person.foo__bar)",
     "typescript": "personVar.field(Person.score).geField(personVar.field(Person.fooBar))",
     "rust": "person.field(Person::SCORE).ge_field(person.field(Person::FOO__BAR))"
   },
@@ -311,15 +300,13 @@
     "operator_class": "equality",
     "id": "val_datetime_eq_field_val_datetime_tz",
     "accept": false,
-    "python": "person_var.field(Person.val_datetime).eq_field(person_var.field(Person.val_datetime_tz))",
+    "python": "Person.where(Person.val_datetime == Person.val_datetime_tz)",
     "typescript": "personVar.field(Person.valDatetime).eqField(personVar.field(Person.valDatetimeTz))",
     "rust": "person.field(Person::VAL_DATETIME).eq_field(person.field(Person::VAL_DATETIME_TZ))",
-    "pyright": "reportArgumentType",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2345,
     "recording": {
-      "python_field": "val_datetime",
       "typescript_field": "valDatetime",
-      "python": "eq(handle.val_datetime_tz)",
       "typescript": "eq(parityHandle.valDatetimeTz)",
       "rust": "eq(handle.val_datetime_tz())"
     }
@@ -328,15 +315,11 @@
     "operator_class": "equality",
     "id": "val_double_ne_field_score",
     "accept": false,
-    "python": "person_var.field(Person.val_double).ne_field(person_var.field(Person.score))",
     "typescript": "personVar.field(Person.valDouble).neField(personVar.field(Person.score))",
     "rust": "person.field(Person::VAL_DOUBLE).ne_field(person.field(Person::SCORE))",
-    "pyright": "reportArgumentType",
     "tsc": 2345,
     "recording": {
-      "python_field": "val_double",
       "typescript_field": "valDouble",
-      "python": "ne(handle.score)",
       "typescript": "ne(parityHandle.score)",
       "rust": "ne(handle.score())"
     }
@@ -345,15 +328,13 @@
     "operator_class": "ordering",
     "id": "score_lt_field_val_date",
     "accept": false,
-    "python": "person_var.field(Person.score).lt_field(person_var.field(Person.val_date))",
+    "python": "Person.where(Person.score < Person.val_date)",
     "typescript": "personVar.field(Person.score).ltField(personVar.field(Person.valDate))",
     "rust": "person.field(Person::SCORE).lt_field(person.field(Person::VAL_DATE))",
-    "pyright": "reportArgumentType",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2345,
     "recording": {
-      "python_field": "score",
       "typescript_field": "score",
-      "python": "lt(handle.val_date)",
       "typescript": "lt(parityHandle.valDate)",
       "rust": "lt(handle.val_date())"
     }
@@ -362,15 +343,11 @@
     "operator_class": "ordering",
     "id": "score_ge_field_val_double",
     "accept": false,
-    "python": "person_var.field(Person.score).ge_field(person_var.field(Person.val_double))",
     "typescript": "personVar.field(Person.score).geField(personVar.field(Person.valDouble))",
     "rust": "person.field(Person::SCORE).ge_field(person.field(Person::VAL_DOUBLE))",
-    "pyright": "reportArgumentType",
     "tsc": 2345,
     "recording": {
-      "python_field": "score",
       "typescript_field": "score",
-      "python": "ge(handle.val_double)",
       "typescript": "ge(parityHandle.valDouble)",
       "rust": "ge(handle.val_double())"
     }
@@ -379,10 +356,10 @@
     "operator_class": "ordering",
     "id": "wrong_literal_domain",
     "accept": false,
-    "python": "person_var.field(Person.score).lt(ValDate(date(2026, 7, 29)))",
+    "python": "Person.where(Person.score < ValDate(date(2026, 7, 29)))",
     "typescript": "personVar.field(Person.score).lt(ValDate.create(new Date(\"2026-07-29\")))",
     "rust": "person.field(Person::SCORE).lt(type_bridge::value::Date::new(\"2026-07-29\").unwrap())",
-    "pyright": "reportArgumentType,reportCallIssue",
+    "pyright": "reportOperatorIssue,reportUnknownArgumentType",
     "tsc": 2345
   }
 ]

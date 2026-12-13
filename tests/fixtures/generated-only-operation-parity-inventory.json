@@ -907,10 +907,10 @@
             },
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/positive.py",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/step_plans.py",
               "anchors": [
-                "sixteen = query_session.select(",
-                "sixteen.one()"
+                "select(i, p)",
+                "select(i, collect(p), optional(p))"
               ]
             }
           ]
