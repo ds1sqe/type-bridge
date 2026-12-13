@@ -811,6 +811,62 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
     }
 }
 
+/// A reduce reads its groups and reductions from the reduced thing, so a
+/// field that thing does not own is refused when the statement is built,
+/// as TypeDB refuses the query; the same fields of their owner reduce.
+#[test]
+fn c_step_reduce_refuses_a_field_its_thing_does_not_own() {
+    const SUM: u32 = 2;
+    let package = OpenPackage::new(&purchase_package());
+    // Sum `summed` per `grouped`, both read from an item; Err is the code.
+    let explain_reduce = |grouped: (&str, &str), summed: (&str, &str)| {
+        let p = step_plan(&package);
+        // SAFETY (every call below): a live builder, readable id arrays and
+        // one writable output slot per id.
+        unsafe {
+            let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, p.ty("item"), out));
+            let value = |(model, attribute)| {
+                let field =
+                    type_bridge_plan_integer_64_step_field(p.0, item, p.owns(model, attribute));
+                p.id(|b, out| type_bridge_plan_integer_64_step_value(b, field, out))
+            };
+            let (group, total) = (value(grouped), value(summed));
+            let rows = p.step(|b, out| type_bridge_plan_step_of(b, item, out));
+            let reduced = p.step(|b, out| {
+                type_bridge_plan_step_reduce(b, rows, &group, 1, &SUM, &total, 1, out)
+            });
+            let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            match type_bridge_plan_step_explain(
+                p.0,
+                &reduced,
+                1,
+                STEP_ROWS,
+                &mut bytes,
+                &mut diagnostics,
+            ) {
+                TypeBridgeStatus::Ok => Ok(take_bytes(bytes)),
+                _ => Err(take_code(diagnostics)),
+            }
+        }
+    };
+    let explained = explain_reduce(("item", "stock"), ("item", "price")).unwrap();
+    assert!(
+        explained.contains("reduce") && explained.contains("sum("),
+        "{explained}"
+    );
+    // An item owns no balance: neither as the sum nor as the group.
+    for (grouped, summed) in [
+        (("item", "stock"), ("account", "balance")),
+        (("account", "balance"), ("item", "price")),
+    ] {
+        assert_eq!(
+            explain_reduce(grouped, summed),
+            Err("query_plan_undeclared_owns".to_owned()),
+            "{grouped:?} {summed:?}"
+        );
+    }
+}
+
 #[test]
 fn c_step_purchase_builds_and_explains_the_recorded_purchase_offline() {
     let fixture = purchase_package();
@@ -1832,6 +1888,16 @@ unsafe extern "C" {
         b: *mut Builder,
         step: TypeBridgePlanStep,
         rows: u64,
+        out: *mut TypeBridgePlanStep,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_step_reduce(
+        b: *mut Builder,
+        step: TypeBridgePlanStep,
+        groups: *const u32,
+        group_count: usize,
+        reducers: *const u32,
+        values: *const u32,
+        reducer_count: usize,
         out: *mut TypeBridgePlanStep,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_string_step_field(
