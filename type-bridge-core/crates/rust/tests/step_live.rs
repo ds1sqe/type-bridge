@@ -606,7 +606,8 @@ async fn proxy_one_of_zero_reports_cardinality() {
 }
 
 /// A collected column under a window: the limit counts accounts, not
-/// purchases, and an account without a purchase collects none.
+/// purchases, and an account without a purchase collects none. Beside
+/// the accounts' ids alone, each id's row carries its purchases.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 async fn collected_purchases_window_their_accounts() {
@@ -651,5 +652,15 @@ async fn collected_purchases_window_their_accounts() {
             assert_eq!(purchases.len(), bought(account.account_id.as_deref()));
         }
     }
+    let mut ids: Vec<(String, Vec<Purchase>)> = db
+        .read(select((account.account_id(), collect(&purchases))))
+        .await
+        .expect("collected beside a value");
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    let sizes: Vec<_> = ids
+        .iter()
+        .map(|(id, lines)| (id.as_str(), lines.len()))
+        .collect();
+    assert_eq!(sizes, [("A1", 3), ("A2", 2), ("A3", 0)]);
     drop_database(raw).await;
 }

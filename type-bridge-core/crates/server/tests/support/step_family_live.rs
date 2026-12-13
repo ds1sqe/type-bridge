@@ -1789,6 +1789,73 @@ async fn step_select_of_optional_columns_answers_the_rows_of_its_try() {
     .await;
 }
 
+/// The workers' codes with their collected memberships, as TypeDB
+/// answers `match $p isa person, has code $c; try { $m isa! membership,
+/// links (member: $p); }; select $c, $m;`: A in two, C in one, and B in
+/// none, whose row's membership is absent. A row of values alone carries
+/// the members of its own cells.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn workers_codes_answer_their_collected_memberships() {
+    use std::collections::BTreeMap;
+    use type_bridge_orm::session::backend::QueryResult;
+    each_route(async |r| {
+        r.db.execute_raw(
+            r#"match $a isa person, has code "A"; $c isa person, has code "C";
+            insert $m1 isa membership, links (member: $a); $m2 isa membership, links (member: $a);
+            $m3 isa membership, links (member: $c);"#,
+            TxType::Write,
+        )
+        .await
+        .unwrap();
+        let worker = Thing::subtypes(ty("person"));
+        let membership = Thing::exact(TypeId::new(TypeKind::Relation, "membership").unwrap());
+        let membership =
+            membership.and(membership.links(RoleId::new("membership", "member").unwrap(), &worker));
+        let read = select(vec![
+            Column::Value(worker.field(attr("code"))),
+            Column::Collect(membership),
+        ]);
+        let answer = r.run(read, TransactionKind::Read).await.unwrap();
+        let mut rows: Vec<(String, Vec<String>)> = answer["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let members = row[1].as_array().unwrap();
+                let iids = members.iter().map(|m| m[1].as_str().unwrap().to_owned());
+                (row[0].as_str().unwrap().to_owned(), iids.collect())
+            })
+            .collect();
+        rows.sort();
+        let QueryResult::Rows(raw) =
+            r.db.execute_raw(
+                "match $p isa person, has code $c; \
+                 try { $m isa! membership, links (member: $p); }; select $c, $m;",
+                TxType::Read,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("rows")
+        };
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in &raw {
+            let members = grouped
+                .entry(row["c"]["value"].as_str().unwrap().to_owned())
+                .or_default();
+            members.extend(row["m"]["iid"].as_str().map(str::to_owned));
+        }
+        for members in grouped.values_mut() {
+            members.sort();
+        }
+        assert_eq!(rows, grouped.into_iter().collect::<Vec<_>>(), "{raw:?}");
+        let sizes: Vec<_> = rows.iter().map(|(c, m)| (c.as_str(), m.len())).collect();
+        assert_eq!(sizes, [("A", 2), ("B", 0), ("C", 1)]);
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn step_answer_reads_keep_fixed_rows() {

@@ -816,11 +816,6 @@ fn build_collected(
         .filter(|(binding, _)| outer.contains(binding))
         .cloned()
         .collect();
-    // ponytail: a row of values only has no model proof to anchor its
-    // members; supported once a selection without models can carry them.
-    if outer_slots.is_empty() {
-        return Err(refusal());
-    }
     let window = &pipeline[..later];
     let mut selection = window.to_vec();
     if !values.is_empty() {
@@ -831,7 +826,26 @@ fn build_collected(
     let mut selection = rebuild(plan, selection, outer.clone(), authority, None)?;
     // The selection is staged first: it carries the statement's lints.
     selection.set_lints(plan.lints().to_vec());
-    let mut stack = build_selected_rows(registry, &selection, &outer_slots, authority)?;
+    let mut stack = if outer_slots.is_empty() {
+        // A row of values only: the selection answers its cells, and the
+        // members join each row by them.
+        PlanFetchStack {
+            hydration: slot_hydration(registry, &selection, &[], authority)?,
+            plans: vec![selection],
+            selection: Some(0),
+            mapping: Some(0),
+            partitions: Vec::new(),
+            model_slots: Vec::new(),
+            schema_proof: None,
+            prepared: None,
+            rows: None,
+            collected: Vec::new(),
+            optional: Vec::new(),
+            bulk: None,
+        }
+    } else {
+        build_selected_rows(registry, &selection, &outer_slots, authority)?
+    };
     for (member, descriptor, pattern) in members {
         let mut row = outer.clone();
         row.push(member);
@@ -1841,13 +1855,23 @@ impl PlanFetchStack {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let tuples = selected_tuples.iter().cloned().collect::<BTreeSet<_>>();
-        // Rows of optional models alone share no model: their proof is an
-        // empty one over the first, as a proof needs a slot, and each row's
-        // cells come from the selection and the optional columns' proofs.
+        // Rows of optional models or values alone share no model: their
+        // proof is an empty one over the first optional or collected
+        // column, as a proof needs a slot, and each row's cells come from
+        // the selection and the columns' own proofs.
         let (request, result) = if required.is_empty() {
+            let anchor = self
+                .model_slots
+                .first()
+                .cloned()
+                .or_else(|| {
+                    let column = self.collected.first()?;
+                    Some((column.binding, column.descriptor.clone()))
+                })
+                .ok_or_else(fail)?;
             tuple_proof(
                 registry,
-                &self.model_slots[..1],
+                &[anchor],
                 GraphBuilder::new(reply_limits),
                 &BTreeSet::new(),
                 self.selection_plan().limits(),
