@@ -1598,6 +1598,7 @@ jobs:
                   [
                       f"{test}::test_generated_delete_answers_stored_values_and_players_live",
                       f"{test}::test_generated_projection_round_trips_live_models",
+                      f"{test}::test_sdk_queries_journey_live",
                       "--rootdir",
                       str(workspace),
                       "--import-mode=importlib",
@@ -1613,7 +1614,7 @@ jobs:
           )
           PY
 
-      - name: Require both generated Python journeys
+      - name: Require the generated Python journeys
         env:
           TYPE_BRIDGE_GENERATED_PARITY_REPORT: ${{ runner.temp }}/release-generated-parity.xml
         run: |
@@ -1634,11 +1635,12 @@ jobs:
           expected = {
               "test_generated_delete_answers_stored_values_and_players_live",
               "test_generated_projection_round_trips_live_models",
+              "test_sdk_queries_journey_live",
           }
           names = {case.get("name") for case in root.iter("testcase")}
           print(f"generated artifact parity: totals={totals} tests={sorted(names)}")
-          if totals != {"tests": 2, "failures": 0, "errors": 0, "skipped": 0}:
-              raise SystemExit(f"Generated parity did not pass exactly twice: {totals}")
+          if totals != {"tests": 3, "failures": 0, "errors": 0, "skipped": 0}:
+              raise SystemExit(f"Generated parity did not pass exactly three times: {totals}")
           if names != expected:
               raise SystemExit(f"Unexpected generated parity cases: {sorted(names)}")
           PY

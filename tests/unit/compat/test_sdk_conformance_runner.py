@@ -490,7 +490,7 @@ def test_full_c_uses_suite_directories_for_every_binding(
     [
         (
             "query_live",
-            "test_generated_projection_round_trips_live_models",
+            "test_sdk_queries_journey_live",
             "generated package round-trips exact models on TypeDB",
             "live_c17_generated_person_and_membership_crud_round_trips_on_profile_server",
         ),

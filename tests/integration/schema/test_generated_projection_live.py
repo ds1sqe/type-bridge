@@ -26,7 +26,7 @@ from decimal import Decimal
 from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from urllib import request as urllib_request
 
 import pytest
@@ -311,23 +311,6 @@ def _resource_policy(resources: Any) -> dict[str, Any]:
     }
 
 
-def _query_plan_capture(advertisement: bytes, generated: ModuleType) -> Any:
-    if "TYPE_BRIDGE_SDK_PLAN_WITNESS" not in os.environ:
-        return None
-    sys.path.insert(0, str(ROOT / "scripts/ci"))
-    module = _load_ci_module("_typebridge_sdk_plan_parity", ROOT / "scripts/ci/sdk_plan_parity.py")
-    defaults = _resource_policy(QueryExecutionResourceLimits())
-    return module.WitnessRecorder.requested(
-        "queries",
-        "python",
-        _generated_profile(generated),
-        advertisement=advertisement,
-        caller=_resource_policy(_REMOTE_RESOURCES),
-        session=defaults,
-        proxy_defaults=defaults,
-    )
-
-
 def _matrix_error(code: str, message: str) -> AssertionError:
     return AssertionError(f"{code}: {message}")
 
@@ -400,11 +383,9 @@ def _sdk_python_fingerprints(
 
 def _sdk_results(
     catalog: dict[str, object],
-    journey: dict[str, object],
+    expected: dict[str, object],
     observed: dict[tuple[str, str], dict[str, object]],
 ) -> list[dict[str, object]]:
-    expected = journey["expected_observations"]
-    assert isinstance(expected, dict)
     cases = catalog["cases"]
     assert isinstance(cases, list)
     capability_by_case = {
@@ -614,205 +595,6 @@ def _sdk_datetime(field: dict[str, object], *, timezone: bool) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _normalize_sdk_person(
-    generated: ModuleType,
-    candidate: Any,
-    person_record: dict[str, object],
-    nickname_field: dict[str, object],
-) -> dict[str, object]:
-    fields = person_record["fields"]
-    assert isinstance(fields, dict)
-    aliases = fields["aliases"]
-    assert isinstance(aliases, list)
-    alias_values = sorted(alias["value"] for alias in aliases)
-    assert type(candidate) is generated.Person
-    assert type(candidate.identifier) is generated.Identifier
-    assert candidate.identifier.value == fields["identifier"]["value"]
-    assert type(candidate.nickname) is generated.Nickname
-    assert candidate.nickname.value == nickname_field["value"]
-    assert sorted(alias.value for alias in candidate.aliases) == alias_values
-    assert all(type(alias) is generated.Aliases for alias in candidate.aliases)
-    assert type(candidate.score) is generated.Score
-    assert candidate.score.value == int(fields["score"]["value"])
-    assert type(candidate.foo__bar) is generated.FooBar
-    assert candidate.foo__bar.value == int(fields["foo__bar"]["value"])
-    assert type(candidate.score__gte) is generated.ScoreGte
-    assert candidate.score__gte.value == int(fields["score__gte"]["value"])
-    assert type(candidate.val_bool) is generated.ValBool
-    assert candidate.val_bool.value is fields["val_bool"]["value"]
-    assert type(candidate.val_constrained) is generated.ValConstrained
-    assert candidate.val_constrained.value == int(fields["val_constrained"]["value"])
-    assert type(candidate.val_date) is generated.ValDate
-    assert candidate.val_date.value == date.fromisoformat(fields["val_date"]["value"])
-    assert type(candidate.val_datetime) is generated.ValDatetime
-    assert candidate.val_datetime.value == _sdk_datetime(fields["val_datetime"], timezone=False)
-    assert type(candidate.val_datetime_tz) is generated.ValDatetimeTz
-    assert candidate.val_datetime_tz.value == _sdk_datetime(
-        fields["val_datetime_tz"], timezone=True
-    )
-    assert type(candidate.val_decimal) is generated.ValDecimal
-    assert candidate.val_decimal.value == Decimal(fields["val_decimal"]["value"])
-    assert type(candidate.val_double) is generated.ValDouble
-    assert struct.pack(">d", candidate.val_double.value).hex() == fields["val_double"]["bits"]
-    assert type(candidate.val_duration) is generated.ValDuration
-    assert candidate.val_duration.value == timedelta(
-        seconds=int(fields["val_duration"]["value"][2:-1])
-    )
-
-    scalar_domains: set[str] = set()
-    for field in fields.values():
-        members = field if isinstance(field, list) else [field]
-        for member in members:
-            assert isinstance(member, dict)
-            kind = member["kind"]
-            assert isinstance(kind, str)
-            scalar_domains.add(kind)
-    return {
-        "aliases": alias_values,
-        "key": fields["identifier"]["value"],
-        "model": person_record["model"],
-        "nickname": nickname_field["value"],
-        "scalar_domains": sorted(scalar_domains),
-    }
-
-
-def _normalize_sdk_role(
-    generated: ModuleType,
-    relation: Any,
-    player: Any,
-    membership_record: dict[str, object],
-) -> tuple[dict[str, object], dict[str, object], dict[str, str]]:
-    expected_player = membership_record["player"]
-    assert isinstance(expected_player, dict)
-    assert type(relation) is generated.Membership
-    assert type(player) is generated.Person
-    assert type(relation.member) is generated.Person
-    assert relation.member.identifier.value == expected_player["key"]
-    assert player.identifier.value == expected_player["key"]
-    assert isinstance(player.iid, Iid) and player.iid
-    reference = generated.PersonRef(player.iid, identifier=player.identifier)
-    assert type(reference) is generated.PersonRef
-    assert reference.__model_form__ == "reference"
-    assert reference.iid == player.iid
-    assert type(reference.identifier) is generated.Identifier
-    assert reference.identifier.value == expected_player["key"]
-    player_identity = {
-        "key": reference.identifier.value,
-        "model": expected_player["model"],
-    }
-    hydrated = {
-        "relation": {"model": membership_record["model"]},
-        "role": membership_record["role"],
-        "player": player_identity,
-    }
-    traversal = {
-        "relation": membership_record["model"],
-        "role": membership_record["role"],
-        "player": player_identity,
-    }
-    return hydrated, traversal, player_identity
-
-
-def _sdk_queries_person(generated: ModuleType, record: dict[str, object]) -> Any:
-    fields = record["fields"]
-    assert isinstance(fields, dict)
-    aliases = fields["aliases"]
-    assert isinstance(aliases, list)
-    double_bits = fields["val_double"]["bits"]
-    duration = fields["val_duration"]["value"]
-    assert isinstance(double_bits, str)
-    assert isinstance(duration, str) and duration.startswith("PT") and duration.endswith("S")
-    nickname = fields.get("nickname")
-    return generated.Person(
-        identifier=generated.Identifier(fields["identifier"]["value"]),
-        nickname=(None if nickname is None else generated.Nickname(nickname["value"])),
-        aliases=[generated.Aliases(alias["value"]) for alias in aliases],
-        score=generated.Score(int(fields["score"]["value"])),
-        score__gte=generated.ScoreGte(int(fields["score__gte"]["value"])),
-        val_bool=generated.ValBool(fields["val_bool"]["value"]),
-        val_constrained=generated.ValConstrained(int(fields["val_constrained"]["value"])),
-        val_date=generated.ValDate(date.fromisoformat(fields["val_date"]["value"])),
-        val_datetime=generated.ValDatetime(_sdk_datetime(fields["val_datetime"], timezone=False)),
-        val_datetime_tz=generated.ValDatetimeTz(
-            _sdk_datetime(fields["val_datetime_tz"], timezone=True)
-        ),
-        val_decimal=generated.ValDecimal(Decimal(fields["val_decimal"]["value"])),
-        val_double=generated.ValDouble(struct.unpack(">d", bytes.fromhex(double_bits))[0]),
-        val_duration=generated.ValDuration(timedelta(seconds=int(duration[2:-1]))),
-    )
-
-
-def _sdk_queries_reducers(
-    generated: ModuleType,
-    session: Any,
-    query: Any,
-    person: Any,
-    mark: Callable[[str], None] = lambda _: None,
-) -> dict[str, object]:
-    score = person.field(generated.Person.score)
-    aggregates = (
-        generated.count(person),
-        generated.sum_(score),
-        generated.min_(score),
-        generated.max_(score),
-        generated.mean(score),
-        generated.median(score),
-        generated.std(score),
-    )
-    mark("grouped_reducer.global")
-    values = query.reduce(*aggregates)
-    group_person = session.exact(generated.Person)
-    group_identifier = group_person.field(generated.Person.identifier)
-    grouped = (
-        query.match(group_person)
-        .where(person.field(generated.Person.identifier).eq_field(group_identifier))
-        .group_by(group_person)
-    )
-    mark("grouped_reducer.binding")
-    binding = grouped.reduce(generated.count(person))
-    mark("grouped_reducer.field")
-    field = query.group_by(score).reduce(generated.count(person))
-    score_gte = person.field(generated.Person.score__gte)
-    mark("grouped_reducer.field_tuple")
-    field_tuple = query.group_by(score, score_gte).reduce(generated.count(person))
-
-    def bits(value: object) -> str:
-        assert type(value) is float
-        return struct.pack(">d", value).hex()
-
-    return {
-        "reducers": {
-            "count": values[0],
-            "sum": values[1],
-            "min": values[2],
-            "max": values[3],
-            "mean_bits": bits(values[4]),
-            "median_bits": bits(values[5]),
-            "std_bits": bits(values[6]),
-        },
-        "groups": {
-            "binding": [
-                {
-                    "model": "person",
-                    "key": group.identifier.value,
-                    "count": group_values[0],
-                }
-                for group, group_values in binding
-            ],
-            "field": [
-                {"key": group.value, "count": group_values[0]} for group, group_values in field
-            ],
-            "field_tuple": [
-                {
-                    "key": [score_group.value, score_gte_group.value],
-                    "count": group_values[0],
-                }
-                for (score_group, score_gte_group), group_values in field_tuple
-            ],
-        },
-    }
-
-
 def _sdk_queries_key(value: object) -> str:
     identifier = getattr(value, "identifier")
     key = getattr(identifier, "value")
@@ -839,69 +621,6 @@ def _sdk_queries_model_key(generated: ModuleType, value: object) -> dict[str, st
 
 def _sdk_queries_keys(values: Iterator[object] | list[object] | tuple[object, ...]) -> list[str]:
     return [_sdk_queries_key(value) for value in values]
-
-
-def _sdk_queries_person_values(
-    generated: ModuleType,
-    person: object,
-    membership: object,
-) -> dict[str, object]:
-    scalar_fields = (
-        ("boolean", getattr(person, "val_bool")),
-        ("date", getattr(person, "val_date")),
-        ("datetime", getattr(person, "val_datetime")),
-        ("datetime_tz", getattr(person, "val_datetime_tz")),
-        ("decimal", getattr(person, "val_decimal")),
-        ("double", getattr(person, "val_double")),
-        ("duration", getattr(person, "val_duration")),
-        ("long", getattr(person, "score")),
-        ("string", getattr(person, "identifier")),
-    )
-    for _, field in scalar_fields:
-        assert getattr(field, "value") is not None
-    member = getattr(membership, "member")
-    return {
-        "aliases": [alias.value for alias in getattr(person, "aliases")],
-        "key": _sdk_queries_key(person),
-        "model": _sdk_queries_model(generated, person),
-        "nickname": getattr(person, "nickname").value,
-        "reference": _sdk_queries_model_key(generated, member),
-        "scalar_domains": [domain for domain, _ in scalar_fields],
-    }
-
-
-def _sdk_queries_role_observation(
-    generated: ModuleType,
-    membership: object,
-    network: object,
-) -> dict[str, object]:
-    member = getattr(membership, "member")
-    participants = getattr(network, "participant")
-    return {
-        "membership": {
-            "relation": _sdk_queries_model(generated, membership),
-            "role": "member",
-            "players": [_sdk_queries_model_key(generated, member)],
-        },
-        "network_link": {
-            "relation": _sdk_queries_model(generated, network),
-            "origin": _sdk_queries_key(getattr(network, "origin")),
-            "destination": _sdk_queries_key(getattr(network, "destination")),
-            "participants": sorted(_sdk_queries_keys(tuple(participants))),
-        },
-    }
-
-
-def _sdk_queries_hydrated_result(generated: ModuleType, membership: object) -> dict[str, object]:
-    member = getattr(membership, "member")
-    return {
-        "rows": [
-            {
-                "model": _sdk_queries_model(generated, membership),
-                "roles": {"member": [_sdk_queries_model_key(generated, member)]},
-            }
-        ]
-    }
 
 
 def _sdk_queries_cardinality_diagnostic(error: TypeBridgeError) -> dict[str, object]:
@@ -931,1005 +650,438 @@ def _sdk_queries_cardinality_diagnostic(error: TypeBridgeError) -> dict[str, obj
 
 
 def _sdk_queries_resource_limits(
-    generated: ModuleType,
-    clean_db: Database,
-    remote_advertisement: bytes,
-    remote_exchange: Any,
-    membership_iid: Iid,
+    m: ModuleType, db: StepConnection, membership: Iid
 ) -> dict[str, object]:
-    assert generated.QueryExecutionResourceLimits().timeout_milliseconds == 60_000
-    historical = generated.QueryExecutionResourceLimits(**_HISTORICAL_QUERY_POLICY, statements=3)
+    assert m.QueryExecutionResourceLimits().timeout_milliseconds == 60_000
+    historical = m.QueryExecutionResourceLimits(**_HISTORICAL_QUERY_POLICY, statements=3)
     defaults = _resource_policy(historical)
     assert defaults == _HISTORICAL_QUERY_POLICY | {"statements": 3}
     # Every dimension but the statement count may be raised past its
     # default and is kept as given.
     raisable = {name: value + 1 for name, value in defaults.items() if name != "statements"}
-    plus = generated.QueryExecutionResourceLimits(**raisable)
-    zero = generated.QueryExecutionResourceLimits(**dict.fromkeys(defaults, 0))
-    plus_one_kept_all = (
-        all(getattr(plus, name) == value for name, value in raisable.items())
-        and plus.statements is None
-    )
-    zero_tightening_all = all(getattr(zero, name) == 0 for name in defaults)
-    above_day = generated.QueryExecutionResourceLimits(timeout_milliseconds=86_400_001)
-    assert above_day.timeout_milliseconds == 86_400_001
+    plus = m.QueryExecutionResourceLimits(**raisable)
+    zero = m.QueryExecutionResourceLimits(**dict.fromkeys(defaults, 0))
     # Past a supported maximum a value is refused by name, never clamped.
     try:
-        generated.QueryExecutionResourceLimits(statements=4097)
+        m.QueryExecutionResourceLimits(statements=4097)
     except ValueError as error:
         past_maximum_refused = "statements" in str(error)
     else:
         past_maximum_refused = False
-
-    def limited_session(*, remote: bool) -> Any:
-        limits = generated.QueryExecutionResourceLimits(
-            **(_HISTORICAL_QUERY_POLICY | {"role_players": 0})
-        )
-        connection = (
-            generated.ExchangeConnection(remote_advertisement, remote_exchange)
-            if remote
-            else clean_db
-        )
-        return generated.QuerySession(connection, resources=limits)
-
-    errors: list[tuple[str, str]] = []
-    for remote in (False, True):
-        session = limited_session(remote=remote)
-        relation = session.exact(generated.Membership)
-        query = session.select(relation).where(relation.iid(membership_iid))
-        try:
-            asyncio.run(query.one())
-        except TypeBridgeError as error:
-            errors.append((error.category, error.code))
-        else:
-            raise AssertionError("zero role-player budget accepted a hydrated relation")
-        finally:
-            session.close()
-    assert errors[0] == errors[1]
-    category, code = errors[0]
+    # A membership answers its member: a budget of no role players refuses it.
+    no_players = db.with_limits(m.QueryExecutionResourceLimits(role_players=0))
+    with pytest.raises(TypeBridgeError) as refused:
+        no_players.read(m.Membership.where(m.Membership.iid == membership).one())
     return {
         "defaults": defaults,
-        "plus_one_kept_all": plus_one_kept_all,
+        "plus_one_kept_all": all(getattr(plus, name) == value for name, value in raisable.items())
+        and plus.statements is None,
         "past_maximum_refused": past_maximum_refused,
-        "zero_tightening_all": zero_tightening_all,
+        "zero_tightening_all": all(getattr(zero, name) == 0 for name in defaults),
         "enforced": {
             "dimension": "role_players",
-            "category": category,
-            "code": code,
+            "category": refused.value.category,
+            "code": refused.value.code,
             "no_partial_result": True,
         },
     }
 
 
-def _run_sdk_queries_journey(
-    generated: ModuleType,
-    clean_db: Database,
-    remote_session: Any,
-    remote_requests: list[bytes],
-    remote_advertisement: bytes,
-    remote_exchange: Any,
-    catalog: dict[str, object],
-    journey: dict[str, object],
-    proof_observations: dict[tuple[str, str], dict[str, object]],
-) -> list[dict[str, object]]:
-    records = journey["records"]
-    expected = journey["expected_observations"]
-    assert isinstance(records, dict)
-    assert isinstance(expected, dict)
-    people_records = records["people"]
-    assert isinstance(people_records, list) and len(people_records) == 2
-    people = [_sdk_queries_person(generated, record) for record in people_records]
-    employee_record = records["employee"]
-    manager_record = records["manager"]
-    assert isinstance(employee_record, dict)
-    assert isinstance(manager_record, dict)
-    employee_fields = employee_record["fields"]
-    manager_fields = manager_record["fields"]
-    assert isinstance(employee_fields, dict)
-    assert isinstance(manager_fields, dict)
-    employee = generated.Employee(
-        identifier=generated.Identifier(employee_fields["identifier"]["value"]),
-        party_name=generated.PartyName(employee_fields["party_name"]["value"]),
-        rank=generated.Rank(int(employee_fields["rank"]["value"])),
+def _sdk_queries_observe(
+    m: ModuleType, db: StepConnection, iids: dict[str, Iid], requests: Callable[[], int] | None
+) -> dict[str, dict[str, object]]:
+    """Every queries lane both connections answer, read with step statements on ``db``."""
+    person = m.Person
+    ada_or_dana = (person.identifier == "query-ada") | (person.identifier == "query-dana")
+    people = person.where(ada_or_dana)
+
+    def keys(query: Any) -> list[str]:
+        return _sdk_queries_keys(db.read(query.sort(person.identifier)))
+
+    def model_key(value: object) -> dict[str, str]:
+        return _sdk_queries_model_key(m, value)
+
+    observed: dict[str, dict[str, object]] = {}
+
+    ada = db.read(person.get("query-ada").one())
+    membership = db.read(m.Membership.where(m.Membership.iid == iids["query-membership"]).one())
+    link = db.read(m.NetworkLink.get("query-link").one())
+    scalars = {
+        "boolean": ada.val_bool,
+        "date": ada.val_date,
+        "datetime": ada.val_datetime,
+        "datetime_tz": ada.val_datetime_tz,
+        "decimal": ada.val_decimal,
+        "double": ada.val_double,
+        "duration": ada.val_duration,
+        "long": ada.score,
+        "string": ada.identifier,
+    }
+    observed["model_values_and_references"] = {
+        "aliases": [alias.value for alias in ada.aliases],
+        "key": _sdk_queries_key(ada),
+        "model": _sdk_queries_model(m, ada),
+        "nickname": ada.nickname.value,
+        "reference": model_key(membership.member),
+        "scalar_domains": [domain for domain, field in scalars.items() if field.value is not None],
+    }
+
+    observed["owner_iid_set"] = {
+        "owner_field": "score",
+        "owner_keys": keys(people.where(person.score.present())),
+        "optional_field": "nickname",
+        "optional_present_keys": keys(people.where(person.nickname.present())),
+        "iid_set_keys": keys(person.where(person.iid.in_([iids["query-ada"], iids["query-dana"]]))),
+    }
+
+    employee = m.Employee
+    staff = (employee.identifier == "query-employee") | (employee.identifier == "query-manager")
+    observed["exact_subtypes"] = {
+        "declared_model": "employee",
+        "exact": [
+            model_key(value)
+            for value in db.read(employee.exact().where(staff).sort(employee.identifier))
+        ],
+        "subtypes": [
+            model_key(value) for value in db.read(employee.where(staff).sort(employee.identifier))
+        ],
+    }
+
+    observed["scalar_boolean"] = {
+        "and_keys": keys(people.where((person.score >= 40) & (person.val_bool == True))),  # noqa: E712
+        "or_keys": keys(people),
+        "not_keys": keys(people.where(~(person.val_bool == True))),  # noqa: E712
+        "field_comparison_keys": keys(people.where(person.score >= person.score__gte)),
+    }
+
+    observed["roles"] = {
+        "membership": {
+            "relation": _sdk_queries_model(m, membership),
+            "role": "member",
+            "players": [model_key(membership.member)],
+        },
+        "network_link": {
+            "relation": _sdk_queries_model(m, link),
+            "origin": _sdk_queries_key(link.origin),
+            "destination": _sdk_queries_key(link.destination),
+            "participants": sorted(_sdk_queries_keys(link.participant)),
+        },
+    }
+
+    source = person.get("query-ada")
+    target = person.where(person.identifier == "query-dana")
+    one_hop = m.reachable(
+        source,
+        target,
+        m.NetworkLink,
+        m.NetworkLink.origin,
+        m.NetworkLink.destination,
+        minimum=1,
+        maximum=1,
     )
-    manager = generated.Manager(
-        identifier=generated.Identifier(manager_fields["identifier"]["value"]),
-        party_name=generated.PartyName(manager_fields["party_name"]["value"]),
-        rank=generated.Rank(int(manager_fields["rank"]["value"])),
-        manager_note=generated.ManagerNote(manager_fields["manager_note"]["value"]),
+    ((start, end),) = db.read(m.select(source, target.where(one_hop)))
+    left, right = person.where(ada_or_dana), person.where(ada_or_dana)
+    observed["topology"] = {
+        "reachable": [
+            {"from": _sdk_queries_key(start), "to": _sdk_queries_key(end), "max_hops": 1}
+        ],
+        "cross_join_pairs": [
+            [_sdk_queries_key(a), _sdk_queries_key(b)]
+            for a, b in db.read(m.cross(left, right).sort(left.identifier, right.identifier))
+        ],
+    }
+
+    # The link's origin with its participants collected: TypeDB orders no
+    # collected list, so the members compare as a set.
+    origin, participant = person.all(), person.all()
+    linked = m.NetworkLink.where(
+        m.NetworkLink.iid == iids["query-link"], m.NetworkLink.origin == origin
     )
-    membership = generated.Membership(member=people[0])
-    network_record = records["network_link"]
-    assert isinstance(network_record, dict)
-    network_fields = network_record["fields"]
-    assert isinstance(network_fields, dict)
-    network = generated.NetworkLink(
-        identifier=generated.Identifier(network_fields["identifier"]["value"]),
-        nickname=generated.Nickname(network_fields["nickname"]["value"]),
-        origin=people[0],
-        destination=people[1],
-        participant=people,
-    )
-
-    person_manager = generated.Person.manager(clean_db)
-    employee_manager = generated.Employee.manager(clean_db)
-    manager_manager = generated.Manager.manager(clean_db)
-    membership_manager = generated.Membership.manager(clean_db)
-    network_manager = generated.NetworkLink.manager(clean_db)
-    inserted: list[tuple[Any, Any]] = []
-    try:
-        assert person_manager.insert_many(people).items == people
-        inserted.extend((person_manager, value) for value in people)
-        assert employee_manager.insert(employee).item is employee
-        inserted.append((employee_manager, employee))
-        assert manager_manager.insert(manager).item is manager
-        inserted.append((manager_manager, manager))
-        assert membership_manager.insert(membership).item is membership
-        inserted.append((membership_manager, membership))
-        assert network_manager.insert(network).item is network
-        inserted.append((network_manager, network))
-
-        assert all(isinstance(value.iid, Iid) and value.iid for _, value in inserted)
-        person_iids = [value.iid for value in people]
-        assert all(isinstance(iid, Iid) for iid in person_iids)
-        membership_iid = membership.iid
-        network_iid = network.iid
-        assert isinstance(membership_iid, Iid) and isinstance(network_iid, Iid)
-        plan_capture = _query_plan_capture(remote_advertisement, generated)
-        if plan_capture is not None:
-            record_names = journey["create_order"]
-            assert isinstance(record_names, list)
-            for name, value in zip(
-                record_names, [*people, employee, manager, membership, network], strict=True
-            ):
-                plan_capture.record(name, str(value.iid))
-            setattr(remote_exchange, "_plan_witness", plan_capture)
-
-        def mark_plan(name: str) -> None:
-            if plan_capture is not None:
-                plan_capture.mark(name)
-
-        entity_read_after_create = person_manager.get_by_iid(person_iids[0]) is not None
-        relation_read_after_create = membership_manager.get_by_iid(membership_iid) is not None
-
-        direct_session = generated._adapters.blocking(
-            generated.Person.query(
-                clean_db,
-                resources=generated.QueryExecutionResourceLimits(**_HISTORICAL_QUERY_POLICY),
-            )
+    ((first_origin, members),) = db.read(
+        m.plan(
+            linked,
+            m.select(origin, m.collect(participant.where(linked.participant == participant))),
         )
-        direct_person = direct_session.exact(generated.Person)
-        direct_identifier = direct_person.field(generated.Person.identifier)
-        scoped = direct_identifier.eq(generated.Identifier("query-ada")) | direct_identifier.eq(
-            generated.Identifier("query-dana")
+    )
+    observed["selection_shapes"] = {
+        "positional": [_sdk_queries_key(first_origin), sorted(_sdk_queries_keys(members))],
+        "collected_distinct": len({member.iid for member in members}) == len(members),
+    }
+
+    dana = person.where(person.identifier == "query-dana").one()
+    before = requests() if requests is not None else 0
+    one = _sdk_queries_key(db.read(dana))
+    if requests is not None:
+        observed["remote_one_exchange"] = {"exchange_count": requests() - before, "terminal": "one"}
+    offset, limit = 0, 1
+    observed["terminals"] = {
+        "one": one,
+        "first": _sdk_queries_key(db.read(people.sort(person.identifier).first())),
+        "rows": _sdk_queries_keys(db.read(people.sort(person.identifier).limit(2))),
+        "page": {
+            "items": keys(people.sort(person.identifier).offset(offset).limit(limit)),
+            "offset": offset,
+            "limit": limit,
+        },
+        "count": db.read(people.count()),
+        "exists": db.read(people.exists()),
+    }
+
+    count, total, low, high, mean, median, std = db.read(
+        people.reduce(
+            m.count(),
+            m.sum_(people.score),
+            m.min_(people.score),
+            m.max_(people.score),
+            m.mean(people.score),
+            m.median(people.score),
+            m.std(people.score),
         )
-        direct_query = direct_session.select(direct_person).where(scoped)
-        direct_keys = [
-            row.identifier.value for row in direct_query.sort(direct_identifier.asc()).rows(limit=2)
+    )
+    # A step groups by values, never by a model: TypeDB's `groupby $p` has no
+    # step spelling, which the journey records as a Python gap.
+    with pytest.raises(TypeBridgeError) as by_model:
+        db.read(people.group_by(cast(Any, people)).reduce(m.count()))
+    assert by_model.value.code == "query_plan_step_value_unbound"
+    by_score = db.read(people.group_by(people.score).reduce(m.count()))
+    by_pair = db.read(people.group_by(people.score, people.score__gte).reduce(m.count()))
+
+    def bits(value: Any) -> str:
+        return struct.pack(">d", value.value).hex()
+
+    observed["grouped_reducer"] = {
+        "reducers": {
+            "count": count,
+            "sum": total.value,
+            "min": low.value,
+            "max": high.value,
+            "mean_bits": bits(mean),
+            "median_bits": bits(median),
+            "std_bits": bits(std),
+        },
+        "groups": {
+            "field": sorted(
+                ({"key": score.value, "count": n} for score, (n,) in by_score),
+                key=lambda group: group["key"],
+            ),
+            "field_tuple": sorted(
+                (
+                    {"key": [score.value, floor.value], "count": n}
+                    for (score, floor), (n,) in by_pair
+                ),
+                key=lambda group: group["key"],
+            ),
+        },
+    }
+
+    observed["hydrated_result"] = {
+        "rows": [
+            {"model": _sdk_queries_model(m, row), "roles": {"member": [model_key(row.member)]}}
+            for row in db.read(m.Membership.where(m.Membership.iid == iids["query-membership"]))
         ]
-        assert direct_keys == ["query-ada", "query-dana"]
-        direct_ada = (
-            direct_session.select(direct_person)
-            .where(direct_identifier.eq(generated.Identifier("query-ada")))
-            .one()
-        )
+    }
 
-        direct_membership_var = direct_session.exact(generated.Membership)
-        direct_member = direct_session.exact(generated.Person)
-        direct_membership = (
-            direct_session.select(direct_membership_var)
-            .match(direct_member)
-            .where(
-                direct_membership_var.iid(membership_iid),
-                direct_membership_var.role(generated.Membership.member).links(direct_member),
-                direct_member.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-            )
-            .one()
-        )
-        direct_network_var = direct_session.exact(generated.NetworkLink)
-        direct_origin = direct_session.exact(generated.Person)
-        direct_destination = direct_session.exact(generated.Person)
-        direct_network = (
-            direct_session.select(direct_network_var)
-            .match(direct_origin, direct_destination)
-            .where(
-                direct_network_var.iid(network_iid),
-                direct_network_var.role(generated.NetworkLink.origin).links(direct_origin),
-                direct_network_var.role(generated.NetworkLink.destination).links(
-                    direct_destination
-                ),
-                direct_origin.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-                direct_destination.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-dana")
-                ),
-            )
-            .one()
-        )
+    operand = 40
+    observed["scalar_domain"] = {
+        "domain": "long",
+        "operator": "gte",
+        "operand": operand,
+        "keys": keys(people.where(person.score >= operand)),
+    }
 
-        direct_owner_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(direct_person.field(generated.Person.score).is_present(), scoped)
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_optional_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(direct_person.field(generated.Person.nickname).is_present(), scoped)
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_iid_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(direct_person.iid_in(person_iids))
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-
-        direct_employee_exact = direct_session.exact(generated.Employee)
-        direct_employee_exact_id = direct_employee_exact.field(generated.Employee.identifier)
-        direct_exact_values = (
-            direct_session.select(direct_employee_exact)
-            .where(
-                direct_employee_exact_id.eq(generated.Identifier("query-employee"))
-                | direct_employee_exact_id.eq(generated.Identifier("query-manager"))
+    minimum = 30
+    qualifying = m.functions.qualifying_score
+    observed["schema_function"] = {
+        "minimum": minimum,
+        "values": [
+            row.score.value
+            for row in db.read(
+                people.where(qualifying(people, minimum) >= people.score).sort(person.identifier)
             )
-            .sort(direct_employee_exact_id.asc())
-            .rows(limit=2)
-        )
-        direct_employee_subtypes = direct_session.subtypes(generated.Employee)
-        direct_employee_subtypes_id = direct_employee_subtypes.field(generated.Employee.identifier)
-        direct_subtype_values = (
-            direct_session.select(direct_employee_subtypes)
-            .where(
-                direct_employee_subtypes_id.eq(generated.Identifier("query-employee"))
-                | direct_employee_subtypes_id.eq(generated.Identifier("query-manager"))
-            )
-            .sort(direct_employee_subtypes_id.asc())
-            .rows(limit=2)
-        )
-
-        direct_score = direct_person.field(generated.Person.score)
-        direct_score_gte = direct_person.field(generated.Person.score__gte)
-        direct_boolean = direct_person.field(generated.Person.val_bool)
-        direct_and_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(
-                scoped,
-                direct_score.ge(generated.Score(40)) & direct_boolean.eq(generated.ValBool(True)),
-            )
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_or_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(scoped)
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_not_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(scoped, ~direct_boolean.eq(generated.ValBool(True)))
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_field_comparison_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(scoped, direct_score.ge_field(direct_score_gte))
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-
-        direct_source = direct_session.exact(generated.Person)
-        direct_target = direct_session.exact(generated.Person)
-        direct_reachable = direct_session.reachable(
-            direct_source,
-            direct_target,
-            generated.NetworkLink,
-            generated.NetworkLink.origin,
-            generated.NetworkLink.destination,
-            min_depth=1,
-            max_depth=1,
-        )
-        direct_reachable_pair = (
-            direct_session.select(direct_source, direct_target)
-            .where(
-                direct_reachable,
-                direct_source.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-                direct_target.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-dana")
-                ),
-            )
-            .one()
-        )
-        direct_cross_left = direct_session.exact(generated.Person)
-        direct_cross_right = direct_session.exact(generated.Person)
-        direct_cross_left_id = direct_cross_left.field(generated.Person.identifier)
-        direct_cross_right_id = direct_cross_right.field(generated.Person.identifier)
-        direct_cross_scope = (
-            direct_cross_left_id.eq(generated.Identifier("query-ada"))
-            | direct_cross_left_id.eq(generated.Identifier("query-dana"))
-        ) & (
-            direct_cross_right_id.eq(generated.Identifier("query-ada"))
-            | direct_cross_right_id.eq(generated.Identifier("query-dana"))
-        )
-        direct_cross_pairs = [
-            [_sdk_queries_key(left), _sdk_queries_key(right)]
-            for left, right in (
-                direct_session.select(direct_cross_left, direct_cross_right)
-                .allow_cross_join(direct_cross_left, direct_cross_right)
-                .where(direct_cross_scope)
-                .sort(direct_cross_left_id.asc(), direct_cross_right_id.asc())
-                .rows(
-                    limit=4,
+        ],
+        "nested_values": [
+            row.score.value
+            for row in db.read(
+                people.where(qualifying(people, qualifying(people, minimum)) >= people.score).sort(
+                    person.identifier
                 )
             )
-        ]
+        ],
+    }
 
-        selection_link = direct_session.exact(generated.NetworkLink)
-        selection_origin = direct_session.exact(generated.Person)
-        selection_participant = direct_session.exact(generated.Person)
-        selection_predicates = (
-            selection_link.iid(network_iid),
-            selection_link.role(generated.NetworkLink.origin).links(selection_origin),
-            selection_link.role(generated.NetworkLink.participant).links(selection_participant),
-        )
-        direct_positional_page = (
-            direct_session.select(
-                selection_origin,
-                selection_participant.collect()
-                .distinct()
-                .sort(selection_participant.field(generated.Person.identifier).asc()),
-            )
-            .match(selection_link)
-            .where(*selection_predicates)
-            .sort(selection_origin.field(generated.Person.identifier).asc())
-            .page_by(
-                selection_origin,
-                limit=1,
-                include_total=True,
-            )
-        )
-        assert direct_positional_page.total == 1
-        assert len(direct_positional_page.items) == 1
-        positional_origin, positional_participants = direct_positional_page.items[0]
-        direct_selection = {
-            "positional": [
-                _sdk_queries_key(positional_origin),
-                _sdk_queries_keys(tuple(positional_participants)),
+    observed["resource_limits"] = _sdk_queries_resource_limits(m, db, iids["query-membership"])
+    return observed
+
+
+def _sdk_queries_python_expected(journey: dict[str, object]) -> dict[str, object]:
+    """The journey's observations less the fields Python records as gaps."""
+    expected = json.loads(json.dumps(journey["expected_observations"]))
+    gaps = journey["binding_gaps"]
+    assert isinstance(expected, dict) and isinstance(gaps, list)
+    for gap in gaps:
+        if "python" not in gap["bindings"]:
+            continue
+        *parents, field = gap["path"].split("/")[1:]
+        if not gap["path"]:
+            expected[gap["observation_ref"]] = {}
+            continue
+        owner = expected[gap["observation_ref"]]
+        for token in parents:
+            owner = owner[token]
+        del owner[field]
+    return expected
+
+
+def test_sdk_queries_journey_live(
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path
+) -> None:
+    """The queries journey on step statements, direct and over the proxy.
+
+    Each connection reads the journey's records with steps; both must answer
+    what the journey expects, less the fields Python records as gaps. With
+    ``TYPE_BRIDGE_SDK_QUERIES_REPORT`` set, the answers and the proof
+    fragments become Python's conformance report.
+    """
+    m = generated_models
+    catalog_raw, catalog = _load_json_object(SDK_QUERIES_CATALOG)
+    journey_raw, journey = _load_json_object(SDK_QUERIES_JOURNEY)
+    fixture = catalog["fixture"]
+    assert isinstance(fixture, dict)
+    assert journey["format"] == "typebridge.sdk-queries-journey/v1"
+    assert (journey["fixture_id"], journey["version"]) == (fixture["id"], fixture["version"])
+    expected = _sdk_queries_python_expected(journey)
+    records = journey["records"]
+    assert isinstance(records, dict)
+
+    models = {
+        "person": m.Person,
+        "employee": m.Employee,
+        "manager": m.Manager,
+        "membership": m.Membership,
+        "network-link": m.NetworkLink,
+    }
+
+    def fields(record: dict[str, Any]) -> dict[str, object]:
+        values: dict[str, object] = {}
+        for name, field in record.get("fields", {}).items():
+            if isinstance(field, list):
+                values[name] = [member["value"] for member in field]
+            elif field["kind"] == "long":
+                values[name] = int(field["value"])
+            elif field["kind"] == "double":
+                values[name] = struct.unpack(">d", bytes.fromhex(field["bits"]))[0]
+            elif field["kind"] == "decimal":
+                values[name] = Decimal(field["value"])
+            elif field["kind"] in ("date", "datetime", "datetime_tz"):
+                values[name] = field["value"]
+            elif field["kind"] == "duration":
+                values[name] = timedelta(seconds=int(field["value"][2:-1]))
+            else:
+                values[name] = field["value"]
+        for role, players in record.get("roles", {}).items():
+            bound = [models[player["model"]].get(player["key"]) for player in players]
+            values[role] = bound if len(bound) > 1 else bound[0]
+        return values
+
+    people = records["people"]
+    assert isinstance(people, list)
+    inserts = dict(
+        zip(
+            journey["create_order"],
+            [
+                *people,
+                *(records[name] for name in ("employee", "manager", "membership", "network_link")),
             ],
-            "collected_distinct": len({value.iid for value in positional_participants})
-            == len(positional_participants),
-        }
+            strict=True,
+        )
+    )
 
-        direct_dana = (
-            direct_session.select(direct_person)
-            .where(direct_identifier.eq(generated.Identifier("query-dana")))
-            .one()
+    with ExitStack() as stack:
+        db = m.connect(_direct_policy(m, clean_db))
+        stack.callback(db.close)
+        iids: dict[str, Iid] = {}
+        for name, record in inserts.items():
+            (row,) = db.write(models[record["model"]].insert(**fields(record)))
+            iids[name] = row.iid
+            _model_plan_identity(name, row.iid)
+        ada = m.Person.where(m.Person.iid == iids["query-ada"])
+        membership = m.Membership.where(m.Membership.iid == iids["query-membership"])
+        read_after_create = (db.read(ada.exists()), db.read(membership.one()).member)
+
+        direct = _sdk_queries_observe(m, db, iids, None)
+        trace = tmp_path / "requests.jsonl"
+        proxy = m.connect_proxy(
+            stack.enter_context(_generated_proxy_server(clean_db, m, tmp_path, trace))
         )
-        direct_first = direct_query.sort(direct_identifier.asc()).first()
-        direct_page = direct_query.sort(direct_identifier.asc()).page_by(
-            direct_person,
-            limit=1,
-            include_total=True,
-        )
-        direct_terminals = {
-            "one": _sdk_queries_key(direct_dana),
-            "first": _sdk_queries_key(direct_first),
-            "rows": direct_keys,
-            "page": {
-                "items": _sdk_queries_keys(tuple(direct_page.items)),
-                "offset": direct_page.offset,
-                "limit": direct_page.limit,
-            },
-            "count": direct_query.count_by(direct_person),
-            "exists": direct_query.exists_by(direct_person),
-        }
+
+        def requests() -> int:
+            return sum(
+                json.loads(line)["event"] == "request" for line in trace.read_text().splitlines()
+            )
+
+        remote = _sdk_queries_observe(m, proxy, iids, requests)
+        exchange = remote.pop("remote_one_exchange")
+
         # A step one() over Ada and Dana answers two rows; the capture build
         # records its plan for the twin.
-        steps = importlib.import_module(generated.__name__.removesuffix("._legacy"))
-        two_people = steps.Person.where(steps.Person.iid.in_(person_iids))
         _model_plan_mark("structured_query_diagnostic.one")
-        try:
-            clean_db.read(two_people.one())
-        except TypeBridgeError as error:
-            structured_query_diagnostic = _sdk_queries_cardinality_diagnostic(error)
-        else:
-            raise AssertionError("queries step one() accepted two rows")
-        finally:
-            _model_plan_mark()
+        with pytest.raises(TypeBridgeError) as two_rows:
+            db.read(m.Person.where(m.Person.iid.in_([iids["query-ada"], iids["query-dana"]])).one())
+        _model_plan_mark()
 
-        direct_scalar_domain_keys = _sdk_queries_keys(
-            direct_session.select(direct_person)
-            .where(scoped, direct_score.ge(generated.Score(40)))
-            .sort(direct_identifier.asc())
-            .rows(limit=2)
-        )
-        direct_reducers = _sdk_queries_reducers(
-            generated,
-            direct_session,
-            direct_query,
-            direct_person,
-        )
-        assert direct_reducers == expected["grouped_reducer"]
+        for name in journey["cleanup_order"]:
+            model = models[inserts[name]["model"]]
+            assert db.write(model.where(model.iid == iids[name]).delete().count()) == 1
+        deleted = (db.read(ada.exists()), db.read(membership.exists()))
 
-        direct_minimum = generated.integer_input(direct_session, generated.Score(30))
-        direct_call = generated.qualifying_score(
-            direct_session,
-            direct_person,
-            direct_minimum,
-        )
-        direct_function_values = [
-            row.score.value
-            for row in direct_query.where(direct_call.ge_field(direct_score))
-            .sort(direct_identifier.asc())
-            .rows(
-                limit=2,
-            )
-        ]
-        direct_nested = generated.qualifying_score(
-            direct_session,
-            direct_person,
-            direct_call,
-        )
-        direct_nested_function_values = [
-            row.score.value
-            for row in direct_query.where(direct_nested.ge_field(direct_score))
-            .sort(direct_identifier.asc())
-            .rows(
-                limit=2,
-            )
-        ]
-        assert direct_function_values == expected["schema_function"]["values"]
-
-        remote_person = remote_session.exact(generated.Person)
-        remote_identifier = remote_person.field(generated.Person.identifier)
-        remote_scoped = remote_identifier.eq(
-            generated.Identifier("query-ada")
-        ) | remote_identifier.eq(generated.Identifier("query-dana"))
-        remote_query = remote_session.select(remote_person).where(remote_scoped)
-        mark_plan("terminals.rows")
-        remote_keys = [
-            row.identifier.value
-            for row in asyncio.run(remote_query.sort(remote_identifier.asc()).rows(limit=2))
-        ]
-        assert remote_keys == direct_keys
-        mark_plan("model_values_and_references.person")
-        remote_ada = asyncio.run(
-            remote_session.select(remote_person)
-            .where(remote_identifier.eq(generated.Identifier("query-ada")))
-            .one()
-        )
-
-        remote_membership_var = remote_session.exact(generated.Membership)
-        remote_member = remote_session.exact(generated.Person)
-        mark_plan("roles.membership")
-        remote_membership = asyncio.run(
-            remote_session.select(remote_membership_var)
-            .match(remote_member)
-            .where(
-                remote_membership_var.iid(membership_iid),
-                remote_membership_var.role(generated.Membership.member).links(remote_member),
-                remote_member.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-            )
-            .one()
-        )
-        remote_network_var = remote_session.exact(generated.NetworkLink)
-        remote_origin = remote_session.exact(generated.Person)
-        remote_destination = remote_session.exact(generated.Person)
-        mark_plan("roles.network")
-        remote_network = asyncio.run(
-            remote_session.select(remote_network_var)
-            .match(remote_origin, remote_destination)
-            .where(
-                remote_network_var.iid(network_iid),
-                remote_network_var.role(generated.NetworkLink.origin).links(remote_origin),
-                remote_network_var.role(generated.NetworkLink.destination).links(
-                    remote_destination
-                ),
-                remote_origin.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-                remote_destination.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-dana")
-                ),
-            )
-            .one()
-        )
-
-        mark_plan("owner_iid_set.owner_keys")
-        remote_owner_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_person.field(generated.Person.score).is_present(), remote_scoped)
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        mark_plan("owner_iid_set.optional_present_keys")
-        remote_optional_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_person.field(generated.Person.nickname).is_present(), remote_scoped)
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        mark_plan("owner_iid_set.iid_set_keys")
-        remote_iid_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_person.iid_in(person_iids))
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-
-        remote_employee_exact = remote_session.exact(generated.Employee)
-        remote_employee_exact_id = remote_employee_exact.field(generated.Employee.identifier)
-        mark_plan("exact_subtypes.exact")
-        remote_exact_values = asyncio.run(
-            remote_session.select(remote_employee_exact)
-            .where(
-                remote_employee_exact_id.eq(generated.Identifier("query-employee"))
-                | remote_employee_exact_id.eq(generated.Identifier("query-manager"))
-            )
-            .sort(remote_employee_exact_id.asc())
-            .rows(limit=2)
-        )
-        remote_employee_subtypes = remote_session.subtypes(generated.Employee)
-        remote_employee_subtypes_id = remote_employee_subtypes.field(generated.Employee.identifier)
-        mark_plan("exact_subtypes.subtypes")
-        remote_subtype_values = asyncio.run(
-            remote_session.select(remote_employee_subtypes)
-            .where(
-                remote_employee_subtypes_id.eq(generated.Identifier("query-employee"))
-                | remote_employee_subtypes_id.eq(generated.Identifier("query-manager"))
-            )
-            .sort(remote_employee_subtypes_id.asc())
-            .rows(limit=2)
-        )
-
-        remote_score = remote_person.field(generated.Person.score)
-        remote_score_gte = remote_person.field(generated.Person.score__gte)
-        remote_boolean = remote_person.field(generated.Person.val_bool)
-        mark_plan("scalar_boolean.and")
-        remote_and_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(
-                    remote_scoped,
-                    remote_score.ge(generated.Score(40))
-                    & remote_boolean.eq(generated.ValBool(True)),
-                )
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        mark_plan("scalar_boolean.or")
-        remote_or_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_scoped)
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        mark_plan("scalar_boolean.not")
-        remote_not_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_scoped, ~remote_boolean.eq(generated.ValBool(True)))
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        mark_plan("scalar_boolean.field_comparison")
-        remote_field_comparison_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_scoped, remote_score.ge_field(remote_score_gte))
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-
-        remote_source = remote_session.exact(generated.Person)
-        remote_target = remote_session.exact(generated.Person)
-        remote_reachable = remote_session.reachable(
-            remote_source,
-            remote_target,
-            generated.NetworkLink,
-            generated.NetworkLink.origin,
-            generated.NetworkLink.destination,
-            min_depth=1,
-            max_depth=1,
-        )
-        mark_plan("topology.reachable")
-        remote_reachable_pair = asyncio.run(
-            remote_session.select(remote_source, remote_target)
-            .where(
-                remote_reachable,
-                remote_source.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-ada")
-                ),
-                remote_target.field(generated.Person.identifier).eq(
-                    generated.Identifier("query-dana")
-                ),
-            )
-            .one()
-        )
-        remote_cross_left = remote_session.exact(generated.Person)
-        remote_cross_right = remote_session.exact(generated.Person)
-        remote_cross_left_id = remote_cross_left.field(generated.Person.identifier)
-        remote_cross_right_id = remote_cross_right.field(generated.Person.identifier)
-        remote_cross_scope = (
-            remote_cross_left_id.eq(generated.Identifier("query-ada"))
-            | remote_cross_left_id.eq(generated.Identifier("query-dana"))
-        ) & (
-            remote_cross_right_id.eq(generated.Identifier("query-ada"))
-            | remote_cross_right_id.eq(generated.Identifier("query-dana"))
-        )
-        mark_plan("topology.cross_join")
-        remote_cross_pairs = [
-            [_sdk_queries_key(left), _sdk_queries_key(right)]
-            for left, right in asyncio.run(
-                remote_session.select(remote_cross_left, remote_cross_right)
-                .allow_cross_join(remote_cross_left, remote_cross_right)
-                .where(remote_cross_scope)
-                .sort(remote_cross_left_id.asc(), remote_cross_right_id.asc())
-                .rows(
-                    limit=4,
-                )
-            )
-        ]
-
-        remote_selection_link = remote_session.exact(generated.NetworkLink)
-        remote_selection_origin = remote_session.exact(generated.Person)
-        remote_selection_participant = remote_session.exact(generated.Person)
-        remote_selection_predicates = (
-            remote_selection_link.iid(network_iid),
-            remote_selection_link.role(generated.NetworkLink.origin).links(remote_selection_origin),
-            remote_selection_link.role(generated.NetworkLink.participant).links(
-                remote_selection_participant
-            ),
-        )
-        mark_plan("selection_shapes.positional")
-        remote_positional_page = asyncio.run(
-            remote_session.select(
-                remote_selection_origin,
-                remote_selection_participant.collect()
-                .distinct()
-                .sort(remote_selection_participant.field(generated.Person.identifier).asc()),
-            )
-            .match(remote_selection_link)
-            .where(*remote_selection_predicates)
-            .sort(remote_selection_origin.field(generated.Person.identifier).asc())
-            .page_by(
-                remote_selection_origin,
-                limit=1,
-                include_total=True,
-            )
-        )
-        assert remote_positional_page.total == 1
-        assert len(remote_positional_page.items) == 1
-        remote_positional_origin, remote_positional_participants = remote_positional_page.items[0]
-        remote_selection = {
-            "positional": [
-                _sdk_queries_key(remote_positional_origin),
-                _sdk_queries_keys(tuple(remote_positional_participants)),
-            ],
-            "collected_distinct": len({value.iid for value in remote_positional_participants})
-            == len(remote_positional_participants),
-        }
-
-        requests_before_one = len(remote_requests)
-        mark_plan("terminals.one")
-        remote_dana = asyncio.run(
-            remote_session.select(remote_person)
-            .where(remote_identifier.eq(generated.Identifier("query-dana")))
-            .one()
-        )
-        remote_one_exchange = len(remote_requests) - requests_before_one
-        mark_plan("terminals.first")
-        remote_first = asyncio.run(remote_query.sort(remote_identifier.asc()).first())
-        mark_plan("terminals.page")
-        remote_page = asyncio.run(
-            remote_query.sort(remote_identifier.asc()).page_by(
-                remote_person,
-                limit=1,
-                include_total=True,
-            )
-        )
-        mark_plan("terminals.count")
-        remote_count = asyncio.run(remote_query.count_by(remote_person))
-        mark_plan("terminals.exists")
-        remote_exists = asyncio.run(remote_query.exists_by(remote_person))
-        remote_terminals = {
-            "one": _sdk_queries_key(remote_dana),
-            "first": _sdk_queries_key(remote_first),
-            "rows": remote_keys,
-            "page": {
-                "items": _sdk_queries_keys(tuple(remote_page.items)),
-                "offset": remote_page.offset,
-                "limit": remote_page.limit,
-            },
-            "count": remote_count,
-            "exists": remote_exists,
-        }
-
-        mark_plan("scalar_domain.rows")
-        remote_scalar_domain_keys = _sdk_queries_keys(
-            asyncio.run(
-                remote_session.select(remote_person)
-                .where(remote_scoped, remote_score.ge(generated.Score(40)))
-                .sort(remote_identifier.asc())
-                .rows(limit=2)
-            )
-        )
-        if plan_capture is not None:
-            plan_capture.stop()
-        remote_reducers = _sdk_queries_reducers(
-            generated,
-            remote_session,
-            generated._adapters.blocking(remote_query),
-            remote_person,
-            mark_plan,
-        )
-        assert remote_reducers == direct_reducers
-
-        remote_minimum = generated.integer_input(remote_session, generated.Score(30))
-        remote_call = generated.qualifying_score(
-            remote_session,
-            remote_person,
-            remote_minimum,
-        )
-        mark_plan("schema_function.simple")
-        remote_function_values = [
-            row.score.value
-            for row in asyncio.run(
-                remote_query.where(remote_call.ge_field(remote_score))
-                .sort(remote_identifier.asc())
-                .rows(
-                    limit=2,
-                )
-            )
-        ]
-        assert remote_function_values == direct_function_values
-        remote_nested = generated.qualifying_score(
-            remote_session,
-            remote_person,
-            remote_call,
-        )
-        mark_plan("schema_function.nested")
-        remote_nested_function_values = [
-            row.score.value
-            for row in asyncio.run(
-                remote_query.where(remote_nested.ge_field(remote_score))
-                .sort(remote_identifier.asc())
-                .rows(
-                    limit=2,
-                )
-            )
-        ]
-        assert remote_nested_function_values == direct_nested_function_values
-
-        direct_model_values = _sdk_queries_person_values(generated, direct_ada, direct_membership)
-        remote_model_values = _sdk_queries_person_values(generated, remote_ada, remote_membership)
-        assert remote_model_values == direct_model_values
-        owner_iid_set_direct = {
-            "owner_field": "score",
-            "owner_keys": direct_owner_keys,
-            "optional_field": "nickname",
-            "optional_present_keys": direct_optional_keys,
-            "iid_set_keys": direct_iid_keys,
-        }
-        owner_iid_set_remote = {
-            "owner_field": "score",
-            "owner_keys": remote_owner_keys,
-            "optional_field": "nickname",
-            "optional_present_keys": remote_optional_keys,
-            "iid_set_keys": remote_iid_keys,
-        }
-        assert owner_iid_set_remote == owner_iid_set_direct
-        exact_subtypes_direct: dict[str, object] = {
-            "declared_model": "employee",
-            "exact": [_sdk_queries_model_key(generated, value) for value in direct_exact_values],
-            "subtypes": [
-                _sdk_queries_model_key(generated, value) for value in direct_subtype_values
-            ],
-        }
-        exact_subtypes_remote: dict[str, object] = {
-            "declared_model": "employee",
-            "exact": [_sdk_queries_model_key(generated, value) for value in remote_exact_values],
-            "subtypes": [
-                _sdk_queries_model_key(generated, value) for value in remote_subtype_values
-            ],
-        }
-        assert exact_subtypes_remote == exact_subtypes_direct
-        scalar_boolean_direct: dict[str, object] = {
-            "and_keys": direct_and_keys,
-            "or_keys": direct_or_keys,
-            "not_keys": direct_not_keys,
-            "field_comparison_keys": direct_field_comparison_keys,
-        }
-        scalar_boolean_remote: dict[str, object] = {
-            "and_keys": remote_and_keys,
-            "or_keys": remote_or_keys,
-            "not_keys": remote_not_keys,
-            "field_comparison_keys": remote_field_comparison_keys,
-        }
-        assert scalar_boolean_remote == scalar_boolean_direct
-        direct_roles = _sdk_queries_role_observation(generated, direct_membership, direct_network)
-        remote_roles = _sdk_queries_role_observation(generated, remote_membership, remote_network)
-        assert remote_roles == direct_roles
-        topology_direct = {
-            "reachable": [
-                {
-                    "from": _sdk_queries_key(direct_reachable_pair[0]),
-                    "to": _sdk_queries_key(direct_reachable_pair[1]),
-                    "max_hops": 1,
-                }
-            ],
-            "cross_join_pairs": direct_cross_pairs,
-        }
-        topology_remote = {
-            "reachable": [
-                {
-                    "from": _sdk_queries_key(remote_reachable_pair[0]),
-                    "to": _sdk_queries_key(remote_reachable_pair[1]),
-                    "max_hops": 1,
-                }
-            ],
-            "cross_join_pairs": remote_cross_pairs,
-        }
-        assert topology_remote == topology_direct
-        assert remote_selection == direct_selection
-        assert remote_terminals == direct_terminals
-        direct_hydrated = _sdk_queries_hydrated_result(generated, direct_membership)
-        remote_hydrated = _sdk_queries_hydrated_result(generated, remote_membership)
-        assert remote_hydrated == direct_hydrated
-        scalar_domain_direct = {
-            "domain": "long",
-            "operator": "gte",
-            "operand": 40,
-            "keys": direct_scalar_domain_keys,
-        }
-        scalar_domain_remote = {
-            "domain": "long",
-            "operator": "gte",
-            "operand": 40,
-            "keys": remote_scalar_domain_keys,
-        }
-        assert scalar_domain_remote == scalar_domain_direct
-        assert remote_one_exchange == 1
-        if plan_capture is not None:
-            plan_capture.stop()
-        resource_limits = _sdk_queries_resource_limits(
-            generated,
-            clean_db,
-            remote_advertisement,
-            remote_exchange,
-            membership_iid,
-        )
-
-        observed: dict[tuple[str, str], dict[str, object]] = {}
-        observed[("model_values_and_references", "direct_runtime")] = direct_model_values
-        observed[("model_values_and_references", "remote_runtime")] = remote_model_values
-        observed[("owner_iid_set", "direct_runtime")] = owner_iid_set_direct
-        observed[("owner_iid_set", "remote_runtime")] = owner_iid_set_remote
-        observed[("exact_subtypes", "direct_runtime")] = exact_subtypes_direct
-        observed[("exact_subtypes", "remote_runtime")] = exact_subtypes_remote
-        observed[("scalar_boolean", "direct_runtime")] = scalar_boolean_direct
-        observed[("scalar_boolean", "remote_runtime")] = scalar_boolean_remote
-        observed[("roles", "direct_runtime")] = direct_roles
-        observed[("roles", "remote_runtime")] = remote_roles
-        observed[("topology", "direct_runtime")] = topology_direct
-        observed[("topology", "remote_runtime")] = topology_remote
-        observed[("selection_shapes", "direct_runtime")] = direct_selection
-        observed[("selection_shapes", "remote_runtime")] = remote_selection
-        observed[("terminals", "direct_runtime")] = direct_terminals
-        observed[("terminals", "remote_runtime")] = remote_terminals
-        observed[("grouped_reducer", "direct_runtime")] = direct_reducers
-        observed[("grouped_reducer", "remote_runtime")] = remote_reducers
-        observed[("remote_one_exchange", "remote_runtime")] = {
-            "exchange_count": remote_one_exchange,
-            "terminal": "one",
-        }
-        observed[("hydrated_result", "direct_runtime")] = direct_hydrated
-        observed[("hydrated_result", "remote_runtime")] = remote_hydrated
-        observed[("scalar_domain", "direct_runtime")] = scalar_domain_direct
-        observed[("scalar_domain", "remote_runtime")] = scalar_domain_remote
-        observed[("schema_function", "direct_runtime")] = {
-            "minimum": 30,
-            "values": direct_function_values,
-            "nested_values": direct_nested_function_values,
-        }
-        observed[("schema_function", "remote_runtime")] = {
-            "minimum": 30,
-            "values": remote_function_values,
-            "nested_values": remote_nested_function_values,
-        }
-        observed[("structured_query_diagnostic", "diagnostic")] = structured_query_diagnostic
-        observed[("resource_limits", "direct_runtime")] = resource_limits
-        observed[("resource_limits", "remote_runtime")] = resource_limits
-        assert len(observed) == 28, "queries must measure exactly 28 pre-cleanup live lanes"
-        assert len(proof_observations) == 3
-        overlap = set(observed).intersection(proof_observations)
-        assert not overlap, f"queries proof fragments duplicate live lanes: {sorted(overlap)!r}"
-        observed.update(proof_observations)
-        assert len(observed) == 31
-        if plan_capture is not None:
-            plan_capture.finish()
-            setattr(remote_exchange, "_plan_witness", None)
-    finally:
-        cleanup_failures: list[BaseException] = []
-        for owner, value in reversed(inserted):
-            try:
-                owner.delete(value)
-            except BaseException as error:
-                cleanup_failures.append(error)
-        if cleanup_failures:
-            raise cleanup_failures[0]
-
-    entity_deleted = person_manager.get_by_iid(person_iids[0]) is None
-    relation_deleted = membership_manager.get_by_iid(membership_iid) is None
+    assert remote == direct
+    observed: dict[tuple[str, str], dict[str, object]] = {}
+    for ref, value in direct.items():
+        observed[(ref, "direct_runtime")] = value
+        observed[(ref, "remote_runtime")] = value
+    observed[("remote_one_exchange", "remote_runtime")] = exchange
+    observed[("structured_query_diagnostic", "diagnostic")] = _sdk_queries_cardinality_diagnostic(
+        two_rows.value
+    )
+    ada_record = inserts["query-ada"]
     observed[("entity_lifecycle", "direct_runtime")] = {
-        "created": True,
-        "deleted": entity_deleted,
-        "key": _sdk_queries_key(people[0]),
-        "model": _sdk_queries_model(generated, people[0]),
-        "read_after_create": entity_read_after_create,
+        "created": isinstance(iids["query-ada"], Iid),
+        "deleted": deleted[0] is False,
+        "key": ada_record["fields"]["identifier"]["value"],
+        "model": ada_record["model"],
+        "read_after_create": read_after_create[0],
     }
     observed[("relation_lifecycle", "direct_runtime")] = {
-        "created": True,
-        "deleted": relation_deleted,
-        "model": _sdk_queries_model(generated, membership),
-        "player_key": _sdk_queries_key(people[0]),
+        "created": isinstance(iids["query-membership"], Iid),
+        "deleted": deleted[1] is False,
+        "model": inserts["query-membership"]["model"],
+        "player_key": _sdk_queries_key(read_after_create[1]),
         "role": "member",
     }
-    assert len(observed) == 33, "queries requires 30 live and 3 proof lanes"
-    return _sdk_results(catalog, journey, observed)
+    for (ref, _), value in observed.items():
+        assert value == expected[ref], ref
+    assert len(observed) == 30, "queries measures 30 live lanes"
 
-
-def _capture_v2_exchange(request: bytes, reply: bytes, advertisement: bytes) -> None:
-    destination = os.environ.get("TYPE_BRIDGE_CAPTURE_DIRECTORY")
-    if destination is None:
+    report_path = os.environ.get("TYPE_BRIDGE_SDK_QUERIES_REPORT")
+    if report_path is None:
         return
-    wire = json.loads(request)
-    assert wire["format"] == "typebridge.query-remote-request/v2"
-    plan = wire["plan"]
-    terminal = plan.get("compatibility", {}).get("model_query", {})
-    if terminal.get("kind") == "page":
-        name = "page-with-total" if terminal["include_total"] else "page-without-total"
-    elif any(
-        pattern.get("kind") == "isa"
-        and pattern["type_id"]["label"] == "party"
-        and pattern["include_subtypes"]
-        for stage in plan["pipeline"]
-        if stage["kind"] == "match"
-        for pattern in stage["patterns"]
-    ):
-        name = "abstract-party"
-    else:
-        return
-    directory = Path(destination) / name
-    directory.mkdir(parents=True, exist_ok=True)
-    if (directory / "request.json").exists():
-        return
-    for filename, data in [
-        ("advertisement.json", advertisement),
-        ("request.json", request),
-        ("reply.json", reply),
-    ]:
-        (directory / filename).write_bytes(data)
+    identity = _requested_sdk_profile(
+        "queries", _generated_profile(m), clean_db.detected_server_version()
+    )
+    proofs = _load_sdk_queries_proof_observations(identity.semantic_profile)
+    assert len(proofs) == 3 and not set(proofs) & set(observed)
+    observed |= proofs
+    _publish_sdk_report(
+        report_path,
+        _sdk_queries_report(
+            m,
+            identity,
+            catalog_raw,
+            catalog,
+            journey_raw,
+            _sdk_results(catalog, expected, observed),
+        ),
+    )
 
 
 def _free_port() -> int:
@@ -2082,7 +1234,7 @@ def _acceptance_contract(database: Database) -> tuple[Path, Path, str]:
 
 
 @pytest.fixture
-def generated_package(
+def generated_root(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     clean_db: Database,
@@ -2114,7 +1266,7 @@ def generated_package(
                 raise AssertionError(f"supplied generated Python fixture is incomplete: {required}")
     monkeypatch.syspath_prepend(str(stage))
     importlib.invalidate_caches()
-    generated = importlib.import_module("generated_package._legacy")
+    generated = importlib.import_module("generated_package")
     generated_semantics = json.loads(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON)
     assert generated_semantics["semantic_profile"] == semantic_profile
     try:
@@ -2123,6 +1275,12 @@ def generated_package(
         for module_name in tuple(sys.modules):
             if module_name == "generated_package" or module_name.startswith("generated_package."):
                 del sys.modules[module_name]
+
+
+@pytest.fixture
+def generated_package(generated_root: ModuleType) -> ModuleType:
+    """The generated package's legacy query family."""
+    return importlib.import_module(f"{generated_root.__name__}._legacy")
 
 
 @pytest.fixture
@@ -2180,11 +1338,11 @@ def sdk_models_package(
 
 
 @pytest.fixture
-def generated_models(clean_db: Database, generated_package: ModuleType) -> ModuleType:
+def generated_models(clean_db: Database, generated_root: ModuleType) -> ModuleType:
     """The generated package's public root, over a database holding its provider schema."""
     _, provider_schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
-    return importlib.import_module("generated_package")
+    return generated_root
 
 
 def _direct_policy(m: ModuleType, db: Database, **options: object) -> Any:
@@ -4613,30 +3771,7 @@ def test_generated_projection_round_trips_live_models(
     generated_package: ModuleType,
 ) -> None:
     generated = generated_package
-    _, provider_schema, semantic_profile = _acceptance_contract(clean_db)
-    sdk_queries_report_path = os.environ.get("TYPE_BRIDGE_SDK_QUERIES_REPORT")
-    sdk_queries_catalog_raw: bytes | None = None
-    sdk_queries_catalog: dict[str, object] | None = None
-    sdk_queries_journey_raw: bytes | None = None
-    sdk_queries_journey: dict[str, object] | None = None
-    sdk_queries_results: list[dict[str, object]] | None = None
-    sdk_queries_proof_observations: dict[tuple[str, str], dict[str, object]] | None = None
-    sdk_queries_identity: Any = None
-    if sdk_queries_report_path is not None:
-        sdk_queries_identity = _requested_sdk_profile(
-            "queries", semantic_profile, clean_db.detected_server_version()
-        )
-        _validate_sdk_report_path(sdk_queries_report_path)
-        sdk_queries_catalog_raw, sdk_queries_catalog = _load_json_object(SDK_QUERIES_CATALOG)
-        sdk_queries_journey_raw, sdk_queries_journey = _load_json_object(SDK_QUERIES_JOURNEY)
-        sdk_queries_proof_observations = _load_sdk_queries_proof_observations(
-            sdk_queries_identity.semantic_profile
-        )
-        assert sdk_queries_journey["format"] == "typebridge.sdk-queries-journey/v1"
-        sdk_queries_fixture = sdk_queries_catalog["fixture"]
-        assert isinstance(sdk_queries_fixture, dict)
-        assert sdk_queries_journey["fixture_id"] == sdk_queries_fixture["id"]
-        assert sdk_queries_journey["version"] == sdk_queries_fixture["version"]
+    _, provider_schema, _ = _acceptance_contract(clean_db)
     clean_db.execute_query(provider_schema.read_text(encoding="utf-8"), transaction_type="schema")
 
     runtime_projection = json.loads(generated.RUNTIME_PROJECTION_JSON)
@@ -5538,9 +4673,6 @@ def test_generated_projection_round_trips_live_models(
 
         async def exchange(request: bytes) -> bytes:
             remote_requests.append(request)
-            capture = getattr(exchange, "_plan_witness", None)
-            if capture is not None:
-                capture.exchange(request)
 
             def post() -> bytes:
                 http_request = urllib_request.Request(
@@ -5552,9 +4684,7 @@ def test_generated_projection_round_trips_live_models(
                 with urllib_request.urlopen(http_request, timeout=30) as response:
                     return response.read()
 
-            reply = await asyncio.to_thread(post)
-            _capture_v2_exchange(request, reply, advertisement)
-            return reply
+            return await asyncio.to_thread(post)
 
         remote_session = generated.QuerySession(
             generated.ExchangeConnection(advertisement, exchange),
@@ -5919,22 +5049,6 @@ def test_generated_projection_round_trips_live_models(
                 ceiling_refusal.value.details,
             ) == program_results[0]["limit_refusal"]
 
-        if sdk_queries_catalog is not None and sdk_queries_journey is not None:
-            assert sdk_queries_proof_observations is not None
-            sdk_queries_results = _run_sdk_queries_journey(
-                generated,
-                clean_db,
-                remote_session,
-                remote_requests,
-                advertisement,
-                exchange,
-                sdk_queries_catalog,
-                sdk_queries_journey,
-                sdk_queries_proof_observations,
-            )
-        if (capture_directory := os.environ.get("TYPE_BRIDGE_CAPTURE_DIRECTORY")) is not None:
-            for name in ["page-with-total", "page-without-total", "abstract-party"]:
-                assert (Path(capture_directory) / name / "reply.json").is_file()
     finally:
         server.terminate()
         try:
@@ -5973,23 +5087,6 @@ def test_generated_projection_round_trips_live_models(
     assert network_manager.get_by_iid(network.iid) is None
     person_manager.delete(transaction_person)
     assert person_manager.get_by_iid(transaction_person.iid) is None
-
-    if sdk_queries_report_path is not None:
-        assert sdk_queries_catalog_raw is not None
-        assert sdk_queries_catalog is not None
-        assert sdk_queries_journey_raw is not None
-        assert sdk_queries_results is not None
-        _publish_sdk_report(
-            sdk_queries_report_path,
-            _sdk_queries_report(
-                generated,
-                sdk_queries_identity,
-                sdk_queries_catalog_raw,
-                sdk_queries_catalog,
-                sdk_queries_journey_raw,
-                sdk_queries_results,
-            ),
-        )
 
 
 def test_generated_direct_connection_answer_ceiling_live(

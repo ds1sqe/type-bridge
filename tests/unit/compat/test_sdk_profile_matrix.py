@@ -68,7 +68,9 @@ def _reports(module: ModuleType, contracts: Any, profile: str) -> dict[str, dict
             {
                 "capability_id": contracts.cases[case_id]["capability"]["id"],
                 "case_id": case_id,
-                "observation": copy.deepcopy(expected[observation_ref]),
+                "observation": module._less_gaps(
+                    contracts, observation_ref, copy.deepcopy(expected[observation_ref]), binding
+                ),
                 "outcome": "passed",
                 "proof_kind": proof_kind,
             }

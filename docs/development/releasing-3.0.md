@@ -150,7 +150,7 @@ root = Path(os.environ['GITHUB_WORKSPACE'])
 workflow = yaml.safe_load((root / '.github/workflows/release.yml').read_text())
 selected = {
     'Run exact-wheel generated Python application',
-    'Require both generated Python journeys',
+    'Require the generated Python journeys',
     'Run exact-package generated Node application',
 }
 steps = [s for s in workflow['jobs']['accept-live-artifact-parity']['steps']

@@ -304,7 +304,7 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
             "-q",
             "-m",
             "integration",
-            "tests/integration/schema/test_generated_projection_live.py::test_generated_projection_round_trips_live_models",
+            "tests/integration/schema/test_generated_projection_live.py::test_sdk_queries_journey_live",
         ],
         env=python_env,
     )
@@ -357,6 +357,8 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
     profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
     capture = directory / "capture"
     for binding in BINDINGS:
+        # A producer on steps witnesses its calls by trace alone.
+        exchange = capture / f"{binding}-exchange.json"
         plan_parity.native_witness(
             "queries",
             profile,
@@ -364,7 +366,7 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
             capture / f"{binding}-native.jsonl",
             directory / f"plans/{binding}.json",
             identities=capture / f"{binding}-records.jsonl",
-            exchange=capture / f"{binding}-exchange.json",
+            exchange=exchange if exchange.exists() else None,
         )
 
 

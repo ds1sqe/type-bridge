@@ -1121,10 +1121,11 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert "test_generated_projection_round_trips_live_models" in acceptance
     assert 'f"{test}::test_generated_delete_answers_stored_values_and_players_live"' in acceptance
     assert 'f"{test}::test_generated_projection_round_trips_live_models"' in acceptance
+    assert 'f"{test}::test_sdk_queries_journey_live"' in acceptance
     assert "generated-package-live.test.js" in acceptance
     assert "--import-mode=importlib" in acceptance
     assert "release-generated-parity.xml" in acceptance
-    assert '"tests": 2' in acceptance
+    assert '"tests": 3' in acceptance
     assert '"failures": 0' in acceptance
     assert '"errors": 0' in acceptance
     assert '"skipped": 0' in acceptance

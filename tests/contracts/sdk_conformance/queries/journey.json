@@ -307,5 +307,12 @@
       "replayed_reply_refused": true
     }
   },
-  "binding_gaps": []
+  "binding_gaps": [
+    {
+      "observation_ref": "grouped_reducer",
+      "path": "/groups/binding",
+      "bindings": ["python"],
+      "reason": "Python step group_by takes values only: grouping by a model binding is refused with query_plan_step_value_unbound, while TypeDB groups by a concept variable."
+    }
+  ]
 }

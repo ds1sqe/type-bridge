@@ -98,7 +98,7 @@ those fixtures with:
 - the immutable remote-query smoke server.
 
 That consumer job performs no source generation, native build, or package
-repack. It verifies that both generated Python journeys and the generated Node
+repack. It verifies that the generated Python journeys and the generated Node
 application execute from the candidate artifacts before publication.
 
 ## Entry Points
