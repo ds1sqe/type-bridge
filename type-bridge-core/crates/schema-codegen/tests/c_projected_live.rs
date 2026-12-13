@@ -48,7 +48,7 @@ const AUTHORITIES: [(&str, &str, &str); 3] = [
     (
         "journey",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "ba4c18d9df2441eafdf30c7f5e2281ed7406948e937ea9f6435dfb346ba90a0f",
+        "4e5012602b9e3a8d2e70322112e735dbf0af8d12c08857df716eb79c0aa561e0",
     ),
     (
         "provider",

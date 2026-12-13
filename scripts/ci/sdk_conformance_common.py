@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -370,6 +371,79 @@ def contract_path(value: Any, expected: str, label: str, root: Path) -> Path:
     except ValueError as error:
         raise ContractError("contract_path_escape", f"{label} escapes the repository") from error
     return path
+
+
+def _pointer_tokens(pointer: str) -> list[str]:
+    if pointer == "":
+        return []
+    if not pointer.startswith("/"):
+        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} is not a JSON pointer")
+    return [token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/")]
+
+
+def without_field(observation: dict[str, Any], pointer: str) -> dict[str, Any]:
+    """The observation without the field the pointer names; ``""`` names all of it."""
+    tokens = _pointer_tokens(pointer)
+    if not tokens:
+        return {}
+    remainder = copy.deepcopy(observation)
+    parent = remainder
+    for token in tokens[:-1]:
+        parent = parent.get(token) if type(parent) is dict else None
+    if type(parent) is not dict or tokens[-1] not in parent:
+        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} names no field")
+    del parent[tokens[-1]]
+    return remainder
+
+
+def validate_binding_gaps(
+    value: Any, observations: dict[str, dict[str, Any]], report_bindings: tuple[str, ...]
+) -> tuple[dict[str, Any], ...]:
+    """A journey's ``binding_gaps``: fields some bindings cannot report yet, with a reason."""
+    gaps = _exact_list(value, "binding gaps")
+    seen: set[tuple[str, str]] = set()
+    for index, gap_value in enumerate(gaps):
+        gap = _exact_object(
+            gap_value, {"observation_ref", "path", "bindings", "reason"}, f"binding gap {index}"
+        )
+        observation_ref = _string(gap["observation_ref"], f"binding gap {index} observation")
+        path = gap["path"]
+        if observation_ref not in observations or type(path) is not str:
+            raise ContractError("invalid_binding_gap", f"binding gap {index} names no observation")
+        without_field(observations[observation_ref], path)
+        bindings = _exact_list(gap["bindings"], f"binding gap {index} bindings")
+        if (
+            not bindings
+            or len(set(bindings)) != len(bindings)
+            or not set(bindings) <= set(report_bindings)
+        ):
+            raise ContractError("invalid_binding_gap", f"binding gap {index} bindings are invalid")
+        if not _string(gap["reason"], f"binding gap {index} reason").strip():
+            raise ContractError("invalid_binding_gap", f"binding gap {index} has no reason")
+        if (observation_ref, path) in seen:
+            raise ContractError("duplicate_binding_gap", f"binding gap {index} is repeated")
+        seen.add((observation_ref, path))
+    return tuple(gaps)
+
+
+def less_gaps(
+    gaps: tuple[dict[str, Any], ...],
+    observation_ref: str,
+    observation: dict[str, Any],
+    binding: str | None = None,
+) -> dict[str, Any]:
+    """The observation less the fields ``binding`` records as gaps.
+
+    Without a binding, less every gapped field: the part all bindings report.
+    """
+    for gap in gaps:
+        if (
+            gap["observation_ref"] == observation_ref
+            and (binding is None or binding in gap["bindings"])
+            and observation
+        ):
+            observation = without_field(observation, gap["path"])
+    return observation
 
 
 def validate_report_schema(

@@ -215,6 +215,7 @@ def load_contract() -> ProjectedParityContract:
             "cleanup_order",
             "records",
             "expected_observations",
+            "binding_gaps",
         },
         "Projected journey",
     )

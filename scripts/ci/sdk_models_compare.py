@@ -35,8 +35,10 @@ from sdk_conformance_common import (  # noqa: E402, F401
     contract_path,
     for_profile,
     for_report_profile,
+    less_gaps,
     profile_matrix,
     report_parser,
+    validate_binding_gaps,
     validate_report_schema,
 )
 from sdk_plan_parity import compare_oracle_answers  # noqa: E402
@@ -432,6 +434,7 @@ class Contracts:
     selected: tuple[tuple[str, str, str], ...]
     manifest_transition_cases: tuple[str, ...]
     observations: dict[str, dict[str, Any]]
+    binding_gaps: tuple[dict[str, Any], ...]
     projection_targets: dict[str, str]
     report_producers: dict[str, dict[str, str]]
     authority_state: str
@@ -448,7 +451,9 @@ def _validate_report_schema(value: Any) -> None:
     validate_report_schema(value, REPORT_FORMAT, REPORT_BINDINGS, len(EXPECTED_SELECTED_PROOFS))
 
 
-def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
+def _validate_journey(
+    value: Any,
+) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], ...]]:
     journey = _exact_object(
         value,
         {
@@ -460,6 +465,7 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
             "create_order",
             "cleanup_order",
             "expected_observations",
+            "binding_gaps",
         },
         "journey",
     )
@@ -554,7 +560,18 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
                 f"observation {name!r} top-level fields are not frozen",
             )
         _inspect_observation(observation, f"journey observation {name}")
-    return observations
+    return observations, validate_binding_gaps(
+        journey["binding_gaps"], observations, REPORT_BINDINGS
+    )
+
+
+def _less_gaps(
+    contracts: Contracts,
+    observation_ref: str,
+    observation: dict[str, Any],
+    binding: str | None = None,
+) -> dict[str, Any]:
+    return less_gaps(contracts.binding_gaps, observation_ref, observation, binding)
 
 
 def _validate_catalog(
@@ -856,7 +873,7 @@ def load_contracts() -> Contracts:
     report_schema = _load_json(report_schema_path, "report schema")
     schema = LoadedJson(schema_path, schema_path.read_bytes(), None)
     provider_schema = LoadedJson(provider_path, provider_path.read_bytes(), None)
-    observations = _validate_journey(journey.value)
+    observations, binding_gaps = _validate_journey(journey.value)
     _validate_report_schema(report_schema.value)
     return Contracts(
         manifest=manifest,
@@ -870,6 +887,7 @@ def load_contracts() -> Contracts:
         selected=selected,
         manifest_transition_cases=manifest_transition_cases,
         observations=observations,
+        binding_gaps=binding_gaps,
         projection_targets=projection_targets,
         report_producers=report_producers,
         authority_state=authority_state,
@@ -1023,7 +1041,8 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
                 f"{binding} rows for {observation_ref!r} differ",
             )
     for observation_ref, observation in by_ref.items():
-        if observation != contracts.observations[observation_ref]:
+        expected = contracts.observations[observation_ref]
+        if observation != _less_gaps(contracts, observation_ref, expected, binding):
             raise ContractError(
                 "observation_mismatch",
                 f"{binding} observation {observation_ref!r} differs from the journey",
@@ -1033,12 +1052,30 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
         "semantic_fingerprint": semantic_fingerprint,
         "projection_target": target,
         "projection_fingerprint": projection_fingerprint,
-        "results": normalized,
+        # The bindings are compared with each other on what all of them report.
+        "results": [
+            result
+            | {
+                "observation": _less_gaps(
+                    contracts, observation_ref, contracts.observations[observation_ref]
+                )
+            }
+            for result, (_, _, observation_ref) in zip(normalized, contracts.selected, strict=True)
+        ],
     }
 
 
 def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) -> dict[str, Any]:
-    compare_oracle_answers("models", reports)
+    observation_refs = {
+        (case_id, proof_kind): observation_ref
+        for case_id, proof_kind, observation_ref in contracts.selected
+    }
+
+    def oracle_row(row: dict[str, Any]) -> dict[str, Any]:
+        observation_ref = observation_refs[(row["case_id"], row["proof_kind"])]
+        return row | {"observation": _less_gaps(contracts, observation_ref, row["observation"])}
+
+    compare_oracle_answers("models", reports, adjust=oracle_row)
     first = reports[REPORT_BINDINGS[0]]
     passed_proofs = [
         {
@@ -1136,6 +1173,7 @@ def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) ->
         },
         "passed_proofs": passed_proofs,
         "current_gaps": current_gaps,
+        "binding_gaps": list(contracts.binding_gaps),
         "pending_manifest_promotions": pending_promotions,
         "uncovered_required_proofs": uncovered,
     }

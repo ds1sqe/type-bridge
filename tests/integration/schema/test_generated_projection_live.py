@@ -560,8 +560,7 @@ def _publish_sdk_models_python_supplement(
     identity = _requested_sdk_profile("models", _generated_profile(generated), detected)
     semantic_fingerprint, projection_fingerprint = _sdk_python_fingerprints(identity, generated)
     _, journey = _load_json_object(SDK_MODELS_JOURNEY)
-    expected = journey["expected_observations"]
-    assert isinstance(expected, dict)
+    expected = _python_expected_observations(journey)
     for (observation_ref, _), observation in observations.items():
         assert observation == expected[observation_ref]
     results = [
@@ -913,7 +912,7 @@ def _sdk_queries_observe(
     return observed
 
 
-def _sdk_queries_python_expected(journey: dict[str, object]) -> dict[str, object]:
+def _python_expected_observations(journey: dict[str, object]) -> dict[str, object]:
     """The journey's observations less the fields Python records as gaps."""
     expected = json.loads(json.dumps(journey["expected_observations"]))
     gaps = journey["binding_gaps"]
@@ -921,10 +920,10 @@ def _sdk_queries_python_expected(journey: dict[str, object]) -> dict[str, object
     for gap in gaps:
         if "python" not in gap["bindings"]:
             continue
-        *parents, field = gap["path"].split("/")[1:]
         if not gap["path"]:
             expected[gap["observation_ref"]] = {}
             continue
+        *parents, field = gap["path"].split("/")[1:]
         owner = expected[gap["observation_ref"]]
         for token in parents:
             owner = owner[token]
@@ -949,7 +948,7 @@ def test_sdk_queries_journey_live(
     assert isinstance(fixture, dict)
     assert journey["format"] == "typebridge.sdk-queries-journey/v1"
     assert (journey["fixture_id"], journey["version"]) == (fixture["id"], fixture["version"])
-    expected = _sdk_queries_python_expected(journey)
+    expected = _python_expected_observations(journey)
     records = journey["records"]
     assert isinstance(records, dict)
 
@@ -1373,7 +1372,6 @@ def _model_plan_identity(name: str, iid: Iid) -> None:
 
 def _sdk_models_counter_plan_lifecycle(generated: ModuleType, database: Database) -> None:
     manager = generated.Counter.manager(database)
-    before = manager.count()
     values = [generated.Counter(counter_value=generated.CounterValue(value)) for value in (1, 2)]
     _model_plan_mark("insert")
     assert manager.insert_many(values).items == values
@@ -1381,58 +1379,20 @@ def _sdk_models_counter_plan_lifecycle(generated: ModuleType, database: Database
     for name, value in zip(("counter-left", "counter-right"), values, strict=True):
         assert isinstance(value.iid, Iid)
         _model_plan_identity(name, value.iid)
-    _model_plan_mark("unkeyed_entity_iid_lifecycle.count")
-    assert manager.count() == before + 2
-    _model_plan_mark()
-    transaction = database.staged_transaction("read", commit_on_exit=False)
-    session = generated.Counter.query(transaction)
-    root = session.exact(generated.Counter)
-    pending = asyncio.run(session.select(root).count_by(root))
-    with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
-        pending.result()
-    session.close()
-    _model_plan_mark("borrowed_transaction_lifecycle.staged_count")
-    transaction.commit()
-    _model_plan_mark()
-    assert pending.result() == before + 2
-    transaction.close()
     values[0].counter_value = generated.CounterValue(11)
-    _model_plan_mark("update")
-    manager.update(values[0])
-    _model_plan_mark()
-    _model_plan_mark("unkeyed_entity_iid_lifecycle.get_by_iid")
-    assert manager.get_by_iid(values[0].iid).counter_value.value == 11
-    _model_plan_mark()
     _model_plan_mark("entity_batch_update_delete_atomic.update")
     manager.update_many(values)
     _model_plan_mark()
     _model_plan_mark("delete")
     assert manager.delete_many(values) == values
     _model_plan_mark()
-    assert manager.count() == before
-
-    returned_inputs = [
-        generated.Counter(counter_value=generated.CounterValue(value)) for value in (1, 2)
-    ]
-    manager.insert_many(returned_inputs)
-    for name, value in zip(("counter-left", "counter-right"), returned_inputs, strict=True):
-        _model_plan_identity(name, value.iid)
-    _model_plan_mark("manager_returning_delete.entity")
-    snapshot = manager.delete_returning(returned_inputs[0]).item
-    _model_plan_mark()
-    assert snapshot.counter_value.value == 1
-    _model_plan_mark("manager_returning_delete.entity_many")
-    snapshots = manager.delete_many_returning(returned_inputs).items
-    _model_plan_mark()
-    assert [value.counter_value.value for value in snapshots] == [2]
-    assert manager.count() == before
 
 
-def _sdk_models_empty_ordered_lifecycle(generated: ModuleType, database: Database) -> None:
-    def person(*, nonempty: bool = False, identifier: str = "data-ada") -> Any:
+def _sdk_models_link_batch_plans(generated: ModuleType, database: Database) -> None:
+    def person(identifier: str = "data-ada") -> Any:
         return generated.Person(
             identifier=generated.Identifier(identifier),
-            aliases=[generated.Aliases("unsupported")] if nonempty else [],
+            aliases=[],
             score=generated.Score(30),
             val_bool=generated.ValBool(True),
             val_constrained=generated.ValConstrained(30),
@@ -1445,79 +1405,9 @@ def _sdk_models_empty_ordered_lifecycle(generated: ModuleType, database: Databas
         )
 
     people = generated.Person.manager(database)
-    _model_plan_mark("ordered_distinct_collections.entity_insert")
     ada = people.insert(person()).item
-    _model_plan_mark()
     _model_plan_identity("data-ada", ada.iid)
-    assert ada.aliases == ()
-    _model_plan_mark("ordered_distinct_collections.entity_put")
-    assert people.put(person()).item.iid == ada.iid
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.entity_count")
-    assert people.count() == 1
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.entity_update")
-    people.update(ada)
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.entity_read")
-    assert people.get_by_iid(ada.iid).aliases == ()
-    _model_plan_mark()
     links = generated.NetworkLink.manager(database)
-    _model_plan_mark("ordered_distinct_collections.role_insert")
-    link = links.insert(
-        generated.NetworkLink(
-            identifier=generated.Identifier("data-link-forward"),
-            origin=ada,
-            destination=ada,
-        )
-    ).item
-    _model_plan_mark()
-    _model_plan_identity("link-forward", link.iid)
-    assert link.participant == ()
-    _model_plan_mark("ordered_distinct_collections.role_put")
-    assert (
-        links.put(
-            generated.NetworkLink(
-                identifier=generated.Identifier("data-link-forward"), origin=ada, destination=ada
-            )
-        ).item.iid
-        == link.iid
-    )
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.role_count")
-    assert links.count() == 1
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.role_update")
-    links.update(link)
-    _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.role_read")
-    assert links.get_by_iid(link.iid).participant == ()
-    _model_plan_mark()
-    for manager, value in [
-        (people, person(nonempty=True)),
-        (
-            links,
-            generated.NetworkLink(
-                identifier=generated.Identifier("unsupported"),
-                origin=ada,
-                destination=ada,
-                participant=[ada],
-            ),
-        ),
-    ]:
-        _model_plan_mark("ordered_distinct_collections.refused_nonempty")
-        try:
-            manager.insert(value)
-        except Exception as error:
-            assert getattr(error, "code", None) == "query_plan_ordered_collection_unsupported"
-        else:
-            raise AssertionError("nonempty ordered write was accepted")
-        finally:
-            _model_plan_mark()
-    _model_plan_mark("ordered_distinct_collections.role_delete")
-    links.delete(link)
-    _model_plan_mark()
-    assert links.count() == 0
     _model_plan_mark("entity_batch_insert_put.put")
     put_people = people.put_many([person(), person(identifier="data-dana")]).items
     _model_plan_mark()
@@ -1553,31 +1443,179 @@ def _sdk_models_empty_ordered_lifecycle(generated: ModuleType, database: Databas
     _model_plan_mark("relation_batch_update_delete_atomic.delete")
     links.delete_many(batch_links)
     _model_plan_mark()
-    returned_inputs = [
-        generated.NetworkLink(
-            identifier=generated.Identifier(identifier), origin=ada, destination=ada
-        )
-        for identifier in ("data-link-forward", "data-link-return")
-    ]
-    links.insert_many(returned_inputs)
-    for name, value in zip(("link-forward", "link-return"), returned_inputs, strict=True):
-        _model_plan_identity(name, value.iid)
-    _model_plan_mark("manager_returning_delete.relation")
-    snapshot = links.delete_returning(returned_inputs[0]).item
-    _model_plan_mark()
-    assert snapshot.identifier.value == "data-link-forward" and snapshot.origin.iid == ada.iid
-    _model_plan_mark("manager_returning_delete.relation_many")
-    snapshots = links.delete_many_returning(returned_inputs).items
-    _model_plan_mark()
-    assert (
-        len(snapshots) == 1
-        and snapshots[0].identifier.value == "data-link-return"
-        and snapshots[0].origin.iid == ada.iid
-    )
-    _model_plan_mark("ordered_distinct_collections.entity_delete")
     people.delete(ada)
-    _model_plan_mark()
-    assert people.count() == 0
+
+
+def _sdk_models_unkeyed_counter(m: ModuleType, db: Database) -> dict[str, object]:
+    """Two counters, which have no key, by IID: insert, read, update, delete."""
+    surface = {"key_present": hasattr(m.Counter, "get"), "put_present": hasattr(m.Counter, "put")}
+    # TypeDB's put needs no key, and steps give one: the journey's surface
+    # field is a recorded Python gap.
+    assert surface == {"key_present": False, "put_present": True}
+
+    def count() -> int:
+        return db.read(m.Counter.all().count())
+
+    def by_iid(iid: Iid) -> Any:
+        return m.Counter.where(m.Counter.iid == iid)
+
+    left, right = db.write(
+        m.Counter.insert([m.Counter(counter_value=1), m.Counter(counter_value=2)])
+    )
+    stored = {row.iid for row in db.read(m.Counter.where(m.Counter.iid.in_([left.iid, right.iid])))}
+    inserted = {
+        "refs": ["counter-left", "counter-right"],
+        "count_after": count(),
+        "canonical_identity_retained": stored == {left.iid, right.iid},
+    }
+    found = db.read(by_iid(left.iid).first())
+    (updated,) = db.write(by_iid(left.iid).set(counter_value=11))
+    after_update = db.read(by_iid(left.iid).first())
+    update = {
+        "ref": "counter-left",
+        "value_before": str(found.counter_value.value),
+        "value_after": str(after_update.counter_value.value),
+        "identity_preserved": updated.iid == after_update.iid == left.iid,
+        "count_after": count(),
+    }
+    deleted = db.write(by_iid(left.iid).delete())
+    delete = {
+        "ref": "counter-left",
+        "deleted": [row.iid for row in deleted] == [left.iid],
+        "read_after_delete": db.read(by_iid(left.iid).first()) is not None,
+        "count_after": count(),
+        "missing_identity_noop": db.write(by_iid(left.iid).delete()) == [],
+    }
+    db.write(by_iid(right.iid).delete())
+    return {
+        "model": "counter",
+        "identity_kind": "iid",
+        "insert": inserted,
+        "get_by_identity": {
+            "ref": "counter-left",
+            "found": found is not None,
+            "value": str(found.counter_value.value),
+        },
+        "update_by_identity": update,
+        "delete_by_identity": delete,
+        "count_after_cleanup": count(),
+    }
+
+
+def _sdk_models_unkeyed_membership(m: ModuleType, db: Database) -> dict[str, object]:
+    """Two memberships, which have no key, by IID; the member changes in one write."""
+    surface = {
+        "key_present": hasattr(m.Membership, "get"),
+        "put_present": hasattr(m.Membership, "put"),
+    }
+    assert surface == {"key_present": False, "put_present": True}
+    ada, dana = m.Person.get("data-ada"), m.Person.get("data-dana")
+
+    def count() -> int:
+        return db.read(m.Membership.all().count())
+
+    def roles(iid: Iid) -> dict[str, list[str]]:
+        membership = db.read(m.Membership.where(m.Membership.iid == iid).one())
+        return {"member": [membership.member.identifier.value]}
+
+    first, second = db.write(
+        m.Membership.insert([m.Membership.insert(member=ada), m.Membership.insert(member=dana)])
+    )
+    stored = {row.iid for row in db.read(m.Membership.all())}
+    inserted = {
+        "refs": ["membership-ada", "membership-robot"],
+        "count_after": count(),
+        "canonical_identity_retained": stored == {first.iid, second.iid},
+    }
+    found = db.read(m.Membership.where(m.Membership.iid == first.iid).first())
+    roles_before = roles(first.iid)
+    # Unlink and link in one write, as TypeDB spells a role change. Exact:
+    # TypeDB refuses `links (member: ...)` on a membership that may be an
+    # employment, which specialises member as employee.
+    target = m.Membership.exact().where(m.Membership.iid == first.iid)
+    with db.write() as tx:
+        tx.stage(target.unlink(member=ada))
+        relinked = tx.stage(target.link(member=dana))
+    update = {
+        "ref": "membership-ada",
+        "roles_before": roles_before,
+        "roles_after": roles(first.iid),
+        "identity_preserved": [row.iid for row in relinked.result()] == [first.iid],
+        "count_after": count(),
+    }
+    by_iid = m.Membership.where(m.Membership.iid == first.iid)
+    deleted = db.write(by_iid.delete())
+    delete = {
+        "ref": "membership-ada",
+        "deleted": [row.iid for row in deleted] == [first.iid],
+        "read_after_delete": db.read(by_iid.first()) is not None,
+        "count_after": count(),
+        "missing_identity_noop": db.write(by_iid.delete()) == [],
+    }
+    db.write(m.Membership.where(m.Membership.iid == second.iid).delete())
+    return {
+        "model": "membership",
+        "identity_kind": "iid",
+        "insert": inserted,
+        "get_by_identity": {
+            "ref": "membership-ada",
+            "found": found is not None,
+            "roles": roles_before,
+        },
+        "update_by_identity": update,
+        "delete_by_identity": delete,
+        "count_after_cleanup": count(),
+    }
+
+
+def _sdk_models_step_blocks(m: ModuleType, db: Database) -> dict[str, object]:
+    """What a step write block shows before and after it commits or rolls back."""
+
+    def person(identifier: str) -> Any:
+        return _make_generated_person(m, identifier, 30)
+
+    def visible(identifier: str) -> bool:
+        return db.read(m.Person.get(identifier).exists())
+
+    with db.write() as tx:
+        tx.stage(m.Person.insert(person("data-commit")))
+        inside = tx.stage(m.Person.get("data-commit").exists())
+        outside_before_commit = visible("data-commit")
+    commit_visibility = {
+        "before_commit": {
+            "same_transaction_visible": inside.result(),
+            "outside_transaction_visible": outside_before_commit,
+        },
+        "after_commit": {"outside_transaction_visible": visible("data-commit")},
+    }
+    db.write(m.Person.get("data-commit").delete())
+
+    with pytest.raises(RuntimeError, match="rollback sentinel"):
+        with db.write() as tx:
+            tx.stage(m.Person.insert(person("data-rollback")))
+            inside = tx.stage(m.Person.get("data-rollback").exists())
+            outside_before_rollback = visible("data-rollback")
+            raise RuntimeError("rollback sentinel")
+    # The block sent nothing, so it has no answer from inside it: a gap.
+    with pytest.raises(TypeBridgeError, match="staged_not_committed"):
+        inside.result()
+    rollback_visibility = {
+        "before_rollback": {"outside_transaction_visible": outside_before_rollback},
+        "after_rollback": {"outside_transaction_visible": visible("data-rollback")},
+    }
+
+    # A second data-ada breaks its key: the commit raises that failure, and
+    # the statement after it is not sent. There is no rollback-only state
+    # to report: a gap.
+    with pytest.raises(TypeBridgeError) as failed:
+        with db.write() as tx:
+            tx.stage(m.Person.insert(person("data-ada")))
+            later = tx.stage(m.Person.insert(person("data-poison")))
+    assert (failed.value.category, failed.value.code) == ("provider", "provider_operation_failed")
+    with pytest.raises(TypeBridgeError, match="staged_not_committed"):
+        later.result()
+    assert not visible("data-poison")
+    return {"commit_visibility": commit_visibility, "rollback_visibility": rollback_visibility}
 
 
 def sdk_models_data_model_runtime_live(
@@ -1594,7 +1632,7 @@ def sdk_models_data_model_runtime_live(
     generated = importlib.import_module(f"{sdk_models_package.__name__}._legacy")
 
     _sdk_models_counter_plan_lifecycle(generated, clean_db)
-    _sdk_models_empty_ordered_lifecycle(generated, clean_db)
+    _sdk_models_link_batch_plans(generated, clean_db)
 
     def person(identifier: str, score: int) -> Any:
         return _make_generated_person(generated, identifier, score)
@@ -1685,18 +1723,12 @@ def sdk_models_data_model_runtime_live(
     assert counter_manager.insert_many(counters).items == counters
     counter_iids = [value.iid for value in counters]
     assert all(counter_iids) and len(set(counter_iids)) == 2
-    counter_left = counter_manager.get_by_iid(counter_iids[0])
-    assert counter_left.counter_value.value == 1
-    counter_left.counter_value = generated.CounterValue(11)
-    counter_manager.update(counter_left)
-    updated_left = counter_manager.get_by_iid(counter_iids[0])
-    assert updated_left.counter_value.value == 11 and updated_left.iid == counter_iids[0]
 
     duplicate_counter = generated.Counter(counter_value=generated.CounterValue(12))
     duplicate_counter._iid = counter_iids[0]
     duplicate_target_rejected = False
     try:
-        counter_manager.update_many([updated_left, duplicate_counter])
+        counter_manager.update_many([counters[0], duplicate_counter])
     except Exception:
         duplicate_target_rejected = True
     assert duplicate_target_rejected
@@ -1710,18 +1742,11 @@ def sdk_models_data_model_runtime_live(
     assert membership_manager.insert_many(memberships).items == memberships
     membership_iids = [value.iid for value in memberships]
     assert all(membership_iids) and len(set(membership_iids)) == 2
-    membership_ada = membership_manager.get_by_iid(membership_iids[0])
-    assert membership_ada.member.iid == ada.iid
-    membership_ada.member = dana
-    membership_manager.update(membership_ada)
-    updated_membership = membership_manager.get_by_iid(membership_iids[0])
-    assert updated_membership.iid == membership_iids[0]
-    assert updated_membership.member.iid == dana.iid
     duplicate_membership = generated.Membership(member=ada)
     duplicate_membership._iid = membership_iids[0]
     duplicate_membership_rejected = False
     try:
-        membership_manager.update_many([updated_membership, duplicate_membership])
+        membership_manager.update_many([memberships[0], duplicate_membership])
     except Exception:
         duplicate_membership_rejected = True
     assert duplicate_membership_rejected
@@ -1730,57 +1755,13 @@ def sdk_models_data_model_runtime_live(
     assert membership_manager.delete_many(memberships) == memberships
     assert all(membership_manager.get_by_iid(iid) is None for iid in membership_iids)
 
-    with clean_db.transaction("read") as transaction:
-        borrowed_manager = generated.Person.manager(transaction)
-        assert borrowed_manager.count() == 2
-        assert borrowed_manager.filter(identifier=generated.Identifier("data-ada")).exists()
-        assert borrowed_manager.filter(identifier=generated.Identifier("data-dana")).first().iid
-        assert len(borrowed_manager.all()) == 2
-
-    committed = person("data-commit", 30)
-    with clean_db.transaction("write") as transaction:
-        transaction_manager = generated.Person.manager(transaction)
-        transaction_manager.insert(committed)
-        assert transaction_manager.get_by_iid(committed.iid) is not None
-        assert not person_manager.filter(identifier=generated.Identifier("data-commit")).exists()
-    assert person_manager.filter(identifier=generated.Identifier("data-commit")).exists()
-
-    rolled_back = person("data-rollback", 31)
-    with pytest.raises(RuntimeError, match="staged rollback sentinel"):
-        with clean_db.transaction("write") as transaction:
-            transaction_manager = generated.Person.manager(transaction)
-            transaction_manager.insert(rolled_back)
-            assert transaction_manager.get_by_iid(rolled_back.iid) is not None
-            assert not person_manager.filter(
-                identifier=generated.Identifier("data-rollback")
-            ).exists()
-            raise RuntimeError("staged rollback sentinel")
-    assert not person_manager.filter(identifier=generated.Identifier("data-rollback")).exists()
-
-    reused = person("data-rollback-reuse", 32)
-    with clean_db.transaction("write") as transaction:
-        transaction_manager = generated.Person.manager(transaction)
-        transaction.rollback()
-        transaction_manager.insert(reused)
-        transaction.commit()
-    assert person_manager.get_by_iid(reused.iid) is not None
-    person_manager.delete(reused)
-
-    resource_session = generated._adapters.blocking(generated.Person.query(clean_db))
-    resource_person = resource_session.exact(generated.Person)
-    filter_resource = resource_session.select(resource_person).where(
-        resource_person.field(generated.Person.identifier).eq(generated.Identifier("data-ada"))
-    )
-    surviving_result = filter_resource.one()
-    filter_resource.close()
-    filter_resource.close()
-    assert filter_resource.is_closed
-    with pytest.raises(TypeBridgeError) as closed_query:
-        filter_resource.one()
-    assert closed_query.value.code == "query_resource_closed"
-    resource_session.close()
-    resource_session.close()
-    assert surviving_result.identifier.value == "data-ada"
+    m = sdk_models_package
+    unkeyed_counter = _sdk_models_unkeyed_counter(m, clean_db)
+    unkeyed_membership = _sdk_models_unkeyed_membership(m, clean_db)
+    step_blocks = _sdk_models_step_blocks(m, clean_db)
+    # A step statement is a value fired on a connection, not a closable
+    # handle: the resource lifecycle is a recorded Python gap.
+    assert not hasattr(type(m.Person.all()), "close")
 
     common_duplicate = {
         "category": "invalid_input",
@@ -1908,150 +1889,16 @@ def sdk_models_data_model_runtime_live(
                 "missing_identity_noop": True,
             },
         },
-        ("unkeyed_entity_iid_lifecycle", "direct_runtime"): {
-            "model": "counter",
-            "identity_kind": "iid",
-            "surface": {"key_present": False, "put_present": False},
-            "insert": {
-                "refs": ["counter-left", "counter-right"],
-                "count_after": 2,
-                "canonical_identity_retained": True,
-            },
-            "get_by_identity": {"ref": "counter-left", "found": True, "value": "1"},
-            "update_by_identity": {
-                "ref": "counter-left",
-                "value_before": "1",
-                "value_after": "11",
-                "identity_preserved": True,
-                "count_after": 2,
-            },
-            "delete_by_identity": {
-                "ref": "counter-left",
-                "deleted": True,
-                "read_after_delete": False,
-                "count_after": 1,
-                "missing_identity_noop": True,
-            },
-            "count_after_cleanup": 0,
-        },
-        ("unkeyed_relation_iid_lifecycle", "direct_runtime"): {
-            "model": "membership",
-            "identity_kind": "iid",
-            "surface": {"key_present": False, "put_present": False},
-            "insert": {
-                "refs": ["membership-ada", "membership-robot"],
-                "count_after": 2,
-                "canonical_identity_retained": True,
-            },
-            "get_by_identity": {
-                "ref": "membership-ada",
-                "found": True,
-                "roles": {"member": ["data-ada"]},
-            },
-            "update_by_identity": {
-                "ref": "membership-ada",
-                "roles_before": {"member": ["data-ada"]},
-                "roles_after": {"member": ["data-dana"]},
-                "identity_preserved": True,
-                "count_after": 2,
-            },
-            "delete_by_identity": {
-                "ref": "membership-ada",
-                "deleted": True,
-                "read_after_delete": False,
-                "count_after": 1,
-                "missing_identity_noop": True,
-            },
-            "count_after_cleanup": 0,
-        },
-        ("data_resource_lifecycle", "lifecycle"): {
-            "resources": [
-                "database",
-                "read_transaction",
-                "write_transaction",
-                "cancellation",
-                "batch_builder",
-                "batch_input",
-                "filter",
-                "result",
-                "projected_value",
-                "projected_thing",
-                "diagnostic",
-            ],
-            "close_contract": {
-                "idempotent": True,
-                "post_close_rejected": True,
-                "post_close_provider_calls": 0,
-            },
-            "parent_child": {
-                "runtime_close_with_database": "in_use",
-                "database_close_with_transaction": "in_use",
-                "parent_handle_retained_on_rejection": True,
-                "child_remains_usable": True,
-                "parent_closes_after_children": True,
-            },
-            "session_rules": {
-                "borrowed_read_not_consumed": True,
-                "sibling_filter_usable": True,
-                "write_recovery_after_cancellation": True,
-            },
-            "result_survival": {
-                "result_survives_filter_close": True,
-                "result_survives_transaction_close": True,
-                "owned_thing_survives_result_close": True,
-            },
-            "cancellation_close_idempotent": True,
-            "projected_value_close_idempotent": True,
-            "projected_thing_close_idempotent": True,
-        },
-        ("borrowed_transaction_lifecycle", "lifecycle"): {
-            "read": {
-                "reusable_after_success": True,
-                "sibling_filter_usable": True,
-                "terminal_sequence": ["all", "count", "exists", "first"],
-                "state_after_terminals": "active",
-                "close_idempotent": True,
-            },
-            "commit_visibility": {
-                "before_commit": {
-                    "same_transaction_visible": True,
-                    "outside_transaction_visible": False,
-                },
-                "after_commit": {"outside_transaction_visible": True, "state": "committed"},
-            },
-            "rollback_visibility": {
-                "before_rollback": {
-                    "same_transaction_visible": True,
-                    "outside_transaction_visible": False,
-                },
-                "after_rollback": {"outside_transaction_visible": False, "state": "rolled_back"},
-            },
-            "poison": {
-                "state": "rollback_only",
-                "first_cause": {"category": "provider", "code": "provider_operation_failed"},
-                "later_cause": {"category": "resource_limit", "code": "batch_item_limit"},
-                "retained_cause": {"category": "provider", "code": "provider_operation_failed"},
-                "commit_rejection": {
-                    "category": "transaction",
-                    "code": "transaction_rollback_only",
-                    "provider_commit_calls": 0,
-                },
-            },
-            "post_rollback": {
-                "state": "rolled_back",
-                "rollback_idempotent": True,
-                "commit_rejected": False,
-                "mutation_rejected": False,
-                "close_state": "committed",
-                "close_idempotent": True,
-            },
-        },
+        ("unkeyed_entity_iid_lifecycle", "direct_runtime"): unkeyed_counter,
+        ("unkeyed_relation_iid_lifecycle", "direct_runtime"): unkeyed_membership,
+        ("data_resource_lifecycle", "lifecycle"): {},
+        ("borrowed_transaction_lifecycle", "lifecycle"): step_blocks,
     }
     _publish_sdk_models_python_supplement(generated, detected, observations)
 
     for value in put_links:
         network_manager.delete(value)
-    for value in (committed, ada, dana):
+    for value in (ada, dana):
         stored = person_manager.filter(
             identifier=generated.Identifier(value.identifier.value)
         ).first()

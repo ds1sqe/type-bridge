@@ -1561,5 +1561,79 @@
       },
       "count_after_cleanup": 0
     }
-  }
+  },
+  "binding_gaps": [
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/read",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step read opens and closes its own transaction: there is no borrowed read handle whose reuse, sibling filters, terminal order, state or close could be reported."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/commit_visibility/after_commit/state",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step write block has no transaction state to read; it commits when its `with` exits cleanly."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/rollback_visibility/before_rollback/same_transaction_visible",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step write block sends its statements only at commit, so a block that rolls back has no answer from inside it (`staged_not_committed`)."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/rollback_visibility/after_rollback/state",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step write block has no transaction state to read; an exception in it discards the block."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/poison",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step write block sends its statements at commit and stops at the first failure: the commit raises that failure (`provider_operation_failed`) and later statements answer `staged_not_committed`. There is no rollback-only state, later cause or separate commit rejection."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/post_rollback",
+      "bindings": [
+        "python"
+      ],
+      "reason": "A Python step write block ends with its `with`: there is no rolled-back handle to commit, mutate, roll back again or close."
+    },
+    {
+      "observation_ref": "data_resource_lifecycle",
+      "path": "",
+      "bindings": [
+        "python"
+      ],
+      "reason": "Every field is a fact about a closable handle (database, transactions, batch builders, filters, results, projected values); a Python step statement is a value fired on a connection and holds none of them."
+    },
+    {
+      "observation_ref": "unkeyed_entity_iid_lifecycle",
+      "path": "/surface",
+      "bindings": [
+        "python"
+      ],
+      "reason": "Python steps give the keyless `Counter.put`, as TypeDB's put needs no key, so `put_present: false` does not hold."
+    },
+    {
+      "observation_ref": "unkeyed_relation_iid_lifecycle",
+      "path": "/surface",
+      "bindings": [
+        "python"
+      ],
+      "reason": "Python steps give the keyless `Membership.put`, as TypeDB's put needs no key, so `put_present: false` does not hold."
+    }
+  ]
 }

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import re
 import sys
 from dataclasses import dataclass
@@ -35,8 +34,10 @@ from sdk_conformance_common import (  # noqa: E402, F401
     compare_report_set,
     contract_path,
     for_report_profile,
+    less_gaps,
     profile_matrix,
     report_parser,
+    validate_binding_gaps,
     validate_report_schema,
 )
 from sdk_plan_parity import compare_oracle_answers  # noqa: E402
@@ -252,76 +253,13 @@ def _validate_report_schema(value: Any) -> None:
     validate_report_schema(value, REPORT_FORMAT, REPORT_BINDINGS, len(EXPECTED_SELECTED_PROOFS))
 
 
-def _pointer_tokens(pointer: str) -> list[str]:
-    if pointer == "":
-        return []
-    if not pointer.startswith("/"):
-        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} is not a JSON pointer")
-    return [token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/")]
-
-
-def _without_field(observation: dict[str, Any], pointer: str) -> dict[str, Any]:
-    """The observation without the field the pointer names; ``""`` names all of it."""
-    tokens = _pointer_tokens(pointer)
-    if not tokens:
-        return {}
-    remainder = copy.deepcopy(observation)
-    parent = remainder
-    for token in tokens[:-1]:
-        parent = parent.get(token) if type(parent) is dict else None
-    if type(parent) is not dict or tokens[-1] not in parent:
-        raise ContractError("invalid_binding_gap", f"gap path {pointer!r} names no field")
-    del parent[tokens[-1]]
-    return remainder
-
-
-def _validate_binding_gaps(
-    value: Any, observations: dict[str, dict[str, Any]]
-) -> tuple[dict[str, Any], ...]:
-    gaps = _exact_list(value, "binding gaps")
-    seen: set[tuple[str, str]] = set()
-    for index, gap_value in enumerate(gaps):
-        gap = _exact_object(
-            gap_value, {"observation_ref", "path", "bindings", "reason"}, f"binding gap {index}"
-        )
-        observation_ref = _string(gap["observation_ref"], f"binding gap {index} observation")
-        path = gap["path"]
-        if observation_ref not in observations or type(path) is not str:
-            raise ContractError("invalid_binding_gap", f"binding gap {index} names no observation")
-        _without_field(observations[observation_ref], path)
-        bindings = _exact_list(gap["bindings"], f"binding gap {index} bindings")
-        if (
-            not bindings
-            or len(set(bindings)) != len(bindings)
-            or not set(bindings) <= set(REPORT_BINDINGS)
-        ):
-            raise ContractError("invalid_binding_gap", f"binding gap {index} bindings are invalid")
-        if not _string(gap["reason"], f"binding gap {index} reason").strip():
-            raise ContractError("invalid_binding_gap", f"binding gap {index} has no reason")
-        if (observation_ref, path) in seen:
-            raise ContractError("duplicate_binding_gap", f"binding gap {index} is repeated")
-        seen.add((observation_ref, path))
-    return tuple(gaps)
-
-
 def _less_gaps(
     contracts: Contracts,
     observation_ref: str,
     observation: dict[str, Any],
     binding: str | None = None,
 ) -> dict[str, Any]:
-    """The observation less the fields ``binding`` records as gaps.
-
-    Without a binding, less every gapped field: the part all four report.
-    """
-    for gap in contracts.binding_gaps:
-        if (
-            gap["observation_ref"] == observation_ref
-            and (binding is None or binding in gap["bindings"])
-            and observation
-        ):
-            observation = _without_field(observation, gap["path"])
-    return observation
+    return less_gaps(contracts.binding_gaps, observation_ref, observation, binding)
 
 
 def _validate_journey(
@@ -400,7 +338,9 @@ def _validate_journey(
         if type(observation) is not dict:
             raise ContractError("invalid_observation", f"observation {name!r} must be an object")
         _inspect_observation(observation, f"journey observation {name}")
-    return observations, _validate_binding_gaps(journey["binding_gaps"], observations)
+    return observations, validate_binding_gaps(
+        journey["binding_gaps"], observations, REPORT_BINDINGS
+    )
 
 
 def _validate_catalog(

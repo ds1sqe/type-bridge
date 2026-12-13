@@ -136,7 +136,12 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
                 "capability_id": contracts.cases[case_id]["capability"]["id"],
                 "proof_kind": proof_kind,
                 "outcome": "passed",
-                "observation": copy.deepcopy(contracts.observations[observation_ref]),
+                "observation": comparator._less_gaps(
+                    contracts,
+                    observation_ref,
+                    copy.deepcopy(contracts.observations[observation_ref]),
+                    binding,
+                ),
             }
         )
     return {
@@ -309,6 +314,52 @@ def test_finalized_reports_still_fail_closed_on_observation_mutation(
         path.write_bytes(comparator.canonical_json_bytes(report))
         paths.append(path)
 
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(paths)
+    assert rejected.value.code == "observation_mismatch"
+
+
+def test_a_binding_gap_drops_the_field_for_its_bindings_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Python steps have no borrowed read handle; the other three still report it.
+    _copy_authority(tmp_path)
+    _finalize_catalog(tmp_path)
+    journey_path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(journey_path.read_text(encoding="utf-8"))
+    gap = {
+        "observation_ref": "borrowed_transaction_lifecycle",
+        "path": "/read",
+        "bindings": ["python"],
+        "reason": "no borrowed read handle",
+    }
+    journey["binding_gaps"] = [gap]
+    _write_json(journey_path, journey)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    contracts = comparator.load_contracts()
+
+    def lifecycle(report: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            result["observation"]
+            for result, (_, _, observation_ref) in zip(
+                report["results"], contracts.selected, strict=True
+            )
+            if observation_ref == "borrowed_transaction_lifecycle"
+        ]
+
+    assert all("read" not in row for row in lifecycle(_valid_report("python", contracts)))
+    assert all("read" in row for row in lifecycle(_valid_report("node", contracts)))
+    assert lifecycle(_valid_report("node", contracts))
+
+    # A gapped binding that reports the field anyway no longer matches.
+    reports = {binding: _valid_report(binding, contracts) for binding in comparator.REPORT_BINDINGS}
+    reports["python"]["results"] = reports["node"]["results"]
+    paths = []
+    for binding, report in reports.items():
+        path = tmp_path / f"gap-{binding}.json"
+        path.write_bytes(comparator.canonical_json_bytes(report))
+        paths.append(path)
     with pytest.raises(comparator.ContractError) as rejected:
         comparator.compare_reports(paths)
     assert rejected.value.code == "observation_mismatch"
