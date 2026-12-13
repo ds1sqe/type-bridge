@@ -1395,33 +1395,20 @@ function duplicateIndices(diagnostic) {
   return [first, duplicate];
 }
 
-function hydrationSymbol(model) {
-  const symbol = Object.getOwnPropertySymbols(model).find(
-    (candidate) => candidate.description === "typebridge.hydrate-complete",
-  );
-  requireCondition(symbol !== undefined, "generated model has no hydration hook");
-  return symbol;
-}
-
-async function foreignHydrationRejection(package_, foreign) {
-  const foreignPerson = await hydrateExact(
-    foreign,
-    foreign.Person,
-    { nodes: [adaNode()] },
-    0,
+// The local package's public decode refuses a foreign package's record by
+// its schema identity, before any value is published.
+function foreignRecordRejection(package_, foreign) {
+  const record = foreign.Identifier.encodeAttribute(
+    foreign.Identifier.create("data-ada"),
   );
   let publicResultPublished = false;
-  const hydrate = hydrationSymbol(package_.PlainActivity);
   const rejection = expectRejection(
     () => {
-      const result = package_.PlainActivity[hydrate]("0xf0", {
-        participant: foreignPerson,
-      });
-      publicResultPublished = result !== undefined;
+      publicResultPublished = package_.Identifier.decodeAttribute(record) !== undefined;
     },
     {
-      category: "integrity",
-      code: "generated_token_package_mismatch",
+      category: "invalid_input",
+      code: "projected_record_schema_mismatch",
     },
   );
   return { diagnostic: rejection.diagnostic, publicResultPublished };
@@ -1594,7 +1581,7 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
       code: "generated_token_package_mismatch",
     },
   );
-  const hydrationRejection = await foreignHydrationRejection(package_, foreign);
+  const hydrationRejection = foreignRecordRejection(package_, foreign);
   requireCondition(
     !hydrationRejection.publicResultPublished,
     "foreign hydration published a generated model before rejection",

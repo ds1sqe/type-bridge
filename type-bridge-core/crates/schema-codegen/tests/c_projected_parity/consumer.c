@@ -1439,6 +1439,28 @@ static int run_role_and_package_evidence(
                           TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
                           "generated_token_package_mismatch") &&
             close_diagnostics(&diagnostics));
+    {
+      /* The local package's public decode refuses a foreign package's
+       * record by its schema identity, before any value is published. */
+      type_bridge_canonical_bytes_t *record = NULL;
+      type_bridge_byte_view_t record_view = {0};
+      projected_identifier *decoded = NULL;
+      REQUIRE(projected_foreign_identifier_canonical_encode(
+                  foreign_key, &record, &diagnostics) ==
+                  TYPE_BRIDGE_STATUS_OK &&
+              type_bridge_canonical_bytes_view(record, &record_view) ==
+                  TYPE_BRIDGE_STATUS_OK);
+      REQUIRE(projected_identifier_canonical_decode(
+                  package, record_view, &decoded, &diagnostics) ==
+                  TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
+              decoded == NULL &&
+              diagnostic_is(diagnostics,
+                            TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
+                            "projected_record_schema_mismatch") &&
+              close_diagnostics(&diagnostics) &&
+              type_bridge_canonical_bytes_close(&record) ==
+                  TYPE_BRIDGE_STATUS_OK);
+    }
     REQUIRE(projected_foreign_person_ref_close(&foreign_person) ==
                 TYPE_BRIDGE_STATUS_OK &&
             projected_foreign_identifier_close(&foreign_key) ==
@@ -1593,6 +1615,6 @@ int main(void) {
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tinteger_key_polymorphic_role\t{\"absent\":{\"relation_ref\":\"interaction-absent\",\"role_present\":false,\"round_trip_exact\":true},\"integer_keys\":[{\"model\":\"robot\",\"round_trip_exact\":true,\"sign\":\"negative\",\"value\":\"-7\"},{\"model\":\"robot\",\"round_trip_exact\":true,\"sign\":\"positive\",\"value\":\"7\"}],\"optional_role\":\"actor\",\"polymorphic_players_observed\":[\"person\",\"robot\"],\"present\":[{\"player\":{\"key\":\"data-ada\",\"model\":\"person\"},\"relation_ref\":\"interaction-person\"},{\"player\":{\"key\":\"7\",\"model\":\"robot\"},\"relation_ref\":\"interaction-robot\"}],\"relation\":\"interaction\",\"relation_as_player\":{\"owner_model\":\"container\",\"player_model\":\"event\",\"preserved\":true,\"role\":\"item\"}}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tordered_distinct_collections\t{\"owns\":{\"authored\":[\"analyst\",\"mathematician\"],\"constructed\":[\"analyst\",\"mathematician\"],\"distinct\":true,\"field\":\"aliases\",\"hydrated\":[\"analyst\",\"mathematician\"],\"mode\":\"ordered_list\"},\"player_duplicate\":{\"canonical_player\":{\"key\":\"data-ada\",\"model\":\"person\"},\"category\":\"invalid_input\",\"code\":\"ordered_distinct_duplicate\",\"duplicate_index\":1,\"first_index\":0,\"rejected_before_provider_io\":true},\"relates\":{\"authored\":[\"data-ada\",\"data-dana\"],\"constructed\":[\"data-ada\",\"data-dana\"],\"distinct\":true,\"hydrated\":[\"data-ada\",\"data-dana\"],\"mode\":\"ordered_list\",\"role\":\"participant\"},\"scalar_duplicate\":{\"canonical_value\":\"analyst\",\"category\":\"invalid_input\",\"code\":\"ordered_distinct_duplicate\",\"duplicate_index\":1,\"first_index\":0,\"rejected_before_provider_io\":true},\"unordered_compatibility_default\":true}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tprojected_constraint_validation\t{\"provider_enforced_families\":[{\"family\":\"unique\",\"local_preflight\":\"not_applicable\",\"projection_fact_retained\":true,\"provider_enforced\":true}],\"rejection_families\":[{\"family\":\"abstract_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"allowed_values\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"field_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_owns\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_plays\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_relates\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"invalid_player_type\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"key\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"maximum_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_player\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_scalar\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ownership_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"range\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"regex\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"required_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"scalar_domain\",\"rejected\":true,\"rejected_before_provider_io\":true}],\"representative_diagnostic\":{\"category\":\"invalid_input\",\"code\":\"range_constraint_violation\",\"details\":{\"actual\":{\"kind\":\"signed\",\"value\":\"81\"},\"maximum\":{\"kind\":\"signed\",\"value\":\"80\"}},\"path\":[{\"kind\":\"type\",\"value\":\"attribute:val_constrained\"}],\"provider_calls\":0},\"scalar_domains\":[\"boolean\",\"date\",\"datetime\",\"datetime_tz\",\"decimal\",\"double\",\"duration\",\"long\",\"string\"]}");
-  puts("TYPE_BRIDGE_C_PROJECTED_FACT\ttoken_package_fencing\t{\"accepted_local\":{\"construction\":true,\"hydration\":true},\"foreign_rejections\":{\"construction\":{\"category\":\"integrity\",\"code\":\"generated_token_package_mismatch\",\"rejected_before_provider_io\":true},\"hydration\":{\"category\":\"integrity\",\"code\":\"generated_token_package_mismatch\",\"public_result_published\":false}},\"provider_text_exposed\":false}");
+  puts("TYPE_BRIDGE_C_PROJECTED_FACT\ttoken_package_fencing\t{\"accepted_local\":{\"construction\":true,\"hydration\":true},\"foreign_rejections\":{\"construction\":{\"category\":\"integrity\",\"code\":\"generated_token_package_mismatch\",\"rejected_before_provider_io\":true},\"hydration\":{\"category\":\"invalid_input\",\"code\":\"projected_record_schema_mismatch\",\"public_result_published\":false}},\"provider_text_exposed\":false}");
   return 0;
 }

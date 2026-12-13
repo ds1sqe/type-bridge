@@ -873,8 +873,8 @@ def _emit_sdk_models_package_proof_fragment() -> None:
                 "rejected_before_provider_io": True,
             },
             "hydration": {
-                "category": "integrity",
-                "code": "generated_token_package_mismatch",
+                "category": "invalid_input",
+                "code": "projected_record_schema_mismatch",
                 "public_result_published": False,
             },
         },

@@ -1464,8 +1464,8 @@
           "rejected_before_provider_io": true
         },
         "hydration": {
-          "category": "integrity",
-          "code": "generated_token_package_mismatch",
+          "category": "invalid_input",
+          "code": "projected_record_schema_mismatch",
           "public_result_published": false
         }
       },

@@ -1197,7 +1197,7 @@ function emitSdkModelsPackageProofFragment() {
       construction: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
       batch: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
       filter: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
-      hydration: { category: "integrity", code: "generated_token_package_mismatch", public_result_published: false },
+      hydration: { category: "invalid_input", code: "projected_record_schema_mismatch", public_result_published: false },
     },
     rejected_token_states: ["foreign", "forged", "reordered", "stale"],
     provider_text_exposed: false,

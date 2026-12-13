@@ -113,7 +113,7 @@ export const SOURCE_PATHS = Object.freeze({
 });
 export const SOURCE_SHA256 = Object.freeze({
   schema: "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-  journey: "626ff3da37f607e577f201beea8c65b8bf1d0759468e8f5c97f5421f90fdfb58",
+  journey: "ba4c18d9df2441eafdf30c7f5e2281ed7406948e937ea9f6435dfb346ba90a0f",
   provider: "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 });
 export const OBSERVATION_REFS = Object.freeze([

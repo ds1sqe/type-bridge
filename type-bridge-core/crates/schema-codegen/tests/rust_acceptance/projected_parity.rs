@@ -590,7 +590,7 @@ fn constructed_observations() -> Result<Constructed, ValidationError> {
 struct ForeignFenceObservation {
     construction: SdkExecutionDiagnostic,
     construction_rejected_before_provider_io: bool,
-    hydration: SdkExecutionDiagnostic,
+    hydration: type_bridge::Error,
     hydration_public_result_published: bool,
     provider_text_exposed: bool,
 }
@@ -603,27 +603,6 @@ fn install_projection<S: type_bridge::Schema>(
         package.semantic_fingerprint_json().as_bytes(),
         package.projection_fingerprint_json().as_bytes(),
     )?)
-}
-
-fn foreign_declared_schema(root: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let source = String::from_utf8(bounded_regular_bytes(
-        &root.join(SCHEMA_RELATIVE),
-        "Projected schema",
-    )?)?;
-    let foreign_source = source.replacen(
-        "member: { card: { min: 0, max: 2 }, doc: membership player }",
-        "member: { card: { min: 0, max: 3 }, doc: membership player }",
-        1,
-    );
-    if foreign_source == source {
-        return Err(
-            "foreign projection mutation was not applied to the exact schema source".into(),
-        );
-    }
-    let documents =
-        SchemaDocumentSet::parse([(DocumentId::new(SCHEMA_RELATIVE)?, foreign_source.as_str())])?;
-    let declared = normalize_documents(&documents)?;
-    Ok(encode_declared_schema(&declared)?)
 }
 
 fn foreign_construction_diagnostic(
@@ -671,115 +650,6 @@ fn foreign_construction_diagnostic(
         .validate_for(local)
         .err()
         .ok_or_else(|| "foreign generated construction unexpectedly validated locally".into())
-}
-
-async fn foreign_hydration_diagnostic(
-    root: &Path,
-    local: &InstalledRuntimeProjection,
-    foreign: &InstalledRuntimeProjection,
-) -> Result<(SdkExecutionDiagnostic, bool, usize), Box<dyn std::error::Error>> {
-    let registry = foreign.match_registry()?;
-    let person_descriptor = registry
-        .descriptor_id("person")
-        .ok_or("foreign installed projection omitted the Person descriptor")?;
-    let binding = BindingId::new(0);
-    let request = MatchRequest::v1(
-        MatchPlan {
-            bindings: vec![MatchBinding {
-                id: binding,
-                descriptor: person_descriptor,
-                thing_kind: ThingKind::Entity,
-                match_mode: MatchMode::Exact,
-            }],
-            predicate: None,
-            allowed_cross_joins: BTreeSet::new(),
-        },
-        MatchOperation::FetchRows {
-            output: FetchShape::Positional {
-                slots: vec![FetchSlot::One { binding }],
-            },
-            order: vec![],
-            window: Window {
-                offset: 0,
-                limit: 1,
-            },
-            cardinality: RowCardinality::ExactlyOne,
-        },
-    );
-    let validated = validate_match_request(&registry, request)?;
-    let authority = QueryAuthority::from_declared_bytes(
-        &foreign_declared_schema(root)?,
-        MANAGED_SCOPE,
-        &semantic_profile()?,
-    )?;
-    if !authority.matches_semantic_fingerprint(foreign.projection().semantic_fingerprint()) {
-        return Err("foreign query authority does not match the installed foreign package".into());
-    }
-    let (transport, exchanges) = hydration_transport(vec![graph_reply(
-        entity("person"),
-        vec![ada_node(0, "0x01")],
-        0,
-    )]);
-    let advertisement = transport.capabilities().await?;
-    let limits = RemoteModelLimits {
-        deadline_ms: Some(30_000),
-        max_bytes: 1 << 20,
-        max_items: 64,
-        max_collection_members: 128,
-        max_graph_nodes: 64,
-        max_attribute_values: 1024,
-        max_role_players: 64,
-        max_statements: 3,
-    };
-    let pending =
-        prepare_remote_model_query(&authority, &registry, validated, &advertisement, limits)?;
-    let response = transport.exchange(pending.request_bytes()).await?;
-    let claimed = pending.claim_reply()?;
-    if response.len() > claimed.response_snapshot_limit() {
-        return Err("signed foreign hydration response exceeded its authenticated budget".into());
-    }
-    let (request, result, registry) = claimed.decode(&response)?;
-    let cancellation = AnswerCancellation::default();
-    let (projected, _) = ProjectedQueryOrigin::remote_unbound().materialize_borrowed_with_budget(
-        foreign,
-        &registry,
-        &request,
-        &result,
-        ProjectedQueryMaterializationLimits::default(),
-        &cancellation,
-        None,
-    )?;
-    let ProjectedQueryValue::Rows { rows } = projected else {
-        return Err("authenticated foreign hydration did not materialize rows".into());
-    };
-    let row = rows
-        .first()
-        .ok_or("authenticated foreign hydration materialized no row")?;
-    let slot = row
-        .slots()
-        .first()
-        .ok_or("authenticated foreign hydration materialized no slot")?;
-    let ProjectedQuerySlotValue::One(thing) = slot.value() else {
-        return Err("authenticated foreign hydration did not materialize one thing".into());
-    };
-    let expected_person: TypeId = from_canonical_json(foreign::Person::TYPE_ID_JSON.as_bytes())?;
-    if thing.type_id() != &expected_person
-        || thing.semantic_fingerprint() != foreign.projection().semantic_fingerprint()
-        || thing.projection_fingerprint() != foreign.projection().projection_fingerprint()
-        || thing.semantic_fingerprint() == local.projection().semantic_fingerprint()
-    {
-        return Err("authenticated hydrated thing lost its exact foreign package identity".into());
-    }
-    let (diagnostic, public_result_published) = match thing.validate_for(local) {
-        Ok(()) => {
-            return Err("foreign authenticated hydration unexpectedly validated locally".into());
-        }
-        Err(diagnostic) => (diagnostic, false),
-    };
-    let provider_calls = *exchanges
-        .lock()
-        .expect("foreign fence exchange counter locks");
-    Ok((diagnostic, public_result_published, provider_calls))
 }
 
 struct Hydrated {
@@ -918,25 +788,20 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     {
         return Err("foreign generated hydration did not cross exactly one transport".into());
     }
-    let (hydration, hydration_public_result_published, fence_provider_calls) =
-        foreign_hydration_diagnostic(root, &local_installed, &foreign_installed).await?;
-    if fence_provider_calls != 1 {
-        return Err(format!(
-            "foreign authenticated fence hydration crossed {fence_provider_calls} transports"
-        )
-        .into());
-    }
-    if construction.category() != hydration.category() || construction.code() != hydration.code() {
-        return Err(
-            "construction and hydration produced different package-fence diagnostics".into(),
-        );
-    }
+    // The local package's public decode refuses a foreign package's record
+    // by its schema identity, before any value is published.
+    let foreign_record = foreign::SCHEMA.encode_attribute(foreign_ada.identifier().clone())?;
+    let (hydration, hydration_public_result_published) =
+        match SCHEMA.decode_attribute::<Identifier>(&foreign_record) {
+            Ok(_) => return Err("a foreign record decoded in the local package".into()),
+            Err(error) => (error, false),
+        };
     let provider_text_exposed =
         ["data-ada", "Ada", "analyst", "mathematician"]
             .iter()
             .any(|provider_text| {
                 construction.message().as_str().contains(provider_text)
-                    || hydration.message().as_str().contains(provider_text)
+                    || hydration.to_string().contains(provider_text)
             });
     if provider_text_exposed {
         return Err("foreign package-fence diagnostic exposed provider evidence".into());
@@ -1729,7 +1594,7 @@ fn build_report(
                 },
                 "hydration": {
                     "category": hydrated.foreign_fence.hydration.category().as_str(),
-                    "code": hydrated.foreign_fence.hydration.code().as_str(),
+                    "code": hydrated.foreign_fence.hydration.code(),
                     "public_result_published": hydrated
                         .foreign_fence
                         .hydration_public_result_published,

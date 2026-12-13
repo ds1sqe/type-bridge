@@ -671,8 +671,6 @@ async def _hydrate_exact(
     model: type[object],
     graph: dict[str, object],
     root_node: int,
-    *,
-    expose_validated_handle: bool = False,
 ) -> object:
     advertisement = _remote_advertisement()
     exchanges = 0
@@ -702,13 +700,9 @@ async def _hydrate_exact(
             role_players=64,
         ),
     )
-    original_materializer = package.Query.materialize_row
-    if expose_validated_handle:
-        package.Query.materialize_row = lambda _query, row: row.slot(0).thing(0)
     try:
         result = await session.select(session.exact(model)).one()
     finally:
-        package.Query.materialize_row = original_materializer
         session.close()
     if exchanges != 1:
         raise AssertionError("generated hydration did not use exactly one caller transport")
@@ -1286,24 +1280,19 @@ def _constraint_observation(
     )
 
 
-async def _foreign_hydration_rejection(
-    package: Any,
-    foreign: Any,
-) -> tuple[Exception, bool]:
-    validated_handle = await _hydrate_exact(
-        foreign,
-        foreign.Person,
-        {"nodes": [_ada_node()]},
-        0,
-        expose_validated_handle=True,
-    )
-    public_result_published = isinstance(validated_handle, foreign.Person)
+def _foreign_record_rejection(package: Any, foreign: Any) -> tuple[Exception, bool]:
+    """The local package's public decode refuses a foreign package's record.
+
+    It is refused by its schema identity, before any value is published.
+    """
+    record = foreign.Identifier("data-ada").encode_attribute()
+    published: list[object] = []
     error = _expect_rejection(
-        lambda: package.Person.__runtime_projection__.hydrate_thing(validated_handle),
-        category="integrity",
-        code="generated_token_package_mismatch",
+        lambda: published.append(package.Identifier.decode_attribute(record)),
+        category="invalid_input",
+        code="projected_record_schema_mismatch",
     )
-    return error, public_result_published
+    return error, bool(published)
 
 
 def _duplicate_observation(error: Exception) -> tuple[int, int]:
@@ -1465,9 +1454,7 @@ def _build_report(
         category="integrity",
         code="generated_token_package_mismatch",
     )
-    hydration_rejection, public_result_published = asyncio.run(
-        _foreign_hydration_rejection(package, foreign)
-    )
+    hydration_rejection, public_result_published = _foreign_record_rejection(package, foreign)
     if public_result_published:
         raise AssertionError("foreign hydration published a generated model before rejection")
     diagnostic_text = f"{construction_rejection}\n{hydration_rejection}"

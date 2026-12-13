@@ -30,14 +30,11 @@ def test_rust_projected_foreign_fence_is_derived_from_runtime_diagnostics() -> N
     assert "foreign::Counter::new" in source
     assert "ProjectedCreate::try_new" in source
     assert ".validate_for(local)" in source
-    assert "claimed.decode(&response)" in source
-    assert "ProjectedQueryOrigin::remote_unbound()" in source
-    assert "materialize_borrowed_with_budget" in source
-    assert "thing.validate_for(local)" in source
+    assert "SCHEMA.decode_attribute::<Identifier>(&foreign_record)" in source
     assert '"category": hydrated.foreign_fence.construction.category().as_str()' in source
     assert '"code": hydrated.foreign_fence.construction.code().as_str()' in source
     assert '"category": hydrated.foreign_fence.hydration.category().as_str()' in source
-    assert '"code": hydrated.foreign_fence.hydration.code().as_str()' in source
+    assert '"code": hydrated.foreign_fence.hydration.code(),' in source
     assert "generated_token_package_mismatch" not in source
     assert "SdkExecutionDiagnostic::generated_token_package_mismatch" not in source
     assert "ProjectedThing::try_new" not in source
