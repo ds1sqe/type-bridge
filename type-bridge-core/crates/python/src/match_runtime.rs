@@ -2377,7 +2377,6 @@ mod tests {
 
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
-    use tokio::sync::Notify;
     use type_bridge_orm::_descriptor::{EntityDescriptor, OwnedAttributeDescriptor};
     use type_bridge_orm::_entity::Annotation;
     use type_bridge_orm::_registry::DescriptorRegistry;
@@ -2385,9 +2384,7 @@ mod tests {
         AnswerCancellation, BoundedAnswerLimits, BoundedAnswerReader, BoxFuture, DriverBackend,
         TransactionOps, TxType,
     };
-    use type_bridge_orm::{
-        AttributeValue, CapabilitySet, Database, MatchExecutionLimits, ValueType,
-    };
+    use type_bridge_orm::{AttributeValue, CapabilitySet, Database, ValueType};
 
     use super::*;
 
@@ -2451,7 +2448,6 @@ mod tests {
 
     struct BlockingOpenBackend {
         opens: Arc<AtomicUsize>,
-        opened: Arc<Notify>,
     }
 
     impl DriverBackend for BlockingOpenBackend {
@@ -2465,7 +2461,6 @@ mod tests {
             _tx_type: TxType,
         ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>, OrmError>> {
             self.opens.fetch_add(1, Ordering::SeqCst);
-            self.opened.notify_one();
             Box::pin(std::future::pending())
         }
 
@@ -2532,8 +2527,10 @@ mod tests {
             ),
         });
         let sources = [
-            "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
             "type-bridge-core/crates/python/src/match_runtime.rs",
+            "type-bridge-core/crates/python/src/orm_runtime.rs",
+            "type-bridge-core/crates/python/src/staged_transaction_runtime.rs",
+            "type_bridge/_step_connection.py",
         ];
         let fragment = json!({
             "binding": "python",
@@ -2563,22 +2560,6 @@ mod tests {
             .expect("queries proof fragment destination must not exist");
         output.write_all(&payload).unwrap();
         output.sync_all().unwrap();
-    }
-
-    fn marshalled_category_code(error: OrmError) -> (String, String) {
-        crate::test_python::initialize();
-        let error = py_match_orm_error(error);
-        Python::attach(|py| {
-            let value = error.value(py);
-            (
-                value
-                    .getattr("category")
-                    .unwrap()
-                    .extract::<String>()
-                    .unwrap(),
-                value.getattr("code").unwrap().extract::<String>().unwrap(),
-            )
-        })
     }
 
     fn assert_send_sync<T: Send + Sync>() {}
@@ -3039,92 +3020,118 @@ mod tests {
         }
     }
 
+    /// A step COUNT of items under the purchase schema's authority.
+    fn items_count() -> type_bridge_orm::step_program::StepProgram {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+        use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
+        use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
+
+        use crate::purchase_plan::{PROFILE, SCOPE, keyed_source};
+        let documents = SchemaDocumentSet::parse([(
+            DocumentId::new("purchase.yaml").unwrap(),
+            keyed_source().as_str(),
+        )])
+        .unwrap();
+        let declared = normalize_documents(&documents).unwrap();
+        let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+            &encode_declared_schema(&declared).unwrap(),
+            SCOPE,
+            PROFILE,
+        )
+        .unwrap();
+        let items = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        type_bridge_orm::step_program::StepProgram::without_models(
+            &authority,
+            items.step().count().record().unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Read the COUNT as `StepConnection.with_cancellation(token).read(...)`
+    /// does: the token reaches the step block the connection opens, and the
+    /// block commits the read. Answers the refusal's category and code.
+    fn read_with_cancellation(
+        opens: &Arc<AtomicUsize>,
+        token: &PyQueryCancellation,
+    ) -> (String, String) {
+        crate::test_python::initialize();
+        let database = crate::orm_runtime::PyDatabase::for_test(Database::with_backend(
+            Box::new(BlockingOpenBackend {
+                opens: Arc::clone(opens),
+            }),
+            "test",
+        ));
+        Python::attach(|py| {
+            let refused = Py::new(py, database)
+                .unwrap()
+                .call_method1(
+                    py,
+                    "_step_transaction",
+                    (
+                        "read",
+                        Vec::<PyQueryExecutionResourceLimits>::new(),
+                        vec![token.clone()],
+                    ),
+                )
+                .and_then(|block| {
+                    let staged = block
+                        .bind(py)
+                        .cast::<crate::staged_transaction_runtime::PyStagedTransaction>()
+                        .unwrap()
+                        .borrow()
+                        .stage_step(&items_count());
+                    staged.and_then(|_| block.call_method0(py, "commit"))
+                })
+                .unwrap_err();
+            let value = refused.value(py);
+            (
+                value.getattr("category").unwrap().extract().unwrap(),
+                value.getattr("code").unwrap().extract().unwrap(),
+            )
+        })
+    }
+
     #[test]
     fn python_direct_cancellation_fragment_is_measured_from_owned_execution() {
-        let registry = registry();
-        let session = SessionHandle::new(Arc::clone(&registry));
-        let person = session.exact("person").unwrap();
-        let shape = session.positional([person.one()]).unwrap();
-        let validated = session
-            .query(shape)
-            .unwrap()
-            .validate_count_by(&person)
-            .unwrap();
-
+        // Cancelled before the read: the block refuses to open, and the
+        // provider is never asked for a transaction.
         let pre_dispatch_opens = Arc::new(AtomicUsize::new(0));
-        let pre_dispatch_opened = Arc::new(Notify::new());
-        let pre_dispatch_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&pre_dispatch_opens),
-                opened: pre_dispatch_opened,
-            }),
-            "test",
-        );
-        let pre_dispatch_cancellation = AnswerCancellation::default();
-        pre_dispatch_cancellation.cancel();
-        let pre_dispatch_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            pre_dispatch_cancellation,
-        );
-
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let pre_dispatch_error = runtime
-            .block_on(pre_dispatch_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                pre_dispatch_limits,
-            ))
-            .unwrap_err();
-        assert_eq!(pre_dispatch_opens.load(Ordering::SeqCst), 0);
+        let pre_dispatch = PyQueryCancellation::new();
+        pre_dispatch.cancel();
         let (pre_dispatch_category, pre_dispatch_code) =
-            marshalled_category_code(pre_dispatch_error);
+            read_with_cancellation(&pre_dispatch_opens, &pre_dispatch);
 
+        // Cancelled while the provider is opening the transaction, which
+        // never finishes on its own: the cancellation wakes the read.
         let in_flight_opens = Arc::new(AtomicUsize::new(0));
-        let in_flight_opened = Arc::new(Notify::new());
-        let in_flight_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&in_flight_opens),
-                opened: Arc::clone(&in_flight_opened),
-            }),
-            "test",
-        );
-        let in_flight_cancellation = AnswerCancellation::default();
-        let in_flight_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            in_flight_cancellation.clone(),
-        );
-        let in_flight_error = runtime.block_on(async {
-            let opened = in_flight_opened.notified();
-            tokio::pin!(opened);
-            let execution = in_flight_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                in_flight_limits,
-            );
-            tokio::pin!(execution);
-            tokio::select! {
-                () = &mut opened => {}
-                result = &mut execution => panic!("blocked provider returned before cancellation: {result:?}"),
+        let in_flight = PyQueryCancellation::new();
+        let canceller = std::thread::spawn({
+            let opens = Arc::clone(&in_flight_opens);
+            let token = in_flight.clone();
+            move || {
+                let start = Instant::now();
+                while opens.load(Ordering::SeqCst) == 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "the read never opened"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                token.cancel();
             }
-            assert_eq!(in_flight_opens.load(Ordering::SeqCst), 1);
-            in_flight_cancellation.cancel();
-            tokio::time::timeout(Duration::from_secs(1), execution)
-                .await
-                .expect("cancellation did not wake the in-flight provider await")
-                .unwrap_err()
         });
-        let (in_flight_category, in_flight_code) = marshalled_category_code(in_flight_error);
+        let (in_flight_category, in_flight_code) =
+            read_with_cancellation(&in_flight_opens, &in_flight);
+        canceller.join().unwrap();
 
         let observation = json!({
             "in_flight": {
                 "category": in_flight_category,
                 "code": in_flight_code,
                 "partial_result": false,
-                "provider_await_woken": true,
+                "provider_await_woken": in_flight_opens.load(Ordering::SeqCst) == 1
+                    && in_flight_code == "provider_cancelled",
             },
             "pre_dispatch": {
                 "category": pre_dispatch_category,

@@ -1037,6 +1037,18 @@ impl PyDatabase {
     }
 }
 
+#[cfg(test)]
+impl PyDatabase {
+    /// A handle over `db`, as a test stands a provider in for TypeDB.
+    pub(crate) fn for_test(db: type_bridge_orm::Database) -> Self {
+        Self {
+            db: Arc::new(db),
+            runtime: Arc::new(ProviderRuntimeOwner::new().unwrap()),
+            managed_scope_id: None,
+        }
+    }
+}
+
 /// Python-facing native transaction context.
 #[pyclass]
 pub struct PyTransactionContext {

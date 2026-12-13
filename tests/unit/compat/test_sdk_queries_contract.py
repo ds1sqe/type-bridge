@@ -111,8 +111,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             },
             "python.native_direct_cancellation": {
                 "sources": [
-                    "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
                     "type-bridge-core/crates/python/src/match_runtime.rs",
+                    "type-bridge-core/crates/python/src/orm_runtime.rs",
+                    "type-bridge-core/crates/python/src/staged_transaction_runtime.rs",
+                    "type_bridge/_step_connection.py",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): ("python.native_direct_cancellation")
