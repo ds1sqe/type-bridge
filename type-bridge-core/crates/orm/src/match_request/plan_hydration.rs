@@ -941,6 +941,16 @@ fn specializing_role<'a>(
     Ok(role)
 }
 
+/// Whether a fetch of the `listed` role answers `role`'s players: the role
+/// itself, a role it inherits, or a parent role it specializes (TypeDB
+/// answers `member` on a relation that `relates employee as member` with
+/// the employee).
+pub(crate) fn answers_role(role: &HydrationRole, listed: &RoleId) -> bool {
+    listed == role.role()
+        || role.reference_roles().contains(listed)
+        || role.specialized_roles().contains(listed)
+}
+
 /// Whether a role label reached its projected role through specialization.
 fn is_specialized_evidence(role: &HydrationRole, label: &str) -> bool {
     label.rsplit_once(':').is_some_and(|(owner, role_label)| {
@@ -2028,9 +2038,10 @@ fn insert_thing_documents(
         })?;
         let descriptor = authority.descriptor_by_label(concrete)?;
         if descriptor.roles().iter().any(|role| {
-            !document.roles.iter().any(|listed| {
-                listed.role == *role.role() || role.reference_roles().contains(&listed.role)
-            })
+            !document
+                .roles
+                .iter()
+                .any(|listed| answers_role(role, &listed.role))
         }) {
             return Err(evidence_error(
                 ErrorCode::QUERY_PLAN_HYDRATION_ROLES,

@@ -2929,7 +2929,8 @@ async fn generated_relation_lifecycle_and_queries() {
     // the family reads each as its own variant.
     db.write(Employment::insert(&a)).await.expect("employment insert");
     let hires = Employment::insert_many([Employment::insert(&b), Employment::insert(&c)]);
-    assert_eq!(db.write(hires.count()).await.expect("employment insert_many"), 2);
+    let hires = db.write(hires).await.expect("employment insert_many");
+    assert_eq!(hires.len(), 2);
     let employed = Membership::where_(Membership::MEMBER.eq(&workers));
     assert_eq!(db.read(employed.clone().count()).await.unwrap(), 3);
     assert_eq!(
@@ -3199,7 +3200,9 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
 
     // Deleting the robot leaves its interaction without the optional actor.
     let membership = Membership::all().where_iid(robot_membership.iid());
-    assert_eq!(db.write(membership.delete().count()).await.unwrap(), 1);
+    let deleted = db.write(membership.delete()).await.expect("membership delete");
+    let deleted = deleted.iter().map(MembershipFamily::iid).collect::<Vec<_>>();
+    assert_eq!(deleted, [robot_membership.iid()]);
     db.write(robot.delete()).await.expect("negative-key robot delete");
     let robot_actors = Interaction::where_(Interaction::ACTOR.eq(&Robot::all()));
     assert_eq!(db.read(robot_actors.count()).await.unwrap(), 0);

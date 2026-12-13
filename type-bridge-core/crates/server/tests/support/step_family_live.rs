@@ -40,8 +40,9 @@ relations:
   membership: {owns: {name: {}}, relates: {member: {}}}
   team: {sub: membership, relates: {leader: {}}}
   volunteer-team: {sub: team}
+  employment: {sub: membership, relates: {employee: {as: member}}}
 plays:
-  person: {membership: [member], team: [leader]}
+  person: {membership: [member], team: [leader], employment: [employee]}
 functions:
   bonus:
     parameters: [{name: p, type: person}]
@@ -59,7 +60,8 @@ entity person sub party, owns code @key, owns score, owns tag @card(0..3); entit
 entity contractor sub person;
 attribute cid, value string; entity organisation sub party; entity company sub organisation, owns cid @key, owns score; relation membership, relates member, owns name;
 relation team sub membership, relates leader; relation volunteer-team sub team;
-person plays membership:member, plays team:leader;
+relation employment sub membership, relates employee as member;
+person plays membership:member, plays team:leader, plays employment:employee;
 fun bonus($p: person) -> integer:
 match
   $p has score $s;
@@ -1238,6 +1240,70 @@ async fn step_relation_write_returns_models_when_subtypes_share_its_roles() {
         labels.sort_unstable();
         assert_eq!(labels, ["team", "volunteer-team"]);
         assert_eq!(super::row_count(r.db, &stored("new")).await, 2);
+    })
+    .await;
+}
+
+/// `relates employee as member` replaces `member` on an employment, and
+/// TypeDB answers a fetch of `member` with the employee. A batch of
+/// employments and a delete through the membership family answer their
+/// models, as a single employment insert does.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_relation_write_returns_models_through_a_specialized_role() {
+    use type_bridge_contract::query_steps::{Row, Value, insert_many};
+
+    each_route(async |r| {
+        let relation = |label| TypeId::new(TypeKind::Relation, label).unwrap();
+        let employee = RoleId::new("employment", "employee").unwrap();
+        let hire = |code| Row {
+            fields: vec![],
+            players: vec![(
+                employee.clone(),
+                Thing::get(
+                    ty("person"),
+                    attr("code"),
+                    Value::literal(super::text(code).unwrap()),
+                ),
+            )],
+        };
+        let employees = |answer: Json| {
+            let mut rows = answer["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| (row[0][0].clone(), row[0][4][2].clone()))
+                .collect::<Vec<_>>();
+            rows.sort_by_key(|(_, code)| code.to_string());
+            rows
+        };
+        let hired = insert_many(relation("employment"), vec![hire("A"), hire("B")]);
+        let hired = r.run(hired, TransactionKind::Write).await.unwrap();
+        assert_eq!(
+            employees(hired),
+            [
+                (json!("employment"), json!("A")),
+                (json!("employment"), json!("B"))
+            ]
+        );
+
+        // The family also holds teams, whose leader a membership fetch
+        // leaves out; the type test leaves the employments.
+        let membership = Thing::subtypes(relation("membership"));
+        let employments = membership.and(membership.is(relation("employment"), true));
+        let deleted = r
+            .run(employments.delete(), TransactionKind::Write)
+            .await
+            .unwrap();
+        assert_eq!(
+            employees(deleted),
+            [
+                (json!("employment"), json!("A")),
+                (json!("employment"), json!("B"))
+            ]
+        );
+        let stored = "match $m isa employment; select $m;";
+        assert_eq!(super::row_count(r.db, stored).await, 0);
     })
     .await;
 }

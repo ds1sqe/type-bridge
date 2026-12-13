@@ -2152,9 +2152,10 @@ fn build_single_fetch(
             .find(|descriptor| descriptor.descriptor() == concrete)
             .ok_or_else(failure)?;
         if let Some(role) = descriptor.roles().iter().find(|role| {
-            !document.roles.iter().any(|actual| {
-                actual.role == *role.role() || role.reference_roles().contains(&actual.role)
-            })
+            !document
+                .roles
+                .iter()
+                .any(|actual| super::plan_hydration::answers_role(role, &actual.role))
         }) {
             if plan.writes()
                 && !role

@@ -113,20 +113,42 @@ impl FetchDocumentShape {
         let mut complete_model_roles = true;
         for candidate in &bindings[&document.thing] {
             let ancestors = index.ancestors(candidate);
-            for fact in index.schema.facts() {
-                let SchemaFact::Relates(role) = fact else {
-                    continue;
-                };
-                if !ancestors.contains(role.id().relation()) {
-                    continue;
-                }
+            let relates: Vec<_> = index
+                .schema
+                .facts()
+                .filter_map(|fact| match fact {
+                    SchemaFact::Relates(role) if ancestors.contains(role.id().relation()) => {
+                        Some(role)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let parent = |role: &RoleId| {
+                relates
+                    .iter()
+                    .find(|fact| fact.id().role() == role)
+                    .and_then(|fact| fact.specializes())
+            };
+            for role in &relates {
                 if !role.collection_mode().is_unordered() {
                     ordered_roles = true;
                 }
-                complete_model_roles &= document
-                    .roles
+                // `relates employee as member` replaces `member` on this
+                // relation: TypeDB answers a listed `member` with the
+                // players of `employee`, and nothing plays `member` itself.
+                if relates
                     .iter()
-                    .any(|listed| &listed.role == role.id().role());
+                    .any(|other| other.specializes() == Some(role.id().role()))
+                {
+                    continue;
+                }
+                let mut covered = Some(role.id().role());
+                complete_model_roles &= std::iter::from_fn(|| {
+                    let current = covered?;
+                    covered = parent(current);
+                    Some(current)
+                })
+                .any(|role| document.roles.iter().any(|listed| &listed.role == role));
             }
         }
         Self {
