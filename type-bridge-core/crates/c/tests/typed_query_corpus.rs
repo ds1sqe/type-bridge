@@ -628,7 +628,7 @@ const TYPED_QUERY_CASES: &[(&str, Option<&str>)] = &[
     ),
     (
         "reachability.reversed-bounds",
-        Some("c_plan_builder_constant_invalid"),
+        Some("query_plan_reachable_bounds"),
     ),
     (
         "reachability.depth-ceiling",

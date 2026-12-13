@@ -25,7 +25,6 @@ use crate::plan_results::rows::{RowsResultState, TypeBridgeRowsResult};
 use crate::query::TypeBridgeProxyConnection;
 use crate::runtime::TypeBridgeDatabase;
 use crate::staged::TypeBridgeStagedTransaction;
-use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 use type_bridge_contract::query_plan::{OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
@@ -1000,20 +999,23 @@ pub unsafe extern "C" fn type_bridge_plan_step_reachable(
 ) -> TypeBridgePlanCondition {
     // SAFETY: forwarded pointer contract.
     unsafe {
+        // The core answers bounds it refuses, reversed ones included.
         condition(builder, &[], |b| {
-            let depth: Option<RangeInclusive<u8>> =
-                b.constant((min_depth <= max_depth).then_some(min_depth..=max_depth));
             match (
                 b.step_thing(source),
                 b.step_thing(target),
                 b.type_id(relation),
                 b.role_id(from),
                 b.role_id(to),
-                depth,
             ) {
-                (Some(source), Some(target), Some(relation), Some(from), Some(to), Some(depth)) => {
+                (Some(source), Some(target), Some(relation), Some(from), Some(to)) => {
                     Some(Condition::reachable(
-                        &source, &target, relation, from, to, depth,
+                        &source,
+                        &target,
+                        relation,
+                        from,
+                        to,
+                        min_depth..=max_depth,
                     ))
                 }
                 _ => None,
