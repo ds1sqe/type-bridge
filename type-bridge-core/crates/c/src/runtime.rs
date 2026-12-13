@@ -110,6 +110,9 @@ pub(crate) struct DatabaseState {
     database: Arc<Database>,
     server_version: Vec<u8>,
     transaction_children: AtomicUsize,
+    /// Open handles over this connection, shared with the handles derived
+    /// from it: the last one to close closes the connection.
+    connection_handles: Arc<AtomicUsize>,
     debug_dispatch: std::sync::Mutex<Option<tracing::Dispatch>>,
     debug_listener: Arc<std::sync::Mutex<Option<(TypeBridgeDebugListener, usize)>>>,
 }
@@ -370,6 +373,7 @@ impl TypeBridgeDatabase {
                 database: Arc::new(database),
                 server_version: b"3.14.0".to_vec(),
                 transaction_children: AtomicUsize::new(0),
+                connection_handles: Arc::new(AtomicUsize::new(1)),
                 debug_dispatch: std::sync::Mutex::new(None),
                 debug_listener: Arc::new(std::sync::Mutex::new(None)),
             }),
@@ -1627,6 +1631,7 @@ unsafe fn database_open_with_query_limits(
             database: Arc::new(database),
             server_version,
             transaction_children: AtomicUsize::new(0),
+            connection_handles: Arc::new(AtomicUsize::new(1)),
             debug_dispatch: std::sync::Mutex::new(None),
             debug_listener: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -1689,6 +1694,7 @@ pub unsafe extern "C" fn type_bridge_database_with_limits(
         if let Err(diagnostic) = increment_child(&state.runtime.database_children) {
             return return_execution_error(diagnostic, out_diagnostics);
         }
+        state.connection_handles.fetch_add(1, Ordering::AcqRel);
         let derived = TypeBridgeDatabase {
             state: Arc::new(DatabaseState {
                 runtime: Arc::clone(&state.runtime),
@@ -1696,6 +1702,7 @@ pub unsafe extern "C" fn type_bridge_database_with_limits(
                 database: Arc::new(state.database.with_answer_limits(limits)),
                 server_version: state.server_version.clone(),
                 transaction_children: AtomicUsize::new(0),
+                connection_handles: Arc::clone(&state.connection_handles),
                 debug_dispatch: std::sync::Mutex::new(None),
                 debug_listener: Arc::new(std::sync::Mutex::new(None)),
             }),
@@ -1776,11 +1783,24 @@ pub unsafe extern "C" fn type_bridge_database_close(
                 out_diagnostics,
             );
         }
-        if let Err(error) = handle.state.database.close() {
-            return return_execution_error(
-                lower_execution_error(error, SdkProviderOperation::Close),
-                out_diagnostics,
-            );
+        // Only the last handle over the connection closes it; a failed
+        // close leaves this handle open and counted.
+        let handles = &handle.state.connection_handles;
+        let mut open = handles.load(Ordering::Acquire);
+        while open > 1 {
+            match handles.compare_exchange(open, open - 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(now) => open = now,
+            }
+        }
+        if open == 1 {
+            if let Err(error) = handle.state.database.close() {
+                return return_execution_error(
+                    lower_execution_error(error, SdkProviderOperation::Close),
+                    out_diagnostics,
+                );
+            }
+            handles.store(0, Ordering::Release);
         }
         unsafe { database.write(ptr::null_mut()) };
         // SAFETY: ownership returns to Rust exactly once.
@@ -2815,6 +2835,55 @@ entities:
                     TypeBridgeStatus::Ok
                 );
             }
+        }
+    }
+
+    /// Handles derived from one connection share it: closing one, in any
+    /// order, leaves the connection open for the others, and the last
+    /// close closes it once.
+    #[test]
+    fn the_last_handle_over_a_connection_closes_it() {
+        let state = Arc::new(FakeState::default());
+        let mut runtime = runtime(Arc::clone(&state), Version::new(3, 14, 0));
+        let mut package = Box::into_raw(Box::new(package("typedb-3.13.6/v1", "sharedclose")));
+        // SAFETY: live runtime and package; distinct output slots.
+        let (mut parent, diagnostics, status) =
+            unsafe { open_database(runtime, package, ptr::null()) };
+        assert_eq!(status, TypeBridgeStatus::Ok);
+        assert!(diagnostics.is_null());
+        let descriptor = limits_descriptor(QueryExecutionResourceLimits::default());
+        let derive = |from: *const TypeBridgeDatabase| {
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: live inputs and two distinct output slots.
+            let status = unsafe {
+                type_bridge_database_with_limits(from, &descriptor, &mut out, &mut diagnostics)
+            };
+            assert_eq!(status, TypeBridgeStatus::Ok);
+            out
+        };
+        let (mut first, mut second) = (derive(parent), derive(parent));
+        let close = |handle: &mut *mut TypeBridgeDatabase| {
+            let mut diagnostics = ptr::null_mut();
+            // SAFETY: an owned handle with no open transaction, closed once.
+            let status = unsafe { type_bridge_database_close(handle, &mut diagnostics) };
+            assert_eq!(status, TypeBridgeStatus::Ok);
+            assert!(handle.is_null() && diagnostics.is_null());
+            state.database_closes.load(Ordering::Acquire)
+        };
+        assert_eq!(close(&mut first), 0);
+        assert_eq!(close(&mut parent), 0);
+        assert_eq!(close(&mut second), 1);
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: every database handle is closed.
+        unsafe {
+            assert_eq!(
+                type_bridge_runtime_close(&mut runtime, &mut diagnostics),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_schema_package_close(&mut package),
+                TypeBridgeStatus::Ok
+            );
         }
     }
 

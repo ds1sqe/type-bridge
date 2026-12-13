@@ -379,7 +379,8 @@ int main(int argc, char **argv) {
   }
 
   /* A handle derived with one item refuses reading both lines, and one
-   * derived from it with looser limits is clamped to it; the parent reads. */
+   * derived from it with looser limits is clamped to it. Closing the first
+   * leaves the shared connection open: the parent reads. */
   {
     type_bridge_query_execution_limits_v1_t tight = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
     type_bridge_query_execution_limits_v1_t loose = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
@@ -404,6 +405,10 @@ int main(int argc, char **argv) {
       EXPECT(rows == NULL && has_code(diagnostics, "processed_item_limit"));
       type_bridge_execution_diagnostics_close(&diagnostics);
     }
+    if (direct)
+      CHECK(type_bridge_database_close(&derived_database[0], &diagnostics));
+    else
+      CHECK(type_bridge_proxy_connection_close(&derived_proxy[0]));
     if (direct)
       CHECK(type_bridge_database_read(database, p, &rows_step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                       &rows, &diagnostics));
