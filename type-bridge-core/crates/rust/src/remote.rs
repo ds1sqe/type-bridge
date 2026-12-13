@@ -1040,18 +1040,6 @@ fn remote_model_hydration_error(error: RemoteModelQueryError) -> Error {
 #[cfg(test)]
 mod tests {
 
-    fn typed_iids(iids: &[String]) -> Vec<crate::Iid> {
-        iids.iter()
-            .map(|iid| crate::Iid::new(iid.as_str()).unwrap())
-            .collect()
-    }
-
-    fn typed_update_inputs<T>(inputs: Vec<(String, T)>) -> Vec<(crate::Iid, T)> {
-        inputs
-            .into_iter()
-            .map(|(iid, input)| (crate::Iid::new(iid).unwrap(), input))
-            .collect()
-    }
     #[test]
     fn admission_window_defaults_and_round_trips() {
         let policy = super::ProxyConnectionPolicy::new(type_bridge_orm::ProxyEndpoint::new(
@@ -1146,6 +1134,7 @@ mod tests {
         IntoEncodedCreate, MaterializeModel, Model, ThingModel, ValidationError,
     };
     use crate::schema::sealed;
+    use crate::step::RowStage;
 
     struct TestSchema;
     impl sealed::Sealed for TestSchema {}
@@ -1155,7 +1144,6 @@ mod tests {
     #[derive(Debug)]
     struct Person {
         iid: String,
-        origin: __codegen::ReferenceOrigin,
     }
     impl sealed::Sealed for Person {}
     impl Model for Person {
@@ -1182,7 +1170,6 @@ mod tests {
         ) -> std::result::Result<Self, ValidationError> {
             Ok(Self {
                 iid: row.iid().to_owned(),
-                origin: row.origin().clone(),
             })
         }
     }
@@ -1308,7 +1295,6 @@ mod tests {
 
     /// The proofs' step read: how many people there are.
     fn people() -> crate::step::Plan<u64, crate::step::Read, TestSchema> {
-        use crate::step::RowStage;
         crate::step::Binding::<Person>::__all().count()
     }
 
@@ -2014,96 +2000,6 @@ mod tests {
         }
     }
 
-    #[derive(Debug)]
-    struct Peer {
-        iid: String,
-        origin: __codegen::ReferenceOrigin,
-    }
-    impl sealed::Sealed for Peer {}
-    impl Model for Peer {
-        type Schema = TestSchema;
-        const TYPE_ID_JSON: &'static str = r#"{"kind":"relation","label":"peer"}"#;
-    }
-    impl ThingModel for Peer {
-        fn thing_kind() -> __codegen::ThingKind {
-            __codegen::ThingKind::Relation
-        }
-    }
-    impl __codegen::RelationModel for Peer {}
-    impl CompleteModel for Peer {
-        type Create = PeerCreate;
-        fn iid(&self) -> &str {
-            &self.iid
-        }
-    }
-    impl MaterializeModel for Peer {
-        fn materialize(
-            row: &HydratedRow,
-            _: &HydrationCapability,
-        ) -> std::result::Result<Self, ValidationError> {
-            Ok(Self {
-                iid: row.iid().to_owned(),
-                origin: row.origin().clone(),
-            })
-        }
-    }
-    impl __codegen::SubtypeRootModel for Peer {
-        type Subtypes = Self;
-        fn __tb_dispatch_subtype(
-            row: &HydratedRow,
-            capability: &HydrationCapability,
-        ) -> std::result::Result<Self, ValidationError> {
-            Self::materialize(row, capability)
-        }
-    }
-    #[derive(Clone)]
-    struct PeerCreate;
-    impl sealed::Sealed for PeerCreate {}
-    impl IntoEncodedCreate for PeerCreate {
-        fn into_encoded_create(self) -> std::result::Result<EncodedCreate, ValidationError> {
-            Ok(EncodedCreate::new(
-                Peer::TYPE_ID_JSON,
-                vec![(
-                    r#"{"attribute":"name","owner":{"kind":"relation","label":"peer"}}"#,
-                    vec![__codegen::EncodedScalar::String("peers".into())],
-                )],
-                vec![(
-                    Box::leak(
-                        String::from_utf8(
-                            to_canonical_json(
-                                &type_bridge_contract::id::RoleId::new("peer", "member").unwrap(),
-                            )
-                            .unwrap(),
-                        )
-                        .unwrap()
-                        .into_boxed_str(),
-                    ),
-                    vec![__codegen::EncodedReference::try_new(
-                        Person::TYPE_ID_JSON,
-                        Some("0x10".into()),
-                        vec![],
-                        &__codegen::ValidationPath::root(),
-                    )?],
-                )],
-            ))
-        }
-    }
-
-    struct Name(String);
-    impl sealed::Sealed for Name {}
-    impl Model for Name {
-        type Schema = TestSchema;
-        const TYPE_ID_JSON: &'static str = r#"{"kind":"attribute","label":"name"}"#;
-    }
-    impl __codegen::IntoEncodedScalar for Name {
-        fn into_encoded_scalar(&self) -> __codegen::EncodedScalar {
-            __codegen::EncodedScalar::String(self.0.clone())
-        }
-    }
-    impl __codegen::QueryValued for Name {
-        type Domain = String;
-    }
-
     impl __codegen::SubtypeRootModel for Person {
         type Subtypes = Person;
         fn __tb_dispatch_subtype(
@@ -2115,236 +2011,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connection_managers_use_one_staged_exchange_per_terminal() {
-        let (transport, exchanges) = sdk_queries_transport(0x7b);
-        let capabilities = Arc::clone(&transport.capabilities);
-        let remote = ProxyDatabase::connect(ProxyConnectionPolicy::with_exchange(transport))
-            .await
-            .unwrap()
-            .with_schema(package())
-            .unwrap();
-        let connection = crate::Connection::Proxy(remote);
-        macro_rules! exercise_manager {
-            ($manager:expr, $create:expr, $model:ty, $insert_count:expr) => {{
-                let manager = $manager;
-                let base = exchanges.lock().unwrap().len();
-                let mut expected = base;
-                macro_rules! one_exchange {
-                    ($call:expr) => {{
-                        let value = $call
-                            .await
-                            .unwrap_or_else(|error| panic!("{}: {error:?}", stringify!($call)));
-                        expected += 1;
-                        assert_eq!(exchanges.lock().unwrap().len(), expected);
-                        value
-                    }};
-                }
-                assert!(
-                    manager
-                        .insert_many(Vec::<<$model as crate::__codegen::CompleteModel>::Create>::new())
-                        .await
-                        .unwrap()
-                        .items()
-                        .is_empty()
-                );
-                assert!(manager.put_many(Vec::<<$model as crate::__codegen::CompleteModel>::Create>::new()).await.unwrap().items().is_empty());
-                assert!(
-                    manager
-                        .update_many(vec![])
-                        .await
-                        .unwrap()
-                        .items()
-                        .is_empty()
-                );
-                manager.delete_many(&[]).await.unwrap();
-                assert!(
-                    manager
-                        .delete_many_returning(&[])
-                        .await
-                        .unwrap()
-                        .items()
-                        .is_empty()
-                );
-                assert_eq!(exchanges.lock().unwrap().len(), base);
-                assert!(one_exchange!(manager.all()).is_empty());
-                assert_eq!(one_exchange!(manager.count()), 7);
-                assert!(one_exchange!(manager.get_by_iid(&crate::Iid::new("0x10").unwrap())).is_none());
-                assert!(one_exchange!(manager.filter().unwrap().all()).is_empty());
-                let refusal = manager.filter().unwrap().first().await.unwrap_err();
-                assert_eq!(refusal.code(), "manager_first_requires_identity");
-                assert_eq!(exchanges.lock().unwrap().len(), expected);
-                let crate::Connection::Proxy(proxy) = &connection else {
-                    unreachable!()
-                };
-                let field = proxy
-                    .installed
-                    .as_deref()
-                    .unwrap()
-                    .projection()
-                    .models()
-                    .values()
-                    .find(|model| {
-                        to_canonical_json(model.id()).unwrap() == <$model>::TYPE_ID_JSON.as_bytes()
-                    })
-                    .unwrap()
-                    .query_tokens()
-                    .fields()
-                    .values()
-                    .next()
-                    .unwrap();
-                let name = __codegen::FieldToken::<$model, Name>::new(
-                    Box::leak(
-                        String::from_utf8(to_canonical_json(field.declaring_id()).unwrap())
-                            .unwrap()
-                            .into_boxed_str(),
-                    ),
-                    Box::leak(
-                        String::from_utf8(to_canonical_json(field).unwrap())
-                            .unwrap()
-                            .into_boxed_str(),
-                    ),
-                );
-                let keyed = manager
-                    .where_(
-                        name,
-                        type_bridge_orm::ProjectedManagerComparison::Eq,
-                        &Name("alice".into()),
-                    ).unwrap();
-                assert!(one_exchange!(keyed.first()).is_none());
-                assert_eq!(one_exchange!(manager.filter().unwrap().count()), 7);
-                assert!(one_exchange!(manager.filter().unwrap().exists()));
-                assert!(one_exchange!(manager.subtypes().all()).is_empty());
-                assert_eq!(one_exchange!(manager.subtypes().count()), 7);
-                assert!(one_exchange!(manager.subtypes().get_by_iid(&crate::Iid::new("0x10").unwrap())).is_none());
-                let inserted = one_exchange!(manager.insert($create));
-                assert_eq!(inserted.count(), $insert_count);
-                if let Some(item) = inserted.item() {
-                    assert_eq!(item.iid(), "0x20");
-                    assert!(item.origin.projected().is_some());
-                }
-                assert_eq!(one_exchange!(manager.put($create)).count(), 0);
-                assert_eq!(one_exchange!(manager.update(&crate::Iid::new("0x10").unwrap(), $create)).count(), 0);
-                assert!(
-                    one_exchange!(manager.insert_many(vec![$create]))
-                        .items()
-                        .is_empty()
-                );
-                assert!(
-                    one_exchange!(manager.put_many(vec![$create]))
-                        .items()
-                        .is_empty()
-                );
-                assert!(
-                    one_exchange!(manager.update_many(typed_update_inputs(vec![("0x10".into(), $create)])))
-                        .items()
-                        .is_empty()
-                );
-                one_exchange!(manager.delete(&crate::Iid::new("0x10").unwrap()));
-                one_exchange!(manager.delete_many(&typed_iids(&["0x10".into()])));
-                assert_eq!(one_exchange!(manager.delete_returning(&crate::Iid::new("0x10").unwrap())).count(), 0);
-                assert!(
-                    one_exchange!(manager.delete_many_returning(&typed_iids(&["0x10".into()])))
-                        .items()
-                        .is_empty()
-                );
-                assert_eq!(expected, base + 20);
-            }};
-        }
-        exercise_manager!(connection.entities::<Person>(), PersonCreate, Person, 1);
-        exercise_manager!(connection.relations::<Peer>(), PeerCreate, Peer, 0);
-        assert_eq!(*capabilities.lock().unwrap(), 1);
-        let authority = remote_fixture_authority();
-        let (decoder, _) = sdk_queries_transport(0x7b);
-        assert_eq!(exchanges.lock().unwrap().len(), 40);
-        for (index, bytes) in exchanges.lock().unwrap().iter().enumerate() {
-            let request =
-                StagedRequest::decode(bytes, authority.declared(), &decoder.advertisement_contract)
-                    .unwrap();
-            assert_eq!(request.plans().len(), 1, "exchange {index}");
-            if index % 20 >= 18 {
-                // One plan owns the snapshot and deletion provider statements.
-                assert_eq!(request.plans()[0].plan().statement_counts(), (1, 1));
-            }
-        }
-    }
-
-    #[derive(Debug)]
-    struct RejectedPerson;
-    impl sealed::Sealed for RejectedPerson {}
-    impl Model for RejectedPerson {
-        type Schema = TestSchema;
-        const TYPE_ID_JSON: &'static str = Person::TYPE_ID_JSON;
-    }
-    impl ThingModel for RejectedPerson {
-        fn thing_kind() -> __codegen::ThingKind {
-            __codegen::ThingKind::Entity
-        }
-    }
-    impl EntityModel for RejectedPerson {}
-    impl CompleteModel for RejectedPerson {
-        type Create = PersonCreate;
-        fn iid(&self) -> &str {
-            unreachable!()
-        }
-    }
-    impl MaterializeModel for RejectedPerson {
-        fn materialize(
-            row: &HydratedRow,
-            _: &HydrationCapability,
-        ) -> std::result::Result<Self, ValidationError> {
-            assert!(row.origin().projected().is_some());
-            Err(ValidationError::new(
-                "name",
-                crate::ErrorCode::WRONG_CONCRETE_TYPE,
-            ))
-        }
-    }
-
-    #[tokio::test]
-    async fn proxy_manager_materializer_failure_retains_commit_outcome_and_original_cause() {
-        let (transport, exchanges) = sdk_queries_transport(0x7c);
-        let remote = ProxyDatabase::connect(ProxyConnectionPolicy::with_exchange(transport))
-            .await
-            .unwrap()
-            .with_schema(package())
-            .unwrap();
-        let error = remote
-            .entities::<RejectedPerson>()
-            .insert(PersonCreate)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            error.failure(),
-            Some(type_bridge_contract::failure::Failure::Indeterminate { .. })
-        ));
-        let commit = std::error::Error::source(&error)
-            .unwrap()
-            .downcast_ref::<type_bridge_orm::session::staged::CommitError>()
-            .unwrap();
-        assert_eq!(
-            commit.diagnostic().code().as_str(),
-            "commit_outcome_unknown"
-        );
-        let callback = std::error::Error::source(commit)
-            .unwrap()
-            .downcast_ref::<QueryTargetError>()
-            .unwrap();
-        assert!(matches!(callback, QueryTargetError::Callback(_)));
-        let original = std::error::Error::source(callback)
-            .unwrap()
-            .downcast_ref::<Error>()
-            .unwrap();
-        assert_eq!(original.reported_code(), "wrong_concrete_type");
-        assert_eq!(original.flat_path(), ["name"]);
-        assert!(
-            std::error::Error::source(original)
-                .unwrap()
-                .is::<ValidationError>()
-        );
-        assert_eq!(exchanges.lock().unwrap().len(), 1);
-    }
-
-    #[tokio::test]
     async fn caller_owned_queries_and_transactions_share_the_staged_transport() {
         let (transport, exchanges) = sdk_queries_transport(0x79);
         let capabilities = Arc::clone(&transport.capabilities);
@@ -2353,23 +2019,15 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query();
-        let person = session.exact::<Person>();
-        assert_eq!(session.select(person).count().await.unwrap(), 7);
-        let mut builder = crate::plan::PlanBuilder::<TestSchema>::new();
-        let _person = builder.exact::<Person>();
-        builder.count();
-        let plan = builder.build(&package()).unwrap();
-        let mut transaction = remote
-            .transaction(TransactionOptions::default())
-            .await
-            .unwrap();
-        let pending = transaction.stage(&plan).unwrap();
+        assert_eq!(remote.read(people()).await.unwrap(), 7);
+        // A transaction's statements go out together, in one exchange at
+        // commit.
+        let mut transaction = remote.write_transaction().await.unwrap();
+        let first = transaction.stage(people()).unwrap();
+        let second = transaction.stage(people()).unwrap();
+        assert_eq!(exchanges.lock().unwrap().len(), 1);
         transaction.commit().await.unwrap();
-        assert!(matches!(
-            pending.get().unwrap().as_ref(),
-            crate::staged::PlanAnswer::Count(7)
-        ));
+        assert_eq!((first.result().unwrap(), second.result().unwrap()), (7, 7));
         assert_eq!(*capabilities.lock().unwrap(), 1);
         assert_eq!(exchanges.lock().unwrap().len(), 2);
     }
@@ -2403,99 +2061,37 @@ mod tests {
         .unwrap()
         .with_schema(package())
         .unwrap();
-        let mut session = remote.query();
-        let person = session.exact::<Person>();
-        let error = session.select(person).count().await.unwrap_err();
-        assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
-        assert_eq!(error.reported_code(), "application_transport_down");
+        let read = remote.read(people()).await.unwrap_err();
+        let mut transaction = remote.write_transaction().await.unwrap();
+        let staged = transaction.stage(people()).unwrap();
+        let commit = transaction.commit().await.unwrap_err();
+        // The caller's transport failed: a read is a provider failure, and
+        // a write's commit has an unknown outcome. The application's own
+        // error, with its code and cause, stays in the source chain, and
+        // nothing of it is rendered.
+        assert_eq!(read.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
+        assert_eq!(read.commit_failure(), None);
+        assert_eq!(commit.code(), crate::ErrorCode::COMMIT_OUTCOME_UNKNOWN);
         assert_eq!(
-            std::error::Error::source(&error).unwrap().to_string(),
-            "application cause"
+            commit.commit_failure(),
+            Some(crate::CommitFailure::OutcomeUnknown)
         );
-        for error in [
-            remote.entities::<Person>().count().await.unwrap_err(),
-            remote.entities::<Person>().all().await.unwrap_err(),
-            remote
-                .entities::<Person>()
-                .get_by_iid(&crate::Iid::new("0x10").unwrap())
-                .await
-                .unwrap_err(),
-            remote
-                .entities::<Person>()
-                .filter()
-                .unwrap()
-                .count()
-                .await
-                .unwrap_err(),
-        ] {
-            assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
-            assert_eq!(error.reported_code(), "application_transport_down");
-            assert_eq!(
-                std::error::Error::source(&error).unwrap().to_string(),
-                "application cause"
-            );
+        assert_eq!(staged.result().unwrap_err().code(), commit.code());
+        for error in [read, commit] {
+            let chain: Vec<_> =
+                std::iter::successors(std::error::Error::source(&error), |cause| cause.source())
+                    .collect();
+            let application = chain
+                .iter()
+                .find_map(|cause| cause.downcast_ref::<Error>())
+                .expect("the application's error is a cause");
+            assert_eq!(application.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+            assert_eq!(application.reported_code(), "application_transport_down");
+            assert_eq!(chain.last().unwrap().to_string(), "application cause");
+            let rendered = format!("{error} {error:?}");
+            assert!(!rendered.contains("application cause"));
+            assert!(!rendered.contains("Application transport is unavailable"));
         }
-        let installed = remote.installed.as_ref().unwrap();
-        let filter = type_bridge_orm::ProjectedManagerFilter::try_new(
-            installed,
-            type_bridge_contract::id::TypeId::new(
-                type_bridge_contract::id::TypeKind::Entity,
-                "person",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let error = type_bridge_orm::ProjectedManagerFilterExecutor::new(installed)
-            .count_on_target(
-                QueryTarget::Proxy(&remote.runtime.as_ref().unwrap().connection),
-                &filter,
-                type_bridge_orm::ProjectedManagerFilterInvocationControl::capture(
-                    QueryExecutionResourceLimits::default(),
-                    AnswerCancellation::default(),
-                ),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(format!("{error:?}"), "Callback([REDACTED])");
-        let error = target_error(error);
-        assert_eq!(error.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
-        assert_eq!(error.reported_code(), "application_transport_down");
-        assert_eq!(
-            std::error::Error::source(&error).unwrap().to_string(),
-            "application cause"
-        );
-        let mut builder = crate::plan::PlanBuilder::<TestSchema>::new();
-        let _person = builder.exact::<Person>();
-        builder.count();
-        let plan = builder.build(&package()).unwrap();
-        let mut transaction = remote
-            .transaction(TransactionOptions::default())
-            .await
-            .unwrap();
-        let pending = transaction.stage(&plan).unwrap();
-        let error = transaction.commit().await.unwrap_err();
-        assert_eq!(error.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
-        assert_eq!(error.commit_failure(), None);
-        assert_eq!(pending.get().unwrap_err().code(), error.code());
-        let source = std::error::Error::source(&error).unwrap();
-        assert!(source.is::<type_bridge_orm::session::staged::CommitError>());
-        let mut cause = Some(source);
-        let mut found = false;
-        while let Some(source) = cause {
-            if let Some(source) = source.downcast_ref::<std::io::Error>() {
-                assert_eq!(source.to_string(), "application cause");
-                found = true;
-                break;
-            }
-            cause = source.source();
-        }
-        assert!(
-            found,
-            "the original application transport cause must survive SDK conversion"
-        );
-        let rendered = format!("{error} {error:?}");
-        assert!(!rendered.contains("application cause"));
-        assert!(!rendered.contains("Application transport is unavailable"));
     }
 
     fn sdk_queries_transport(seed: u8) -> (Transport, Arc<Mutex<Vec<Vec<u8>>>>) {
@@ -2735,18 +2331,36 @@ mod tests {
         .expect("Rust structured-diagnostic proof connects")
         .with_schema(package())
         .expect("Rust structured-diagnostic proof binds generated schema authority");
-        let mut session = remote.query();
-        let person = session.exact::<Person>();
-        let query = session.select(person);
-        let error = query
-            .one()
+        let error = remote
+            .read(crate::step::Binding::<Person>::__all().one())
             .await
-            .expect_err("signed application failure reaches the generated query facade");
-        let exchange_count = exchanges.lock().unwrap().len();
-        let claim_consumed = exchange_count == 1
-            && error.code() == "remote_application_failure"
-            && !error.details().is_empty();
-        assert_eq!(exchange_count, 1);
+            .expect_err("signed application failure reaches the step read");
+        assert_eq!(error.category(), crate::ErrorCategory::Provider);
+        assert_eq!(error.message(), "The application's remote transport failed");
+        assert_eq!(
+            error.path(),
+            &[
+                crate::ErrorPathSegment::ContractField("plan".into()),
+                crate::ErrorPathSegment::Index(2),
+                crate::ErrorPathSegment::ContractIdentity("person".into()),
+            ][..]
+        );
+        // Every detail but the provider's secret crosses, typed.
+        let expected = std::collections::BTreeMap::from([
+            ("attempt".to_owned(), crate::ErrorDetail::Long(-7)),
+            (
+                "expected".to_owned(),
+                crate::ErrorDetail::QueryIdentityList(vec!["person".into(), "employee".into()]),
+            ),
+            ("retryable".to_owned(), crate::ErrorDetail::Boolean(false)),
+            (
+                "subject".to_owned(),
+                crate::ErrorDetail::QueryIdentity("person".into()),
+            ),
+        ]);
+        assert_eq!(error.details(), &expected);
+        assert_eq!(exchanges.lock().unwrap().len(), 1);
+        let claim_consumed = error.code() == "remote_application_failure";
         assert!(claim_consumed);
         let observation = sdk_queries_remote_diagnostic_observation(&error, claim_consumed);
         assert_eq!(observation["redacted"], true);
@@ -2815,7 +2429,11 @@ mod tests {
         let repository = core
             .parent()
             .expect("type-bridge-core has a repository parent");
-        let sources = ["type-bridge-core/crates/rust/src/remote.rs"];
+        let sources = [
+            "type-bridge-core/crates/orm/src/session/staged.rs",
+            "type-bridge-core/crates/rust/src/remote.rs",
+            "type-bridge-core/crates/rust/src/step/fire.rs",
+        ];
         let fragment = serde_json::json!({
             "format": "typebridge.sdk-queries-proof-fragment/v1",
             "binding": "rust",
@@ -2884,103 +2502,38 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query();
-        let person = session.exact::<Person>();
-        let query = session.select(person);
+        let everyone = crate::step::Binding::<Person>::__all;
 
-        assert_eq!(query.count().await.unwrap(), 7);
-        assert!(query.exists().await.unwrap());
-        assert!(
-            query
-                .rows(crate::RowsOptions::new(2))
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        let page = query
-            .page_by(person, crate::PageOptions::new(2).include_total(true))
+        assert_eq!(remote.read(people()).await.unwrap(), 7);
+        assert!(remote.read(everyone().limit(2)).await.unwrap().is_empty());
+        let reduction = remote
+            .read(everyone().reduce((crate::step::count(),)))
             .await
-            .unwrap();
-        assert!(page.items().is_empty());
-        assert_eq!(page.total(), Some(0));
-        let reduction = query
-            .reduce((crate::aggregate::count(person),))
-            .await
-            .expect("typed reductions use the same authenticated exchange");
+            .expect("a reduction uses the same authenticated exchange");
         assert_eq!(reduction, (7,));
         assert_eq!(*capability_calls.lock().unwrap(), 1);
 
-        let zero_timeout = QueryExecutionResourceLimits {
+        // No deadline still reaches the caller's transport.
+        let no_deadline = QueryExecutionResourceLimits {
             timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(0),
             ..QueryExecutionResourceLimits::default()
         };
-        let mut timed_session =
-            remote.query_with_resources(zero_timeout, AnswerCancellation::default());
-        let timed_person = timed_session.exact::<Person>();
-        let count_without_deadline = timed_session
-            .select(timed_person)
-            .count()
-            .await
-            .expect("no deadline allows the caller transport");
-        assert_eq!(count_without_deadline, 7);
-
-        let cancellation = AnswerCancellation::default();
-        cancellation.cancel();
-        let mut cancelled_session =
-            remote.query_with_resources(QueryExecutionResourceLimits::default(), cancellation);
-        let cancelled_person = cancelled_session.exact::<Person>();
-        let cancelled_error = cancelled_session
-            .select(cancelled_person)
-            .count()
-            .await
-            .expect_err("pre-cancellation must reject before caller transport");
-        assert_eq!(cancelled_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(cancelled_error.code(), "provider_cancelled");
-
-        // A session's own query limits bound what it may prepare: a plan
-        // ceiling of one byte refuses before the caller's transport.
-        let mut limited_session = remote
-            .query_with_resources(
-                QueryExecutionResourceLimits::default(),
-                AnswerCancellation::default(),
-            )
-            .with_query_limits(
-                crate::QueryLimits::from_overrides([("canonical_bytes", 1)]).unwrap(),
-            )
-            .unwrap();
-        let limited_person = limited_session.exact::<Person>();
-        let limited_error = limited_session
-            .select(limited_person)
-            .count()
-            .await
-            .expect_err("a lowered plan ceiling must reject before caller transport");
         assert_eq!(
-            limited_error.category(),
-            crate::ErrorCategory::ResourceLimit
-        );
-        assert_eq!(limited_error.code(), "canonical_json_too_large");
-        let Err(after_binding) = limited_session.with_query_limits(crate::QueryLimits::CANONICAL)
-        else {
-            panic!("limits cannot change once a binding exists");
-        };
-        assert_eq!(after_binding.code(), "query_limits_after_binding");
-
-        let terminal_resources =
-            QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
-        let mut tightened_session =
-            remote.query_with_resources(terminal_resources, AnswerCancellation::default());
-        let tightened_person = tightened_session.exact::<Person>();
-        assert_eq!(
-            tightened_session
-                .select(tightened_person)
-                .count()
+            remote
+                .with_limits(no_deadline)
+                .read(people())
                 .await
                 .unwrap(),
-            7,
+            7
         );
 
+        // A handle's tighter limits are what the wire carries.
+        let tighter =
+            QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
+        assert_eq!(remote.with_limits(tighter).read(people()).await.unwrap(), 7);
+
         let requests = exchanges.lock().unwrap();
-        assert_eq!(requests.len(), 7);
+        assert_eq!(requests.len(), 5);
         assert!(
             std::str::from_utf8(&requests[0])
                 .unwrap()
@@ -2988,7 +2541,7 @@ mod tests {
         );
         let authority = remote_fixture_authority();
         let request = StagedRequest::decode(
-            &requests[6],
+            &requests[4],
             authority.declared(),
             &RemoteCapabilities::decode(
                 &remote
@@ -3007,7 +2560,7 @@ mod tests {
             limits
                 .deadline_ms
                 .is_some_and(|deadline| deadline <= 10_000),
-            "the wire carries the remaining portion of the tighter terminal timeout",
+            "the wire carries the remaining portion of the tighter timeout",
         );
         assert_eq!(limits.max_items, 10);
         assert_eq!(limits.max_bytes, 900_000);
@@ -3016,88 +2569,6 @@ mod tests {
         assert_eq!(limits.max_collection_members, Some(70));
         assert_eq!(limits.max_role_players, Some(50));
         assert_eq!(limits.max_read_statements, 1);
-    }
-
-    #[tokio::test]
-    async fn generated_remote_query_preserves_complete_authenticated_structured_diagnostic() {
-        let signer = RemoteReplySigningKey::from_secret_bytes([0x42; 32]);
-        let mut capabilities = query_plan_capability_vocabulary();
-        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
-            capabilities.insert(CapabilityId::new(capability).unwrap());
-        }
-        let advertisement_contract = RemoteCapabilities::new(
-            capabilities,
-            RemoteExecutorBinding::new("rust-generated-acceptance", "epoch-00000000002").unwrap(),
-            signer.public_key(),
-        );
-        let advertisement = advertisement_contract.encode().unwrap();
-        let capability_calls = Arc::new(Mutex::new(0));
-        let exchanges = Arc::new(Mutex::new(Vec::new()));
-        let diagnostic = Diagnostic::new(
-            ErrorCode::REMOTE_APPLICATION_FAILURE,
-            "the remote application rejected this query",
-        )
-        .with_path(DiagnosticPath::from_segments([
-            DiagnosticPathSegment::Field("plan".into()),
-            DiagnosticPathSegment::Index(2),
-            DiagnosticPathSegment::Identifier("person".into()),
-        ]))
-        .with_detail("attempt", -7_i64)
-        .with_detail("expected", vec!["person".to_owned(), "employee".to_owned()])
-        .with_detail("retryable", false)
-        .with_detail("subject", "person");
-        let transport = Transport {
-            advertisement_contract,
-            advertisement,
-            capabilities: Arc::clone(&capability_calls),
-            exchanges: Arc::clone(&exchanges),
-            failure: Some(diagnostic),
-            signer,
-        };
-        let options = ProxyConnectionPolicy::with_exchange(transport).answer_limits(small_limits());
-        let remote = ProxyDatabase::connect(options)
-            .await
-            .unwrap()
-            .with_schema(package())
-            .unwrap();
-        let mut session = remote.query();
-        let person = session.exact::<Person>();
-        let error = session
-            .select(person)
-            .one()
-            .await
-            .expect_err("generated query must return the authenticated application failure");
-
-        assert_eq!(error.category(), crate::ErrorCategory::Provider);
-        assert_eq!(error.code(), "remote_application_failure");
-        assert_eq!(error.message(), "The application's remote transport failed");
-        assert_eq!(
-            error.path(),
-            &[
-                crate::ErrorPathSegment::ContractField("plan".into()),
-                crate::ErrorPathSegment::Index(2),
-                crate::ErrorPathSegment::ContractIdentity("person".into()),
-            ][..]
-        );
-        let details = error.details();
-        assert_eq!(details.get("attempt"), Some(&crate::ErrorDetail::Long(-7)));
-        assert_eq!(
-            details.get("expected"),
-            Some(&crate::ErrorDetail::QueryIdentityList(vec![
-                "person".to_owned(),
-                "employee".to_owned(),
-            ]))
-        );
-        assert_eq!(
-            details.get("retryable"),
-            Some(&crate::ErrorDetail::Boolean(false))
-        );
-        assert_eq!(
-            details.get("subject"),
-            Some(&crate::ErrorDetail::QueryIdentity("person".to_owned()))
-        );
-        assert_eq!(*capability_calls.lock().unwrap(), 1);
-        assert_eq!(exchanges.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

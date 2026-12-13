@@ -1170,7 +1170,7 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/rust/src/remote.rs",
               "anchors": [
-                "generated_remote_query_preserves_complete_authenticated_structured_diagnostic",
+                "observe_sdk_queries_remote_structured_diagnostic",
                 "StagedOutcome::Failed {",
                 "\"category\": error.category().as_str(),",
                 "crate::ErrorDetail::QueryIdentityList",

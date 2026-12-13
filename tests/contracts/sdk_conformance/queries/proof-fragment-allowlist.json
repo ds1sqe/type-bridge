@@ -58,7 +58,9 @@
       {
         "id": "type-bridge-rust.generated-query-proof",
         "sources": [
-          "type-bridge-core/crates/rust/src/remote.rs"
+          "type-bridge-core/crates/orm/src/session/staged.rs",
+          "type-bridge-core/crates/rust/src/remote.rs",
+          "type-bridge-core/crates/rust/src/step/fire.rs"
         ],
         "results": [
           {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "remote::tests::sdk_queries_rust_deterministic_proof_fragment"},

@@ -150,7 +150,11 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
         },
         "rust": {
             "type-bridge-rust.generated-query-proof": {
-                "sources": ["type-bridge-core/crates/rust/src/remote.rs"],
+                "sources": [
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
+                    "type-bridge-core/crates/rust/src/remote.rs",
+                    "type-bridge-core/crates/rust/src/step/fire.rs",
+                ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): (
                         "remote::tests::sdk_queries_rust_deterministic_proof_fragment"
