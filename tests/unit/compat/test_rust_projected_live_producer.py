@@ -54,12 +54,13 @@ def test_live_data_uses_only_generated_crud_and_omits_ordered_persistence() -> N
     source = PRODUCER_PATH.read_text()
 
     assert "GeneratedDatabase<AppSchema>" in source
-    assert ".entities::<Person>()" in source
-    assert ".entities::<Robot>()" in source
-    assert ".relations::<Interaction>()" in source
-    assert ".relations::<PlainActivity>()" in source
-    assert ".relations::<Event>()" in source
-    assert ".relations::<Container>()" in source
+    assert "Person::insert()" in source
+    assert "Robot::insert()" in source
+    assert "Interaction::insert(" in source
+    assert "PlainActivity::insert(" in source
+    assert "Event::insert(" in source
+    assert "Container::insert()" in source
+    assert "__legacy" not in source
     assert source.count("execute_raw(") == 1
     assert "TxType::Schema" in source
     assert "type_bridge_orm::_" not in source

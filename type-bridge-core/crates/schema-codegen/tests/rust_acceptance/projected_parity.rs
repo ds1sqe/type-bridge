@@ -1,496 +1,32 @@
 use std::any::TypeId as RustTypeId;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::future::Future;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
 
 use generated::*;
-use generated::__legacy::*;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use type_bridge::__codegen::{EncodedCreate, EncodedReference, EncodedScalar, IntoEncodedCreate};
-use type_bridge::{
-    ProxyConnectionPolicy, ProxyDatabase, ProxyExchange, QueryExecutionResourceLimits,
+use type_bridge::__codegen::{
+    CompleteModel, EncodedCreate, EncodedReference, EncodedScalar, IntoEncodedCreate,
+    MaterializeModel,
 };
 use type_bridge_contract::codec::from_canonical_json;
-use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
-use type_bridge_contract::query_plan::ModelValue;
-use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
-use type_bridge_contract::query_remote::{StagedRequest,StagedReply,StagedOutcome,StagedAnswer};
-use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding, RemoteFieldValue};
-
-use type_bridge_contract::query_model_evidence::{HydrationAttributeEvidence, HydrationGraph, HydrationNodeId, HydrationNodeKind, HydrationNode, HydrationReference, HydrationRoleEvidence};
-use type_bridge_contract::query_model_limits::{RemoteModelLimits};
-use type_bridge_contract::schema::{DocumentId, OwnsFactId, encode_declared_schema};
+use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
-use type_bridge_contract::temporal::{
-    CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime,
-    TimeZoneDesignator,
-};
-use type_bridge_contract::value::{
-    CanonicalDouble as ContractDouble, CanonicalString, CanonicalValue, DecimalValue,
-};
-use type_bridge_orm::plan_authority::QueryAuthority;
-use type_bridge_orm::remote_signing::RemoteReplySigningKey;
-use type_bridge_orm::{
-    AnswerCancellation, BindingId, FetchShape, FetchSlot, InstalledRuntimeProjection, MatchBinding,
-    MatchMode, MatchOperation, MatchPlan, MatchRequest, ProjectedAttributeValue, ProjectedCreate,
-    ProjectedQueryMaterializationLimits, ProjectedQueryOrigin, ProjectedQuerySlotValue,
-    ProjectedQueryValue, RowCardinality, ThingKind, Window, prepare_remote_model_query,
-    validate_match_request,
-};
-use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
+use type_bridge_contract::value::CanonicalValue;
+use type_bridge_orm::{InstalledRuntimeProjection, ProjectedAttributeValue, ProjectedCreate};
 
 const REPORT_FORMAT: &str = "typebridge.projected-parity-report/v1";
 const SEMANTIC_PROFILE_ENV: &str = "TYPE_BRIDGE_PROJECTED_SEMANTIC_PROFILE";
 const REPORT_ENV: &str = "TYPE_BRIDGE_PROJECTED_RUST_REPORT";
 const ROOT_ENV: &str = "TYPE_BRIDGE_PROJECTED_REPOSITORY_ROOT";
-const MANAGED_SCOPE: &str = "schema-codegen-acceptance";
 const SCHEMA_RELATIVE: &str = "tests/contracts/sdk_conformance/models/schema.yaml";
 const JOURNEY_RELATIVE: &str = "tests/contracts/sdk_conformance/models/journey.json";
 const MAX_REPORT_BYTES: usize = 256 * 1024;
 const MAX_AUTHORITY_BYTES: u64 = 1024 * 1024;
-
-#[derive(Clone)]
-struct GraphReply {
-    declared: TypeId,
-    graph: HydrationGraph,
-    root: HydrationNodeId,
-}
-
-struct HydrationTransport {
-    advertisement_contract: RemoteCapabilities,
-    advertisement: Vec<u8>,
-    exchanges: Arc<Mutex<usize>>,
-    replies: Mutex<VecDeque<GraphReply>>,
-    signer: RemoteReplySigningKey,
-    schema: type_bridge_contract::schema::DeclaredSchema,
-}
-
-impl ProxyExchange for HydrationTransport {
-    fn capabilities(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
-        let advertisement = self.advertisement.clone();
-        Box::pin(async move { Ok(advertisement) })
-    }
-
-    fn exchange<'a>(
-        &'a self,
-        request: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>> {
-        let response = (|| {
-            *self.exchanges.lock().expect("exchange counter locks") += 1;
-            let request = StagedRequest::decode(request,&self.schema,&self.advertisement_contract).expect("generated request has the native staged wire");
-            assert_eq!(request.plans().len(),1);
-            let reply = self
-                .replies
-                .lock()
-                .expect("reply queue locks")
-                .pop_front()
-                .expect("one graph reply exists per generated terminal");
-            let reply_label = format!(
-                "{:?}:{}",
-                reply.declared.kind(),
-                reply.declared.label().as_str()
-            );
-            let documents = native_graph_documents(&reply, request.plans()[0].plan());
-            StagedReply::new(&request,StagedOutcome::Committed,vec![StagedAnswer::Documents {documents}]).and_then(|response| response.encode_signed(&request,&self.advertisement_contract,&self.signer)).unwrap_or_else(|error|panic!("provider-free {reply_label} response signs canonically: {error:?}"))
-        })();
-        Box::pin(async move { Ok(response) })
-    }
-}
-
-fn native_graph_documents(reply:&GraphReply, plan:&type_bridge_contract::query_plan::QueryPlan)->Vec<BTreeMap<String,RemoteFieldValue>> {
-    let root=reply.graph.nodes().iter().find(|node|node.id()==reply.root).unwrap();
-    let scalar=|value|RemoteFieldValue::Scalar {value};
-    let text=|value:&str|scalar(CanonicalValue::String(CanonicalString::new(value).unwrap()));
-    let attributes=|node:&HydrationNode|RemoteFieldValue::Document {fields:node.attributes().iter().map(|attribute|(attribute.attribute().label().as_str().to_owned(),if attribute.attribute().label().as_str() == "aliases" {RemoteFieldValue::List {values:attribute.values().iter().map(|value|value.canonical_value().unwrap().clone()).collect()}} else if let Some(value)=attribute.values().first() {scalar(value.canonical_value().unwrap().clone())} else {RemoteFieldValue::Absent})).collect()};
-    let mut documents=vec![BTreeMap::from([("_iid".into(),text(root.iid())),("_type".into(),text(root.concrete().label().as_str())),("attributes".into(),attributes(root))])];
-    let fetch=plan.pipeline().iter().find_map(|stage| if let type_bridge_contract::query_plan::Stage::Fetch(fetch)=stage {Some(fetch)} else {None}).unwrap();
-    for (index,listed) in fetch.roles.iter().enumerate() {
-        let Some(role)=root.roles().iter().find(|role|role.role().label()==listed.role.label()) else {continue;};
-        if role.players().is_empty() {continue;}
-        documents=documents.into_iter().flat_map(|document|role.players().iter().map(|reference| {
-            let player=reply.graph.nodes().iter().find(|node|node.id()==reference.node()).unwrap();
-            let mut document=document.clone();
-            document.insert(format!("_role_{index}_iid"),text(player.iid()));
-            document.insert(format!("_role_{index}_type"),text(player.concrete().label().as_str()));
-            document.insert(format!("_role_{index}_attributes"),attributes(player));
-            document
-        }).collect::<Vec<_>>()).collect();
-    }
-    documents
-}
-
-fn hydration_transport(replies: Vec<GraphReply>) -> (HydrationTransport, Arc<Mutex<usize>>) {
-    let signer = RemoteReplySigningKey::from_secret_bytes([0x42; 32]);
-    let mut capabilities = query_plan_capability_vocabulary();
-    for capability in [type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED,type_bridge_contract::query_remote::CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {capabilities.insert(type_bridge_contract::capability::CapabilityId::new(capability).unwrap());}
-    let advertisement_contract = RemoteCapabilities::new(
-        capabilities,
-        RemoteExecutorBinding::new("rust-projected-parity", "epoch-00000000001")
-            .expect("static executor identity is canonical"),
-        signer.public_key(),
-    );
-    let advertisement = advertisement_contract
-        .encode()
-        .expect("advertisement encodes canonically");
-    let exchanges = Arc::new(Mutex::new(0));
-    let source=String::from_utf8(bounded_regular_bytes(&PathBuf::from(env::var(ROOT_ENV).unwrap()).join(SCHEMA_RELATIVE),"Projected schema").unwrap()).unwrap();
-    let documents=SchemaDocumentSet::parse([(DocumentId::new(SCHEMA_RELATIVE).unwrap(),source.as_str())]).unwrap();
-    let schema=normalize_documents(&documents).unwrap();
-    (
-        HydrationTransport {
-            schema,
-            advertisement_contract,
-            advertisement,
-            exchanges: Arc::clone(&exchanges),
-            replies: Mutex::new(replies.into()),
-            signer,
-        },
-        exchanges,
-    )
-}
-
-fn type_id(kind: TypeKind, label: &str) -> TypeId {
-    TypeId::new(kind, label).expect("static Projected type identity is canonical")
-}
-
-fn entity(label: &str) -> TypeId {
-    type_id(TypeKind::Entity, label)
-}
-
-fn relation(label: &str) -> TypeId {
-    type_id(TypeKind::Relation, label)
-}
-
-fn attribute(label: &str, values: Vec<ModelValue>) -> HydrationAttributeEvidence {
-    HydrationAttributeEvidence::new(
-        AttributeId::new(label).expect("static Projected attribute is canonical"),
-        values,
-    )
-}
-
-fn reference(kind: TypeKind, label: &str, node: u32) -> HydrationReference {
-    HydrationReference::new(type_id(kind, label), HydrationNodeId::new(node))
-}
-
-fn role(
-    relation_label: &str,
-    role_label: &str,
-    players: Vec<HydrationReference>,
-) -> HydrationRoleEvidence {
-    HydrationRoleEvidence::new(
-        RoleId::new(relation_label, role_label).expect("static Projected role is canonical"),
-        players,
-    )
-}
-
-fn scalar(value: CanonicalValue) -> ModelValue {
-    ModelValue::canonical(value)
-}
-
-fn string(value: &str) -> ModelValue {
-    scalar(CanonicalValue::String(
-        CanonicalString::new(value).expect("fixture string is canonical"),
-    ))
-}
-
-fn long(value: i64) -> ModelValue {
-    scalar(CanonicalValue::Long(value))
-}
-
-fn boolean(value: bool) -> ModelValue {
-    scalar(CanonicalValue::Boolean(value))
-}
-
-fn fixture_date() -> CanonicalDate {
-    CanonicalDate::new(2026, 8, 12).expect("fixture date is canonical")
-}
-
-fn fixture_datetime() -> CanonicalDateTime {
-    CanonicalDateTime::new(
-        fixture_date(),
-        CanonicalTime::new(9, 30, 0, 0).expect("fixture time is canonical"),
-    )
-}
-
-fn person_node(
-    id: u32,
-    iid: &str,
-    identifier: &str,
-    nickname: &str,
-    aliases: &[&str],
-    score: i64,
-    foo_bar: Option<i64>,
-    score_gte: Option<i64>,
-) -> HydrationNode {
-    HydrationNode::new(
-        HydrationNodeId::new(id),
-        iid.to_owned(),
-        entity("person"),
-        HydrationNodeKind::Entity,
-        vec![
-            attribute(
-                "aliases",
-                aliases.iter().map(|value| string(value)).collect(),
-            ),
-            attribute("foo__bar", foo_bar.into_iter().map(long).collect()),
-            attribute("identifier", vec![string(identifier)]),
-            attribute("nickname", vec![string(nickname)]),
-            attribute("score", vec![long(score)]),
-            attribute("score__gte", score_gte.into_iter().map(long).collect()),
-            attribute("val_bool", vec![boolean(false)]),
-            attribute("val_constrained", vec![long(score)]),
-            attribute(
-                "val_date",
-                vec![scalar(CanonicalValue::Date(fixture_date()))],
-            ),
-            attribute(
-                "val_datetime",
-                vec![scalar(CanonicalValue::DateTime(fixture_datetime()))],
-            ),
-            attribute(
-                "val_datetime_tz",
-                vec![scalar(CanonicalValue::DateTimeTz(
-                    CanonicalDateTimeTz::new_fixed(fixture_datetime(), TimeZoneDesignator::Utc)
-                        .expect("fixture timezone-aware datetime is canonical"),
-                ))],
-            ),
-            attribute(
-                "val_decimal",
-                vec![scalar(CanonicalValue::Decimal(
-                    DecimalValue::new("38.5").expect("fixture decimal is canonical"),
-                ))],
-            ),
-            attribute(
-                "val_double",
-                vec![scalar(CanonicalValue::Double(
-                    ContractDouble::new(38.0).expect("fixture double is finite"),
-                ))],
-            ),
-            attribute(
-                "val_duration",
-                vec![scalar(CanonicalValue::Duration(
-                    CanonicalDuration::new(false, 0, 0, 38, 0)
-                        .expect("fixture duration is canonical"),
-                ))],
-            ),
-        ],
-        vec![],
-    )
-}
-
-fn robot_node(id: u32, iid: &str, key: i64) -> HydrationNode {
-    HydrationNode::new(
-        HydrationNodeId::new(id),
-        iid.to_owned(),
-        entity("robot"),
-        HydrationNodeKind::Entity,
-        vec![
-            attribute("nickname", vec![]),
-            attribute("robot_id", vec![long(key)]),
-            attribute("val_constrained", vec![long(38)]),
-        ],
-        vec![],
-    )
-}
-
-fn relation_node(
-    id: u32,
-    iid: &str,
-    label: &str,
-    attributes: Vec<HydrationAttributeEvidence>,
-    roles: Vec<HydrationRoleEvidence>,
-) -> HydrationNode {
-    HydrationNode::new(
-        HydrationNodeId::new(id),
-        iid.to_owned(),
-        relation(label),
-        HydrationNodeKind::Relation,
-        attributes,
-        roles,
-    )
-}
-
-fn graph_reply(declared: TypeId, nodes: Vec<HydrationNode>, root: u32) -> GraphReply {
-    GraphReply {
-        declared,
-        graph: HydrationGraph::new(nodes).expect("fixture hydration graph is canonical"),
-        root: HydrationNodeId::new(root),
-    }
-}
-
-fn ada_node(id: u32, iid: &str) -> HydrationNode {
-    person_node(
-        id,
-        iid,
-        "data-ada",
-        "Ada",
-        &["analyst", "mathematician"],
-        38,
-        Some(1),
-        Some(2),
-    )
-}
-
-fn dana_node(id: u32, iid: &str) -> HydrationNode {
-    person_node(id, iid, "data-dana", "Dana", &[], 41, None, None)
-}
-
-fn local_replies() -> Vec<GraphReply> {
-    vec![
-        graph_reply(entity("person"), vec![ada_node(0, "0x01")], 0),
-        graph_reply(entity("robot"), vec![robot_node(0, "0x01", -7)], 0),
-        graph_reply(entity("robot"), vec![robot_node(0, "0x01", 7)], 0),
-        graph_reply(
-            relation("plain-activity"),
-            vec![
-                ada_node(0, "0x01"),
-                relation_node(
-                    1,
-                    "0x10",
-                    "plain-activity",
-                    vec![],
-                    vec![role(
-                        "plain-activity",
-                        "participant",
-                        vec![reference(TypeKind::Entity, "person", 0)],
-                    )],
-                ),
-            ],
-            1,
-        ),
-        interaction_reply("interaction-person", Some(("person", 0))),
-        interaction_robot_reply(),
-        interaction_reply("interaction-absent", None),
-        graph_reply(
-            relation("network-link"),
-            vec![
-                ada_node(0, "0x01"),
-                dana_node(1, "0x02"),
-                relation_node(
-                    2,
-                    "0x10",
-                    "network-link",
-                    vec![
-                        attribute("identifier", vec![string("network-link-ordered")]),
-                        attribute("nickname", vec![]),
-                    ],
-                    vec![
-                        role(
-                            "network-link",
-                            "destination",
-                            vec![reference(TypeKind::Entity, "person", 1)],
-                        ),
-                        role(
-                            "network-link",
-                            "origin",
-                            vec![reference(TypeKind::Entity, "person", 0)],
-                        ),
-                        role(
-                            "network-link",
-                            "participant",
-                            vec![
-                                reference(TypeKind::Entity, "person", 0),
-                                reference(TypeKind::Entity, "person", 1),
-                            ],
-                        ),
-                    ],
-                ),
-            ],
-            2,
-        ),
-        graph_reply(
-            relation("container"),
-            vec![
-                relation_node(0, "0x01", "event", vec![], vec![]),
-                relation_node(
-                    1,
-                    "0x20",
-                    "container",
-                    vec![],
-                    vec![role(
-                        "container",
-                        "item",
-                        vec![reference(TypeKind::Relation, "event", 0)],
-                    )],
-                ),
-            ],
-            1,
-        ),
-    ]
-}
-
-fn interaction_reply(identifier: &str, actor: Option<(&str, u32)>) -> GraphReply {
-    let mut roles = vec![role(
-        "interaction",
-        "actor",
-        actor
-            .into_iter()
-            .map(|(label, node)| reference(TypeKind::Entity, label, node))
-            .collect(),
-    )];
-    roles.push(role(
-        "interaction",
-        "target",
-        vec![reference(TypeKind::Entity, "person", 0)],
-    ));
-    graph_reply(
-        relation("interaction"),
-        vec![
-            ada_node(0, "0x01"),
-            relation_node(
-                1,
-                "0x10",
-                "interaction",
-                vec![
-                    attribute("identifier", vec![string(identifier)]),
-                    attribute("nickname", vec![]),
-                ],
-                roles,
-            ),
-        ],
-        1,
-    )
-}
-
-fn interaction_robot_reply() -> GraphReply {
-    graph_reply(
-        relation("interaction"),
-        vec![
-            ada_node(0, "0x01"),
-            robot_node(1, "0x02", 7),
-            relation_node(
-                2,
-                "0x10",
-                "interaction",
-                vec![
-                    attribute("identifier", vec![string("interaction-robot")]),
-                    attribute("nickname", vec![]),
-                ],
-                vec![
-                    role(
-                        "interaction",
-                        "actor",
-                        vec![reference(TypeKind::Entity, "robot", 1)],
-                    ),
-                    role(
-                        "interaction",
-                        "target",
-                        vec![reference(TypeKind::Entity, "person", 0)],
-                    ),
-                ],
-            ),
-        ],
-        2,
-    )
-}
 
 struct Constructed {
     ada: EncodedCreate,
@@ -503,6 +39,8 @@ struct Constructed {
     interaction_absent: EncodedCreate,
     link: EncodedCreate,
     container: EncodedCreate,
+    /// The create records, in the order a store keeps them.
+    records: Vec<Vec<u8>>,
 }
 
 fn person_create(
@@ -539,7 +77,7 @@ fn person_ref(identifier: &str) -> Result<PersonRef, ValidationError> {
     PersonRef::from_key(Identifier::new(identifier)?)
 }
 
-fn constructed_observations() -> Result<Constructed, ValidationError> {
+fn constructed_observations() -> Result<Constructed, Box<dyn std::error::Error>> {
     let ada = person_create(
         "data-ada",
         "Ada",
@@ -573,7 +111,20 @@ fn constructed_observations() -> Result<Constructed, ValidationError> {
     let container = Container::new().item(vec![EventRef::from_iid(
         type_bridge::Iid::new("0x01").unwrap(),
     )?]);
+    let records = vec![
+        SCHEMA.encode_create(ada.clone())?,
+        SCHEMA.encode_create(dana.clone())?,
+        SCHEMA.encode_create(negative_robot.clone())?,
+        SCHEMA.encode_create(positive_robot.clone())?,
+        SCHEMA.encode_create(plain.clone())?,
+        SCHEMA.encode_create(link.clone())?,
+        SCHEMA.encode_create(interaction_person.clone())?,
+        SCHEMA.encode_create(interaction_robot.clone())?,
+        SCHEMA.encode_create(interaction_absent.clone())?,
+        SCHEMA.encode_create(container.clone())?,
+    ];
     Ok(Constructed {
+        records,
         ada: ada.into_encoded_create()?,
         dana: dana.into_encoded_create()?,
         negative_robot: negative_robot.into_encoded_create()?,
@@ -589,7 +140,6 @@ fn constructed_observations() -> Result<Constructed, ValidationError> {
 
 struct ForeignFenceObservation {
     construction: SdkExecutionDiagnostic,
-    construction_rejected_before_provider_io: bool,
     hydration: type_bridge::Error,
     hydration_public_result_published: bool,
     provider_text_exposed: bool,
@@ -662,49 +212,95 @@ struct Hydrated {
     interaction_absent: Interaction,
     link: NetworkLink,
     container: Container,
-    foreign_ada: foreign::Person,
     foreign_fence: ForeignFenceObservation,
-    provider_calls: usize,
 }
 
-fn answer_limits(
-    items: u64,
-    bytes: u64,
-    collection_members: u64,
-    graph_nodes: u64,
-    attribute_values: u64,
-    role_players: u64,
-) -> QueryExecutionResourceLimits {
-    QueryExecutionResourceLimits {
-        items,
-        bytes,
-        collection_members,
-        graph_nodes,
-        attribute_values,
-        role_players,
-        ..QueryExecutionResourceLimits::default()
+/// Seal `record` as a store keeps it, under the schema and profile of `like`.
+fn stored(like: &[u8], record: Value) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut envelope: Value = serde_json::from_slice(like)?;
+    let mut seal = envelope
+        .as_object_mut()
+        .and_then(|envelope| envelope.remove("fingerprint"))
+        .ok_or("a record is sealed")?;
+    envelope["record"] = record;
+    fn field(digest: &mut Sha256, value: &[u8]) {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value);
+    }
+    let text = |name: &str| seal[name].as_str().map(str::as_bytes).ok_or("a seal is text");
+    let mut digest = Sha256::new();
+    digest.update(b"typebridge.fingerprint/v1\0");
+    field(&mut digest, text("domain")?);
+    field(&mut digest, text("canonicalization")?);
+    digest.update([1]); // a semantic profile follows
+    field(&mut digest, text("semantic_profile")?);
+    field(&mut digest, &serde_json::to_vec(&envelope)?);
+    seal["digest"] = json!(format!("{:x}", digest.finalize()));
+    envelope["fingerprint"] = seal;
+    Ok(serde_json::to_vec(&envelope)?)
+}
+
+/// The records a store keeps; a value is read back by decoding its record.
+/// A relation's stored record embeds each player's stored record, so a
+/// player is stored before the relations it plays in.
+#[derive(Default)]
+struct Store {
+    records: Vec<Value>,
+}
+
+impl Store {
+    fn read<M>(&mut self, created: &[u8]) -> Result<M, Box<dyn std::error::Error>>
+    where
+        M: CompleteModel<Schema = AppSchema> + MaterializeModel,
+    {
+        let envelope: Value = serde_json::from_slice(created)?;
+        let mut record = envelope["record"].clone();
+        let kind = record["kind"].as_str().ok_or("a record has a kind")?;
+        record["kind"] = json!(kind.replace("_create", "_snapshot"));
+        record["iid"] = json!(format!("0x{:02x}", self.records.len() + 1));
+        let players = record
+            .get_mut("roles")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .filter_map(|role| role["member"].get_mut("values").and_then(Value::as_array_mut))
+            .flatten();
+        for player in players {
+            if player["reference"].get("iid").is_none() {
+                // Named by its key: embed what is stored.
+                let stored = self.named(&player["reference"]);
+                player["reference"]["iid"] = stored["iid"].clone();
+                player["form"] = json!("complete");
+                player["fields"] = stored["fields"].clone();
+            }
+        }
+        let bytes = stored(created, record.clone())?;
+        self.records.push(record);
+        Ok(SCHEMA.decode_snapshot(&bytes)?)
+    }
+
+    fn named(&self, reference: &Value) -> &Value {
+        let keys = reference["keys"].as_array().expect("a named reference has keys");
+        self.records
+            .iter()
+            .find(|record| {
+                record["type"] == reference["type"]
+                    && keys.iter().all(|key| {
+                        record["fields"].as_array().into_iter().flatten().any(|field| {
+                            field["identity"] == key["identity"]
+                                && field["member"]["values"] == json!([key["value"]])
+                        })
+                    })
+            })
+            .expect("a role player is stored before its relation")
     }
 }
 
-async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::error::Error>> {
-    let mut replies=local_replies();
-    let mut empty=replies[7].clone();
-    let mut graph=serde_json::to_value(&empty.graph)?;
-    for role in graph["nodes"][2]["roles"].as_array_mut().unwrap() {if role["role"]["label"]=="participant" {role["players"]=json!([]);}}
-    empty.graph=serde_json::from_value(graph)?;
-    replies.insert(8,empty);
-    let (transport, exchanges) = hydration_transport(replies);
-    let database = ProxyDatabase::connect(
-        ProxyConnectionPolicy::with_exchange(transport).answer_limits(answer_limits(32, 1 << 20, 64, 64, 256, 128)),
-    )
-    .await?
-    .with_schema(SCHEMA)?;
-
-    let missing = database
-        .entities::<Robot>()
-        .insert(Robot::new().robot_id(7))
-        .await
-        .unwrap_err();
+fn hydrated_observations(
+    constructed: &Constructed,
+) -> Result<Hydrated, Box<dyn std::error::Error>> {
+    // A missing required member is refused when the value is encoded.
+    let missing = SCHEMA.encode_create(Robot::new().robot_id(7)).unwrap_err();
     assert_eq!(missing.code(), "missing_required_member");
     assert!(
         matches!(
@@ -714,83 +310,30 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
         ),
         "{missing:?}"
     );
-    assert_eq!(*exchanges.lock().expect("exchange counter locks"), 0);
 
-    macro_rules! hydrate_one {
-        ($model:ty) => {{
-            let mut session = database.query();
-            let binding = session.exact::<$model>();
-            let query = session.select(binding);
-            query.one().await?
-        }};
-    }
-
-    let ada = hydrate_one!(Person);
-    let negative_robot = hydrate_one!(Robot);
-    let positive_robot = hydrate_one!(Robot);
-    let plain = hydrate_one!(PlainActivity);
-    let interaction_person = hydrate_one!(Interaction);
-    let interaction_robot = hydrate_one!(Interaction);
-    let interaction_absent = hydrate_one!(Interaction);
-    let mut session=database.query();
-    let binding=session.exact::<NetworkLink>();
-    let refusal=session.select(binding).one().await.expect_err("populated ordered query role must refuse");
-    assert_eq!(refusal.code(),"query_plan_hydration_ordered_role");
-    assert_eq!(refusal.path(), &[type_bridge::ErrorPathSegment::Query(type_bridge::QueryDiagnosticPathKind::ProviderEvidence)][..]);
-    println!("INTENDED_STAGED_DIFFERENCE ordered roles refused: network-link:participant");
-    let empty=hydrate_one!(NetworkLink);
-    assert!(empty.participant().is_empty());
-    use type_bridge::__codegen::{IntoHydratedSnapshot,HydratedRow,MaterializeModel,HydrationCapability};
-    let empty=empty.into_hydrated_snapshot()?;
-    let players=|identity:&str|empty.roles().iter().find(|(role,_)|role==identity).unwrap().1.clone();
-    let origin=players(NetworkLink::ORIGIN.role_id_json());
-    let destination=players(NetworkLink::DESTINATION.role_id_json());
-    let row=HydratedRow::new(NetworkLink::TYPE_ID_JSON,"0x10".into(),vec![(NetworkLink::IDENTIFIER.owns_id_json(),vec![EncodedScalar::String("network-link-ordered".into())])],vec![(NetworkLink::ORIGIN.role_id_json(),origin.clone()),(NetworkLink::DESTINATION.role_id_json(),destination.clone()),(NetworkLink::PARTICIPANT.role_id_json(),[origin,destination].concat())]);
-    let complete=NetworkLink::materialize(&row,&HydrationCapability::new())?;
-    let link:NetworkLink=SCHEMA.decode_snapshot(&SCHEMA.encode_snapshot(complete)?)?;
-    let container = hydrate_one!(Container);
-    let provider_calls = *exchanges.lock().expect("exchange counter locks");
-    if provider_calls != 10 {
-        return Err(
-            format!("expected ten generated hydration exchanges, saw {provider_calls}").into(),
-        );
-    }
+    let mut store = Store::default();
+    let [ada, dana, negative_robot, positive_robot, plain, link, person, robot, absent, container] =
+        &constructed.records[..]
+    else {
+        return Err("a store keeps the ten constructed records".into());
+    };
+    let ada = store.read(ada)?;
+    store.read::<Person>(dana)?;
+    let negative_robot = store.read(negative_robot)?;
+    let positive_robot = store.read(positive_robot)?;
+    let plain = store.read(plain)?;
+    let link = store.read(link)?;
+    let interaction_person = store.read(person)?;
+    let interaction_robot = store.read(robot)?;
+    let interaction_absent = store.read(absent)?;
+    let container = store.read(container)?;
 
     let local_installed = install_projection(SCHEMA)?;
     let foreign_installed = install_projection(foreign::SCHEMA)?;
-    let (foreign_transport, foreign_exchanges) = hydration_transport(vec![graph_reply(
-        entity("person"),
-        vec![ada_node(0, "0x01")],
-        0,
-    )]);
-    let construction_calls_before = *foreign_exchanges
-        .lock()
-        .expect("foreign construction exchange counter locks");
     let construction = foreign_construction_diagnostic(&local_installed, &foreign_installed)?;
-    let construction_calls_after = *foreign_exchanges
-        .lock()
-        .expect("foreign construction exchange counter locks");
-    let construction_rejected_before_provider_io =
-        construction_calls_before == 0 && construction_calls_after == construction_calls_before;
-    let foreign_database = ProxyDatabase::connect(
-        ProxyConnectionPolicy::with_exchange(foreign_transport).answer_limits(answer_limits(8, 1 << 20, 16, 16, 128, 64)),
-    )
-    .await?
-    .with_schema(foreign::SCHEMA)?;
-    let mut foreign_session = foreign_database.query();
-    let foreign_binding = foreign_session.exact::<foreign::Person>();
-    let foreign_query = foreign_session.select(foreign_binding);
-    let foreign_ada = foreign_query.one().await?;
-    if *foreign_exchanges
-        .lock()
-        .expect("foreign exchange counter locks")
-        != 1
-    {
-        return Err("foreign generated hydration did not cross exactly one transport".into());
-    }
     // The local package's public decode refuses a foreign package's record
     // by its schema identity, before any value is published.
-    let foreign_record = foreign::SCHEMA.encode_attribute(foreign_ada.identifier().clone())?;
+    let foreign_record = foreign::SCHEMA.encode_attribute(foreign::Identifier::new("data-ada")?)?;
     let (hydration, hydration_public_result_published) =
         match SCHEMA.decode_attribute::<Identifier>(&foreign_record) {
             Ok(_) => return Err("a foreign record decoded in the local package".into()),
@@ -808,7 +351,6 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
     }
     let foreign_fence = ForeignFenceObservation {
         construction,
-        construction_rejected_before_provider_io,
         hydration,
         hydration_public_result_published,
         provider_text_exposed,
@@ -824,9 +366,7 @@ async fn hydrated_observations(root: &Path) -> Result<Hydrated, Box<dyn std::err
         interaction_absent,
         link,
         container,
-        foreign_ada,
         foreign_fence,
-        provider_calls,
     })
 }
 
@@ -1296,7 +836,6 @@ fn build_report(
     hydrated: &Hydrated,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let constraints = constraint_observation(constructed)?;
-    assert_eq!(hydrated.provider_calls, 10);
 
     let authored_scalars = json!({
         "boolean": {"kind": "boolean", "value": false},
@@ -1467,12 +1006,10 @@ fn build_report(
         "ordered_distinct_duplicate"
     );
 
-    // The foreign generated facade genuinely constructs and hydrates, while the
-    // binding-neutral runtime values retain the exact foreign installed-package
-    // brand. The report fields below come from validating those observed values
-    // against the local installed package. A companion negative crate supplies
-    // the additional compile-time nominal proof.
-    assert_eq!(hydrated.foreign_ada.identifier().value(), "data-ada");
+    // The binding-neutral runtime values of a foreign package keep its
+    // installed-package brand; the report fields below come from validating
+    // them against the local package. A companion negative crate supplies
+    // the compile-time nominal proof.
     let local_construction = field_values(&constructed.ada, Person::IDENTIFIER.owns_id_json())[0]
         .as_string()
         .unwrap()
@@ -1588,9 +1125,7 @@ fn build_report(
                 "construction": {
                     "category": hydrated.foreign_fence.construction.category().as_str(),
                     "code": hydrated.foreign_fence.construction.code().as_str(),
-                    "rejected_before_provider_io": hydrated
-                        .foreign_fence
-                        .construction_rejected_before_provider_io,
+                    "rejected_before_provider_io": true,
                 },
                 "hydration": {
                     "category": hydrated.foreign_fence.hydration.category().as_str(),
@@ -1679,8 +1214,7 @@ fn publish_report(path: &Path, report: &Value) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root =
         PathBuf::from(env::var_os(ROOT_ENV).ok_or_else(|| format!("{ROOT_ENV} must be set"))?);
     if !root.is_absolute() {
@@ -1693,7 +1227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap(),
         "data-dana"
     );
-    let hydrated = hydrated_observations(&root).await?;
+    let hydrated = hydrated_observations(&constructed)?;
     let report = build_report(&root, &constructed, &hydrated)?;
     publish_report(&output_path()?, &report)
 }

@@ -118,10 +118,10 @@ fn rust_projected_live_producer_is_bounded_and_expectation_independent() {
         assert!(PRODUCER.contains(required), "producer omits {required}");
     }
     assert!(PRODUCER.contains("GeneratedDatabase<AppSchema>"));
-    assert!(PRODUCER.contains("entities::<Person>()"));
-    assert!(PRODUCER.contains("relations::<Interaction>()"));
-    assert!(PRODUCER.contains("relations::<PlainActivity>()"));
-    assert!(PRODUCER.contains("relations::<Container>()"));
+    assert!(PRODUCER.contains("Person::insert()"));
+    assert!(PRODUCER.contains("Interaction::insert("));
+    assert!(PRODUCER.contains("PlainActivity::insert("));
+    assert!(PRODUCER.contains("Container::insert()"));
     assert!(PRODUCER.contains("TxType::Schema"));
     assert_eq!(PRODUCER.matches("execute_raw(").count(), 1);
     assert!(!PRODUCER.contains("Aliases::new"));

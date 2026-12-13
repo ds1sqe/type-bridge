@@ -95,16 +95,16 @@ struct Authority {
 }
 
 struct Created {
-    ada: String,
-    dana: String,
-    positive_robot: String,
-    negative_robot: String,
-    interaction_robot: String,
-    interaction_absent: String,
-    interaction_person: String,
-    plain_activity: String,
-    event: String,
-    container: String,
+    ada: type_bridge::Iid,
+    dana: type_bridge::Iid,
+    positive_robot: type_bridge::Iid,
+    negative_robot: type_bridge::Iid,
+    interaction_robot: type_bridge::Iid,
+    interaction_absent: type_bridge::Iid,
+    interaction_person: type_bridge::Iid,
+    plain_activity: type_bridge::Iid,
+    event: type_bridge::Iid,
+    container: type_bridge::Iid,
 }
 
 struct PersonFixture<'a> {
@@ -374,38 +374,6 @@ fn live<T, E: fmt::Display>(result: Result<T, E>, context: &'static str) -> Prod
     result.map_err(|error| ProducerError::caused("live_operation_failed", context, error))
 }
 
-fn person_create(fixture: PersonFixture<'_>) -> ProducerResult<PersonNew> {
-    let mut row = Person::new()
-        .identifier(fixture.identifier)
-        .foo__bar(fixture.foo_bar)
-        .score(fixture.score)
-        .score__gte(fixture.score_gte)
-        .val_bool(fixture.val_bool)
-        .val_constrained(fixture.score)
-        .val_date(generated(Date::try_new(fixture.date), "person date")?)
-        .val_datetime(generated(
-            DateTime::try_new(fixture.datetime),
-            "person datetime",
-        )?)
-        .val_datetime_tz(generated(
-            DateTimeTz::try_new(fixture.datetime_tz),
-            "person datetime_tz",
-        )?)
-        .val_decimal(generated(
-            Decimal::try_new(fixture.decimal),
-            "person decimal",
-        )?)
-        .val_duration(generated(
-            Duration::try_new(fixture.duration),
-            "person duration",
-        )?)
-        .val_double(f64::from_bits(fixture.double_bits));
-    if let Some(nickname) = fixture.nickname {
-        row = row.nickname(nickname);
-    }
-    generated(row.build(), "person create")
-}
-
 fn require_hydrated_person_key(
     person: &Person,
     expected: &str,
@@ -470,223 +438,158 @@ fn interaction_actor(
     Ok(json!({"actor": actor, "relation_ref": relation_ref}))
 }
 
-async fn get_entity<M>(
-    database: &GeneratedDatabase<AppSchema>,
-    iid: &str,
-    context: &'static str,
-) -> ProducerResult<M>
-where
-    M: type_bridge::__codegen::EntityModel<Schema = AppSchema>
-        + type_bridge::__codegen::CompleteModel,
-{
-    live(database.entities::<M>().get_by_iid(&type_bridge::Iid::new(iid).unwrap()).await, context)?.ok_or_else(|| {
-        ProducerError::new("missing_live_record", format!("{context} returned no row"))
-    })
+/// Read one stored value by its iid; `None` when it is not stored.
+macro_rules! read_iid {
+    ($database:expr, $model:ty, $iid:expr, $context:expr) => {
+        live($database.read(<$model>::all().where_iid($iid).first()).await, $context)
+    };
 }
 
-async fn get_relation<M>(
-    database: &GeneratedDatabase<AppSchema>,
-    iid: &str,
-    context: &'static str,
-) -> ProducerResult<M>
-where
-    M: type_bridge::__codegen::RelationModel<Schema = AppSchema>
-        + type_bridge::__codegen::CompleteModel,
-{
-    live(database.relations::<M>().get_by_iid(&type_bridge::Iid::new(iid).unwrap()).await, context)?.ok_or_else(|| {
-        ProducerError::new("missing_live_record", format!("{context} returned no row"))
-    })
+/// Read one stored value by its iid; it must be stored.
+macro_rules! stored {
+    ($database:expr, $model:ty, $iid:expr, $context:expr) => {
+        read_iid!($database, $model, $iid, $context)?.ok_or_else(|| {
+            ProducerError::new("missing_live_record", format!("{} returned no row", $context))
+        })
+    };
 }
 
-fn single_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> ProducerResult<T> {
-    let mut items = result.into_items();
-    if items.len() != 1 {
-        return Err(ProducerError::new("seed_mismatch", "single-record insert did not return one item"));
-    }
-    Ok(items.pop().expect("one written item"))
+/// Delete one stored value by its iid, and require that it no longer reads.
+macro_rules! delete_iid {
+    ($database:expr, $model:ty, $iid:expr, $context:expr) => {{
+        live($database.write(<$model>::all().where_iid($iid).delete()).await, $context)?;
+        if read_iid!($database, $model, $iid, $context)?.is_some() {
+            return Err(ProducerError::new("delete_not_observed", $context));
+        }
+    }};
+}
+
+async fn insert_person(
+    database: &GeneratedDatabase<AppSchema>,
+    fixture: PersonFixture<'_>,
+    context: &'static str,
+) -> ProducerResult<Person> {
+    let insert = Person::insert()
+        .identifier(fixture.identifier)
+        .foo__bar(fixture.foo_bar)
+        .score(fixture.score)
+        .score__gte(fixture.score_gte)
+        .val_bool(fixture.val_bool)
+        .val_constrained(fixture.score)
+        .val_date(generated(Date::try_new(fixture.date), "person date")?)
+        .val_datetime(generated(DateTime::try_new(fixture.datetime), "person datetime")?)
+        .val_datetime_tz(generated(DateTimeTz::try_new(fixture.datetime_tz), "person datetime_tz")?)
+        .val_decimal(generated(Decimal::try_new(fixture.decimal), "person decimal")?)
+        .val_duration(generated(Duration::try_new(fixture.duration), "person duration")?)
+        .val_double(f64::from_bits(fixture.double_bits));
+    let insert = match fixture.nickname {
+        Some(nickname) => insert.nickname(nickname),
+        None => insert,
+    };
+    live(database.write(insert.one()).await, context)
 }
 
 async fn create_live_records(database: &GeneratedDatabase<AppSchema>) -> ProducerResult<Created> {
-    let ada = single_written(live(
-        database
-            .entities::<Person>()
-            .insert(person_create(PersonFixture {
-                identifier: "data-ada",
-                nickname: Some("Ada"),
-                score: 38,
-                foo_bar: 7,
-                score_gte: 40,
-                val_bool: false,
-                date: "2026-08-12",
-                datetime: "2026-08-12T09:30:00",
-                datetime_tz: "2026-08-12T09:30:00Z",
-                decimal: "38.5",
-                double_bits: 0x4043_0000_0000_0000,
-                duration: "PT38S",
-            })?)
-            .await,
+    let ada = insert_person(
+        database,
+        PersonFixture {
+            identifier: "data-ada",
+            nickname: Some("Ada"),
+            score: 38,
+            foo_bar: 7,
+            score_gte: 40,
+            val_bool: false,
+            date: "2026-08-12",
+            datetime: "2026-08-12T09:30:00",
+            datetime_tz: "2026-08-12T09:30:00Z",
+            decimal: "38.5",
+            double_bits: 0x4043_0000_0000_0000,
+            duration: "PT38S",
+        },
         "insert Ada",
-    )?)?;
-    let dana = single_written(live(
-        database
-            .entities::<Person>()
-            .insert(person_create(PersonFixture {
-                identifier: "data-dana",
-                nickname: None,
-                score: 45,
-                foo_bar: 9,
-                score_gte: 40,
-                val_bool: true,
-                date: "2026-08-13",
-                datetime: "2026-08-13T10:45:00",
-                datetime_tz: "2026-08-13T10:45:00Z",
-                decimal: "45.5",
-                double_bits: 0x4046_8000_0000_0000,
-                duration: "PT45S",
-            })?)
-            .await,
+    )
+    .await?;
+    let dana = insert_person(
+        database,
+        PersonFixture {
+            identifier: "data-dana",
+            nickname: None,
+            score: 45,
+            foo_bar: 9,
+            score_gte: 40,
+            val_bool: true,
+            date: "2026-08-13",
+            datetime: "2026-08-13T10:45:00",
+            datetime_tz: "2026-08-13T10:45:00Z",
+            decimal: "45.5",
+            double_bits: 0x4046_8000_0000_0000,
+            duration: "PT45S",
+        },
         "insert Dana",
-    )?)?;
-    let positive_robot = single_written(live(
-        database
-            .entities::<Robot>()
-            .insert(generated(
-                Robot::new().robot_id(generated(RobotId::new(7), "positive robot key")?).val_constrained(generated(ValConstrained::new(12), "positive robot constrained value")?).build(),
-                "positive robot create",
-            )?)
-            .await,
+    )
+    .await?;
+    let positive_robot = live(
+        database.write(Robot::insert().robot_id(7).val_constrained(12).one()).await,
         "insert positive robot",
-    )?)?;
-    let negative_robot = single_written(live(
-        database
-            .entities::<Robot>()
-            .insert(generated(
-                Robot::new().robot_id(generated(RobotId::new(-7), "negative robot key")?).val_constrained(generated(ValConstrained::new(13), "negative robot constrained value")?).build(),
-                "negative robot create",
-            )?)
-            .await,
+    )?;
+    let negative_robot = live(
+        database.write(Robot::insert().robot_id(-7).val_constrained(13).one()).await,
         "insert negative robot",
-    )?)?;
+    )?;
 
-    let interaction_robot = single_written(live(
+    // Players are named by their iid.
+    let ada_player = Person::all().where_iid(ada.iid());
+    let dana_player = Person::all().where_iid(dana.iid());
+    let robot_player = Robot::all().where_iid(positive_robot.iid());
+    let interaction_robot = live(
         database
-            .relations::<Interaction>()
-            .insert(generated(
-                Interaction::new(generated(
-                        Identifier::new("data-interaction-robot"),
-                        "robot interaction identifier",
-                    )?, ada.reference()).actor(InteractionActorRef::Robot(positive_robot.reference())).build(),
-                "robot interaction create",
-            )?)
+            .write(Interaction::insert("data-interaction-robot", &ada_player).actor(&robot_player).one())
             .await,
         "insert robot interaction",
-    )?)?;
-    let interaction_absent = single_written(live(
-        database
-            .relations::<Interaction>()
-            .insert(generated(
-                Interaction::new(generated(
-                        Identifier::new("data-interaction-absent"),
-                        "absent interaction identifier",
-                    )?, dana.reference()).build(),
-                "absent interaction create",
-            )?)
-            .await,
+    )?;
+    let interaction_absent = live(
+        database.write(Interaction::insert("data-interaction-absent", &dana_player).one()).await,
         "insert absent interaction",
-    )?)?;
-    let interaction_person = single_written(live(
+    )?;
+    let interaction_person = live(
         database
-            .relations::<Interaction>()
-            .insert(generated(
-                Interaction::new(generated(
-                        Identifier::new("data-interaction-person"),
-                        "person interaction identifier",
-                    )?, dana.reference()).actor(InteractionActorRef::Person(ada.reference())).build(),
-                "person interaction create",
-            )?)
+            .write(Interaction::insert("data-interaction-person", &dana_player).actor(&ada_player).one())
             .await,
         "insert person interaction",
-    )?)?;
-    let plain_activity = single_written(live(
-        database
-            .relations::<PlainActivity>()
-            .insert(generated(
-                PlainActivity::new(ada.reference()).build(),
-                "plain activity create",
-            )?)
-            .await,
+    )?;
+    let plain_activity = live(
+        database.write(PlainActivity::insert(&ada_player).one()).await,
         "insert plain activity",
-    )?)?;
-    let event = single_written(live(
-        database
-            .relations::<Event>()
-            .insert(generated(
-                Event::new(ada.reference()).build(),
-                "event create",
-            )?)
-            .await,
-        "insert event",
-    )?)?;
-    let container = single_written(live(
-        database
-            .relations::<Container>()
-            .insert(generated(
-                Container::new().item(vec![event.reference()]).build(),
-                "container create",
-            )?)
-            .await,
+    )?;
+    let event = live(database.write(Event::insert(&ada_player).one()).await, "insert event")?;
+    let event_player = Event::all().where_iid(event.iid());
+    let container = live(
+        database.write(Container::insert().item(&event_player).one()).await,
         "insert container",
-    )?)?;
+    )?;
 
     Ok(Created {
-        ada: ada.iid().to_string(),
-        dana: dana.iid().to_string(),
-        positive_robot: positive_robot.iid().to_string(),
-        negative_robot: negative_robot.iid().to_string(),
-        interaction_robot: interaction_robot.iid().to_string(),
-        interaction_absent: interaction_absent.iid().to_string(),
-        interaction_person: interaction_person.iid().to_string(),
-        plain_activity: plain_activity.iid().to_string(),
-        event: event.iid().to_string(),
-        container: container.iid().to_string(),
+        ada: ada.iid().clone(),
+        dana: dana.iid().clone(),
+        positive_robot: positive_robot.iid().clone(),
+        negative_robot: negative_robot.iid().clone(),
+        interaction_robot: interaction_robot.iid().clone(),
+        interaction_absent: interaction_absent.iid().clone(),
+        interaction_person: interaction_person.iid().clone(),
+        plain_activity: plain_activity.iid().clone(),
+        event: event.iid().clone(),
+        container: container.iid().clone(),
     })
 }
 
 async fn require_pre_cleanup_counts(database: &GeneratedDatabase<AppSchema>) -> ProducerResult<()> {
     let counts = [
-        (
-            live(database.entities::<Person>().count().await, "count people")?,
-            2,
-        ),
-        (
-            live(database.entities::<Robot>().count().await, "count robots")?,
-            2,
-        ),
-        (
-            live(
-                database.relations::<Interaction>().count().await,
-                "count interactions",
-            )?,
-            3,
-        ),
-        (
-            live(
-                database.relations::<PlainActivity>().count().await,
-                "count plain activities",
-            )?,
-            1,
-        ),
-        (
-            live(database.relations::<Event>().count().await, "count events")?,
-            1,
-        ),
-        (
-            live(
-                database.relations::<Container>().count().await,
-                "count containers",
-            )?,
-            1,
-        ),
+        (live(database.read(Person::all().count()).await, "count people")?, 2),
+        (live(database.read(Robot::all().count()).await, "count robots")?, 2),
+        (live(database.read(Interaction::all().count()).await, "count interactions")?, 3),
+        (live(database.read(PlainActivity::all().count()).await, "count plain activities")?, 1),
+        (live(database.read(Event::all().count()).await, "count events")?, 1),
+        (live(database.read(Container::all().count()).await, "count containers")?, 1),
     ];
     if counts.iter().any(|(actual, expected)| actual != expected) {
         return Err(ProducerError::new(
@@ -703,8 +606,8 @@ async fn observe_live_records(
 ) -> ProducerResult<(Value, Value, Value, Value)> {
     require_pre_cleanup_counts(database).await?;
 
-    let ada = get_entity::<Person>(database, &created.ada, "read Ada").await?;
-    let dana = get_entity::<Person>(database, &created.dana, "read Dana").await?;
+    let ada = stored!(database, Person, &created.ada, "read Ada")?;
+    let dana = stored!(database, Person, &created.dana, "read Dana")?;
     if dana.identifier().value() != "data-dana" {
         return Err(ProducerError::new(
             "unexpected_live_value",
@@ -714,9 +617,9 @@ async fn observe_live_records(
     let canonical_scalars = scalar_observation(&ada)?;
 
     let negative_robot =
-        get_entity::<Robot>(database, &created.negative_robot, "read negative robot").await?;
+        stored!(database, Robot, &created.negative_robot, "read negative robot")?;
     let positive_robot =
-        get_entity::<Robot>(database, &created.positive_robot, "read positive robot").await?;
+        stored!(database, Robot, &created.positive_robot, "read positive robot")?;
     if *negative_robot.robot_id().value() != -7 || *positive_robot.robot_id().value() != 7 {
         return Err(ProducerError::new(
             "unexpected_live_value",
@@ -724,24 +627,9 @@ async fn observe_live_records(
         ));
     }
 
-    let absent = get_relation::<Interaction>(
-        database,
-        &created.interaction_absent,
-        "read absent interaction",
-    )
-    .await?;
-    let person = get_relation::<Interaction>(
-        database,
-        &created.interaction_person,
-        "read person interaction",
-    )
-    .await?;
-    let robot = get_relation::<Interaction>(
-        database,
-        &created.interaction_robot,
-        "read robot interaction",
-    )
-    .await?;
+    let absent = stored!(database, Interaction, &created.interaction_absent, "read absent interaction")?;
+    let person = stored!(database, Interaction, &created.interaction_person, "read person interaction")?;
+    let robot = stored!(database, Interaction, &created.interaction_robot, "read robot interaction")?;
     let states = vec![
         interaction_actor("interaction-absent", &absent, &ada, &positive_robot)?,
         interaction_actor("interaction-person", &person, &ada, &positive_robot)?,
@@ -770,8 +658,7 @@ async fn observe_live_records(
     });
 
     let plain =
-        get_relation::<PlainActivity>(database, &created.plain_activity, "read plain activity")
-            .await?;
+        stored!(database, PlainActivity, &created.plain_activity, "read plain activity")?;
     require_hydrated_person_key(
         plain.participant(),
         "data-ada",
@@ -788,17 +675,17 @@ async fn observe_live_records(
         "role_identity_preserved": true,
     });
 
-    let event = get_relation::<Event>(database, &created.event, "read event").await?;
+    let event = stored!(database, Event, &created.event, "read event")?;
     require_hydrated_person_key(event.subject(), "data-ada", "event subject identity")?;
     let container =
-        get_relation::<Container>(database, &created.container, "read container").await?;
+        stored!(database, Container, &created.container, "read container")?;
     let [ContainerItemPlayer::Event(item)] = container.item() else {
         return Err(ProducerError::new(
             "unexpected_live_value",
             "container did not hydrate exactly one Event player",
         ));
     };
-    if item.iid().map(type_bridge::Iid::as_str) != Some(created.event.as_str()) {
+    if item.iid() != Some(&created.event) {
         return Err(ProducerError::new(
             "unexpected_live_value",
             "container Event player lost its relation identity",
@@ -819,73 +706,26 @@ async fn observe_live_records(
     ))
 }
 
-async fn require_entity_absent<M>(
-    database: &GeneratedDatabase<AppSchema>,
-    iid: &str,
-    context: &'static str,
-) -> ProducerResult<()>
-where
-    M: type_bridge::__codegen::EntityModel<Schema = AppSchema>
-        + type_bridge::__codegen::CompleteModel,
-{
-    if live(database.entities::<M>().get_by_iid(&type_bridge::Iid::new(iid).unwrap()).await, context)?.is_some() {
-        return Err(ProducerError::new("delete_not_observed", context));
-    }
-    Ok(())
-}
-
-async fn require_relation_absent<M>(
-    database: &GeneratedDatabase<AppSchema>,
-    iid: &str,
-    context: &'static str,
-) -> ProducerResult<()>
-where
-    M: type_bridge::__codegen::RelationModel<Schema = AppSchema>
-        + type_bridge::__codegen::CompleteModel,
-{
-    if live(database.relations::<M>().get_by_iid(&type_bridge::Iid::new(iid).unwrap()).await, context)?.is_some() {
-        return Err(ProducerError::new("delete_not_observed", context));
-    }
-    Ok(())
-}
-
 async fn cleanup_live_records(
     database: &GeneratedDatabase<AppSchema>,
     created: &Created,
 ) -> ProducerResult<(Value, bool, u64)> {
     let mut order = Vec::with_capacity(10);
 
-    live(
-        database
-            .relations::<Container>()
-            .delete(&type_bridge::Iid::new(&created.container).unwrap())
-            .await,
-        "delete container",
-    )?;
-    require_relation_absent::<Container>(database, &created.container, "read deleted container")
-        .await?;
+    delete_iid!(database, Container, &created.container, "delete container");
     order.push("container-event");
-
-    live(
-        database.relations::<Event>().delete(&type_bridge::Iid::new(&created.event).unwrap()).await,
-        "delete event",
-    )?;
-    require_relation_absent::<Event>(database, &created.event, "read deleted event").await?;
+    delete_iid!(database, Event, &created.event, "delete event");
     order.push("event-ada");
 
     live(
-        database
-            .relations::<PlainActivity>()
-            .delete(&type_bridge::Iid::new(&created.plain_activity).unwrap())
-            .await,
+        database.write(PlainActivity::all().where_iid(&created.plain_activity).delete()).await,
         "delete plain activity",
     )?;
-    let read_after_delete = live(
-        database
-            .relations::<PlainActivity>()
-            .get_by_iid(&type_bridge::Iid::new(&created.plain_activity).unwrap())
-            .await,
-        "read deleted plain activity",
+    let read_after_delete = read_iid!(
+        database,
+        PlainActivity,
+        &created.plain_activity,
+        "read deleted plain activity"
     )?
     .is_some();
     if read_after_delete {
@@ -895,7 +735,7 @@ async fn cleanup_live_records(
         ));
     }
     let plain_count = live(
-        database.relations::<PlainActivity>().count().await,
+        database.read(PlainActivity::all().count()).await,
         "count plain activities after delete",
     )?;
     if plain_count != 0 {
@@ -907,81 +747,29 @@ async fn cleanup_live_records(
     order.push("plain-activity-ada");
 
     for (iid, reference, context) in [
-        (
-            created.interaction_person.as_str(),
-            "interaction-person",
-            "delete person interaction",
-        ),
-        (
-            created.interaction_absent.as_str(),
-            "interaction-absent",
-            "delete absent interaction",
-        ),
-        (
-            created.interaction_robot.as_str(),
-            "interaction-robot",
-            "delete robot interaction",
-        ),
+        (&created.interaction_person, "interaction-person", "delete person interaction"),
+        (&created.interaction_absent, "interaction-absent", "delete absent interaction"),
+        (&created.interaction_robot, "interaction-robot", "delete robot interaction"),
     ] {
-        live(
-            database.relations::<Interaction>().delete(&type_bridge::Iid::new(iid).unwrap()).await,
-            context,
-        )?;
-        require_relation_absent::<Interaction>(database, iid, "read deleted interaction").await?;
+        delete_iid!(database, Interaction, iid, context);
         order.push(reference);
     }
-
-    live(
-        database
-            .entities::<Robot>()
-            .delete(&type_bridge::Iid::new(&created.negative_robot).unwrap())
-            .await,
-        "delete negative robot",
-    )?;
-    require_entity_absent::<Robot>(
-        database,
-        &created.negative_robot,
-        "read deleted negative robot",
-    )
-    .await?;
+    delete_iid!(database, Robot, &created.negative_robot, "delete negative robot");
     order.push("robot-negative-7");
-
-    live(
-        database
-            .entities::<Robot>()
-            .delete(&type_bridge::Iid::new(&created.positive_robot).unwrap())
-            .await,
-        "delete positive robot",
-    )?;
-    require_entity_absent::<Robot>(
-        database,
-        &created.positive_robot,
-        "read deleted positive robot",
-    )
-    .await?;
+    delete_iid!(database, Robot, &created.positive_robot, "delete positive robot");
     order.push("robot-7");
-
-    live(
-        database.entities::<Person>().delete(&type_bridge::Iid::new(&created.dana).unwrap()).await,
-        "delete Dana",
-    )?;
-    require_entity_absent::<Person>(database, &created.dana, "read deleted Dana").await?;
+    delete_iid!(database, Person, &created.dana, "delete Dana");
     order.push("data-dana");
-
-    live(
-        database.entities::<Person>().delete(&type_bridge::Iid::new(&created.ada).unwrap()).await,
-        "delete Ada",
-    )?;
-    require_entity_absent::<Person>(database, &created.ada, "read deleted Ada").await?;
+    delete_iid!(database, Person, &created.ada, "delete Ada");
     order.push("data-ada");
 
     let zero_checks = vec![
-        json!({"count_after_cleanup": live(database.relations::<Container>().count().await, "final container count")?, "model": "container"}),
-        json!({"count_after_cleanup": live(database.relations::<Event>().count().await, "final event count")?, "model": "event"}),
-        json!({"count_after_cleanup": live(database.relations::<Interaction>().count().await, "final interaction count")?, "model": "interaction"}),
-        json!({"count_after_cleanup": live(database.entities::<Person>().count().await, "final person count")?, "model": "person"}),
-        json!({"count_after_cleanup": live(database.relations::<PlainActivity>().count().await, "final plain activity count")?, "model": "plain-activity"}),
-        json!({"count_after_cleanup": live(database.entities::<Robot>().count().await, "final robot count")?, "model": "robot"}),
+        json!({"count_after_cleanup": live(database.read(Container::all().count()).await, "final container count")?, "model": "container"}),
+        json!({"count_after_cleanup": live(database.read(Event::all().count()).await, "final event count")?, "model": "event"}),
+        json!({"count_after_cleanup": live(database.read(Interaction::all().count()).await, "final interaction count")?, "model": "interaction"}),
+        json!({"count_after_cleanup": live(database.read(Person::all().count()).await, "final person count")?, "model": "person"}),
+        json!({"count_after_cleanup": live(database.read(PlainActivity::all().count()).await, "final plain activity count")?, "model": "plain-activity"}),
+        json!({"count_after_cleanup": live(database.read(Robot::all().count()).await, "final robot count")?, "model": "robot"}),
     ];
     if zero_checks
         .iter()

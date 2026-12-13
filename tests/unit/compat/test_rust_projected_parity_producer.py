@@ -16,8 +16,10 @@ HARNESS = PRODUCER.parents[1] / "rust_acceptance.rs"
 
 def test_rust_projected_producer_uses_real_generated_projection_paths() -> None:
     source = PRODUCER.read_text()
-    assert "ProxyDatabase::connect" in source
-    assert "StagedReply::new" in source
+    assert "SCHEMA.decode_snapshot(&bytes)" in source
+    assert "SCHEMA.encode_create(" in source
+    assert "ProxyExchange" not in source
+    assert "__legacy" not in source
     assert "SCHEMA.generated_projection_validator()" in source
     assert "foreign::Person" in source
     assert "create_new(true)" in source
