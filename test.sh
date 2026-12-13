@@ -579,13 +579,10 @@ run_step "generated C entity and relation CRUD strict C17 consumer" \
 run_step "C runtime, transaction, and cancellation ABI" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-c --lib --test execution_abi
-run_step "C typed-query, diagnostic, function, remote ABI, and parity corpus" \
+run_step "C diagnostic ABI and typed-query corpus" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-c \
-    --test query_abi \
     --test query_diagnostic_abi \
-    --test query_function_abi \
-    --test query_remote_abi \
     --test typed_query_corpus
 run_step "C schema-package ABI and standalone consumer" \
     env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \

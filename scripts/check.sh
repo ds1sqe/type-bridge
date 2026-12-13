@@ -228,13 +228,10 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --lib --test execution_abi
 
-    run_step "C typed-query, diagnostic, function, remote ABI, and parity corpus" \
+    run_step "C diagnostic ABI and typed-query corpus" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c \
-        --test query_abi \
         --test query_diagnostic_abi \
-        --test query_function_abi \
-        --test query_remote_abi \
         --test typed_query_corpus
 
     run_step "build the isolated C ABI shared library as shipped" \

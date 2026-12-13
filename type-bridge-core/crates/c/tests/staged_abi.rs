@@ -6,10 +6,11 @@ use std::process::Command;
 mod temp;
 use temp::TempDirectory;
 
-/// A strict C17 and C++17 consumer of the ABI 1.7 staged surface: exact
-/// prototypes through typed function pointers, and the call sequences of a
-/// reusable transaction (commit with retry, rollback then commit, commit then
-/// stage again). The fake-provider unit tests in `src/staged.rs` run them.
+/// A strict C17 and C++17 consumer of the staged surface: exact prototypes
+/// through typed function pointers, and the call sequences of a reusable
+/// transaction staging step statements (stage, commit and read; rollback
+/// then commit; commit then stage again). The fake-provider unit tests in
+/// `src/staged.rs` and `src/plan_builder/steps.rs` run them.
 const STAGED_CONSUMER: &str = r#"#include <stddef.h>
 #include <stdint.h>
 
@@ -25,12 +26,6 @@ STAGED_STATIC_ASSERT(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "staged ABI major drifted");
 STAGED_STATIC_ASSERT(TYPE_BRIDGE_C_ABI_MINOR == 0u, "staged ABI minor drifted");
 STAGED_STATIC_ASSERT(TYPE_BRIDGE_TRANSACTION_READ == 1u, "read kind drifted");
 STAGED_STATIC_ASSERT(TYPE_BRIDGE_TRANSACTION_WRITE == 2u, "write kind drifted");
-STAGED_STATIC_ASSERT(TYPE_BRIDGE_PLAN_ANSWER_ROWS == 1, "rows answer drifted");
-STAGED_STATIC_ASSERT(TYPE_BRIDGE_PLAN_ANSWER_COUNT == 2, "count answer drifted");
-STAGED_STATIC_ASSERT(TYPE_BRIDGE_PLAN_ANSWER_EXISTS == 3, "exists answer drifted");
-STAGED_STATIC_ASSERT(TYPE_BRIDGE_PLAN_ANSWER_MATCHED == 4, "matched answer drifted");
-STAGED_STATIC_ASSERT(sizeof(type_bridge_plan_answer_kind_t) == sizeof(uint32_t),
-                     "answer kind is not 32 bits");
 /* The typed failure view matches the Rust layout on 64-bit targets. */
 STAGED_STATIC_ASSERT(sizeof(void *) != 8 ||
                          sizeof(type_bridge_execution_failure_v1_t) == 80,
@@ -57,12 +52,6 @@ STAGED_STATIC_ASSERT(TYPE_BRIDGE_FAILURE_ANNOTATION_DISTINCT == 5u &&
                          TYPE_BRIDGE_FAILURE_ANNOTATION_UNKNOWN == 6u,
                      "failure annotations drifted");
 
-typedef type_bridge_status_t (TYPE_BRIDGE_CALL *plan_decode_fn)(
-    const uint8_t *, size_t, const uint8_t *, size_t, type_bridge_plan_t **,
-    type_bridge_execution_diagnostics_t **);
-typedef type_bridge_status_t (TYPE_BRIDGE_CALL *plan_bytes_fn)(
-    const type_bridge_plan_t *, uint8_t *, size_t, size_t *);
-typedef void (TYPE_BRIDGE_CALL *plan_free_fn)(type_bridge_plan_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *transaction_fn)(
     const type_bridge_database_t *, uint32_t,
     type_bridge_staged_transaction_t **,
@@ -71,165 +60,146 @@ typedef type_bridge_status_t (TYPE_BRIDGE_CALL *proxy_transaction_fn)(
     const type_bridge_proxy_connection_t *, uint32_t,
     type_bridge_staged_transaction_t **,
     type_bridge_execution_diagnostics_t **);
-typedef type_bridge_status_t (TYPE_BRIDGE_CALL *stage_fn)(
-    type_bridge_staged_transaction_t *, const type_bridge_plan_t *,
-    type_bridge_pending_t **, type_bridge_execution_diagnostics_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *stage_step_fn)(
+    type_bridge_staged_transaction_t *, type_bridge_plan_builder_t *,
+    const tb_step_t *, size_t, uint32_t, type_bridge_staged_step_t **,
+    type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *commit_fn)(
     type_bridge_staged_transaction_t *, type_bridge_execution_diagnostics_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *rollback_fn)(
     type_bridge_staged_transaction_t *);
 typedef void (TYPE_BRIDGE_CALL *close_fn)(type_bridge_staged_transaction_t **);
-typedef type_bridge_status_t (TYPE_BRIDGE_CALL *answer_fn)(
-    const type_bridge_pending_t *, type_bridge_plan_answer_kind_t *, uint64_t *);
-typedef void (TYPE_BRIDGE_CALL *pending_free_fn)(type_bridge_pending_t **);
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *step_rows_fn)(
+    const type_bridge_staged_step_t *, type_bridge_rows_result_t **,
+    type_bridge_execution_diagnostics_t **);
+typedef void (TYPE_BRIDGE_CALL *step_free_fn)(type_bridge_staged_step_t **);
 typedef type_bridge_status_t (TYPE_BRIDGE_CALL *failure_get_fn)(
     const type_bridge_execution_diagnostics_t *, size_t,
     type_bridge_execution_failure_v1_t *);
 
 void staged_prototypes(void);
 void staged_prototypes(void) {
-  plan_decode_fn decode = &type_bridge_plan_decode;
-  plan_bytes_fn bytes = &type_bridge_plan_canonical_bytes;
-  plan_free_fn plan_free = &type_bridge_plan_free;
   transaction_fn transaction = &type_bridge_database_transaction;
   proxy_transaction_fn proxy_transaction = &type_bridge_proxy_connection_transaction;
-  stage_fn stage = &type_bridge_staged_transaction_stage;
+  stage_step_fn stage_step = &type_bridge_staged_transaction_stage_step;
   commit_fn commit = &type_bridge_staged_transaction_commit;
   rollback_fn rollback = &type_bridge_staged_transaction_rollback;
   close_fn close = &type_bridge_staged_transaction_close;
-  answer_fn answer = &type_bridge_pending_answer;
-  pending_free_fn pending_free = &type_bridge_pending_free;
+  step_rows_fn step_rows = &type_bridge_staged_step_rows;
+  step_free_fn step_free = &type_bridge_staged_step_free;
   failure_get_fn failure_get = &type_bridge_execution_diagnostics_failure_get_v1;
-  (void)decode;
-  (void)bytes;
-  (void)plan_free;
   (void)transaction;
   (void)proxy_transaction;
-  (void)stage;
+  (void)stage_step;
   (void)commit;
   (void)rollback;
   (void)close;
-  (void)answer;
-  (void)pending_free;
+  (void)step_rows;
+  (void)step_free;
   (void)failure_get;
 }
 
-/* Decode, stage, commit and read. */
+/* Stage a counted statement, commit and read its count. */
 int staged_consume(const type_bridge_database_t *database,
-                   const uint8_t *schema, size_t schema_len,
-                   const uint8_t *plan_bytes, size_t plan_len,
-                   uint8_t *echo, size_t echo_capacity,
-                   uint64_t *out_value);
+                   type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                   size_t count, size_t *out_rows);
 int staged_consume(const type_bridge_database_t *database,
-                   const uint8_t *schema, size_t schema_len,
-                   const uint8_t *plan_bytes, size_t plan_len,
-                   uint8_t *echo, size_t echo_capacity,
-                   uint64_t *out_value) {
-  type_bridge_plan_t *plan = NULL;
+                   type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                   size_t count, size_t *out_rows) {
   type_bridge_staged_transaction_t *transaction = NULL;
-  type_bridge_pending_t *pending = NULL;
+  type_bridge_staged_step_t *staged = NULL;
+  type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  type_bridge_status_t status;
-  size_t length = 0u;
   int result = 1;
 
-  if (type_bridge_plan_decode(schema, schema_len, plan_bytes, plan_len,
-                                 &plan, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    goto done;
-  }
-  if (type_bridge_plan_canonical_bytes(plan, echo, echo_capacity, &length) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      length != plan_len) {
-    goto done;
-  }
   if (type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
                                        &transaction, &diagnostics) !=
-      TYPE_BRIDGE_STATUS_OK) {
+          TYPE_BRIDGE_STATUS_OK ||
+      type_bridge_staged_transaction_stage_step(transaction, plan, steps, count,
+                                                TYPE_BRIDGE_PLAN_STEP_COUNT, &staged,
+                                                &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
+      type_bridge_staged_transaction_commit(transaction, &diagnostics) !=
+          TYPE_BRIDGE_STATUS_OK ||
+      type_bridge_staged_step_rows(staged, &rows, &diagnostics) !=
+          TYPE_BRIDGE_STATUS_OK) {
     goto done;
   }
-  if (type_bridge_staged_transaction_stage(transaction, plan, &pending,
-                                           &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    goto done;
-  }
-  status = type_bridge_staged_transaction_commit(transaction, &diagnostics);
-  if (status != TYPE_BRIDGE_STATUS_OK) {
-    goto done;
-  }
-  if (type_bridge_pending_answer(pending, &kind, out_value) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      kind == TYPE_BRIDGE_PLAN_ANSWER_MATCHED) {
+  if (type_bridge_rows_result_count(rows, out_rows, &diagnostics) == TYPE_BRIDGE_STATUS_OK) {
     result = 0;
   }
 
 done:
+  type_bridge_rows_result_free(&rows);
+  type_bridge_staged_step_free(&staged);
   type_bridge_staged_transaction_close(&transaction);
-  type_bridge_pending_free(&pending);
-  type_bridge_plan_free(&plan);
   (void)type_bridge_execution_diagnostics_close(&diagnostics);
   return result;
 }
 
-/* One handle across a rollback: stage, roll back, stage again and commit. */
+/* One handle across a rollback: stage, roll back, stage again and commit.
+ * The rolled-back statement answers no rows. */
 int staged_rollback_then_commit(type_bridge_staged_transaction_t *transaction,
-                                const type_bridge_plan_t *ghost,
-                                const type_bridge_plan_t *kept,
-                                uint64_t *out_value);
+                                type_bridge_plan_builder_t *plan,
+                                tb_step_t ghost, tb_step_t kept);
 int staged_rollback_then_commit(type_bridge_staged_transaction_t *transaction,
-                                const type_bridge_plan_t *ghost,
-                                const type_bridge_plan_t *kept,
-                                uint64_t *out_value) {
-  type_bridge_pending_t *discarded = NULL;
-  type_bridge_pending_t *pending = NULL;
+                                type_bridge_plan_builder_t *plan,
+                                tb_step_t ghost, tb_step_t kept) {
+  type_bridge_staged_step_t *discarded = NULL;
+  type_bridge_staged_step_t *staged = NULL;
+  type_bridge_rows_result_t *rows = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  uint64_t ignored = 0u;
   int result = 1;
 
-  if (type_bridge_staged_transaction_stage(transaction, ghost, &discarded,
-                                           &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
+  if (type_bridge_staged_transaction_stage_step(transaction, plan, &ghost, 1u,
+                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &discarded,
+                                                &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
       type_bridge_staged_transaction_rollback(transaction) != TYPE_BRIDGE_STATUS_OK ||
-      type_bridge_pending_answer(discarded, &kind, &ignored) !=
-          TYPE_BRIDGE_STATUS_EXECUTION_FAILED ||
-      type_bridge_staged_transaction_stage(transaction, kept, &pending,
-                                           &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      type_bridge_staged_transaction_commit(transaction, &diagnostics) !=
+      type_bridge_staged_step_rows(discarded, &rows, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK) {
     goto done;
   }
-  if (type_bridge_pending_answer(pending, &kind, out_value) == TYPE_BRIDGE_STATUS_OK) {
+  (void)type_bridge_execution_diagnostics_close(&diagnostics);
+  if (type_bridge_staged_transaction_stage_step(transaction, plan, &kept, 1u,
+                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &staged,
+                                                &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+      type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
+          TYPE_BRIDGE_STATUS_OK &&
+      type_bridge_staged_step_rows(staged, &rows, &diagnostics) == TYPE_BRIDGE_STATUS_OK) {
     result = 0;
   }
 
 done:
-  type_bridge_pending_free(&discarded);
-  type_bridge_pending_free(&pending);
+  type_bridge_rows_result_free(&rows);
+  type_bridge_staged_step_free(&discarded);
+  type_bridge_staged_step_free(&staged);
   (void)type_bridge_execution_diagnostics_close(&diagnostics);
   return result;
 }
 
 /* One handle across two commits: the second stages after the first commits. */
 int staged_commit_then_stage_again(type_bridge_staged_transaction_t *transaction,
-                                   const type_bridge_plan_t *plan);
+                                   type_bridge_plan_builder_t *plan, tb_step_t step);
 int staged_commit_then_stage_again(type_bridge_staged_transaction_t *transaction,
-                                   const type_bridge_plan_t *plan) {
-  type_bridge_pending_t *first = NULL;
-  type_bridge_pending_t *second = NULL;
+                                   type_bridge_plan_builder_t *plan, tb_step_t step) {
+  type_bridge_staged_step_t *first = NULL;
+  type_bridge_staged_step_t *second = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   int result = 1;
 
-  if (type_bridge_staged_transaction_stage(transaction, plan, &first,
-                                           &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+  if (type_bridge_staged_transaction_stage_step(transaction, plan, &step, 1u,
+                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &first,
+                                                &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
       type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK &&
-      type_bridge_staged_transaction_stage(transaction, plan, &second,
-                                           &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+      type_bridge_staged_transaction_stage_step(transaction, plan, &step, 1u,
+                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &second,
+                                                &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
       type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK) {
     result = 0;
   }
-  type_bridge_pending_free(&first);
-  type_bridge_pending_free(&second);
+  type_bridge_staged_step_free(&first);
+  type_bridge_staged_step_free(&second);
   (void)type_bridge_execution_diagnostics_close(&diagnostics);
   return result;
 }
@@ -263,7 +233,6 @@ fn staged_abi_compiles_under_strict_c17_and_cpp17() {
             .path()
             .join(format!("staged-abi-{compiler}-{standard}.o"));
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .arg(format!("-std={standard}"))
             .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors", "-c"])
             .args(["-x", language])
@@ -296,7 +265,6 @@ fn staged_abi_compiles_under_strict_c17_and_cpp17() {
     {
         let object = stage.path().join(format!("staged-abi-{index}.obj"));
         let output = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args(["/nologo", standard, language, "/W4", "/WX", "/c"])
             .arg(format!("/I{}", include.display()))
             .arg(&source)

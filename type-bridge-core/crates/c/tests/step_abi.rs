@@ -14,9 +14,11 @@ use std::ptr;
 
 use type_bridge_c::{
     TypeBridgeByteView, TypeBridgeExecutionDiagnosticViewV1, TypeBridgePlanCondition,
-    TypeBridgePlanInteger64, TypeBridgePlanStep, TypeBridgePlanString,
+    TypeBridgePlanDateTimeTz, TypeBridgePlanInteger64, TypeBridgePlanStep, TypeBridgePlanString,
     TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus,
 };
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::projection::{ProjectedTokenIdentity, RuntimeProjection};
 
 #[path = "support/purchase_package.rs"]
 mod purchase_package;
@@ -29,19 +31,31 @@ use purchase_package::{PREFIX, PurchasePackage, purchase_package};
 use temp::TempDirectory;
 
 type Builder = c_void;
-type Plan = c_void;
 type TypeBridgeSchemaPackage = c_void;
 type TypeBridgeExecutionDiagnostics = c_void;
 type Record = c_void;
 
-const ENTITY: u32 = 1;
-const RELATION: u32 = 2;
-
 unsafe extern "C" {
-    fn type_bridge_plan_builder_new_with_package(
+    fn type_bridge_plan_builder_new_with_layout(
         package: *const TypeBridgeSchemaPackage,
         options: *const type_bridge_c::TypeBridgePlanOptionsV1,
+        digest: TypeBridgeByteView,
         out: *mut *mut Builder,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_builder_type_token(
+        b: *mut Builder,
+        model: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        opener: TypeBridgeByteView,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_plan_builder_model_field(b: *mut Builder, model: u32, field: u32) -> u32;
+    fn type_bridge_plan_builder_model_role(b: *mut Builder, model: u32, role: u32) -> u32;
+    fn type_bridge_plan_datetime_tz_literal(value: TypeBridgeByteView) -> TypeBridgePlanDateTimeTz;
+    fn type_bridge_plan_datetime_tz_step_value(
+        b: *mut Builder,
+        value: TypeBridgePlanDateTimeTz,
+        out: *mut u32,
     ) -> TypeBridgeStatus;
     fn type_bridge_plan_integer_64_literal(value: i64) -> TypeBridgePlanInteger64;
     fn type_bridge_plan_string_literal(value: TypeBridgeByteView) -> TypeBridgePlanString;
@@ -69,51 +83,7 @@ unsafe extern "C" {
     fn type_bridge_execution_diagnostics_close(
         diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_plan_canonical_bytes(
-        plan: *const Plan,
-        buffer: *mut u8,
-        capacity: usize,
-        out_len: *mut usize,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_free(plan: *mut *mut Plan);
-
-    fn type_bridge_plan_builder_new(out: *mut *mut Builder) -> TypeBridgeStatus;
     fn type_bridge_plan_builder_free(builder: *mut *mut Builder);
-    fn type_bridge_plan_builder_type(
-        b: *mut Builder,
-        kind: u32,
-        label: TypeBridgeByteView,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_owns(
-        b: *mut Builder,
-        owner: u32,
-        attribute: TypeBridgeByteView,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_role(
-        b: *mut Builder,
-        relation: u32,
-        role: TypeBridgeByteView,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_value_datetime_tz(
-        b: *mut Builder,
-        input: TypeBridgeByteView,
-        out: *mut u32,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_exact(b: *mut Builder, ty: u32, out: *mut u32) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_returning(
-        b: *mut Builder,
-        bindings: *const u32,
-        count: usize,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_plan_builder_build(
-        b: *const Builder,
-        package: *const TypeBridgeSchemaPackage,
-        out_plan: *mut *mut Plan,
-        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    ) -> TypeBridgeStatus;
 
     fn type_bridge_record_json_load_v1(
         package: *const TypeBridgeSchemaPackage,
@@ -173,9 +143,11 @@ fn emitted_array(source: &str, name: &str) -> Vec<u8> {
     })
 }
 
-/// An open package handle over the emitted purchase descriptor bytes.
+/// An open package handle over the emitted purchase descriptor bytes, with
+/// the projection its generated code takes tokens from.
 struct OpenPackage {
     handle: *mut TypeBridgeSchemaPackage,
+    projection: RuntimeProjection,
     _bytes: Vec<Vec<u8>>,
 }
 
@@ -215,6 +187,7 @@ impl OpenPackage {
         assert_eq!(status, TypeBridgeStatus::Ok, "the purchase package opens");
         Self {
             handle,
+            projection: fixture.projection.clone(),
             _bytes: bytes,
         }
     }
@@ -243,20 +216,11 @@ fn take_code(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> String {
     }
 }
 
-/// Owned builder whose calls must keep the pointer contract.
-struct B(*mut Builder);
+/// Owned step plan under a package; its calls must keep the pointer
+/// contract.
+struct B<'a>(*mut Builder, &'a OpenPackage);
 
-impl B {
-    fn new() -> Self {
-        let mut builder = ptr::null_mut();
-        // SAFETY: one writable owner slot.
-        assert_eq!(
-            unsafe { type_bridge_plan_builder_new(&mut builder) },
-            TypeBridgeStatus::Ok
-        );
-        Self(builder)
-    }
-
+impl B<'_> {
     /// Run a call that writes one id and expect `OK`.
     fn id(&self, call: impl FnOnce(*mut Builder, *mut u32) -> TypeBridgeStatus) -> u32 {
         let mut out = u32::MAX;
@@ -273,43 +237,65 @@ impl B {
         out
     }
 
-    fn ok(&self, call: impl FnOnce(*mut Builder) -> TypeBridgeStatus) {
-        assert_eq!(call(self.0), TypeBridgeStatus::Ok);
-    }
-
     fn text(&self, label: &str) -> TypeBridgeByteView {
         view(label.as_bytes())
     }
 
-    /// Build and return the canonical bytes, or the status and first code.
-    fn build(&self, package: &OpenPackage) -> Result<Vec<u8>, (TypeBridgeStatus, String)> {
-        let mut plan = ptr::null_mut();
-        let mut diagnostics = ptr::null_mut();
-        // SAFETY: live handles and two distinct output slots.
-        let status = unsafe {
-            type_bridge_plan_builder_build(self.0, package.handle, &mut plan, &mut diagnostics)
-        };
-        if status != TypeBridgeStatus::Ok {
-            assert!(plan.is_null() && !diagnostics.is_null());
-            return Err((status, take_code(diagnostics)));
-        }
-        assert!(diagnostics.is_null());
-        let mut length = 0;
-        // SAFETY: a live plan; a length query writes no bytes.
-        unsafe { type_bridge_plan_canonical_bytes(plan, ptr::null_mut(), 0, &mut length) };
-        let mut bytes = vec![0; length];
-        // SAFETY: the buffer holds `length` writable bytes.
-        let status = unsafe {
-            type_bridge_plan_canonical_bytes(plan, bytes.as_mut_ptr(), length, &mut length)
-        };
-        assert_eq!(status, TypeBridgeStatus::Ok);
-        // SAFETY: the plan handle is owned here.
-        unsafe { type_bridge_plan_free(&mut plan) };
-        Ok(bytes)
+    /// The model named `label`, admitted by its generated token as the
+    /// generated code admits it: its type id, token ordinal and query tokens.
+    fn model(
+        &self,
+        label: &str,
+    ) -> (
+        u32,
+        u32,
+        &type_bridge_contract::projection::QueryTokenProjection,
+    ) {
+        let projection = &self.1.projection;
+        let (id, model) = projection
+            .models()
+            .iter()
+            .find(|(id, _)| id.label().as_str() == label)
+            .unwrap_or_else(|| panic!("the package has no model {label}"));
+        let token = token(projection, ProjectedTokenIdentity::Model(id.clone()));
+        // SAFETY: a live plan, a readable token and view, one writable slot.
+        let ty = self.id(|b, out| unsafe {
+            type_bridge_plan_builder_type_token(b, &token, self.text("step_abi"), out)
+        });
+        (ty, token.ordinal, model.query_tokens())
+    }
+
+    /// The plan's type id of the model `label`.
+    fn ty(&self, label: &str) -> u32 {
+        self.model(label).0
+    }
+
+    /// The plan's field id of `model`'s `attribute`, by its generated index.
+    fn owns(&self, model: &str, attribute: &str) -> u32 {
+        let (_, ordinal, tokens) = self.model(model);
+        let index = tokens
+            .fields()
+            .keys()
+            .position(|field| field.attribute().label().as_str() == attribute)
+            .unwrap_or_else(|| panic!("{model} owns no {attribute}"));
+        // SAFETY: a live plan; the model is admitted above.
+        unsafe { type_bridge_plan_builder_model_field(self.0, ordinal, index as u32) }
+    }
+
+    /// The plan's role id of `relation`'s `role`, by its generated index.
+    fn role(&self, relation: &str, role: &str) -> u32 {
+        let (_, ordinal, tokens) = self.model(relation);
+        let index = tokens
+            .roles()
+            .keys()
+            .position(|id| id.label().as_str() == role)
+            .unwrap_or_else(|| panic!("{relation} relates no {role}"));
+        // SAFETY: a live plan; the model is admitted above.
+        unsafe { type_bridge_plan_builder_model_role(self.0, ordinal, index as u32) }
     }
 }
 
-impl Drop for B {
+impl Drop for B<'_> {
     fn drop(&mut self) {
         // SAFETY: the builder handle is owned here.
         unsafe { type_bridge_plan_builder_free(&mut self.0) };
@@ -317,9 +303,8 @@ impl Drop for B {
     }
 }
 
-/// The purchase through the exported entry points, in the order of
-/// `support/purchase_builder.c`.
-#[allow(clippy::too_many_lines)]
+/// The shared library the compiled consumers link, when the run asks for
+/// them (`TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1`).
 fn native_library() -> Option<PathBuf> {
     match std::env::var("TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER").as_deref() {
         Ok("1") => {}
@@ -343,14 +328,10 @@ fn native_library() -> Option<PathBuf> {
     Some(found.expect("run `cargo build -p type-bridge-c --lib` before the shared consumer tests"))
 }
 
-/// The compiled C purchase, linked against the shared library and the
-/// generated purchase package, prints the hand-built purchase bytes.
-#[cfg(unix)]
+/// The generated token of the item model.
 fn item_model_token(fixture: &PurchasePackage) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
-    use type_bridge_contract::id::{TypeId, TypeKind};
-    use type_bridge_contract::projection::ProjectedTokenIdentity;
     token(
-        fixture,
+        &fixture.projection,
         ProjectedTokenIdentity::Model(TypeId::new(TypeKind::Entity, "item").unwrap()),
     )
 }
@@ -359,28 +340,26 @@ fn item_field_token(
     fixture: &PurchasePackage,
     attribute: &str,
 ) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
-    use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
-    use type_bridge_contract::projection::ProjectedTokenIdentity;
+    use type_bridge_contract::id::AttributeId;
     use type_bridge_contract::schema::OwnsFactId;
     let owner = TypeId::new(TypeKind::Entity, "item").unwrap();
     let field = OwnsFactId::new(owner.clone(), AttributeId::new(attribute).unwrap()).unwrap();
-    token(fixture, ProjectedTokenIdentity::Field { owner, field })
+    token(
+        &fixture.projection,
+        ProjectedTokenIdentity::Field { owner, field },
+    )
 }
 
 fn token(
-    fixture: &PurchasePackage,
-    identity: type_bridge_contract::projection::ProjectedTokenIdentity,
+    projection: &RuntimeProjection,
+    identity: ProjectedTokenIdentity,
 ) -> type_bridge_c::TypeBridgeProjectedTokenV1 {
     type_bridge_c::TypeBridgeProjectedTokenV1 {
         struct_size: size_of::<type_bridge_c::TypeBridgeProjectedTokenV1>() as u32,
         version: 1,
         kind: identity.kind().as_u32(),
-        ordinal: fixture
-            .projection
-            .projected_token_ordinal(&identity)
-            .unwrap(),
-        projection_digest: fixture
-            .projection
+        ordinal: projection.projected_token_ordinal(&identity).unwrap(),
+        projection_digest: projection
             .projection_fingerprint()
             .as_fingerprint()
             .digest()
@@ -620,17 +599,29 @@ fn take_bytes(mut bytes: *mut CanonicalBytes) -> String {
     }
 }
 
-/// A step plan captured under `package`.
-fn step_plan(package: &OpenPackage) -> B {
-    let mut pointer = ptr::null_mut();
-    // SAFETY: a live package and a writable owner output.
+/// A step plan captured under `package`, opened as the generated
+/// `<prefix>_plan_open` opens it.
+fn step_plan(package: &OpenPackage) -> B<'_> {
+    let digest =
+        type_bridge_contract::projection::c_view::CViewLayouts::for_projection(&package.projection)
+            .unwrap()
+            .digest();
+    let (mut pointer, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: a live package, a readable digest and two writable outputs.
     unsafe {
         assert_eq!(
-            type_bridge_plan_builder_new_with_package(package.handle, ptr::null(), &mut pointer),
+            type_bridge_plan_builder_new_with_layout(
+                package.handle,
+                ptr::null(),
+                view(&digest),
+                &mut pointer,
+                &mut diagnostics,
+            ),
             TypeBridgeStatus::Ok
         );
     }
-    B(pointer)
+    assert!(diagnostics.is_null());
+    B(pointer, package)
 }
 
 /// The design's purchase as native steps on the plan object, with typed
@@ -640,25 +631,15 @@ fn step_purchase(p: &B, order: &str) -> [TypeBridgePlanStep; 3] {
     // SAFETY (every call below): a live builder, valid views and arrays,
     // and one writable output slot per id.
     unsafe {
-        let ty = |kind, label: &str| {
-            p.id(|b, out| type_bridge_plan_builder_type(b, kind, p.text(label), out))
-        };
-        let item_type = ty(ENTITY, "item");
-        let account_type = ty(ENTITY, "account");
-        let purchase_type = ty(RELATION, "purchase");
-        let owns = |owner, attribute: &str| {
-            p.id(|b, out| type_bridge_plan_builder_owns(b, owner, p.text(attribute), out))
-        };
-        let item_key = owns(item_type, "item-id");
-        let account_key = owns(account_type, "account-id");
-        let stock = owns(item_type, "stock");
-        let price = owns(item_type, "price");
-        let balance = owns(account_type, "balance");
-        let order_id = owns(purchase_type, "order-id");
-        let role = |label: &str| {
-            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text(label), out))
-        };
-        let (buyer_role, item_role) = (role("buyer"), role("item"));
+        let (item_type, account_type) = (p.ty("item"), p.ty("account"));
+        let purchase_type = p.ty("purchase");
+        let item_key = p.owns("item", "item-id");
+        let account_key = p.owns("account", "account-id");
+        let stock = p.owns("item", "stock");
+        let price = p.owns("item", "price");
+        let balance = p.owns("account", "balance");
+        let order_id = p.owns("purchase", "order-id");
+        let (buyer_role, item_role) = (p.role("purchase", "buyer"), p.role("purchase", "item"));
         let text = |value: &str| {
             p.id(|b, out| {
                 type_bridge_plan_string_step_value(
@@ -762,16 +743,9 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
     // SAFETY (every call below): a live builder, readable condition arrays
     // and one writable output slot per id.
     unsafe {
-        let ty = |kind, label: &str| {
-            p.id(|b, out| type_bridge_plan_builder_type(b, kind, p.text(label), out))
-        };
-        let (item_type, purchase_type) = (ty(ENTITY, "item"), ty(RELATION, "purchase"));
-        let stock =
-            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text("stock"), out));
-        let price =
-            p.id(|b, out| type_bridge_plan_builder_owns(b, item_type, p.text("price"), out));
-        let item_role =
-            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("item"), out));
+        let (item_type, purchase_type) = (p.ty("item"), p.ty("purchase"));
+        let (stock, price) = (p.owns("item", "stock"), p.owns("item", "price"));
+        let item_role = p.role("purchase", "item");
         let thing = |ty| p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
         let (item, purchase) = (thing(item_type), thing(purchase_type));
         let either = [
@@ -801,7 +775,7 @@ fn typed_step_conditions_refine_things_and_refuse_poison_and_other_plans() {
         let refused = |make_condition: &dyn Fn(*mut Builder) -> TypeBridgePlanCondition,
                        expected: &str| {
             let p = step_plan(&package);
-            let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+            let ty = p.ty("item");
             let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
             let condition = make_condition(p.0);
             let item = p.id(|b, out| type_bridge_plan_step_thing_and(b, item, condition, out));
@@ -886,9 +860,8 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
     let p = step_plan(&package);
     // SAFETY: the plan is live and the views, id arrays and output slots are valid.
     unsafe {
-        let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-        let owns =
-            |label: &str| p.id(|b, out| type_bridge_plan_builder_owns(b, ty, p.text(label), out));
+        let ty = p.ty("item");
+        let owns = |label: &str| p.owns("item", label);
         let fields = [owns("item-id"), owns("price")];
         let key = |value: &str| {
             p.id(|b, out| {
@@ -993,8 +966,7 @@ fn c_step_get_by_a_field_that_is_no_key_counts_every_match() {
     let p = step_plan(&package);
     // SAFETY: the plan is live and each call has distinct writable outputs.
     let rows = unsafe {
-        let item = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-        let stock = p.id(|b, out| type_bridge_plan_builder_owns(b, item, p.text("stock"), out));
+        let (item, stock) = (p.ty("item"), p.owns("item", "stock"));
         let one = p.id(|b, out| {
             type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(1), out)
         });
@@ -1456,8 +1428,9 @@ fn json_shop_without_tag() -> (String, String) {
 
 /// The two instants of London's fall-back hour, 01:30 at +01:00 and again
 /// at UTC, load from a feed's JSON as two different texts, each keeping its
-/// offset beside the zone, and the put's value constructor takes each one.
-/// A time that names one instant keeps the plain `<local>[<zone>]` text.
+/// offset beside the zone, and a step value takes each one for a lookup by
+/// that field. A time that names one instant keeps the plain
+/// `<local>[<zone>]` text.
 #[test]
 fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
     let fixture = purchase_package::package_from_source(&json_shop_without_tag().0, "shop");
@@ -1505,16 +1478,22 @@ fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
         "2026-12-09T10:15:30[Asia/Seoul]"
     );
     for text in [first, second] {
-        let p = B::new();
-        // SAFETY (every call below): a live builder, valid views, one slot.
-        unsafe {
-            p.id(|b, out| type_bridge_plan_builder_value_datetime_tz(b, p.text(&text), out));
-            let item_type =
-                p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
-            let item = p.id(|b, out| type_bridge_plan_builder_exact(b, item_type, out));
-            p.ok(|b| type_bridge_plan_builder_returning(b, [item].as_ptr(), 1));
-        }
-        assert!(p.build(&package).is_ok(), "{text} is a value the put takes");
+        let p = step_plan(&package);
+        // SAFETY (every call below): a live plan, valid views, one slot each.
+        let rows = unsafe {
+            let sold = p.id(|b, out| {
+                type_bridge_plan_datetime_tz_step_value(
+                    b,
+                    type_bridge_plan_datetime_tz_literal(p.text(&text)),
+                    out,
+                )
+            });
+            let (item, sold_at) = (p.ty("item"), p.owns("item", "sold-at"));
+            let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, sold_at, sold, out));
+            p.step(|b, out| type_bridge_plan_step_of(b, thing, out))
+        };
+        let statement = explain_steps(&p, &[rows], STEP_ROWS);
+        assert!(statement.contains("has sold-at"), "{text}: {statement}");
     }
 }
 
@@ -1889,14 +1868,9 @@ fn step_account_purchases(p: &B, kind: u32, limit: u64) -> TypeBridgePlanStep {
     // SAFETY (every call below): a live builder, valid views and arrays,
     // and one writable output slot per id.
     unsafe {
-        let account_type =
-            p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("account"), out));
-        let purchase_type =
-            p.id(|b, out| type_bridge_plan_builder_type(b, RELATION, p.text("purchase"), out));
-        let account_key = p
-            .id(|b, out| type_bridge_plan_builder_owns(b, account_type, p.text("account-id"), out));
-        let buyer =
-            p.id(|b, out| type_bridge_plan_builder_role(b, purchase_type, p.text("buyer"), out));
+        let (account_type, purchase_type) = (p.ty("account"), p.ty("purchase"));
+        let account_key = p.owns("account", "account-id");
+        let buyer = p.role("purchase", "buyer");
         let account = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, account_type, out));
         let purchase =
             p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, purchase_type, out));
@@ -2213,7 +2187,7 @@ fn an_iid_set_is_an_or_of_lookups_and_an_empty_set_sends_nothing() {
         let mut iids = [open(pen), open(coke)];
         let explained = |set: &[*const Iid]| {
             let p = step_plan(&package);
-            let ty = p.id(|b, out| type_bridge_plan_builder_type(b, ENTITY, p.text("item"), out));
+            let ty = p.ty("item");
             let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, ty, out));
             let chosen = p.id(|b, out| {
                 let set = type_bridge_plan_step_iid_in(b, item, set.as_ptr(), set.len());

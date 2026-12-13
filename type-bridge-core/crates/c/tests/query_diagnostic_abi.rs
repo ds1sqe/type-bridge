@@ -8,7 +8,6 @@ use type_bridge_c::{
     TypeBridgeExecutionDiagnosticPathKind, TypeBridgeExecutionDiagnosticPathViewV1,
     TypeBridgeExecutionDiagnosticViewV1, TypeBridgeExecutionPhaseViewV1,
     TypeBridgeExecutionTimelineViewV1, TypeBridgeQueryExecutionLimitsV1,
-    TypeBridgeStagedTransactionOptionsV1,
 };
 
 #[path = "support/temp.rs"]
@@ -48,15 +47,6 @@ fn expected_layout() -> Vec<usize> {
         offset_of!(TypeBridgeExecutionPhaseViewV1, reserved0),
         offset_of!(TypeBridgeExecutionPhaseViewV1, phase),
         offset_of!(TypeBridgeExecutionPhaseViewV1, failing_phase),
-        size_of::<TypeBridgeStagedTransactionOptionsV1>(),
-        align_of::<TypeBridgeStagedTransactionOptionsV1>(),
-        offset_of!(TypeBridgeStagedTransactionOptionsV1, struct_size),
-        offset_of!(TypeBridgeStagedTransactionOptionsV1, version),
-        offset_of!(TypeBridgeStagedTransactionOptionsV1, timeout_milliseconds),
-        offset_of!(
-            TypeBridgeStagedTransactionOptionsV1,
-            collect_phase_timestamps
-        ),
         size_of::<TypeBridgeQueryExecutionLimitsV1>(),
         align_of::<TypeBridgeQueryExecutionLimitsV1>(),
         offset_of!(TypeBridgeQueryExecutionLimitsV1, struct_size),
@@ -123,7 +113,6 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-types-{artifact}.o"));
     let output = Command::new(compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg(format!("-std={standard}"))
         .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
         .args(["-x", language, "-DTYPE_BRIDGE_FUNCTION_PROBE", "-c"])
@@ -147,7 +136,6 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-layout-{artifact}"));
     let output = Command::new(compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .arg(format!("-std={standard}"))
         .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
         .args(["-x", language])
@@ -194,7 +182,6 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-types-{artifact}.obj"));
     let output = Command::new(compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["/nologo", language_flag, "/W4", "/WX", "/c"])
         .arg(format!("/std:{standard}"))
         .arg("/DTYPE_BRIDGE_FUNCTION_PROBE")
@@ -217,7 +204,6 @@ fn verify_compiler(
         .path()
         .join(format!("query-diagnostic-layout-{artifact}.exe"));
     let output = Command::new(compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args(["/nologo", language_flag, "/W4", "/WX"])
         .arg(format!("/std:{standard}"))
         .arg(format!("/I{}", include.display()))
@@ -293,13 +279,6 @@ void type_bridge_query_diagnostic_function_probe(void) {
       const type_bridge_execution_diagnostics_t *, size_t, size_t, size_t,
       type_bridge_byte_view_t *) =
       &type_bridge_execution_diagnostics_detail_list_get;
-  type_bridge_status_t (*database_query)(
-      const type_bridge_database_t *, const type_bridge_query_terminal_t *,
-      type_bridge_query_terminal_kind_t,
-      const type_bridge_query_execution_limits_v1_t *,
-      const type_bridge_cancellation_t *, type_bridge_query_result_t **,
-      type_bridge_execution_diagnostics_t **) =
-      &type_bridge_database_query_execute;
   (void)count;
   (void)get;
   (void)path_get;
@@ -307,7 +286,6 @@ void type_bridge_query_diagnostic_function_probe(void) {
   (void)signed_get;
   (void)list_count;
   (void)list_get;
-  (void)database_query;
 }
 #endif
 
@@ -388,12 +366,6 @@ int main(void) {
   PRINT_VALUE(offsetof(type_bridge_execution_phase_view_v1_t, reserved0));
   PRINT_VALUE(offsetof(type_bridge_execution_phase_view_v1_t, phase));
   PRINT_VALUE(offsetof(type_bridge_execution_phase_view_v1_t, failing_phase));
-  PRINT_VALUE(sizeof(type_bridge_staged_transaction_options_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_staged_transaction_options_t));
-  PRINT_VALUE(offsetof(type_bridge_staged_transaction_options_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_staged_transaction_options_t, version));
-  PRINT_VALUE(offsetof(type_bridge_staged_transaction_options_t, timeout_milliseconds));
-  PRINT_VALUE(offsetof(type_bridge_staged_transaction_options_t, collect_phase_timestamps));
   PRINT_VALUE(sizeof(type_bridge_query_execution_limits_v1_t));
   PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_execution_limits_v1_t));
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, struct_size));

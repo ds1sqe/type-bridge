@@ -316,15 +316,12 @@ jobs:
         working-directory: type-bridge-core
         run: cargo test --locked -p type-bridge-c --lib --test execution_abi
 
-      - name: Check C typed-query, diagnostic, function, and remote ABI
+      - name: Check C diagnostic ABI
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         run: >-
           cargo test --locked -p type-bridge-c
-          --test query_abi
           --test query_diagnostic_abi
-          --test query_function_abi
-          --test query_remote_abi
 
       - name: Build C ABI shared library
         if: runner.os != 'Windows'
@@ -425,14 +422,11 @@ jobs:
         working-directory: type-bridge-core
         run: cargo test --locked -p type-bridge-c --lib --test execution_abi
 
-      - name: Check C typed-query, diagnostic, function, and remote ABI
+      - name: Check C diagnostic ABI
         working-directory: type-bridge-core
         run: >-
           cargo test --locked -p type-bridge-c
-          --test query_abi
           --test query_diagnostic_abi
-          --test query_function_abi
-          --test query_remote_abi
 
       - name: Build C ABI and check strict headers and consumer on Windows
         if: runner.os == 'Windows'

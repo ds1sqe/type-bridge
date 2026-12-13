@@ -72,7 +72,7 @@ fn aggregate_header_compiles_exact_prototypes_and_hosted_layouts() {
         return;
     }
 
-    assert_eq!(ABI_COMPILER_PROBE.matches("  TAKE(").count(), 150);
+    assert_eq!(ABI_COMPILER_PROBE.matches("  TAKE(").count(), 16);
     assert!(ABI_COMPILER_PROBE.contains("#if UINTPTR_MAX == UINT64_MAX"));
     assert!(ABI_COMPILER_PROBE.contains("#elif UINTPTR_MAX == UINT32_MAX"));
     let stage = TempDirectory::new("compiler");
@@ -97,7 +97,6 @@ fn aggregate_header_compiles_exact_prototypes_and_hosted_layouts() {
                 continue;
             }
             let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
                 .args(["-x", language, "-fsyntax-only", "-I"])
@@ -136,7 +135,6 @@ fn aggregate_header_compiles_exact_prototypes_and_hosted_layouts() {
                 continue;
             }
             let output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args(["/nologo", standard, "/W4", "/WX", "/Zs", language])
                 .arg(format!("/I{}", include.display()))
                 .arg(&source)
