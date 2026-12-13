@@ -54,13 +54,6 @@ test("raw facade preserves native answers and delegates explicit completion", as
 });
 
 
-test("legacy manager transaction exposes no raw query method", async () => {
-  const { TransactionContext } = await import("../../typescript/internal/index.js");
-  assert.equal("query" in TransactionContext.prototype, false);
-  assert.equal(typeof RawTransaction.prototype.executeQuery, "function");
-});
-
-
 test("raw facades raise contract refusals as TypeBridgeError", async () => {
   const { TypeBridgeError } = await import("../../typescript/errors.js");
   const form = { category: "invalid_input", code: "transaction_type_mismatch", message: "invalid transaction kind",

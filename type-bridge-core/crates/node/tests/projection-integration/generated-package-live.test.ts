@@ -2524,6 +2524,10 @@ test("generated step values read, write and stage directly and over the proxy", 
         assert.deepEqual(unhandled, []);
         assert.equal(await target.read(Person.get(first).count()), 0n);
       });
+      await t.test(`${target === database ? "direct" : "proxy"} read transaction refuses a write statement`, async () => {
+        await assert.rejects(target.read(person(first) as any), { code: "transaction_read_only" });
+        assert.equal(await target.read(Person.get(first).count()), 0n);
+      });
       // One write block: both inserts in one transaction, each narrowed to its model with `.one()`.
       const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first).one()), tx.stage(person(second).one())]);
       for (const [model, identifier] of [[p1, first], [p2, second]]) {

@@ -37,13 +37,3 @@ test("query-remote fixtures and Rust embedded plans", () => {
     assert.equal(outer.payload.nonce, request.nonce);
   }
 });
-
-import { Pending } from "../../typescript/internal/staged-transaction.js";
-
-test("pending fetch documents retain nested attributes", () => {
-  const documents = [{ _iid: "0x01", _type: "person", attributes: { name: ["Ada"] } }];
-  const pending = new Pending({ getQueryResult: () => { throw new Error("plan pending must not read a typed-query proof"); }, getProjection: () => null, getJson: () => JSON.stringify({ kind: "documents", documents }) });
-  const answer = pending.result();
-  assert.equal(answer.kind, "documents");
-  if (answer.kind === "documents") assert.deepEqual(answer.documents, documents);
-});

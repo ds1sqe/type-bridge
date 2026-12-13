@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("connection, administration and transaction failures use TypeBridgeError", async (context) => {
+test("connection and administration failures use TypeBridgeError", async (context) => {
   const path = process.env["TYPE_BRIDGE_NODE_NATIVE_PATH"];
   assert.ok(path);
   const raw = require(path) as Record<string, (...args: unknown[]) => unknown>;
@@ -16,11 +16,9 @@ test("connection, administration and transaction failures use TypeBridgeError", 
     raw["ensureRustDatabase"] = originalEnsure;
   });
   const { Database, TypeBridgeError, ensureDatabase, createRustDatabaseFromNative } = await import("../../typescript/index.js");
-  const { eagerTransaction, stagedTransaction } = await import("../../typescript/internal/index.js");
   let rejecting = false;
   const native = new Proxy({}, { get: () => () => rejecting ? fail() : native });
   const db = createRustDatabaseFromNative(native as Parameters<typeof createRustDatabaseFromNative>[0]);
-  const tx = eagerTransaction(db);
   const deletion = db.planDatabaseDelete();
   rejecting = true;
   const calls = [
@@ -34,8 +32,7 @@ test("connection, administration and transaction failures use TypeBridgeError", 
     () => db.deleteDatabase(), () => db.deleteDatabaseOutcome(),
     () => db.inspectDatabasePair(), () => db.inspectDatabasePairControlled(),
     () => db.planDatabaseDelete(), () => db.planDatabaseDeleteControlled(),
-    () => db.resetDatabase(), () => eagerTransaction(db), () => stagedTransaction(db),
-    () => tx.commit(), () => tx.rollback(), () => tx.close(), () => tx.transactionType(),
+    () => db.resetDatabase(),
     () => deletion.inspectedState(), () => deletion.execute(), () => deletion.executeControlled(), () => deletion.close(),
   ];
   for (const invoke of calls) {

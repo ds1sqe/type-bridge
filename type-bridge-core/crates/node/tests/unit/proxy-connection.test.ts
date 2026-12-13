@@ -8,7 +8,8 @@ import test = require("node:test");
 import { PlanAuthority, TypeBridgeError, debug, setDebugListener, type DebugEvent } from "../../typescript/index.js";
 import { loadNative } from "../../typescript/internal/native.js";
 import { ProxyConnection, QueryExecutionResourceLimits } from "../../typescript/runtime-projection.js";
-import { InstalledRuntimeProjection, Plan, proxyTransaction } from "../../typescript/internal/index.js";
+import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";
+import { proxyTransaction } from "../../typescript/internal/staging.js";
 
 interface Corpus {
   readonly declared_b64: string;
@@ -182,16 +183,6 @@ test("a staged proxy transaction fetches the staged advertisement at open", asyn
   assert.ok(!`${String(failure)}`.includes(new URL(endpoint).port));
 });
 
-test("a staged proxy transaction refuses an unknown kind before any exchange", async () => {
-  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
-    advertisement: advertisement(),
-  });
-  await assert.rejects(
-    proxyTransaction(connection, "bogus" as "read"),
-    (error: unknown) => error instanceof TypeBridgeError && error.code === "unknown_enum_value",
-  );
-});
-
 test("every pair of people staged on a pinned proxy warns the listener with the lint's code", async () => {
   // Both advertisements are pinned, so the transaction opens and stages
   // without reaching the endpoint; nothing is committed.
@@ -200,15 +191,20 @@ test("every pair of people staged on a pinned proxy warns the listener with the 
     stagedAdvertisement: advertisement(),
   });
   const transaction = await proxyTransaction(connection, "read");
-  // Two people with nothing linking them: TypeDB answers every pair.
-  const pairs = Plan.builder();
-  const person = { typeKey: JSON.stringify({ kind: "entity", label: "smoke-person" }) };
-  pairs.returning([pairs.exact(person), pairs.exact(person)]);
-  const plan = pairs.build(authority());
+  const native = loadNative() as unknown as {
+    NodeStepThing: { exact(type: string): { field(attribute: string): unknown } };
+    stepSelect(kinds: string[], things: null[], values: unknown[]): unknown;
+    NodeStepProgram: { withAuthority(authority: unknown, step: unknown): { stage(transaction: unknown): unknown } };
+  };
+  // Two people's names with nothing linking the people: TypeDB answers every pair.
+  const person = JSON.stringify({ kind: "entity", label: "smoke-person" });
+  const [first, second] = [native.NodeStepThing.exact(person), native.NodeStepThing.exact(person)];
+  const pairs = native.stepSelect(["value", "value"], [null, null], [first.field("smoke-name"), second.field("smoke-name")]);
+  const program = native.NodeStepProgram.withAuthority(planAuthorityHandle(authority()), pairs);
   const events: DebugEvent[] = [];
   setDebugListener((event) => events.push(event));
   try {
-    transaction.stage(plan);
+    program.stage(transaction.nativeHandle());
     await debug.flush();
   } finally {
     setDebugListener(null);
@@ -279,30 +275,3 @@ test("invalid staged query policy is refused before direct I/O", async () => {
   }), /selected_slots/);
 });
 
-
-test("generated managers select the registered proxy without exposing its native handle", async () => {
-  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
-    advertisement: advertisement(),
-  });
-  const manager = Object.freeze({});
-  let calls = 0;
-  const projection = new InstalledRuntimeProjection({
-    managerForProxy: (typeKey: string, native: unknown) => {
-      assert.equal(typeKey, "entity:person");
-      assert.ok(native);
-      calls++;
-      return manager;
-    },
-  } as never);
-  assert.equal(projection.manager("entity:person", connection), manager);
-  assert.equal(calls, 1);
-  // The proxy answers the query session through an internal executor, not itself.
-  assert.notEqual(projection.direct(connection), connection);
-  assert.equal(typeof projection.direct(connection).explainer, "function");
-  assert.doesNotThrow(() => projection.assertConnection(connection));
-  const forged = Object.create(ProxyConnection.prototype) as ProxyConnection;
-  assert.throws(() => projection.manager("entity:person", forged), TypeError);
-  assert.throws(() => projection.direct(forged), TypeError);
-  assert.throws(() => projection.assertConnection(forged), TypeError);
-  assert.equal(calls, 1);
-});

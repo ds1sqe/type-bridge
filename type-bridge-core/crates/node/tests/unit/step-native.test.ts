@@ -1,9 +1,12 @@
 import assert = require("node:assert/strict");
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
+import { Worker } from "node:worker_threads";
 
-import { PlanAuthority } from "../../typescript/public.js";
+import { debug, setDebugListener, type DebugEvent, PlanAuthority } from "../../typescript/public.js";
 import { loadNative } from "../../typescript/internal/native.js";
 import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";
 
@@ -203,4 +206,112 @@ test("native rows hold literals alone and a thing is only a function argument", 
   assert.match(native.NodeStepProgram.withAuthority(authority, rows.count()).explainText(), /reduce \$PlanCount = count;/);
   const thing = native.stepSelect(["value"], [null], [native.NodeStepValue.thing(item)]);
   assert.throws(() => native.NodeStepProgram.withAuthority(authority, thing), /query_plan_step_thing_value/);
+});
+
+/** The purchase for one order, built as a statement; building records one plan build. */
+function buildPurchase(order: string): StepProgram {
+  const program = native.NodeStepProgram.withAuthority(authority, purchaseSteps(order).count());
+  program.planBytes();
+  return program;
+}
+
+const counting = (count: () => void) => (event: DebugEvent) => {
+  if (event.name === "type_bridge.plan.build") count();
+};
+
+test("a statement build forwards its debug record to the host listener without given values", async () => {
+  const events: DebugEvent[] = [];
+  setDebugListener((event) => events.push(event));
+  try {
+    for (let index = 0; index < 100; index++) buildPurchase(`LOG_SECRET_${index}`);
+    // Records are queued for the JS thread; the flush waits for every one.
+    await debug.flush();
+    assert.equal(events.filter((event) => event.name === "type_bridge.plan.build").length, 100);
+    assert.ok(!JSON.stringify(events).includes("LOG_SECRET"));
+  } finally {
+    setDebugListener(null);
+  }
+});
+
+test("debug.flush resolves at once without a listener", { timeout: 5_000 }, async () => {
+  setDebugListener(null);
+  buildPurchase("UNHEARD");
+  await debug.flush();
+});
+
+test("debug.flush waits for the listener that was current at the call", async () => {
+  let first = 0;
+  let second = 0;
+  setDebugListener(counting(() => first++));
+  try {
+    for (let index = 0; index < 5; index++) buildPurchase(`A${index}`);
+    const queued = debug.flush();
+    setDebugListener(counting(() => second++));
+    for (let index = 0; index < 3; index++) buildPurchase(`B${index}`);
+    // Settles although its listener was replaced, after that listener's records.
+    await queued;
+    assert.equal(first, 5);
+    await debug.flush();
+    assert.equal(second, 3);
+    assert.equal(first, 5);
+  } finally {
+    setDebugListener(null);
+  }
+});
+
+test("a listener left by an exited worker does not hold debug.flush", { timeout: 10_000 }, async () => {
+  // The worker shares this process's native listener slot; its queue dies with it.
+  const sdk = JSON.stringify(path.resolve(__dirname, "../../typescript/public.js"));
+  const worker = new Worker(`require(${sdk}).setDebugListener(() => {});`, { eval: true });
+  await once(worker, "exit");
+  await debug.flush();
+  buildPurchase("AFTER_WORKER");
+  await debug.flush();
+});
+
+// A child process that builds a count of items as a statement, `times` times.
+const childBuild = (times: number, then: string) => `
+  const sdk = require('./dist/public.js');
+  const { loadNative } = require('./dist/internal/native.js');
+  const { planAuthorityHandle } = require('./dist/internal/plan-internals.js');
+  const fixture = require('./tests/fixtures/plan-builder-purchase.json');
+  const authority = planAuthorityHandle(new sdk.PlanAuthority(Buffer.from(fixture.declared_hex, 'hex'), fixture.scope, fixture.profile));
+  const native = loadNative();
+  let builds = 0;
+  ${then === "count" ? "sdk.setDebugListener((event) => { if (event.name === 'type_bridge.plan.build') builds++; });" : ""}
+  for (let index = 0; index < ${times}; index++) {
+    const items = native.NodeStepThing.exact(JSON.stringify({ kind: 'entity', label: 'item' })).step().count();
+    native.NodeStepProgram.withAuthority(authority, items).planBytes();
+  }
+  ${then === "count" ? "sdk.debug.flush().then(() => console.log('builds=' + builds));" : ""}
+`;
+
+test("a pending debug.flush keeps Node running until the records arrive", () => {
+  // The record queue does not keep Node alive; the flush's own promise must.
+  const result = spawnSync(process.execPath, ["-e", childBuild(10, "count")], { encoding: "utf8", timeout: 30_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "builds=10");
+});
+
+test("RUST_LOG fallback emits plan records on stderr", () => {
+  const result = spawnSync(process.execPath, ["-e", childBuild(1, "log")], {
+    env: { ...process.env, RUST_LOG: "type_bridge=debug" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stderr.includes("type_bridge.plan.build"));
+});
+
+test("explain gives the statement's shape and counts without its given values", () => {
+  const explanation = JSON.parse(buildPurchase("EXPLAIN_SECRET").explainJson()) as {
+    fingerprint: { domain: string };
+    write_statements: { min: number; max: number };
+    steps: { plan: { given: { row_count: number } } }[];
+  };
+  assert.equal(explanation.fingerprint.domain, "typebridge.execution-program-shape");
+  // Another order is the same shape.
+  assert.deepEqual(explanation.fingerprint, JSON.parse(buildPurchase("OTHER").explainJson()).fingerprint);
+  assert.deepEqual(explanation.write_statements, { min: 1, max: 1 });
+  assert.equal(explanation.steps[0]?.plan.given.row_count, 1);
+  assert.ok(!JSON.stringify(explanation).includes("EXPLAIN_SECRET"));
 });

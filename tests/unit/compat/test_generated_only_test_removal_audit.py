@@ -18,10 +18,10 @@ ALLOWED_DISPOSITIONS = {
 }
 CURRENT_EVIDENCE = {
     "type-bridge-core/crates/node/tests/unit/query-v2-authoring.test.ts": {
-        "path": "type-bridge-core/crates/node/tests/unit/plan-builder.test.ts",
+        "path": "type-bridge-core/crates/node/tests/unit/step-native.test.ts",
         "needles": [
-            "PlanBuilder",
-            "builder calls never throw on content; build reports the first error",
+            "NodeStepProgram",
+            "native steps refuse a model answer without a registry and a thing used before it exists",
         ],
     },
     "tests/unit/migration/test_state_reader.py": {
@@ -99,7 +99,7 @@ def test_retained_query_tests_are_active_and_not_reclassified_as_authoring() -> 
     removed = {path for family in audit["families"] for path in family["removed_paths"]}
     retained = {
         "tests/unit/typed_query/test_plan_builder.py",
-        "type-bridge-core/crates/node/tests/unit/plan-builder.test.ts",
+        "type-bridge-core/crates/node/tests/unit/step-native.test.ts",
         "type-bridge-core/crates/node/tests/unit/plan-structured-errors.test.ts",
         "type-bridge-core/crates/orm/tests/query_tests.rs",
     }
