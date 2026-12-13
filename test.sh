@@ -549,9 +549,15 @@ case "$(uname -s)" in
     *) c_shared_filename=libtype_bridge_c.so ;;
 esac
 export TYPE_BRIDGE_C_SHARED_LIBRARY="$target_directory/debug/$c_shared_filename"
-run_step "build the C ABI shared library" \
+# build_c_library [--no-default-features]: the library that path names is the
+# last one built. Consumers on step statements link it as shipped (without
+# default features); the legacy consumers link the default build until they
+# move to steps.
+build_c_library() {
     cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-    -p type-bridge-c --lib
+        -p type-bridge-c --lib "$@"
+}
+run_step "build the C ABI shared library" build_c_library
 run_step "cargo test --all-targets" \
     cargo test --manifest-path type-bridge-core/Cargo.toml --all-targets
 
@@ -584,11 +590,8 @@ run_step "C diagnostic ABI and typed-query corpus" \
     -p type-bridge-c \
     --test query_diagnostic_abi \
     --test typed_query_corpus
-# The export audit reads the shared library in the profile directory, which
-# any later default-feature build replaces: build the shipped one first.
-run_step "C shipped runtime library" \
-    cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-    -p type-bridge-c --no-default-features --lib
+# The export audit reads the shared library in the profile directory.
+run_step "C shipped runtime library" build_c_library --no-default-features
 run_step "C schema-package ABI and standalone consumer" \
     env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
@@ -855,6 +858,7 @@ run_live_lane() {
 
     if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         printf "${BOLD}━━━ Projected exact-live parity (integration) ━━━${RESET}\n\n"
+        run_step "C library with the legacy surfaces" build_c_library
         run_step "four-binding exact-TypeDB-$typedb_server_version Projected live fan-in" \
             env TYPE_BRIDGE_PROJECTED_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
                 TYPE_BRIDGE_PROJECTED_LIVE_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -928,6 +932,7 @@ run_live_lane() {
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
+        run_step "C library as shipped" build_c_library --no-default-features
         run_step "C ABI 3.0 builder purchase race (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -936,7 +941,7 @@ run_live_lane() {
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_consumer_builds_stages_and_races_the_purchase \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
+                -p type-bridge-c --no-default-features --test schema_package_abi
         else
             printf "${CYAN}C staged plans need a profile in the SDK matrix; skipping TypeDB %s.${RESET}\n\n" \
                 "$typedb_server_version"
@@ -1057,6 +1062,7 @@ run_live_lane() {
 
     if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         printf "${BOLD}━━━ C runtime transactions (integration) ━━━${RESET}\n\n"
+        run_step "C library as shipped" build_c_library --no-default-features
         run_step "compiled C17 runtime and transaction lifecycle" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -1065,7 +1071,7 @@ run_live_lane() {
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_consumer_exercises_profile_server_transaction_lifecycle \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
+                -p type-bridge-c --no-default-features --test schema_package_abi
 
         # The proxy half of the C step stories runs through the smoke server.
         run_step "build the staged smoke server" \
@@ -1096,7 +1102,7 @@ run_live_lane() {
                 TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
                 TB_STAGED_DATABASE_PREFIX="type_bridge_c_steps_${$}_" \
             cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test step_abi -- --ignored
+                -p type-bridge-c --no-default-features --test step_abi -- --ignored
 
         printf "${BOLD}━━━ Generated C entity and relation CRUD (integration) ━━━${RESET}\n\n"
         if [[ -n "$sdk_report_dir" ]]; then
@@ -1108,6 +1114,7 @@ run_live_lane() {
                     query::queries_proof::sdk_queries_c_deterministic_proof_fragment \
                     -- --exact
         fi
+        run_step "C library with the legacy surfaces" build_c_library
         run_step "compiled generated C17 Person and Membership CRUD lifecycle" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
