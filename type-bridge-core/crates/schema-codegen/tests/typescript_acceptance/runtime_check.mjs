@@ -614,6 +614,7 @@ assert.equal(stagedServer.requests.length, 1);
 const remoteRequestLimits = JSON.parse(stagedServer.requests[0].toString("utf8")).limits;
 assert.equal(BigInt(remoteRequestLimits.max_items), native.DEFAULT_PROXY_QUERY_ITEMS);
 assert.equal(BigInt(remoteRequestLimits.max_bytes), native.DEFAULT_PROXY_QUERY_BYTES);
+assert.equal(BigInt(remoteRequestLimits.max_graph_nodes), native.DEFAULT_PROXY_QUERY_GRAPH_NODES);
 const remoteDiagnosticObservation = {
   category: remoteFailure.category,
   code: remoteFailure.code,

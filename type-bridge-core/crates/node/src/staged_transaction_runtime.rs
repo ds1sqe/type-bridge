@@ -386,21 +386,17 @@ impl NodeStagedTransaction {
         let entry = crate::perf_stages::entry();
         let _entered = entry.enter();
         let inner = Arc::clone(&self.inner);
-        // A cancellable handle commits with its answer policy, as its reads run.
-        let policy = self.cancellation.clone().map(|cancellation| {
-            type_bridge_orm::MatchExecutionLimits::from_policy(self.limits, cancellation)
-        });
+        // A commit runs under the handle's answer policy, as its reads do; a
+        // proxy request carries all of its limits.
+        let policy = type_bridge_orm::MatchExecutionLimits::from_policy(
+            self.limits,
+            self.cancellation.clone().unwrap_or_default(),
+        );
         let work = async move {
             let mut transaction = inner.lock().await;
-            let result = match &policy {
-                Some(limits) => {
-                    let deadline = type_bridge_orm::QueryExecutionDeadline::from_timeout(
-                        type_bridge_orm::QueryTimeout::NONE,
-                    );
-                    transaction.commit_with_policy(deadline, limits).await
-                }
-                None => transaction.commit().await,
-            };
+            let deadline =
+                type_bridge_orm::QueryExecutionDeadline::from_timeout(type_bridge_orm::QueryTimeout::NONE);
+            let result = transaction.commit_with_policy(deadline, &policy).await;
             result.map_err(|error| crate::match_runtime::napi_sdk_diagnostic(error.diagnostic()))
         };
         // The span closes when the provider runtime finishes the commit.
