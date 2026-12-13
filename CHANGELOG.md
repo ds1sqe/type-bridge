@@ -1924,6 +1924,14 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- A step read whose selection has value columns and a collected
+  column, such as `select((workers.identifier(), collect(&links)))` in
+  Rust and the same selection in Python, Node and C, answers instead of
+  failing with `plan_returning_models_shape`. Each value row carries
+  the members TypeDB matches with its values, and the list is empty
+  where none match. Two things sharing a value share their members in
+  that row, as TypeDB's statement answers.
+
 - Rust: a generated crate's create inputs (`PersonNew`, a relation's
   `XNew` with its players, a role's player union) are exported from the
   crate root and are each model's `Create` type, so `encode_create` and
@@ -2431,6 +2439,19 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   recorded read of the same query produce identical plans.
 
 ### Changed
+
+- C: the queries conformance proof measures step reads: cancellation
+  through `type_bridge_database_with_cancellation` and
+  `type_bridge_proxy_connection_with_cancellation`, and a signed remote
+  failure on a proxy read. The generated-package tests compile against
+  `models.h` alone; the tests of the legacy CRUD, batch, query-facade,
+  explain and recovery wrappers are removed. CI and `scripts/check.sh`
+  build and test the C runtime as shipped (`--no-default-features`),
+  including the projected parity producer and the live lifecycle and
+  purchase-race programs.
+- C: a step reduce that sums, or groups by, a field the reduced thing
+  does not own is refused with `query_plan_undeclared_owns` when the
+  statement is built, as TypeDB refuses the query.
 
 - Rust's compile probes, projected parity, projected live and
   serialization producers, and the live consumer's own stories run on
