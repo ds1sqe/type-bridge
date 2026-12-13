@@ -100,6 +100,9 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 .compare(GreaterOrEqual, &a.field(attr("price"))),
         );
     }
+    if let Selection::GoodsOfEachSale { optional_writes } = c.selection {
+        return goods_of_each_sale(c, a, b, optional_writes);
+    }
     let second = || Thing::get(ty("item"), attr("item-id"), number(2));
     let mut steps = vec![];
     if let Some(floor) = c.filter {
@@ -123,6 +126,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
         Selection::Distinct => steps.push(a.step().distinct()),
         Selection::Select => steps.push(only_item()),
         Selection::SelectDistinct => steps.push(only_item().distinct()),
+        Selection::GoodsOfEachSale { .. } => unreachable!("built above"),
     }
     if c.window == Window::Before {
         steps.push(window(a.step(), &a, "item-id"));
@@ -300,6 +304,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 );
                 (s, t, "ticket")
             }
+            DropGoods | Reorder => unreachable!("only of each sale's goods"),
             Purchase => {
                 let (s, t) = insert(
                     ty("sale"),
@@ -598,5 +603,49 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             vec![(Reducer::Count, None)],
         ),
         End::Reduce => s.reduce(vec![], vec![(Reducer::Count, None)]),
+    }
+}
+
+/// Every sale with the item where it is one of the sale's goods, an
+/// optional column, and one write of that item on those rows, counted.
+fn goods_of_each_sale(c: &Case, item: Thing, buyer: Thing, optional_writes: bool) -> Step {
+    let sale = Thing::exact(ty("sale"));
+    let item = item.and(sale.links(role("goods"), &item));
+    let rows = select(vec![
+        Column::Model(sale.clone()),
+        Column::Optional(item.clone()),
+    ]);
+    let stock = || owns("item", "stock");
+    let write = match c.ops[..] {
+        [Set(Read::Literal)] => rows.set(&item, vec![(stock(), number(70))]),
+        [Set(Read::Increment)] => rows.set(
+            &item,
+            vec![(
+                stock(),
+                Value::arith(ArithOp::Add, item.field(attr("stock")), number(1)),
+            )],
+        ),
+        [ConditionalPrice] => rows.set(
+            &item.and(item.field(attr("stock")).compare(Greater, &number(5))),
+            vec![(owns("item", "price"), number(8))],
+        ),
+        [Clear] => rows.unset(&item, vec![stock()]),
+        [Delete] => rows.delete(&item),
+        [DropGoods] => rows.link(&sale, role("goods"), &item, true),
+        [Reorder] => {
+            let ticket = Value::arith(ArithOp::Add, sale.field(attr("ticket")), number(10));
+            let (reorder, _) = insert(
+                ty("sale"),
+                vec![(owns("sale", "ticket"), ticket)],
+                vec![(role("buyer"), buyer), (role("goods"), item)],
+            );
+            plan(&[rows, reorder])
+        }
+        _ => unreachable!("{:?} is no write of each sale's goods", c.ops),
+    };
+    if optional_writes {
+        optional(&write).count()
+    } else {
+        write.count()
     }
 }

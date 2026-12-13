@@ -85,12 +85,59 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
             refuse("FER5:write-before-delete", "query_plan_fetch_delete_prefix");
         }
     }
+    // TypeDB refuses a plain write of a thing bound in a `try` (`REP252`
+    // on 3.16, every write kind). Under `optional(..)` a write that reads
+    // its optional thing again would read it inside the write's `if`,
+    // which admits only `isset` (`TQL0`); the library refuses it and
+    // names the spelling that reads it in the optional column.
+    if let Selection::GoodsOfEachSale { optional_writes } = c.selection {
+        for (i, w) in s.writes.iter().enumerate() {
+            if !writes_thing(w).contains(&Var::Item) && !creates_with(w, Var::Item) {
+                continue;
+            }
+            let reads_again = w.value().is_some_and(|v| v.owners().contains(&Var::Item))
+                || s.conditions
+                    .iter()
+                    .any(|(at, cond)| *at == i + 1 && cond.owners().contains(&Var::Item));
+            if !optional_writes {
+                refuse(
+                    "REP252:plain-write-of-an-optional-thing",
+                    "query_plan_write_unbound_target",
+                );
+            } else if reads_again {
+                refuse(
+                    "TQL0:read-in-an-optional-write",
+                    "query_plan_write_unbound_target",
+                );
+            }
+            break;
+        }
+    }
     // No case breaks two rules; one that did would need TypeDB's order
     // of reasons, which the oracle does not model.
     assert!(rules.len() <= 1, "{} breaks {rules:?}", c.name);
     let (label, code) = rules.pop()?;
     Some(Decision::Refuse { label, code })
 }
+
+/// The things a write changes, which an optional write needs present.
+fn writes_thing(w: &Write) -> Vec<Var> {
+    match *w {
+        Write::Set(f, _) | Write::Clear(f) => vec![f.0],
+        Write::Delete(v) => vec![v],
+        Write::Link {
+            relation, player, ..
+        } => vec![relation, player],
+        Write::Create { .. } => vec![],
+    }
+}
+/// An insert or put with `v` as a player.
+fn creates_with(w: &Write, v: Var) -> bool {
+    matches!(w, Write::Create { players, .. } if players.iter().any(|p| p.1 == v))
+}
+
+/// The row slot of an optional column's thing that matched nothing.
+const ABSENT: usize = usize::MAX;
 
 /// A row's thing for each variable, and a value for each multi-valued
 /// field it binds, one row per value, as TypeQL's `has` binds it.
@@ -177,7 +224,7 @@ fn values(db: &Db, c: &Case, row: &Row, f: Field) -> Vec<i64> {
         .get(&Slot::Thing(f.0))
         .copied()
         .or_else(|| candidates(db, c, f.0).next());
-    idx.and_then(|i| db[i].as_ref())
+    idx.and_then(|i| db.get(i)?.as_ref())
         .map(|m| numbers(m, f.1))
         .unwrap_or_default()
 }
@@ -460,6 +507,34 @@ fn run<'a>(
         let mut seen = BTreeSet::new();
         rows.retain(|r| seen.insert(r.clone()));
     }
+    // The sales' optional column: each sale with every item where it is
+    // one of the sale's goods, or with none, as its `try` binds them.
+    if matches!(c.selection, Selection::GoodsOfEachSale { .. }) {
+        scope.insert(Var::Item);
+        rows = rows
+            .into_iter()
+            .flat_map(|r| {
+                let Some(Model::Sale { goods, .. }) = &db[r[&Slot::Thing(Var::Sales)]] else {
+                    unreachable!()
+                };
+                let mut found: Vec<usize> = candidates(&db, c, Var::Item)
+                    .filter(|&i| {
+                        numbers(db[i].as_ref().unwrap(), "item-id")
+                            .iter()
+                            .any(|k| goods.contains(k))
+                    })
+                    .collect();
+                if found.is_empty() {
+                    found.push(ABSENT);
+                }
+                found.into_iter().map(move |i| {
+                    let mut r = r.clone();
+                    r.insert(Slot::Thing(Var::Item), i);
+                    r
+                })
+            })
+            .collect();
+    }
     // A window between writes is the statement's `before` slice, placed
     // after its first write.
     let between = c.window == Window::Between;
@@ -477,6 +552,15 @@ fn run<'a>(
         });
         join(c, s, &db, &deleted, i + 1, reads, &mut scope, &mut rows);
         matched.push(db.clone());
+        // An optional write skips the rows where its thing is absent and
+        // keeps them.
+        let (skipped, written): (Vec<Row>, Vec<Row>) =
+            std::mem::take(&mut rows).into_iter().partition(|r| {
+                writes_thing(w)
+                    .iter()
+                    .any(|v| r.get(&Slot::Thing(*v)) == Some(&ABSENT))
+            });
+        rows = written;
         if let Some(v) = w.value() {
             rows = bind_values(&db, c, rows, &multi_reads(v), false);
         }
@@ -535,14 +619,16 @@ fn run<'a>(
                     let m = match field.1 {
                         "amount" => Model::Note(n),
                         "ticket" => {
-                            let key = |role| {
+                            // An optional player absent in the row is not
+                            // attached.
+                            let keys = |role| {
                                 let v = players.iter().find(|(k, _)| *k == role).unwrap().1;
-                                values(&db, c, &r, v.key())[0]
+                                values(&db, c, &r, v.key())
                             };
                             Model::Sale {
                                 ticket: n,
-                                buyer: key("buyer"),
-                                goods: vec![key("goods")],
+                                buyer: keys("buyer")[0],
+                                goods: keys("goods"),
                             }
                         }
                         _ => unreachable!(),
@@ -613,6 +699,7 @@ fn run<'a>(
             }
             _ => {}
         }
+        rows.extend(skipped);
         if between && i == 0 {
             window(&mut rows, &s.before, &s.optional, &db, c, &iid);
         }

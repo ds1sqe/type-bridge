@@ -11,6 +11,8 @@ pub enum Var {
     Missing,
     Gate,
     Sale(i64),
+    /// Every sale.
+    Sales,
     Created(usize, &'static str),
     Parent,
     Account,
@@ -23,7 +25,7 @@ impl Var {
         match self {
             Item | Second | Missing => "item",
             Buyer | Gate => "buyer",
-            Sale(_) => "sale",
+            Sale(_) | Sales => "sale",
             Created(_, t) => t,
             Parent => "stock-owner",
             Account => "account",
@@ -371,6 +373,21 @@ impl Case {
                         put: matches!(op, Op::Put(_)).then_some(false),
                     }
                 }
+                Op::DropGoods => Write::Link {
+                    relation: Sales,
+                    player: Item,
+                    unlink: true,
+                },
+                Op::Reorder => {
+                    let result = Created(i, "sale");
+                    Write::Create {
+                        result,
+                        field: result.key(),
+                        value: Value::Add(Sales.key(), 10),
+                        players: vec![("buyer", Buyer), ("goods", Item)],
+                        put: None,
+                    }
+                }
                 Op::Purchase | Op::PutSale | Op::PutSeededSale => {
                     let result = Created(i, "sale");
                     Write::Create {
@@ -391,14 +408,19 @@ impl Case {
         let mut mentions = BTreeSet::new();
         let has_item = sources.contains(&Item);
         let has_buyer = sources.contains(&Buyer);
-        if has_item && has_buyer {
+        // The sales' optional column matches the item in its own `try`.
+        let goods_of_each_sale = matches!(self.selection, Selection::GoodsOfEachSale { .. });
+        if has_item && has_buyer && !goods_of_each_sale {
             conditions.push((At::With(Buyer), Condition::AtLeast(balance, price)));
         }
         if self.ops.contains(&Op::Purchase) || self.a == Pin::Stocked {
             conditions.push((At::With(Item), Condition::Greater(stock, Value::Literal(0))));
         }
-        // A `select` or `distinct` after the leading match names the item.
-        if self.selection != Selection::Rows {
+        // A `select` or `distinct` after the leading match names the item,
+        // the sales' column the sales.
+        if goods_of_each_sale {
+            mentions.insert((0, Sales));
+        } else if self.selection != Selection::Rows {
             mentions.insert((0, Item));
         }
         if let Some(floor) = self.filter {

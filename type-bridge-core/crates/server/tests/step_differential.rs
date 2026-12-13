@@ -243,6 +243,14 @@ fn build_decisions_match_the_oracle() {
         BTreeSet::from([
             ("FER5:sort-after-delete", "query_plan_fetch_not_last"),
             ("FER5:write-before-delete", "query_plan_fetch_delete_prefix"),
+            (
+                "REP252:plain-write-of-an-optional-thing",
+                "query_plan_write_unbound_target"
+            ),
+            (
+                "TQL0:read-in-an-optional-write",
+                "query_plan_write_unbound_target"
+            ),
         ])
     );
 }
@@ -455,6 +463,18 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
     let (mut disagreements, mut refused, mut built, mut route_differences) = (0, 0, 0, 0);
     let version = db.server_version().unwrap().to_string();
     for c in cases::cases(n) {
+        // An optional write is sent only in its 3.15 `if { isset .. }`
+        // form: before 3.15 an insert's optional player is attached in a
+        // `try` that may have matched nothing, which these tests never send.
+        if matches!(
+            c.selection,
+            cases::Selection::GoodsOfEachSale {
+                optional_writes: true
+            }
+        ) && (version.starts_with("3.13") || version.starts_with("3.14"))
+        {
+            continue;
+        }
         assert!(names.insert(c.name.clone()));
         let mut expected_direct = runner.expected(&c);
         let direct = runner.run(&c, false, &mut expected_direct).await;
