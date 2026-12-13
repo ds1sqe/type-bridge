@@ -99,7 +99,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", "generated_write_transaction_commit_rollback_and_drop", ".insert_many(vec![", ".put_many(vec![", "F2D public write transaction lifecycle: passed"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", "generated_write_transaction_commit_rollback_and_drop", "F2D public write transaction lifecycle: passed"]
         }
       ]
     },
@@ -139,7 +139,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
-          "anchors": ["generated_rust_projection_round_trips_exact_live_models", "public generated entity CRUD, batches, and scalar domains: passed", "F5 public relation parity and bounded reachability: passed"]
+          "anchors": ["generated_rust_projection_round_trips_exact_live_models", "public generated entity CRUD and scalar domains: passed", "F5 public relation parity and bounded reachability: passed"]
         }
       ]
     },
@@ -202,7 +202,11 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", ".insert_many(vec![", ".put_many(vec![", "public generated entity CRUD, batches, and scalar domains: passed"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", "Person::get(\"p-100\")", "public generated entity CRUD and scalar domains: passed"]
+        },
+        {
+          "path": "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
+          "anchors": ["Company::insert_many((0..10_000)", "Letter::put_many([Letter::put(\"a\"), Letter::put(\"a\")])"]
         }
       ],
       "release_exclusion": null
@@ -250,7 +254,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", "ValBool::new", "ValDatetimeTz::new", "ValDecimal::new", "ValDuration::new", "optional absence read"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", ".val_datetime_tz(DateTimeTz::try_new(", ".val_decimal(Decimal::try_new(", ".val_duration(Duration::try_new(", ".set(Person::NICKNAME, None)"]
         }
       ],
       "release_exclusion": null

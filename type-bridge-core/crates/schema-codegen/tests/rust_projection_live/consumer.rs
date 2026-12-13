@@ -2905,429 +2905,85 @@ async fn generated_schema_handshake_and_tokens() {
 }
 
 #[tokio::test]
-async fn generated_entity_crud_batches_and_scalar_domains() {
+async fn generated_entity_crud_and_scalar_domains() {
     let db = database().await;
-    let person_baseline = db
-        .entities::<Person>()
-        .count()
-        .await
-        .expect("person baseline count");
-    assert!(
-        db.entities::<Person>()
-            .insert_many(Vec::<PersonNew>::new())
-            .await
-            .expect("empty person insert batch")
-            .into_items()
-            .is_empty()
-    );
-    assert!(
-        db.entities::<Person>()
-            .put_many(Vec::<PersonNew>::new())
-            .await
-            .expect("empty person put batch")
-            .into_items()
-            .is_empty()
-    );
-    assert!(
-        db.entities::<Person>()
-            .update_many(Vec::new())
-            .await
-            .expect("empty person update batch")
-            .into_items()
-            .is_empty()
-    );
-    db.entities::<Person>()
-        .delete_many(&[])
-        .await
-        .expect("empty person delete batch");
-
-    let score = Score::new(42i64).expect("score is valid");
-    let v_double = ValDouble::new(CanonicalDouble::try_new(3.14).expect("double is valid"))
-        .expect("val_double is valid");
-    let v_decimal = ValDecimal::new(Decimal::try_new("123.45").expect("decimal is valid"))
-        .expect("val_decimal is valid");
-    let v_bool = ValBool::new(true).expect("val_bool is valid");
-    let v_date = ValDate::new(Date::try_new("2026-07-28").expect("date is valid"))
-        .expect("val_date is valid");
-    let v_datetime =
-        ValDatetime::new(DateTime::try_new("2026-07-28T03:55:00").expect("datetime is valid"))
-            .expect("val_datetime is valid");
-    let v_datetimetz = ValDatetimeTz::new(
-        DateTimeTz::try_new("2026-07-28T03:55:00Z").expect("datetimetz is valid"),
-    )
-    .expect("val_datetimetz is valid");
-    let v_duration = ValDuration::new(Duration::try_new("P1D").expect("duration is valid"))
-        .expect("val_duration is valid");
-    let v_constrained = ValConstrained::new(50i64).expect("val_constrained is valid");
-
-    let person_create = Person::new()
-        .aliases(vec![
-            Aliases::new("f2b03-public-alpha".to_owned()).expect("alias is valid"),
-            Aliases::new("f2b03-public-beta".to_owned()).expect("alias is valid"),
-        ])
-        .foo__bar(FooBar::new(7).expect("foo__bar is valid"))
-        .identifier(Identifier::new("p-100".to_owned()).expect("identifier is valid"))
-        .nickname(Nickname::new("al".to_owned()).expect("nickname is valid"))
-        .score(score)
-        .score__gte(ScoreGte::new(8).expect("score__gte is valid"))
-        .val_bool(v_bool)
-        .val_constrained(v_constrained)
-        .val_date(v_date)
-        .val_datetime(v_datetime)
-        .val_datetime_tz(v_datetimetz)
-        .val_decimal(v_decimal)
-        .val_double(v_double)
-        .val_duration(v_duration);
-
-    let person = one_written(
-        db.entities::<Person>()
-            .insert(person_create)
-            .await
-            .expect("person insert returns a complete model"),
-    );
-
-    {
-        let mut session = db.query();
-        let binding = session
-            .exact::<Person>();
-        let queried = session
-            .select(binding)
-            .where_(
-                binding
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new("p-100").expect("scalar-domain identifier"))
-                    & binding
-                        .field(Person::VAL_BOOL)
-                        .eq(ValBool::new(true).expect("scalar-domain bool"))
-                    & binding
-                        .field(Person::VAL_DOUBLE)
-                        .ge(QueryDouble::new(3.14).expect("scalar-domain double boundary"))
-                    & binding
-                        .field(Person::VAL_DECIMAL)
-                        .ge(QueryDecimal::new("123.45").expect("scalar-domain decimal boundary"))
-                    & binding
-                        .field(Person::VAL_DATE)
-                        .ge(QueryDate::new("2026-07-28").expect("scalar-domain date boundary"))
-                    & binding
-                        .field(Person::VAL_DATETIME)
-                        .ge(QueryDateTime::new("2026-07-28T03:55:00")
-                            .expect("scalar-domain datetime boundary"))
-                    & binding
-                        .field(Person::VAL_DATETIME_TZ)
-                        .ge(QueryDateTimeTz::new("2026-07-28T03:55:00Z")
-                            .expect("scalar-domain datetime-tz boundary"))
-                    & binding.field(Person::VAL_DURATION).eq(ValDuration::new(
-                        Duration::try_new("P1D").expect("duration literal"),
-                    )
-                    .expect("scalar-domain duration")),
-            )
-            .one()
-            .await
-            .expect("scalar-domain person result");
-        assert_eq!(queried.iid().as_str(), person.iid().as_str());
-    }
-    let assert_person = |value: &Person,
-                         identifier: &str,
-                         aliases: &[&str],
-                         nickname: Option<&str>,
-                         score: i64,
-                         finite: f64,
-                         decimal: &str,
-                         boolean: bool,
-                         constrained: i64,
-                         date: &str,
-                         datetime: &str,
-                         datetime_tz: &str,
-                         duration: &str| {
-        assert_eq!(value.identifier().value(), identifier);
-        let mut observed = value
-            .aliases()
-            .iter()
-            .map(|alias| alias.value().as_str())
-            .collect::<Vec<_>>();
-        observed.sort();
-        let mut expected = aliases.to_vec();
-        expected.sort();
-        assert_eq!(observed, expected);
-        assert_eq!(value.nickname().map(|item| item.value().as_str()), nickname);
-        assert_eq!(value.score().value(), &score);
-        assert_eq!(value.val_double().value().get(), finite);
-        assert_eq!(value.val_decimal().value().as_str(), decimal);
-        assert_eq!(value.val_bool().value(), &boolean);
-        assert_eq!(value.val_constrained().value(), &constrained);
-        assert_eq!(value.val_date().value().as_str(), date);
-        assert_eq!(value.val_datetime().value().as_str(), datetime);
-        assert_eq!(value.val_datetime_tz().value().as_str(), datetime_tz);
-        assert_eq!(value.val_duration().value().as_str(), duration);
-    };
-    assert!(!person.iid().as_str().is_empty());
-    assert_eq!(person.identifier().value(), "p-100");
-    assert_person(
-        &person,
-        "p-100",
-        &["f2b03-public-alpha", "f2b03-public-beta"],
-        Some("al"),
-        42,
-        3.14,
-        "123.45",
-        true,
-        50,
-        "2026-07-28",
-        "2026-07-28T03:55:00",
-        "2026-07-28T03:55:00Z",
-        "P1D",
-    );
-    assert_eq!(person.score().value(), &42);
-    assert_eq!(person.foo__bar().map(FooBar::value), Some(&7));
-    assert_eq!(person.score__gte().map(ScoreGte::value), Some(&8));
-    assert_eq!(person.val_bool().value(), &true);
-    assert_eq!(person.val_constrained().value(), &50);
-    assert_eq!(person.val_double().value().get(), 3.14);
-    assert_eq!(person.val_decimal().value().as_str(), "123.45");
-    assert_eq!(person.val_date().value().as_str(), "2026-07-28");
-    assert_eq!(
-        person.val_datetime().value().as_str(),
-        "2026-07-28T03:55:00"
-    );
-    assert_eq!(
-        person.val_datetime_tz().value().as_str(),
-        "2026-07-28T03:55:00Z"
-    );
-    assert_eq!(person.val_duration().value().as_str(), "P1D");
-    assert_eq!(person.nickname().map(|v| v.value()), Some(&"al".to_owned()));
-    let iid = person.iid().as_str().to_owned();
-    let fetched = db
-        .entities::<Person>()
-        .get_by_iid(&type_bridge::Iid::new(&iid).unwrap())
-        .await
-        .expect("exact person lookup")
-        .expect("person exists");
-    assert_eq!(fetched.iid().as_str(), iid);
-    assert_eq!(fetched.identifier().value(), "p-100");
-    assert_person(
-        &fetched,
-        "p-100",
-        &["f2b03-public-alpha", "f2b03-public-beta"],
-        Some("al"),
-        42,
-        3.14,
-        "123.45",
-        true,
-        50,
-        "2026-07-28",
-        "2026-07-28T03:55:00",
-        "2026-07-28T03:55:00Z",
-        "P1D",
-    );
-    let public_people = db.entities::<Person>().all().await.expect("person all");
-    assert_eq!(public_people.len() as u64, person_baseline + 1);
-    assert_eq!(
-        db.entities::<Person>().count().await.expect("person count"),
-        person_baseline + 1
-    );
-    assert!(
-        public_people
-            .iter()
-            .any(|row| row.identifier().value() == "p-100")
-    );
-    assert_eq!(
-        public_people
-            .iter()
-            .find(|row| row.identifier().value() == "p-100")
-            .unwrap()
-            .iid().as_str(),
-        person.iid().as_str()
-    );
-
-    let replaced = Person::new()
-        .aliases(vec![
-            Aliases::new("f2b03-public-gamma".to_owned()).expect("alias"),
-        ])
-        .identifier(Identifier::new("p-100".to_owned()).expect("identifier"))
-        .score(Score::new(43).expect("score"))
-        .val_bool(ValBool::new(false).expect("bool"))
-        .val_constrained(ValConstrained::new(51).expect("constrained"))
-        .val_date(ValDate::new(Date::try_new("2026-07-29").expect("date")).expect("date"))
-        .val_datetime(
-            ValDatetime::new(DateTime::try_new("2026-07-29T03:55:00").expect("datetime"))
-                .expect("datetime"),
-        )
-        .val_datetime_tz(
-            ValDatetimeTz::new(DateTimeTz::try_new("2026-07-29T03:55:00Z").expect("tz"))
-                .expect("tz"),
-        )
-        .val_decimal(
-            ValDecimal::new(Decimal::try_new("124.45").expect("decimal")).expect("decimal"),
-        )
-        .val_double(
-            ValDouble::new(CanonicalDouble::try_new(4.14).expect("double")).expect("double"),
-        )
-        .val_duration(
-            ValDuration::new(Duration::try_new("P2D").expect("duration")).expect("duration"),
-        );
-    let put = one_written(db.entities::<Person>().put(replaced).await.expect("put"));
-    assert_eq!(put.iid().as_str(), iid);
-    assert_person(
-        &put,
-        "p-100",
-        &["f2b03-public-gamma"],
-        None,
-        43,
-        4.14,
-        "124.45",
-        false,
-        51,
-        "2026-07-29",
-        "2026-07-29T03:55:00",
-        "2026-07-29T03:55:00Z",
-        "P2D",
-    );
-    assert_eq!(put.nickname(), None);
-    assert!(
-        db.entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(&iid).unwrap())
-            .await
-            .expect("optional absence read")
-            .unwrap()
-            .nickname()
-            .is_none()
-    );
-    let batch_people = db
-        .entities::<Person>()
-        .insert_many(vec![
-            Person::new().aliases(vec![Aliases::new("f2b03-public-batch-a").unwrap()]).identifier(Identifier::new("p-101").unwrap()).score(Score::new(60).unwrap()).val_bool(ValBool::new(true).unwrap()).val_constrained(ValConstrained::new(60).unwrap()).val_date(ValDate::new(Date::try_new("2026-08-01").unwrap()).unwrap()).val_datetime(ValDatetime::new(DateTime::try_new("2026-08-01T03:55:00").unwrap()).unwrap()).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-08-01T03:55:00Z").unwrap()).unwrap()).val_decimal(ValDecimal::new(Decimal::try_new("126.45").unwrap()).unwrap()).val_double(ValDouble::new(CanonicalDouble::try_new(6.14).unwrap()).unwrap()).val_duration(ValDuration::new(Duration::try_new("P4D").unwrap()).unwrap()),
-            Person::new().aliases(vec![
-                    Aliases::new("f2b03-public-batch-b").unwrap(),
-                    Aliases::new("f2b03-public-batch-b2").unwrap(),
-                ]).identifier(Identifier::new("p-102").unwrap()).score(Score::new(61).unwrap()).val_bool(ValBool::new(false).unwrap()).val_constrained(ValConstrained::new(61).unwrap()).val_date(ValDate::new(Date::try_new("2026-08-02").unwrap()).unwrap()).val_datetime(ValDatetime::new(DateTime::try_new("2026-08-02T03:55:00").unwrap()).unwrap()).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-08-02T03:55:00Z").unwrap()).unwrap()).val_decimal(ValDecimal::new(Decimal::try_new("127.45").unwrap()).unwrap()).val_double(ValDouble::new(CanonicalDouble::try_new(7.14).unwrap()).unwrap()).val_duration(ValDuration::new(Duration::try_new("P5D").unwrap()).unwrap()),
-        ])
-        .await
-        .expect("person insert_many")
-        .into_items();
-    assert_eq!(batch_people.len(), 2);
-    assert_eq!(batch_people[0].identifier().value(), "p-101");
-    assert_eq!(batch_people[1].identifier().value(), "p-102");
-    assert!(!batch_people[0].iid().as_str().is_empty());
-    assert!(!batch_people[1].iid().as_str().is_empty());
-    assert_ne!(batch_people[0].iid().as_str(), batch_people[1].iid().as_str());
-    assert_eq!(
-        db.entities::<Person>()
-            .count()
-            .await
-            .expect("person batch count"),
-        person_baseline + 3
-    );
-    let public_ids = db
-        .entities::<Person>()
-        .all()
-        .await
-        .expect("public person rows")
-        .into_iter()
-        .filter_map(|row| {
-            let id = row.identifier().value().clone();
-            (id == "p-100" || id == "p-101" || id == "p-102").then_some(id)
-        })
-        .collect::<Vec<_>>();
-    let mut public_ids = public_ids;
-    public_ids.sort();
-    assert_eq!(public_ids, vec!["p-100", "p-101", "p-102"]);
-    let updated = one_written(
-        db.entities::<Person>()
-            .update(&type_bridge::Iid::new(&iid).unwrap(),
-                Person::new().aliases(vec![Aliases::new("f2b03-public-delta".to_owned()).expect("alias")]).identifier(Identifier::new("p-100".to_owned()).expect("identifier")).score(Score::new(44).expect("score")).val_bool(ValBool::new(true).expect("bool")).val_constrained(ValConstrained::new(52).expect("constrained")).val_date(ValDate::new(Date::try_new("2026-07-30").expect("date")).expect("date")).val_datetime(ValDatetime::new(DateTime::try_new("2026-07-30T03:55:00").expect("datetime"))
-                        .expect("datetime")).val_datetime_tz(ValDatetimeTz::new(DateTimeTz::try_new("2026-07-30T03:55:00Z").expect("tz"))
-                        .expect("tz")).val_decimal(ValDecimal::new(Decimal::try_new("125.45").expect("decimal")).expect("decimal")).val_double(ValDouble::new(CanonicalDouble::try_new(5.14).expect("double"))
-                        .expect("double")).val_duration(ValDuration::new(Duration::try_new("P3D").expect("duration"))
-                        .expect("duration")),
-            )
-            .await
-            .expect("update"),
-    );
-    assert_eq!(updated.iid().as_str(), iid);
-    assert_person(
-        &updated,
-        "p-100",
-        &["f2b03-public-delta"],
-        None,
-        44,
-        5.14,
-        "125.45",
-        true,
-        52,
-        "2026-07-30",
-        "2026-07-30T03:55:00",
-        "2026-07-30T03:55:00Z",
-        "P3D",
-    );
-    let updated_read = db
-        .entities::<Person>()
-        .get_by_iid(&type_bridge::Iid::new(&iid).unwrap())
-        .await
-        .expect("updated exact read")
-        .expect("updated person exists");
-    assert_eq!(updated_read.iid().as_str(), iid);
-    assert_person(
-        &updated_read,
-        "p-100",
-        &["f2b03-public-delta"],
-        None,
-        44,
-        5.14,
-        "125.45",
-        true,
-        52,
-        "2026-07-30",
-        "2026-07-30T03:55:00",
-        "2026-07-30T03:55:00Z",
-        "P3D",
-    );
-    assert_eq!(updated.score().value(), &44);
-    assert_eq!(updated.val_duration().value().as_str(), "P3D");
     let special_alias = "quote'\"\\line\nunicode-λ";
-    let replaced_ownerships = one_written(
-        db.entities::<Person>()
-            .update(&type_bridge::Iid::new(&iid).unwrap(),
-                ownership_edge_person_input("p-100", &[special_alias], None),
-            )
-            .await
-            .expect("special ownership replacement"),
-    );
-    assert_eq!(replaced_ownerships.nickname(), None);
-    assert_eq!(replaced_ownerships.aliases()[0].value(), special_alias);
-    let cleared_ownerships = one_written(
-        db.entities::<Person>()
-            .update(&type_bridge::Iid::new(&iid).unwrap(), ownership_edge_person_input("p-100", &[], None))
-            .await
-            .expect("ownership clearing update"),
-    );
-    assert_eq!(cleared_ownerships.nickname(), None);
-    assert!(cleared_ownerships.aliases().is_empty());
-    assert!(
-        db.entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(&iid).unwrap())
-            .await
-            .expect("cleared ownership read")
-            .expect("cleared ownership person exists")
-            .aliases()
-            .is_empty()
-    );
-    db.entities::<Person>().delete(&type_bridge::Iid::new(&iid).unwrap()).await.expect("delete");
-    db.entities::<Person>()
-        .delete(batch_people[0].iid())
+    let written = db
+        .write(
+            Person::insert()
+                .identifier("p-100")
+                .aliases(["f2b03-public-alpha", special_alias])
+                .nickname("al")
+                .foo__bar(7)
+                .score(42)
+                .score__gte(8)
+                .val_bool(true)
+                .val_constrained(50)
+                .val_date(Date::try_new("2026-07-28").unwrap())
+                .val_datetime(DateTime::try_new("2026-07-28T03:55:00").unwrap())
+                .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z").unwrap())
+                .val_decimal(Decimal::try_new("123.45").unwrap())
+                .val_double(3.14)
+                .val_duration(Duration::try_new("P1D").unwrap())
+                .one(),
+        )
         .await
-        .expect("batch delete one");
-    db.entities::<Person>()
-        .delete(batch_people[1].iid())
-        .await
-        .expect("batch delete two");
-    assert_eq!(
-        db.entities::<Person>()
-            .count()
-            .await
-            .expect("person cleanup count"),
-        person_baseline
+        .expect("person insert answers the written model");
+    let aliases = written.aliases().iter().map(|alias| alias.value().as_str()).collect::<Vec<_>>();
+    assert_eq!(aliases, ["f2b03-public-alpha", special_alias]);
+    assert_eq!(written.nickname().map(|value| value.value().as_str()), Some("al"));
+    assert_eq!(written.foo__bar().map(FooBar::value), Some(&7));
+    assert_eq!(written.score__gte().map(ScoreGte::value), Some(&8));
+    assert_eq!(written.score().value(), &42);
+    assert_eq!(written.val_bool().value(), &true);
+    assert_eq!(written.val_constrained().value(), &50);
+    assert_eq!(written.val_date().value().as_str(), "2026-07-28");
+    assert_eq!(written.val_datetime().value().as_str(), "2026-07-28T03:55:00");
+    assert_eq!(written.val_datetime_tz().value().as_str(), "2026-07-28T03:55:00Z");
+    assert_eq!(written.val_decimal().value().as_str(), "123.45");
+    assert_eq!(written.val_double().value().get(), 3.14);
+    assert_eq!(written.val_duration().value().as_str(), "P1D");
+
+    // A condition on each scalar domain finds the person it wrote.
+    let every_domain = Person::where_(
+        Person::IDENTIFIER
+            .eq("p-100")
+            .and(Person::VAL_BOOL.eq(true))
+            .and(Person::VAL_DOUBLE.ge(3.14))
+            .and(Person::VAL_DECIMAL.ge(Decimal::try_new("123.45").unwrap()))
+            .and(Person::VAL_DATE.ge(Date::try_new("2026-07-28").unwrap()))
+            .and(Person::VAL_DATETIME.ge(DateTime::try_new("2026-07-28T03:55:00").unwrap()))
+            .and(Person::VAL_DATETIME_TZ.ge(DateTimeTz::try_new("2026-07-28T03:55:00Z").unwrap()))
+            .and(Person::VAL_DURATION.eq(Duration::try_new("P1D").unwrap())),
     );
-    println!("public generated entity CRUD, batches, and scalar domains: passed");
+    assert_eq!(db.read(every_domain.one()).await.unwrap(), written);
+    let person = Person::get("p-100");
+    assert_eq!(db.read(person.clone().one()).await.unwrap(), written);
+
+    // One `set` rewrites single-valued fields and clears an optional one;
+    // the multi-valued aliases stay as written.
+    let updated = db
+        .write(
+            person
+                .set(Person::SCORE, 43)
+                .set(Person::NICKNAME, None)
+                .set(Person::VAL_DECIMAL, Decimal::try_new("124.45").unwrap())
+                .set(Person::VAL_DURATION, Duration::try_new("P2D").unwrap())
+                .one(),
+        )
+        .await
+        .expect("person update answers the written model");
+    assert_eq!(updated.iid(), written.iid());
+    assert_eq!(updated.score().value(), &43);
+    assert_eq!(updated.nickname(), None);
+    assert_eq!(updated.val_decimal().value().as_str(), "124.45");
+    assert_eq!(updated.val_duration().value().as_str(), "P2D");
+    assert_eq!(updated.aliases(), written.aliases());
+    assert_eq!(db.read(person.clone().one()).await.unwrap(), updated);
+
+    assert_eq!(db.write(person.delete().count()).await.unwrap(), 1);
+    assert_eq!(db.read(person.count()).await.unwrap(), 0);
+    println!("public generated entity CRUD and scalar domains: passed");
 }
 
 #[tokio::test]

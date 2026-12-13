@@ -53,6 +53,7 @@ ALLOWED_EVIDENCE_ROOTS = {
     "rust": (
         "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
         "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/",
+        "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
         "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
         "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/",
         "type-bridge-core/crates/rust/src/remote.rs",
