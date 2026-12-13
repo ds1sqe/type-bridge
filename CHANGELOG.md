@@ -2415,6 +2415,18 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- A write of an optional column's thing follows one rule however it
+  is spelled: on the rows (`rows.set(&item, ..)`) or as a later step
+  that names it (`plan(&[rows, item.set(..)])`, and the same for
+  unset, delete, link, unlink and an insert taking it as a player).
+  Plain, it is refused with `query_plan_write_unbound_target`, as
+  TypeDB refuses it (`REP252`, also after a later match); under
+  `optional(..)` it runs where the thing is present and keeps every
+  row. Before, the later step matched the thing again and dropped the
+  rows without it.
+- A relation model with no player, where every role admits none, is
+  a value: TypeDB runs `insert $b isa basket;`, answers the row, and
+  drops the relation at commit. `relation_requires_player` is removed.
 - Statements TypeDB runs are no longer refused: a lookup by a field
   that is no key (`get` and its SDK bindings) answers every thing it
   matches, as TypeQL's `has` does (`query_plan_step_get_non_key` is
