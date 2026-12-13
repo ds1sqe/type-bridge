@@ -196,7 +196,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["personManager.insertMany(batchPeople)", "personManager.putMany(insertedBatch)", "personManager.update", "personManager.delete(stalePerson.iid)"]
+          "anchors": ["tx.stage(person(\"ada\", 3n, {", "Observation.insert([", "Robot.put([fresh, { badge: route }])", "await target.write(right.set({ score: large }));", "Vendor.get(vendor.code.value).delete().count()"]
         }
       ],
       "rust": [
@@ -224,7 +224,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["session.subtypes(Party)", "[Manager.typeKey, insertedManager.iid]"]
+          "anchors": ["Chief.exact().where(Chief.iid.eq(chief.iid))", "assert.deepEqual(memberships.map(typeOf).sort(), [\"employment\", \"membership\"]);"]
         }
       ],
       "rust": [
@@ -248,7 +248,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["Aliases.create(\"alpha\")", "ValDatetimeTz.create", "ValDecimal.create", "storedPerson.aliases"]
+          "anchors": ["aliases: [key(\"alpha\"), key(special)]", "valDatetimeTz: later.valDatetime", "valDecimal: \"3.5\"", "stored.aliases.map("]
         }
       ],
       "rust": [
@@ -272,7 +272,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["networkManager.put", "networkManager.update", "participant: [insertedPerson, insertedBatch[0]]", "Event.reference(insertedEvent.iid, {})"]
+          "anchors": ["NetworkLink.put([values])", "await target.write(link.set({ nickname: \"updated\" }));", "await target.write(link.link({ participant: graceKey }));", "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })"]
         }
       ],
       "rust": [
@@ -296,7 +296,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["identifierField.startsWith", "identifierField.ne(identifierValue).not()", "offset: 1n", "allPeopleQuery.sort(identifierOrder).first()"]
+          "anchors": ["Person.identifier.startsWith(\"ada-\").and(Person.identifier.contains(\"a-\"))", "Person.identifier.ne(key(\"grace\")).not()", "tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),", "await target.read(Party.get(\"missing\").first())"]
         }
       ],
       "rust": [
@@ -320,7 +320,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["count(personVariable)", "median(scoreField)", "const tupleGrouped = await terminal(() => allPeopleQuery", ".groupBy(eventVariable)"]
+          "anchors": ["mean(Person.score), median(Person.score), std(Person.score)", "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"]
         }
       ],
       "rust": [
@@ -344,7 +344,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["queryNamed({ person: personVariable })", "collectedPersonVariable.collect().distinct()", ".pageBy(personVariable"]
+          "anchors": ["const grouped = select(ours, collect(activity)).sort(ours.identifier);", "select(ours.identifier, optional(activity), activity.nickname)", "tx.stage(ours.count()),"]
         }
       ],
       "rust": [
@@ -368,7 +368,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["session.reachable(", "assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)", ".allowCrossJoin(crossLeft, crossRight)"]
+          "anchors": ["const pairs = await target.read(cross(Person.get(second), Interaction.where(", "Bounded reachability has no step spelling in Node"]
         }
       ],
       "rust": [
@@ -392,7 +392,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["rollbackTransaction.rollback()", "Person.manager(writeTransaction)", "new QuerySession(readTransaction)"]
+          "anchors": ["const cause = new Error(\"user boom\");", "tx.stage(person(first).one()), tx.stage(person(second).one())", "const [page, total] = await target.read((tx: any) => ["]
         }
       ],
       "rust": [
@@ -416,7 +416,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["new ExchangeConnection(advertisement, exchange)", "await terminal(() => pairQuery.one())", ".pageBy(personVariable, { limit: 10n, includeTotal: true })", "named: named.person.iid"]
+          "anchors": ["new ExchangeConnection(advertisement, exchange)", "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {", "assert.deepEqual(refusals[1], refusals[0]);"]
         }
       ],
       "rust": [

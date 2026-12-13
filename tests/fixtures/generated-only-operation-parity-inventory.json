@@ -89,10 +89,10 @@
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "ValDatetimeTz.create",
-                "ValDecimal.create",
-                "Aliases.create(\"alpha\")",
-                "Event.reference(insertedEvent.iid, {})"
+                "valDatetimeTz: later.valDatetime",
+                "valDecimal: \"3.5\"",
+                "aliases: [key(\"alpha\"), key(special)]",
+                "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })"
               ]
             }
           ]
@@ -187,19 +187,18 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "personManager.put",
-                "personManager.getByIid",
-                "personManager.update",
-                "const specialAlias =",
-                "clearedOwnerships.aliases, []",
-                "personManager.delete(stalePerson.iid)",
-                "personManager.count(), 4n"
+                "tx.stage(person(\"ada\", 3n, {",
+                "const stored = await target.read(adaKey.one());",
+                "await target.write(right.set({ score: large }));",
+                "binding.set({ nick: null })",
+                "await database.write(Item.put(coke));",
+                "Vendor.get(vendor.code.value).delete().count()"
               ]
             }
           ]
@@ -242,16 +241,16 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "personManager.insertMany(batchPeople)",
-                "personManager.putMany(insertedBatch)",
-                "personManager.insertMany([])",
-                "personManager.putMany([])"
+                "Observation.insert([",
+                "Robot.put([fresh, { badge: route }])",
+                "Observation.insert([])",
+                "Observation.put([])"
               ]
             }
           ]
@@ -294,18 +293,16 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "networkManager.insert",
-                "networkManager.put",
-                "networkManager.update",
-                "networkManager.getByIid",
-                "filteredNetworks.exists(), true",
-                "membershipManager.delete(insertedMembership)"
+                "NetworkLink.insert(values).one()",
+                "await target.write(link.set({ nickname: \"updated\" }));",
+                "await target.write(link.link({ participant: graceKey }));",
+                "const [deleted] = await target.write(link.delete());"
               ]
             }
           ]
@@ -348,16 +345,15 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "networkManager.insertMany",
-                "networkManager.putMany(relationBatch)",
-                "membershipManager.insertMany([])",
-                "membershipManager.putMany([])"
+                "const rosters = () => Roster.insert([",
+                "NetworkLink.put([values])",
+                "Robot.insert(robotIds.map("
               ]
             }
           ]
@@ -544,16 +540,16 @@
           ]
         },
         "node": {
-          "surface": "generated_manager_and_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "rollbackTransaction.rollback()",
-                "Person.manager(writeTransaction)",
-                "new QuerySession(readTransaction)",
-                "transactionQuery.countBy"
+                "const cause = new Error(\"user boom\");",
+                "tx.stage(person(first).one()), tx.stage(person(second).one())",
+                "const [page, total] = await target.read((tx: any) => [",
+                "tx.stage(robot.one()),"
               ]
             }
           ]
@@ -595,15 +591,14 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "score__gte: Score.create(3n)",
-                "scoreGte__eq",
-                "fooBar: FooBar.create(7n)"
+                "Person.fooBar.eq(7n), Person.scoreGte.eq(8n)",
+                "Person.score.ge(5n)"
               ]
             }
           ]
@@ -644,15 +639,14 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                ".isPresent()",
-                ".isMissing()",
-                "personVariable.iidIn([insertedPerson.iid, insertedBatch[0].iid])"
+                "Person.aliases.isPresent().not()",
+                "Person.iid.in([ada.iid, linus.iid])"
               ]
             }
           ]
@@ -695,17 +689,16 @@
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "session.subtypes(Party)",
-                "[Manager.typeKey, insertedManager.iid]",
-                "session.subtypes(Membership)",
-                "subtype_relation: [Employment.typeKey, insertedPerson.iid, false]",
-                "assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)"
+                "Chief.exact().where(Chief.iid.eq(chief.iid))",
+                "assert.equal(leaf.constructor, chief.constructor);",
+                "assert.deepEqual(memberships.map(typeOf).sort(), [\"employment\", \"membership\"]);",
+                "assert.equal(Object.hasOwn(subtype, \"member\"), false);"
               ]
             }
           ]
@@ -748,17 +741,17 @@
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "identifierField.startsWith",
-                "identifierField.contains",
-                "identifierField.like",
-                "identifierField.ne(identifierValue).not()",
-                ".eqField(personVariable.field(Person.identifier))"
+                "Person.identifier.startsWith(\"ada-\").and(Person.identifier.contains(\"a-\"))",
+                "Person.nickname.like(\"^a.a$\")",
+                "Person.identifier.ne(key(\"grace\")).not()",
+                "Person.score.lt(Person.scoreGte)",
+                "Person.valBool.eq(true)"
               ]
             }
           ]
@@ -801,15 +794,15 @@
           ]
         },
         "node": {
-          "surface": "generated_query_and_models",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "eventVariable.role(Event.subject).links(personVariable)",
-                "Event.reference(insertedEvent.iid, {})",
-                "storedEmployment.employee.iid"
+                "select(adaKey, Event.where(Event.subject.eq(adaKey)))",
+                "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })",
+                "assert.ok(subtype.employee.iid.equals(ada.iid));"
               ]
             }
           ]
@@ -850,15 +843,14 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "session.reachable(",
-                "assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)",
-                ".allowCrossJoin(crossLeft, crossRight)"
+                "const pairs = await target.read(cross(Person.get(second), Interaction.where(",
+                "Bounded reachability has no step spelling in Node"
               ]
             }
           ]
@@ -906,15 +898,14 @@
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "queryNamed({ person: personVariable })",
-                "collectedPersonVariable.collect().distinct()",
-                "pageBy(personVariable"
+                "const grouped = select(ours, collect(activity)).sort(ours.identifier);",
+                "select(ours.identifier, optional(activity), activity.nickname)"
               ]
             },
             {
@@ -965,18 +956,17 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "await terminal(() => pairQuery.one())",
-                "allPeopleQuery.sort(identifierOrder).first()",
-                "offset: 1n",
-                ".pageBy(personVariable",
-                "pairQuery.countBy(personVariable)",
-                "pairQuery.existsBy(personVariable)"
+                "tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),",
+                "tx.stage(ours.count()),",
+                "await target.read(Party.get(\"missing\").first())",
+                "await target.read(Robot.get(robotId).one())",
+                "binding.tag.isPresent()).exists()"
               ]
             }
           ]
@@ -1022,21 +1012,14 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "count(personVariable)",
-                "sum(scoreField)",
-                "median(scoreField)",
-                "personVariable.field(Person.valBool)",
-                "field_grouped: fieldGrouped.map(([group, values]: any) => [group.value, values])",
-                "const tupleGrouped = await terminal(() => allPeopleQuery",
-                "boolGroup.value",
-                "scoreGroup.value",
-                ".groupBy(eventVariable)"
+                "mean(Person.score), median(Person.score), std(Person.score)",
+                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"
               ]
             }
           ]
@@ -1079,17 +1062,14 @@
           ]
         },
         "node": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "new ExchangeConnection(advertisement, exchange)",
-                "await terminal(() => pairQuery.one())",
-                "personQuery.sort(identifierOrder).rows(ordered)",
-                ".pageBy(personVariable, { limit: 10n, includeTotal: true })",
-                "named: named.person.iid"
+                "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {",
+                "assert.deepEqual(refusals[1], refusals[0]);"
               ]
             }
           ]
@@ -1183,16 +1163,15 @@
           ]
         },
         "node": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const reducers = await terminal(() => allPeopleQuery.reduce(count(personVariable)",
-                "reducers: reducers.slice(0, 6),",
-                "assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)",
-                "assert.equal(requests.length, requestsBefore + 1)"
+                "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {",
+                "mean(Person.score), median(Person.score), std(Person.score)",
+                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"
               ]
             }
           ]
@@ -1231,15 +1210,15 @@
           ]
         },
         "node": {
-          "surface": "generated_models_managers_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const integerKeyValues = [-42n, 1n, 100n, 9999n] as const",
-                "const polymorphicActorRows = await querySession",
-                "assert.equal(survivingInteraction.actor, null)"
+                "const robotIds = [-42n, 1n, 100n, 9999n];",
+                "Interaction.where(Interaction.actor.eq(named)",
+                "assert.equal(survivor.actor, null);"
               ]
             }
           ]
@@ -1280,15 +1259,15 @@
           ]
         },
         "node": {
-          "surface": "generated_relation_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "PlainActivity.create({ participant: insertedPerson })",
-                "plainActivityVariable.role(PlainActivity.participant).links(plainParticipantVariable)",
-                "plainActivityManager.delete(insertedPlainActivity)"
+                "PlainActivity.insert({ participant: adaKey })",
+                "PlainActivity.where(PlainActivity.participant.eq(adaKey))",
+                "await target.write(joined.delete());"
               ]
             }
           ]
@@ -1329,16 +1308,16 @@
           ]
         },
         "node": {
-          "surface": "generated_entity_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const detachedCounter = Counter.create",
-                "attached TypeDB IID",
-                "assertIidsEqual((await counterQuery.one()).iid, insertedCounter.iid)",
-                "counterQuery.rows({ limit: 2n })"
+                "Counter.insert({ counterValue: 42n })",
+                "Counter.where(Counter.iid.eq(counter.iid))",
+                "Counter.where(Counter.counterValue.eq(42n)).limit(2)",
+                "await target.write(byIid.delete())"
               ]
             }
           ]
@@ -1378,15 +1357,15 @@
           ]
         },
         "node": {
-          "surface": "generated_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const scalarDomainPerson = await querySession",
-                ".field(Person.valDatetimeTz)",
-                "valDuration: ValDuration.create(\"PT3S\")"
+                "Person.valDuration.eq(\"PT3S\")",
+                "Person.valDatetimeTz.ge(later.valDatetime)",
+                "Person.valDecimal.ge(\"3.5\")"
               ]
             }
           ]
@@ -1441,8 +1420,8 @@
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "querySession.var(foreign.Person)",
-                "exact package model token"
+                "code: \"generated_token_package_mismatch\"",
+                "assert.throws(() => Person.where(foreign.Person.identifier.eq(\"p\")), mismatch);"
               ]
             }
           ]

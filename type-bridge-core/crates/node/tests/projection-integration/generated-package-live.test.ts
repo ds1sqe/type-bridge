@@ -16,7 +16,6 @@ import {
   connectIntegration,
   defineSchema,
   eagerTransaction,
-  proxyTransaction,
   stagedTransaction,
   INTG_DATABASE,
   TYPEDB_ADDRESS,
@@ -2730,104 +2729,296 @@ test("a supplier feed's JSON for the shop's Coke is stored and printed back", { 
   }
 });
 
-test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async () => {
-  const suppliedStage = process.env.TYPE_BRIDGE_GENERATED_NODE_STAGE;
-  const stage = suppliedStage === undefined
-    ? await mkdtemp(join(tmpdir(), "type-bridge-node-projection-"))
-    : resolve(suppliedStage);
-  const ownsStage = suppliedStage === undefined;
+/**
+ * The acceptance fixture's generated package, staged with this runtime: the
+ * one a release supplies in TYPE_BRIDGE_GENERATED_NODE_STAGE, or one
+ * generated now. `remove` leaves a supplied stage as it found it.
+ */
+async function generatedFixture(prefix: string): Promise<{ stage: string; generatedDirectory: string; remove(): Promise<void> }> {
+  const supplied = process.env.TYPE_BRIDGE_GENERATED_NODE_STAGE;
+  const stage = supplied === undefined ? await mkdtemp(join(tmpdir(), prefix)) : resolve(supplied);
   const generatedDirectory = resolve(stage, "generated_package");
-  const foreignDirectory = resolve(stage, "generated_foreign");
+  const runtimeLink = resolve(stage, "node_modules/@type-bridge/node");
+  const remove = () => rm(supplied === undefined ? stage : runtimeLink, { recursive: true, force: true });
+  try {
+    if (supplied === undefined) {
+      run(resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"), ["node", stage], ROOT);
+    }
+    await mkdir(dirname(runtimeLink), { recursive: true });
+    await rm(runtimeLink, { recursive: true, force: true });
+    await symlink(NODE_RUNTIME_PACKAGE, runtimeLink, process.platform === "win32" ? "junction" : "dir");
+    if (supplied === undefined) {
+      run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["--project", resolve(generatedDirectory, "tsconfig.json")], generatedDirectory);
+    }
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+  return { stage, generatedDirectory, remove };
+}
+
+/**
+ * Ada, Grace and Linus, four robots and the relations between them are
+ * written, read and deleted with step statements on the acceptance
+ * fixture, directly and over the proxy. Each route names its people with
+ * its own suffix; the robots, whose keys are integers, leave before the
+ * next route starts.
+ */
+test("the acceptance fixture's people, robots and relations round-trip on step statements", { timeout: 360_000 }, async (t) => {
+  let fixture: Awaited<ReturnType<typeof generatedFixture>> | undefined;
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
+  try {
+    fixture = await generatedFixture("type-bridge-node-step-fixture-");
+    const generated = await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/index.js")).href);
+    const {
+      Actor, Container, Counter, Employment, Event, Interaction, Membership, NetworkLink, Person, PlainActivity, Robot,
+      QueryExecutionResourceLimits, connectProxy, count, max, mean, median, min, select, std, sum,
+    } = generated;
+    requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
+    server = await smokeServer(await readFile(resolve(fixture.stage, "schema-authority.json"), "utf8"));
+    const proxy = await connectProxy(`http://127.0.0.1:${server.port}`);
+
+    const typeOf = (model: { __typebridgeModel: string }) => JSON.parse(model.__typebridgeModel).label;
+    const refusals: Record<string, unknown>[] = [];
+    for (const [target, route] of [[database, "direct"], [proxy, "proxy"]] as const) {
+      const key = (name: string) => `${name}-${route}`;
+      const earlier = { valDate: new Date("2026-07-28T00:00:00Z"), valDatetime: new Date("2026-07-28T12:34:56Z") };
+      const later = { valDate: new Date("2026-07-29T00:00:00Z"), valDatetime: new Date("2026-07-29T12:34:56Z") };
+      const person = (name: string, score: bigint, values: Record<string, unknown> = {}) => Person.insert({
+        identifier: key(name), score, valBool: false, valConstrained: 20n, valDouble: 1.5, valDecimal: "1.5", valDuration: "PT1S",
+        ...earlier, valDatetimeTz: earlier.valDatetime, ...values,
+      }).one();
+      // Ada holds the later or larger value of every scalar domain, the only
+      // aliases (one with characters TypeQL escapes) and the only `score__gte`.
+      const special = "quote'\"\\line\nunicode-λ";
+      const [ada, grace, linus] = await target.write((tx: any) => [
+        tx.stage(person("ada", 3n, {
+          nickname: "ada", aliases: [key("alpha"), key(special)], fooBar: 7n, scoreGte: 8n,
+          valBool: true, valDouble: 3.5, valDecimal: "3.5", valDuration: "PT3S", ...later, valDatetimeTz: later.valDatetime,
+        })),
+        tx.stage(person("grace", 5n)),
+        tx.stage(person("linus", 7n)),
+      ]);
+      const [adaKey, graceKey] = [Person.get(key("ada")), Person.get(key("grace"))];
+
+      await t.test(`${route} each condition finds the people it names`, async () => {
+        const stored = await target.read(adaKey.one());
+        assert.ok(stored.iid.equals(ada.iid));
+        assert.deepEqual(stored.aliases.map((alias: { value: string }) => alias.value).sort(), [key("alpha"), key(special)].sort());
+        const team = Person.where(Person.identifier.endsWith(`-${route}`));
+        for (const [conditions, names] of [
+          [[Person.score.ge(5n)], ["grace", "linus"]],
+          [[Person.score.eq(3n).or(Person.score.eq(5n))], ["ada", "grace"]],
+          // Each alias is a row, as TypeQL's `has aliases $a` binds them.
+          [[Person.aliases.isPresent()], ["ada", "ada"]],
+          [[Person.aliases.isPresent().not()], ["grace", "linus"]],
+          [[Person.aliases.eq(key(special))], ["ada"]],
+          [[Person.iid.in([ada.iid, linus.iid])], ["ada", "linus"]],
+          [[Person.fooBar.eq(7n), Person.scoreGte.eq(8n)], ["ada"]],
+          // A person without `score__gte` has no value to compare, as in TypeQL's `has`.
+          [[Person.score.lt(Person.scoreGte)], ["ada"]],
+          [[Person.identifier.startsWith("ada-").and(Person.identifier.contains("a-")), Person.nickname.like("^a.a$")], ["ada"]],
+          [[Person.identifier.ne(key("grace")).not().or(Person.score.eq(7n))], ["grace", "linus"]],
+          [[
+            Person.valBool.eq(true), Person.valDouble.ge(3.5), Person.valDecimal.ge("3.5"), Person.valDuration.eq("PT3S"),
+            Person.valDate.ge(later.valDate), Person.valDatetime.ge(later.valDatetime), Person.valDatetimeTz.ge(later.valDatetime),
+          ], ["ada"]],
+        ] as const) {
+          const found = await target.read(team.where(...conditions).sort(team.identifier));
+          assert.deepEqual(found.map((row: any) => row.identifier.value), names.map(key));
+        }
+        assert.deepEqual(
+          await target.read(team.reduce(count(), sum(Person.score), min(Person.score), max(Person.score),
+            mean(Person.score), median(Person.score), std(Person.score))),
+          [3n, 15n, 3n, 7n, 5, 5, 2],
+        );
+        const byBool = await target.read(team.groupBy(Person.valBool).reduce(count(), sum(Person.score)));
+        assert.deepEqual(byBool.map(([group, values]: any) => [group.value, values]).sort(), [[false, [2n, 12n]], [true, [1n, 3n]]]);
+      });
+
+      await t.test(`${route} relations hydrate the players they link`, async () => {
+        // An employment is a membership whose member is its employee.
+        const membership = await target.write(Membership.insert({ member: adaKey }).one());
+        const employment = await target.write(Employment.insert({ employee: adaKey }).one());
+        const memberships = await target.read(Membership.where(Membership.member.eq(adaKey)));
+        assert.deepEqual(memberships.map(typeOf).sort(), ["employment", "membership"]);
+        const [base] = memberships.filter((row: any) => row.iid.equals(membership.iid));
+        const [subtype] = memberships.filter((row: any) => row.iid.equals(employment.iid));
+        assert.ok(base.member.iid.equals(ada.iid));
+        assert.ok(subtype.employee.iid.equals(ada.iid));
+        assert.equal(Object.hasOwn(subtype, "member"), false);
+
+        const event = await target.write(Event.insert({ subject: adaKey }).one());
+        const [[who, what]] = await target.read(select(adaKey, Event.where(Event.subject.eq(adaKey))));
+        assert.ok(who.iid.equals(ada.iid));
+        assert.ok(what.iid.equals(event.iid));
+        assert.ok(what.subject.iid.equals(ada.iid));
+        const container = await target.write(Container.insert({ item: Event.where(Event.iid.eq(event.iid)) }).one());
+        const [item] = (await target.read(Container.where(Container.iid.eq(container.iid)).one())).item;
+        assert.equal(typeOf(item), "event");
+        assert.ok(item.iid.equals(event.iid));
+
+        // A keyed link from Ada to Grace: a put of it finds it, set renames it, link adds a participant.
+        const link = NetworkLink.get(key("link"));
+        const values = { identifier: key("link"), nickname: "primary", origin: adaKey, destination: graceKey, participant: adaKey };
+        const inserted = await target.write(NetworkLink.insert(values).one());
+        const [existing] = await target.write(NetworkLink.put([values]));
+        assert.ok(existing.iid.equals(inserted.iid));
+        await target.write(link.set({ nickname: "updated" }));
+        await target.write(link.link({ participant: graceKey }));
+        const stored = await target.read(link.where(NetworkLink.nickname.isPresent()).one());
+        assert.equal(stored.nickname.value, "updated");
+        assert.ok(stored.origin.iid.equals(ada.iid));
+        assert.ok(stored.destination.iid.equals(grace.iid));
+        assert.deepEqual(stored.participant.map(typeOf), ["person", "person"]);
+        const [deleted] = await target.write(link.delete());
+        assert.equal(deleted.deleted, true);
+        assert.equal(await target.read(link.count()), 0n);
+
+        // A plain activity's participant role is inherited from an abstract one.
+        const activity = await target.write(PlainActivity.insert({ participant: adaKey }).one());
+        const joined = PlainActivity.where(PlainActivity.participant.eq(adaKey));
+        const found = await target.read(joined.one());
+        assert.ok(found.iid.equals(activity.iid));
+        assert.ok(found.participant.iid.equals(ada.iid));
+        await target.write(joined.delete());
+        assert.equal(await target.read(joined.count()), 0n);
+
+        // A role-player budget of zero refuses a hydrated relation.
+        const limited = target.withLimits(new QueryExecutionResourceLimits({ rolePlayers: 0n }));
+        await assert.rejects(limited.read(Membership.where(Membership.iid.eq(membership.iid)).one()), (error: any) => {
+          const { category, code, path, details: { actual, maximum } } = error;
+          refusals.push({ category, code, path, actual, maximum });
+          return error.category === "resource_limit";
+        });
+      });
+
+      await t.test(`${route} a counter without a key is found and deleted by its IID`, async () => {
+        const counter = await target.write(Counter.insert({ counterValue: 42n }).one());
+        const byIid = Counter.where(Counter.iid.eq(counter.iid));
+        assert.ok((await target.read(byIid.one())).iid.equals(counter.iid));
+        const byValue = await target.read(Counter.where(Counter.counterValue.eq(42n)).limit(2));
+        assert.deepEqual(byValue.map((row: any) => row.counterValue.value), [42n]);
+        const [deleted] = await target.write(byIid.delete());
+        assert.equal(deleted.deleted, true);
+        assert.equal(await target.read(Counter.all().count()), 0n);
+      });
+
+      await t.test(`${route} robots keyed by integers act on people`, async () => {
+        const robotIds = [-42n, 1n, 100n, 9999n];
+        const robots = await target.write(Robot.insert(robotIds.map((robotId, index) => ({
+          robotId, valConstrained: BigInt(index + 1), ...(robotId === -42n ? { nickname: "actor-robot" } : {}),
+        }))));
+        for (const robotId of robotIds) {
+          assert.equal((await target.read(Robot.get(robotId).one())).robotId.value, robotId);
+        }
+        const ends = await target.read(Robot.where(Robot.robotId.eq(-42n).or(Robot.robotId.eq(9999n))).sort(Robot.robotId));
+        assert.deepEqual(ends.map((robot: any) => robot.robotId.value), [-42n, 9999n]);
+
+        const helper = Robot.get(-42n);
+        const { member } = await target.write(Membership.insert({ member: helper }).one());
+        assert.equal(typeOf(member), "robot");
+        assert.ok(member.iid.equals(robots[0].iid));
+        // The robot assists Ada and Ada reads for Grace: both actors are in
+        // the abstract actor family, each hydrated as its own type.
+        await target.write((tx: any) => [
+          tx.stage(Interaction.insert({ identifier: key("assist"), nickname: "assist", actor: helper, target: adaKey })),
+          tx.stage(Interaction.insert({ identifier: key("read"), nickname: "read", actor: adaKey, target: graceKey })),
+        ]);
+        const named = Actor.where(Actor.nickname.contains("a"));
+        const acted = await target.read(Interaction.where(Interaction.actor.eq(named), Interaction.identifier.endsWith(`-${route}`))
+          .sort(Interaction.identifier));
+        assert.deepEqual(acted.map((row: any) => [row.identifier.value, typeOf(row.actor)]), [[key("assist"), "robot"], [key("read"), "person"]]);
+
+        // The robot cannot leave while its membership needs it as the one
+        // member; once the membership goes, the interaction keeps its target,
+        // as TypeDB keeps a relation with a player left.
+        await assert.rejects(target.write(helper.delete()), { code: "commit_definitely_aborted" });
+        await target.write(Membership.exact().where(Membership.member.eq(helper)).delete());
+        await target.write(helper.delete());
+        const survivor = await target.read(Interaction.get(key("assist")).one());
+        assert.equal(survivor.actor, null);
+        assert.ok(survivor.target.iid.equals(ada.iid));
+        await target.write(Robot.all().delete());
+        assert.equal(await target.read(Robot.all().count()), 0n);
+      });
+
+      await t.test(`${route} a write block reads the robot it inserted`, async () => {
+        const robot = Robot.get(27004601n);
+        const [inserted, read, counted, grouped] = await target.write((tx: any) => [
+          tx.stage(Robot.insert({ robotId: 27004601n, valConstrained: 7n }).one()),
+          tx.stage(robot.one()),
+          tx.stage(robot.count()),
+          tx.stage(robot.groupBy(Robot.robotId).reduce(count())),
+        ]);
+        assert.ok(read.iid.equals(inserted.iid));
+        assert.equal(counted, 1n);
+        assert.deepEqual(grouped.map(([group, values]: any) => [group.value, values]), [[27004601n, [1n]]]);
+        await target.write(robot.delete());
+      });
+
+      // Bounded reachability has no step spelling in Node, so its depth refusals are not run here.
+      await t.test(`${route} a read past the core's output caps is refused with its code`, async () => {
+        const people = Person.all();
+        // Each reducer is an output column; a reduce of none is refused by the term limit's code.
+        for (const [build, code, limit, maximum] of [
+          [() => select(...Array.from({ length: 17 }, () => Person.all())), "query_plan_output_limit", "selected_slots", "16"],
+          [() => people.reduce(...Array.from({ length: 17 }, () => count())), "query_plan_output_limit", "selected_slots", "16"],
+          [() => people.reduce(), "query_plan_reduce_term_limit", "boolean_terms", "256"],
+        ] as const) {
+          await assert.rejects(async () => target.read(build()), (error: any) => {
+            assert.deepEqual([error.category, error.code, error.details.limit.value, error.details.maximum.value],
+              ["resource_limit", code, limit, maximum]);
+            return true;
+          });
+        }
+      });
+    }
+    assert.equal(refusals.length, 2);
+    // The proxy refuses with the same code and counts; it also names the limit it applied and its scope.
+    assert.deepEqual(refusals[1], refusals[0]);
+  } catch (error) {
+    process.stderr.write(server?.stderr() ?? "");
+    throw error;
+  } finally {
+    await server?.stop();
+    try {
+      database?.deleteDatabase();
+    } finally {
+      database?.close();
+      await fixture?.remove();
+    }
+  }
+});
+
+test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async (t) => {
+  const sdkQueriesReportPath = process.env.TYPE_BRIDGE_SDK_QUERIES_REPORT;
+  if (sdkQueriesReportPath === undefined) {
+    t.skip("the queries journey runs when the queries conformance suite asks for its report");
+    return;
+  }
+  let fixture: Awaited<ReturnType<typeof generatedFixture>> | undefined;
   let database;
   let failure: unknown;
   let preparedSdkQueriesReport: Record<string, unknown> | undefined;
-  let sdkQueriesIdentity: SdkProfileIdentity | undefined;
-  const sdkQueriesReportPath = process.env.TYPE_BRIDGE_SDK_QUERIES_REPORT;
+  const sdkQueriesIdentity = sdkReportIdentity("queries");
 
   try {
-    if (ownsStage) {
-      run(
-        resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"),
-        [
-          "node",
-          stage,
-        ],
-        ROOT,
-      );
-    }
-
-    const packageScope = resolve(stage, "node_modules/@type-bridge");
-    await mkdir(packageScope, { recursive: true });
-    await rm(resolve(packageScope, "node"), { recursive: true, force: true });
-    await symlink(
-      NODE_RUNTIME_PACKAGE,
-      resolve(packageScope, "node"),
-      process.platform === "win32" ? "junction" : "dir",
-    );
-    if (ownsStage) {
-      run(
-        resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"),
-        ["--project", resolve(generatedDirectory, "tsconfig.json")],
-        generatedDirectory,
-      );
-      run(
-        resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"),
-        ["--project", resolve(foreignDirectory, "tsconfig.json")],
-        foreignDirectory,
-      );
-    }
-
-    const generated = await import(pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href);
-    const foreign = await import(pathToFileURL(resolve(foreignDirectory, "dist/legacy.js")).href);
+    fixture = await generatedFixture("type-bridge-node-projection-");
+    const { stage } = fixture;
+    const generated = await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/legacy.js")).href);
     const {
-      Actor,
-      Aliases,
-      Container,
-      Counter,
-      CounterValue,
-      Employee,
-      Employment,
-      Event,
-      FooBar,
-      Identifier,
-      Interaction,
-      Manager,
-      ManagerNote,
-      Membership,
-      NetworkLink,
-      Nickname,
-      Party,
-      PartyName,
-      Person,
-      PlainActivity,
-      QuerySession,
       ExchangeConnection,
-      QueryExecutionResourceLimits,
-      QueryLimits,
-      connectProxy,
+      Person,
       PROJECTION_FINGERPRINT_JSON,
-      Rank,
-      Robot,
-      RobotId,
+      QueryExecutionResourceLimits,
+      QuerySession,
       RUNTIME_PROJECTION_JSON,
-      Score,
-      ScoreGte,
       SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-      ValBool,
-      ValConstrained,
-      ValDate,
-      ValDatetime,
-      ValDatetimeTz,
-      ValDecimal,
-      ValDouble,
-      ValDuration,
-      count,
-      max,
-      mean,
-      median,
-      min,
-      std,
-      sum,
     } = generated;
 
     const semanticFingerprint = JSON.parse(SEMANTIC_SCHEMA_FINGERPRINT_JSON);
@@ -2836,33 +3027,23 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     assert.equal(semanticFingerprint.semantic_profile, REMOTE_PROFILE);
     assert.deepEqual(runtimeProjection.semantic_fingerprint, semanticFingerprint);
     assert.deepEqual(runtimeProjection.projection_fingerprint, projectionFingerprint);
-    let sdkQueriesCatalogRaw: Buffer | undefined;
-    let sdkQueriesCatalog: any;
-    let sdkQueriesJourneyRaw: Buffer | undefined;
-    let sdkQueriesJourney: any;
-    let sdkQueriesProofObservations:
-      | ReadonlyMap<string, Record<string, unknown>>
-      | undefined;
     requireProfileServerVersion(
       REMOTE_PROFILE,
       await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
     );
-    if (sdkQueriesReportPath !== undefined) {
-      sdkQueriesIdentity = sdkReportIdentity("queries");
-      await validateSdkReportPath(sdkQueriesReportPath);
-      requireSdkServerVersion(
-        sdkQueriesIdentity,
-        await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
-      );
-      sdkQueriesCatalogRaw = await readFile(SDK_QUERIES_CATALOG);
-      sdkQueriesCatalog = JSON.parse(sdkQueriesCatalogRaw.toString("utf8"));
-      sdkQueriesJourneyRaw = await readFile(SDK_QUERIES_JOURNEY);
-      sdkQueriesJourney = JSON.parse(sdkQueriesJourneyRaw.toString("utf8"));
-      sdkQueriesProofObservations = loadSdkQueriesProofObservations();
-      assert.equal(sdkQueriesJourney.format, "typebridge.sdk-queries-journey/v1");
-      assert.equal(sdkQueriesJourney.fixture_id, sdkQueriesCatalog.fixture.id);
-      assert.equal(sdkQueriesJourney.version, sdkQueriesCatalog.fixture.version);
-    }
+    await validateSdkReportPath(sdkQueriesReportPath);
+    requireSdkServerVersion(
+      sdkQueriesIdentity,
+      await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
+    );
+    const sdkQueriesCatalogRaw = await readFile(SDK_QUERIES_CATALOG);
+    const sdkQueriesCatalog = JSON.parse(sdkQueriesCatalogRaw.toString("utf8"));
+    const sdkQueriesJourneyRaw = await readFile(SDK_QUERIES_JOURNEY);
+    const sdkQueriesJourney = JSON.parse(sdkQueriesJourneyRaw.toString("utf8"));
+    const sdkQueriesProofObservations = loadSdkQueriesProofObservations();
+    assert.equal(sdkQueriesJourney.format, "typebridge.sdk-queries-journey/v1");
+    assert.equal(sdkQueriesJourney.fixture_id, sdkQueriesCatalog.fixture.id);
+    assert.equal(sdkQueriesJourney.version, sdkQueriesCatalog.fixture.version);
     database = connectIntegration();
     database.resetDatabase();
     await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
@@ -2870,7 +3051,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     // A rejected terminal must settle only after its owned provider is gone.
     for (let attempt = 0; attempt < 20; attempt++) {
       const probe = connectIntegration();
-      const session = new generated.QuerySession(probe);
+      const session = new QuerySession(probe);
       const person = session.exact(Person);
       try {
         await assert.rejects(session.select(person).one(), (error: any) => error.code === "no_result");
@@ -2879,870 +3060,6 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         session.close();
       }
     }
-
-    const personManager = Person.manager(database);
-    const generatedPerson = (identifierValue: string, scoreValue: bigint) => Person.create({
-      identifier: Identifier.create(identifierValue),
-      score: Score.create(scoreValue),
-      valBool: ValBool.create(true),
-      valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create(new Date("2026-07-29T00:00:00Z")),
-      valDatetime: ValDatetime.create(new Date("2026-07-29T12:34:56Z")),
-      valDatetimeTz: ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z")),
-      valDecimal: ValDecimal.create("3.5"),
-      valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("PT3S"),
-    });
-    const generatedPersonWithOwnerships = (
-      identifierValue: string,
-      scoreValue: bigint,
-      nicknameValue: string | null,
-      aliasValues: readonly string[],
-    ) => Person.create({
-      aliases: aliasValues.map((value) => Aliases.create(value)),
-      identifier: Identifier.create(identifierValue),
-      ...(nicknameValue === null ? {} : { nickname: Nickname.create(nicknameValue) }),
-      score: Score.create(scoreValue),
-      fooBar: FooBar.create(7n),
-      scoreGte: ScoreGte.create(8n),
-      valBool: ValBool.create(true),
-      valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create(new Date("2026-07-29T00:00:00Z")),
-      valDatetime: ValDatetime.create(new Date("2026-07-29T12:34:56Z")),
-      valDatetimeTz: ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z")),
-      valDecimal: ValDecimal.create("3.5"),
-      valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("PT3S"),
-    });
-    const personInput = Person.create({
-      identifier: Identifier.create("person-1"),
-      nickname: Nickname.create("alice"),
-      aliases: [Aliases.create("alpha"), Aliases.create("beta")],
-      score: Score.create(3n),
-      fooBar: FooBar.create(7n),
-      scoreGte: ScoreGte.create(8n),
-      valBool: ValBool.create(true),
-      valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create(new Date("2026-07-29T00:00:00Z")),
-      valDatetime: ValDatetime.create(new Date("2026-07-29T12:34:56Z")),
-      valDatetimeTz: ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z")),
-      valDecimal: ValDecimal.create("3.5"),
-      valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("PT3S"),
-    });
-    assert.deepEqual(personManager.insertMany([]).items, []);
-    assert.deepEqual(personManager.putMany([]).items, []);
-    const insertedPerson = oneWritten(personManager.insert(personInput));
-    assertIid(insertedPerson.iid);
-    assert.equal(insertedPerson.__typebridgeModel, Person.typeKey);
-    assert.equal(insertedPerson.__typebridgeForm, "complete");
-    const putPerson = oneWritten(personManager.put(Person.create({
-      identifier: Identifier.create("person-1"),
-      nickname: Nickname.create("alice"),
-      aliases: [Aliases.create("alpha"), Aliases.create("beta")],
-      score: Score.create(3n),
-      fooBar: FooBar.create(7n),
-      scoreGte: ScoreGte.create(8n),
-      valBool: ValBool.create(true),
-      valConstrained: ValConstrained.create(20n),
-      valDate: ValDate.create(new Date("2026-07-29T00:00:00Z")),
-      valDatetime: ValDatetime.create(new Date("2026-07-29T12:34:56Z")),
-      valDatetimeTz: ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z")),
-      valDecimal: ValDecimal.create("3.5"),
-      valDouble: ValDouble.create(3.5),
-      valDuration: ValDuration.create("PT3S"),
-    })));
-    assertIidsEqual(putPerson.iid, insertedPerson.iid);
-    assertIidsEqual(
-      personManager.filter({ score__gte: Score.create(3n) }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-    assertIidsEqual(
-      personManager.filter({ score__in: [Score.create(2n), Score.create(3n)] })
-        .all()
-        .map(modelIid),
-      [insertedPerson.iid],
-    );
-    assertIidsEqual(
-      personManager.filter({ aliases__isnull: false }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-    assertIidsEqual(
-      personManager.filter({ iid__in: [insertedPerson.iid] }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-    const filteredManager = personManager.filter({ score__gte: Score.create(3n) });
-    const filterCounters = Counter.manager(database);
-    const counterReplacement = (value: bigint) => Counter.create({ counterValue: CounterValue.create(value) });
-    assert.throws(() => filterCounters.update(counterReplacement(30n)), /requires an explicit manager filter/);
-    const counterProbes = filterCounters.insertMany([counterReplacement(10n), counterReplacement(20n)]).items;
-    const counterProbeIids = counterProbes.map((counter: any) => counter.iid);
-    const matchedUpdate = filterCounters.where(Counter.counterValue, "ge", CounterValue.create(10n)).update(counterReplacement(30n));
-    assert.equal(matchedUpdate.count, 2);
-    assert.equal(matchedUpdate.item, null);
-    assert.deepEqual(matchedUpdate.items.map((item: any) => item.iid.toString()).sort(), counterProbeIids.map((iid: IidValue) => iid.toString()).sort());
-    assert.ok(matchedUpdate.items.every((item: any) => item.counterValue.value === 30n));
-    assert.equal(filterCounters.filter({ iid: counterProbeIids[0] }).update(counterReplacement(31n)).count, 1);
-    assert.equal(filterCounters.filter({ counterValue: CounterValue.create(99n) }).update(counterProbeIids[0], counterReplacement(32n)).count, 0);
-    assert.equal(filterCounters.getByIid(counterProbeIids[0]).counterValue.value, 31n);
-    const emptyUpdate = filterCounters.filter({ iid__in: [] }).update(counterReplacement(99n));
-    assert.deepEqual([emptyUpdate.count, emptyUpdate.items, emptyUpdate.item], [0, [], null]);
-    assert.throws(() => filterCounters.filter({ counterValue__in: [CounterValue.create(31n)] }).update(counterReplacement(99n)),
-      (error: any) => error.code === "unsupported_manager_filter");
-    const filterTransaction = eagerTransaction(database, "write");
-    try {
-      const borrowedCounters = Counter.manager(filterTransaction);
-      assert.equal(borrowedCounters.filter({ iid__in: counterProbeIids }).update(counterReplacement(40n)).count, 2);
-      assert.equal(borrowedCounters.getByIid(counterProbeIids[0]).counterValue.value, 40n);
-      assert.equal(filterCounters.getByIid(counterProbeIids[0]).counterValue.value, 31n);
-      filterTransaction.rollback();
-    } finally { filterTransaction.close(); }
-    assert.equal(filterCounters.getByIid(counterProbeIids[0]).counterValue.value, 31n);
-    filterCounters.deleteMany(counterProbeIids);
-
-    assert.throws(() => personManager.delete(), /requires an explicit manager filter/);
-    const deleteProbe = oneWritten(personManager.insert(generatedPerson("filter-delete-probe", 99n)));
-    personManager.filter({ identifier: Identifier.create("absent") }).delete(deleteProbe.iid);
-    assert.notEqual(personManager.getByIid(deleteProbe.iid), null);
-    personManager.filter({ iid__in: [] }).delete();
-    personManager.filter({ iid: deleteProbe.iid }).where(Person.score, "eq", Score.create(99n)).delete();
-    assert.equal(personManager.getByIid(deleteProbe.iid), null);
-    const listDeleteProbes = personManager.insertMany([
-      generatedPerson("list-delete-left", 96n), generatedPerson("list-delete-right", 97n),
-    ]).items;
-    const deleteIids = listDeleteProbes.map((person: any) => person.iid);
-    personManager.filter({ identifier: Identifier.create("absent") }).deleteMany(deleteIids);
-    assert.equal(personManager.filter({ iid__in: deleteIids }).count(), 2n);
-    personManager.deleteMany(deleteIids);
-    assert.equal(personManager.filter({ iid__in: deleteIids }).count(), 0n);
-    const keywordDeleteProbe = oneWritten(personManager.insert(generatedPerson("keyword-delete-probe", 98n)));
-    personManager.filter({ identifier: Identifier.create("keyword-delete-probe") }).delete();
-    assert.equal(personManager.getByIid(keywordDeleteProbe.iid), null);
-    assert.throws(() => personManager.filter({ identifier__contains: Identifier.create("person") }).delete(),
-      (error: any) => error.code === "unsupported_manager_filter");
-
-    assert.equal(personManager.filter({ identifier: Identifier.create("absent") })
-      .where(Person.score, "eq", Score.create(3n)).count(), 0n);
-    assert.equal(personManager.filter({ identifier: Identifier.create("absent") }).getByIid(insertedPerson.iid), null);
-    assert.equal(personManager.filter({ iid: insertedPerson.iid }).where().first().iid.toString(), insertedPerson.iid.toString());
-    assert.equal(personManager.filter({ iid__in: [insertedPerson.iid] }).where().count(), 1n);
-    const emptyIids = personManager.filter({ iid__in: [] }).filter({ identifier__contains: Identifier.create("person") });
-    assert.deepEqual(emptyIids.all(), []);
-    assert.equal(emptyIids.first(), null);
-    assert.equal(emptyIids.count(), 0n);
-    assert.equal(emptyIids.exists(), false);
-    assert.throws(() => personManager.filter({ identifier__contains: Identifier.create("person") }).where(),
-      (error: any) => error.code === "unsupported_manager_filter");
-
-    assert.throws(
-      () => personManager.filter({ identifier: undefined } as any),
-      /filter values must be finite JSON scalars/i,
-    );
-    assert.throws(
-      () => personManager.filter({ iid__in: [insertedPerson.iid, undefined] } as any),
-      /IID arguments require Iid values/i,
-    );
-    assertIidsEqual(filteredManager.first()?.iid, insertedPerson.iid);
-    assert.equal(filteredManager.count(), 1n);
-    assert.equal(filteredManager.exists(), true);
-    const missingManager = personManager.filter({ score__gt: Score.create(3n) });
-    assert.equal(missingManager.first(), null);
-    assert.equal(missingManager.count(), 0n);
-    assert.equal(missingManager.exists(), false);
-    assertIidsEqual(
-      personManager.filter({ scoreGte__eq: ScoreGte.create(8n) }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-    assertUnknownEnumValue(
-      () => personManager.filter({ score__iexact: Score.create(3n) } as never),
-      "manager_lookup",
-    );
-    assertIidsEqual(
-      personManager.filter({ fooBar: FooBar.create(7n) }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-
-    const storedPerson = personManager.getByIid(insertedPerson.iid);
-    assert.notEqual(storedPerson, null);
-    assertIidsEqual(storedPerson.iid, insertedPerson.iid);
-    assert.equal(storedPerson.__typebridgeModel, Person.typeKey);
-    assert.equal(storedPerson.__typebridgeForm, "complete");
-    assert.equal(storedPerson.identifier.__typebridgeModel, Identifier.typeKey);
-    assert.equal(storedPerson.identifier.value, "person-1");
-    assert.equal(storedPerson.nickname.__typebridgeModel, Nickname.typeKey);
-    assert.equal(storedPerson.nickname.value, "alice");
-    assert.deepEqual(
-      new Set(storedPerson.aliases.map((alias: { readonly value: string }) => alias.value)),
-      new Set(["alpha", "beta"]),
-    );
-    assert.ok(storedPerson.aliases.every(
-      (alias: { readonly __typebridgeModel: string }) => alias.__typebridgeModel === Aliases.typeKey,
-    ));
-
-    const updatedPerson = oneWritten(personManager.update(
-      insertedPerson.iid,
-      generatedPersonWithOwnerships("person-1", 3n, "ada", ["alpha", "beta"]),
-    ));
-    assertIidsEqual(updatedPerson.iid, insertedPerson.iid);
-    const updatedStoredPerson = personManager.getByIid(insertedPerson.iid);
-    assert.notEqual(updatedStoredPerson, null);
-    assert.equal(updatedStoredPerson.nickname.value, "ada");
-    const specialAlias = "quote'\"\\line\nunicode-λ";
-    oneWritten(personManager.update(
-      insertedPerson.iid,
-      generatedPersonWithOwnerships("person-1", 3n, null, [specialAlias]),
-    ));
-    const replacedOwnerships = personManager.getByIid(insertedPerson.iid);
-    assert.notEqual(replacedOwnerships, null);
-    assert.equal(replacedOwnerships.nickname, null);
-    assert.deepEqual(replacedOwnerships.aliases.map((alias: { value: string }) => alias.value), [specialAlias]);
-    oneWritten(personManager.update(
-      insertedPerson.iid,
-      generatedPersonWithOwnerships("person-1", 3n, null, []),
-    ));
-    const clearedOwnerships = personManager.getByIid(insertedPerson.iid);
-    assert.notEqual(clearedOwnerships, null);
-    assert.equal(clearedOwnerships.nickname, null);
-    assert.deepEqual(clearedOwnerships.aliases, []);
-    oneWritten(personManager.update(
-      insertedPerson.iid,
-      generatedPersonWithOwnerships("person-1", 3n, "ada", ["alpha", "beta"]),
-    ));
-    const snapshotPerson = (person: any): unknown => [
-      person.iid.toString(),
-      ...["identifier", "nickname", "score", "fooBar", "scoreGte", "valBool", "valConstrained",
-        "valDate", "valDatetime", "valDatetimeTz", "valDecimal", "valDouble", "valDuration"]
-        .map((field) => person[field]?.value),
-      person.aliases.map((alias: any) => alias.value).sort(),
-    ];
-    // As in TypeDB, an update may change the key: the new key is written
-    // with the rest of the replacement.
-    const keyPerson = oneWritten(personManager.insert(generatedPerson("person-key-before", 6n)));
-    const keyChanged = oneWritten(personManager.update(
-      keyPerson.iid,
-      generatedPersonWithOwnerships("person-key-mutated", 99n, "renamed", ["renamed"]),
-    ));
-    assert.deepEqual(snapshotPerson(personManager.getByIid(keyPerson.iid)), snapshotPerson(keyChanged));
-    assert.equal(keyChanged.identifier.value, "person-key-mutated");
-    personManager.delete(keyPerson.iid);
-
-    const stalePerson = oneWritten(personManager.insert(generatedPerson("person-stale-update", 4n)));
-    assertIid(stalePerson.iid);
-    personManager.delete(stalePerson.iid);
-    assertIidsEqual(
-      personManager.update(stalePerson.iid, generatedPerson("person-stale-update", 5n)),
-      { count: 0, items: [], item: null },
-    );
-
-    const batchPeople = [
-      generatedPerson("person-2", 5n),
-      generatedPerson("person-3", 7n),
-    ] as const;
-    const insertedBatch = personManager.insertMany(batchPeople).items;
-    assert.ok(insertedBatch.every((candidate: { iid: IidValue | null }) => candidate.iid !== null));
-    const batchIids = insertedBatch.map(modelIid);
-    assertIidsEqual(
-      personManager.filter({ aliases__isnull: true }).all().map(modelIid),
-      batchIids,
-    );
-    assertIidsEqual(personManager.putMany(insertedBatch).items.map(modelIid), batchIids);
-
-    const insertedEmployee = oneWritten(Employee.manager(database).insert(Employee.create({
-      identifier: Identifier.create("employee-1"),
-      partyName: PartyName.create("employee"),
-      rank: Rank.create(1n),
-    })));
-    const insertedManager = oneWritten(Manager.manager(database).insert(Manager.create({
-      identifier: Identifier.create("manager-1"),
-      managerNote: ManagerNote.create("lead"),
-      partyName: PartyName.create("manager"),
-      rank: Rank.create(2n),
-    })));
-    assertIid(insertedEmployee.iid);
-    assertIid(insertedManager.iid);
-
-    const writeTransaction = eagerTransaction(database, "write");
-    const transactionPerson = generatedPerson("person-4", 9n);
-    let transactionPersonIid: IidValue | null = null;
-    try {
-      const transactionManager = Person.manager(writeTransaction);
-      transactionPersonIid = oneWritten(transactionManager.insert(transactionPerson)).iid;
-      assert.notEqual(transactionPersonIid, null);
-      writeTransaction.commit();
-    } catch (error) {
-      writeTransaction.rollback();
-      throw error;
-    }
-    assertIid(transactionPersonIid);
-
-    const rollbackTransaction = eagerTransaction(database, "write");
-    const rollbackPerson = generatedPerson("person-rollback", 11n);
-    const rollbackManager = Person.manager(rollbackTransaction);
-    const rollbackIid = oneWritten(rollbackManager.insert(rollbackPerson)).iid;
-    assertIid(rollbackIid);
-    assertIidsEqual(rollbackManager.getByIid(rollbackIid)?.iid, rollbackIid);
-    rollbackTransaction.rollback();
-    assert.equal(
-      personManager.filter({ identifier: Identifier.create("person-rollback") }).exists(),
-      false,
-    );
-
-    const reusedAfterRollback = oneWritten(rollbackManager.insert(generatedPerson("person-rollback-reuse", 12n)));
-    rollbackTransaction.commit();
-    assert.notEqual(personManager.getByIid(reusedAfterRollback.iid), null);
-    personManager.delete(reusedAfterRollback.iid);
-    rollbackTransaction.close();
-
-    const readTransaction = eagerTransaction(database, "read");
-    try {
-      const transactionSession = new QuerySession(readTransaction);
-      const transactionPersonVar = transactionSession.var(Person);
-      const transactionQuery = transactionSession
-        .select(transactionPersonVar)
-        .where(
-          transactionPersonVar.field(Person.identifier).eq(Identifier.create("person-4")),
-      );
-      assert.equal(await transactionQuery.countBy(transactionPersonVar), 1n);
-      assertIidsEqual((await transactionQuery.first())?.iid, transactionPersonIid);
-    } finally {
-      readTransaction.close();
-    }
-    assert.equal(personManager.count(), 4n);
-
-    const membershipManager = Membership.manager(database);
-    assert.deepEqual(membershipManager.insertMany([]).items, []);
-    assert.deepEqual(membershipManager.putMany([]).items, []);
-    const insertedMembership = oneWritten(membershipManager.insert(Membership.create({ member: updatedPerson })));
-    assertIid(insertedMembership.iid);
-    const storedMembership = membershipManager.getByIid(insertedMembership.iid);
-    assert.notEqual(storedMembership, null);
-    assert.equal(storedMembership.__typebridgeModel, Membership.typeKey);
-    assert.equal(storedMembership.member.__typebridgeModel, Person.typeKey);
-    assertIidsEqual(storedMembership.member.iid, insertedPerson.iid);
-
-    const employmentManager = Employment.manager(database);
-    const insertedEmployment = oneWritten(employmentManager.insert(Employment.create({ employee: updatedPerson })));
-    assertIid(insertedEmployment.iid);
-    const storedEmployment = employmentManager.getByIid(insertedEmployment.iid);
-    assert.notEqual(storedEmployment, null);
-    assert.equal(storedEmployment.__typebridgeModel, Employment.typeKey);
-    assert.equal(storedEmployment.employee.__typebridgeModel, Person.typeKey);
-    assertIidsEqual(storedEmployment.employee.iid, insertedPerson.iid);
-    assert.equal(Object.hasOwn(storedEmployment, "member"), false);
-    assertIidsEqual(membershipManager.getByIid(insertedEmployment.iid), null);
-    assert.ok(membershipManager.all().some((model: { readonly iid: IidValue }) => model.iid.equals(insertedMembership.iid)));
-    assert.ok(membershipManager.all().every((model: { readonly iid: IidValue }) => !model.iid.equals(insertedEmployment.iid)));
-
-    const eventManager = Event.manager(database);
-    const insertedEvent = oneWritten(eventManager.insert(Event.create({ subject: updatedPerson })));
-    assertIid(insertedEvent.iid);
-    const storedEvent = eventManager.getByIid(insertedEvent.iid);
-    assert.notEqual(storedEvent, null);
-    assert.equal(storedEvent.__typebridgeModel, Event.typeKey);
-    assert.equal(storedEvent.subject.__typebridgeModel, Person.typeKey);
-    assertIidsEqual(storedEvent.subject.iid, insertedPerson.iid);
-
-    const containerManager = Container.manager(database);
-    const insertedContainer = oneWritten(containerManager.insert(Container.create({
-      item: [Event.reference(insertedEvent.iid, {})],
-    })));
-    assertIid(insertedContainer.iid);
-    const storedContainer = containerManager.getByIid(insertedContainer.iid);
-    assert.notEqual(storedContainer, null);
-    assert.equal(storedContainer.__typebridgeModel, Container.typeKey);
-    assertIidsEqual(storedContainer.iid, insertedContainer.iid);
-    assert.equal(storedContainer.item.length, 1);
-    const storedEventReference = storedContainer.item[0];
-    assert.equal(storedEventReference.__typebridgeModel, Event.typeKey);
-    assert.equal(storedEventReference.__typebridgeForm, "reference");
-    assertIidsEqual(storedEventReference.iid, insertedEvent.iid);
-    assert.equal(Object.hasOwn(storedEventReference, "subject"), false);
-
-    const networkManager = NetworkLink.manager(database);
-    const insertedNetwork = oneWritten(networkManager.insert(NetworkLink.create({
-      destination: insertedBatch[0],
-      identifier: Identifier.create("network-1"),
-      nickname: Nickname.create("primary"),
-      origin: insertedPerson,
-      participant: [insertedPerson, insertedBatch[0]],
-    })));
-    assertIid(insertedNetwork.iid);
-    const putNetwork = oneWritten(networkManager.put(NetworkLink.create({
-      destination: insertedBatch[0],
-      identifier: Identifier.create("network-1"),
-      nickname: Nickname.create("primary"),
-      origin: insertedPerson,
-      participant: [insertedPerson, insertedBatch[0]],
-    })));
-    assertIidsEqual(putNetwork.iid, insertedNetwork.iid);
-    const updatedNetwork = oneWritten(networkManager.update(insertedNetwork.iid, NetworkLink.create({
-      destination: insertedBatch[0],
-      identifier: Identifier.create("network-1"),
-      nickname: Nickname.create("updated"),
-      origin: insertedPerson,
-      participant: [insertedPerson, insertedBatch[0]],
-    })));
-    assertIidsEqual(updatedNetwork.iid, insertedNetwork.iid);
-    assertIidsEqual(networkManager.getByIid(insertedNetwork.iid)?.nickname?.value, "updated");
-    const filteredNetworks = networkManager.filter({ identifier: Identifier.create("network-1") });
-    assertIidsEqual(filteredNetworks.all().map(modelIid), [insertedNetwork.iid]);
-    assertIidsEqual(filteredNetworks.first()?.iid, insertedNetwork.iid);
-    assert.equal(filteredNetworks.count(), 1n);
-    assert.equal(filteredNetworks.exists(), true);
-
-    const querySession = new QuerySession(database);
-    assert.throws(
-      () => querySession.var(foreign.Person),
-      /exact package model token/i,
-    );
-
-    const scalarDomainVariable = querySession.exact(Person);
-    const scalarDomainPerson = await querySession
-      .select(scalarDomainVariable)
-      .where(
-        scalarDomainVariable.field(Person.identifier).eq(Identifier.create("person-1")),
-        scalarDomainVariable.field(Person.valBool).eq(ValBool.create(true)),
-        scalarDomainVariable.field(Person.valDouble).ge(ValDouble.create(3.5)),
-        scalarDomainVariable.field(Person.valDecimal).ge(ValDecimal.create("3.5")),
-        scalarDomainVariable
-          .field(Person.valDate)
-          .ge(ValDate.create(new Date("2026-07-29T00:00:00Z"))),
-        scalarDomainVariable
-          .field(Person.valDatetime)
-          .ge(ValDatetime.create(new Date("2026-07-29T12:34:56Z"))),
-        scalarDomainVariable
-          .field(Person.valDatetimeTz)
-          .ge(ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z"))),
-        scalarDomainVariable.field(Person.valDuration).eq(ValDuration.create("PT3S")),
-      )
-      .one();
-    assertIidsEqual(scalarDomainPerson.iid, insertedPerson.iid);
-    assertIidsEqual(
-      personManager.filter({
-        identifier: Identifier.create("person-1"),
-        valBool: ValBool.create(true),
-        valDate__gte: ValDate.create(new Date("2026-07-29T00:00:00Z")),
-        valDatetime__gte: ValDatetime.create(new Date("2026-07-29T12:34:56Z")),
-        valDatetimeTz__gte: ValDatetimeTz.create(new Date("2026-07-29T12:34:56Z")),
-        valDecimal__gte: ValDecimal.create("3.5"),
-        valDouble__gte: ValDouble.create(3.5),
-        valDuration: ValDuration.create("PT3S"),
-      }).all().map(modelIid),
-      [insertedPerson.iid],
-    );
-
-    const counterManager = Counter.manager(database);
-    const detachedCounter = Counter.create({ counterValue: CounterValue.create(42n) });
-    assert.throws(
-      () => counterManager.delete(detachedCounter),
-      /attached TypeDB IID/,
-    );
-    const insertedCounter = oneWritten(counterManager.insert(detachedCounter));
-    assertIid(insertedCounter.iid);
-    const storedCounter = counterManager.getByIid(insertedCounter.iid);
-    assert.notEqual(storedCounter, null);
-    assert.equal(storedCounter.__typebridgeModel, Counter.typeKey);
-    assert.equal(storedCounter.counterValue.__typebridgeModel, CounterValue.typeKey);
-    assert.equal(storedCounter.counterValue.value, 42n);
-    const counterVariable = querySession.exact(Counter);
-    const counterQuery = querySession
-      .select(counterVariable)
-      .where(counterVariable.field(Counter.counterValue).eq(CounterValue.create(42n)));
-    assertIidsEqual((await counterQuery.one()).iid, insertedCounter.iid);
-    const boundedCounters = await counterQuery.rows({ limit: 2n });
-    assert.equal(boundedCounters.length, 1);
-    assertIidsEqual(boundedCounters[0]!.iid, insertedCounter.iid);
-    counterManager.delete(insertedCounter);
-    assertIidsEqual(counterManager.getByIid(insertedCounter.iid), null);
-    assert.equal(counterManager.count(), 0n);
-
-    const plainActivityManager = PlainActivity.manager(database);
-    const insertedPlainActivity = oneWritten(plainActivityManager.insert(
-      PlainActivity.create({ participant: insertedPerson }),
-    ));
-    assertIid(insertedPlainActivity.iid);
-    const storedPlainActivity = plainActivityManager.getByIid(insertedPlainActivity.iid);
-    assert.notEqual(storedPlainActivity, null);
-    assert.equal(storedPlainActivity.__typebridgeModel, PlainActivity.typeKey);
-    assert.equal(storedPlainActivity.participant.__typebridgeModel, Person.typeKey);
-    assertIidsEqual(storedPlainActivity.participant.iid, insertedPerson.iid);
-    const plainActivityVariable = querySession.exact(PlainActivity);
-    const plainParticipantVariable = querySession.exact(Person);
-    const [queriedPlainActivity, queriedPlainParticipant] = await querySession
-      .select(plainActivityVariable, plainParticipantVariable)
-      .where(
-        plainActivityVariable.role(PlainActivity.participant).links(plainParticipantVariable),
-        plainParticipantVariable
-          .field(Person.identifier)
-          .eq(Identifier.create("person-1")),
-      )
-      .one();
-    assertIidsEqual(queriedPlainActivity.iid, insertedPlainActivity.iid);
-    assertIidsEqual(queriedPlainParticipant.iid, insertedPerson.iid);
-    plainActivityManager.delete(insertedPlainActivity);
-    assertIidsEqual(plainActivityManager.getByIid(insertedPlainActivity.iid), null);
-
-    const robotManager = Robot.manager(database);
-    const integerKeyValues = [-42n, 1n, 100n, 9999n] as const;
-    const insertedRobots = robotManager.insertMany(integerKeyValues.map((value, index) => Robot.create({
-      ...(value === -42n ? { nickname: Nickname.create("actor-robot") } : {}),
-      robotId: RobotId.create(value),
-      valConstrained: ValConstrained.create(BigInt(index + 1)),
-    }))).items;
-    assert.equal(robotManager.count(), BigInt(integerKeyValues.length));
-    for (const [index, value] of integerKeyValues.entries()) {
-      const integerKeyMatch = robotManager.filter({ robotId: RobotId.create(value) });
-      assert.equal(integerKeyMatch.count(), 1n);
-      assertIidsEqual(integerKeyMatch.first()?.iid, insertedRobots[index]?.iid);
-      assert.equal(integerKeyMatch.first()?.robotId.value, value);
-    }
-    assert.deepEqual(
-      new Set(
-        robotManager
-          .filter({ robotId__in: [RobotId.create(-42n), RobotId.create(9999n)] })
-          .all()
-          .map((candidate: { robotId: { value: bigint } }) => candidate.robotId.value),
-      ),
-      new Set([-42n, 9999n]),
-    );
-
-    const insertedRobot = insertedRobots[0];
-    assert.notEqual(insertedRobot, undefined);
-    assertIid(insertedRobot.iid);
-    const robotMembership = oneWritten(membershipManager.insert(Membership.create({ member: insertedRobot })));
-    assertIid(robotMembership.iid);
-    const storedRobotMembership = membershipManager.getByIid(robotMembership.iid);
-    assert.notEqual(storedRobotMembership, null);
-    assert.equal(storedRobotMembership.member.__typebridgeModel, Robot.typeKey);
-    assertIidsEqual(storedRobotMembership.member.iid, insertedRobot.iid);
-    assert.equal(storedRobotMembership.member.robotId.value, -42n);
-
-    const interactionManager = Interaction.manager(database);
-    const insertedInteractions = interactionManager.insertMany([
-      Interaction.create({
-        actor: insertedRobot,
-        identifier: Identifier.create("interaction-robot"),
-        nickname: Nickname.create("assist"),
-        target: updatedPerson,
-      }),
-      Interaction.create({
-        actor: updatedPerson,
-        identifier: Identifier.create("interaction-person"),
-        nickname: Nickname.create("read"),
-        target: insertedBatch[0],
-      }),
-    ]).items;
-    const robotInteraction = insertedInteractions[0];
-    const personInteraction = insertedInteractions[1];
-    assert.notEqual(robotInteraction, undefined);
-    assert.notEqual(personInteraction, undefined);
-    assertIid(robotInteraction.iid);
-    assertIid(personInteraction.iid);
-
-    const actorVariable = querySession.subtypes(Actor);
-    const interactionVariable = querySession.exact(Interaction);
-    const polymorphicActorRows = await querySession
-      .select(interactionVariable)
-      .match(actorVariable)
-      .where(
-        interactionVariable.role(Interaction.actor).links(actorVariable),
-        actorVariable.field(Actor.nickname).contains(Nickname.create("a")),
-      )
-      .sort(interactionVariable.field(Interaction.identifier).asc())
-      .rows({
-        limit: 10n,
-      });
-    assert.deepEqual(
-      new Set(polymorphicActorRows.map((relation: { actor?: { __typebridgeModel: string } }) => relation.actor?.__typebridgeModel)),
-      new Set([Person.typeKey, Robot.typeKey]),
-    );
-    assertIidsEqual(
-      new Set(polymorphicActorRows.map(modelIid)),
-      new Set([robotInteraction.iid, personInteraction.iid]),
-    );
-
-    const robotVariable = querySession.exact(Robot);
-    const targetVariable = querySession.exact(Person);
-    const [queriedRobotInteraction, queriedRobot, queriedTarget] = await querySession
-      .select(interactionVariable, robotVariable, targetVariable)
-      .where(
-        interactionVariable.role(Interaction.actor).links(robotVariable),
-        interactionVariable.role(Interaction.target).links(targetVariable),
-        interactionVariable.field(Interaction.nickname).eq(Nickname.create("assist")),
-        robotVariable.field(Robot.robotId).eq(RobotId.create(-42n)),
-        robotVariable.field(Robot.valConstrained).lt(ValConstrained.create(10n)),
-        targetVariable.field(Person.identifier).eq(Identifier.create("person-1")),
-      )
-      .one();
-    assertIidsEqual(queriedRobotInteraction.iid, robotInteraction.iid);
-    assert.equal(queriedRobot.__typebridgeModel, Robot.typeKey);
-    assertIidsEqual(queriedRobot.iid, insertedRobot.iid);
-    assertIidsEqual(queriedTarget.iid, insertedPerson.iid);
-
-    const personActorVariable = querySession.exact(Person);
-    const [queriedPersonInteraction, queriedPersonActor] = await querySession
-      .select(interactionVariable, personActorVariable)
-      .where(
-        interactionVariable.role(Interaction.actor).links(personActorVariable),
-        interactionVariable.field(Interaction.nickname).eq(Nickname.create("read")),
-        personActorVariable.field(Person.score).ge(Score.create(3n)),
-      )
-      .one();
-    assertIidsEqual(queriedPersonInteraction.iid, personInteraction.iid);
-    assertIidsEqual(queriedPersonActor.iid, insertedPerson.iid);
-    interactionManager.delete(queriedPersonInteraction);
-    assertIidsEqual(interactionManager.getByIid(personInteraction.iid), null);
-
-    membershipManager.delete(robotMembership);
-    assertIidsEqual(membershipManager.getByIid(robotMembership.iid), null);
-    robotManager.delete(insertedRobot);
-    assertIidsEqual(robotManager.getByIid(insertedRobot.iid), null);
-    const survivingInteraction = interactionManager.getByIid(robotInteraction.iid);
-    assert.notEqual(survivingInteraction, null);
-    assert.equal(survivingInteraction.actor, null);
-    assert.equal(survivingInteraction.target.__typebridgeModel, Person.typeKey);
-    assertIidsEqual(survivingInteraction.target.iid, insertedPerson.iid);
-    interactionManager.delete(survivingInteraction);
-    assertIidsEqual(interactionManager.getByIid(robotInteraction.iid), null);
-    for (const remainingRobot of insertedRobots.slice(1)) {
-      robotManager.delete(remainingRobot);
-    }
-    assert.equal(robotManager.count(), 0n);
-
-    // One query program, run on a direct, an exchange, and a proxy
-    // connection. `terminal` wraps every terminal call so the exchange lane
-    // can prove each terminal is exactly one exchange.
-    const iids = (values: readonly { readonly iid: IidValue | null }[]): (IidValue | null)[] =>
-      values.map((value) => value.iid);
-    const queryProgram = async (
-      session: any,
-      terminal: (run: () => Promise<any>) => Promise<any>,
-    ): Promise<Record<string, unknown>> => {
-      const personVariable = session.var(Person);
-      const collectedPersonVariable = session.var(Person);
-      const eventVariable = session.var(Event);
-      const identifierOrder = personVariable.field(Person.identifier).asc();
-      const personPredicate = personVariable
-        .field(Person.identifier)
-        .eq(Identifier.create("person-1"));
-      const eventPredicate = eventVariable.role(Event.subject).links(personVariable);
-      const sameIdentifierPredicate = collectedPersonVariable
-        .field(Person.identifier)
-        .eqField(personVariable.field(Person.identifier));
-      const pairQuery = session
-        .select(personVariable, eventVariable)
-        .where(personPredicate, eventPredicate);
-      const personQuery = session.select(personVariable).where(personPredicate);
-      const ordered = { limit: 10n };
-
-      const [onePerson, oneEvent] = await terminal(() => pairQuery.one());
-      const rows = await terminal(() => personQuery.sort(identifierOrder).rows(ordered));
-      const first = await terminal(() => personQuery.sort(identifierOrder).first());
-      const aliasesPresent = await terminal(() => session
-        .select(personVariable)
-        .where(personVariable.field(Person.aliases).isPresent())
-        .sort(identifierOrder)
-        .rows(ordered));
-      const aliasesMissing = await terminal(() => session
-        .select(personVariable)
-        .where(personVariable.field(Person.aliases).isMissing())
-        .sort(identifierOrder)
-        .rows(ordered));
-      const byIid = await terminal(() => session
-        .select(personVariable)
-        .where(personVariable.iid(insertedPerson.iid))
-        .one());
-      const byIidSet = await terminal(() => session
-        .select(personVariable)
-        .where(personVariable.iidIn([insertedPerson.iid, insertedBatch[0].iid]))
-        .sort(identifierOrder)
-        .rows(ordered));
-      const offsetRows = await terminal(() => session
-        .select(personVariable)
-        .sort(identifierOrder)
-        .rows({ limit: 2n, offset: 1n }));
-      const identifierField = personVariable.field(Person.identifier);
-      const identifierValue = Identifier.create("person-1");
-      const generatedExpression = identifierField.startsWith(Identifier.create("person-"))
-        .and(identifierField.contains(Identifier.create("son-")))
-        .and(identifierField.endsWith(Identifier.create("-1")))
-        .and(identifierField.like(Identifier.create("^person-1$")))
-        .and(identifierField.ne(identifierValue).not())
-        .and(
-          identifierField.eq(identifierValue)
-            .or(identifierField.eq(Identifier.create("does-not-exist"))),
-        );
-      const byExpression = await terminal(() =>
-        session.select(personVariable).where(generatedExpression).one());
-      const crossLeft = session.exact(Person);
-      const crossRight = session.exact(Person);
-      const crossPair = await terminal(() => session
-        .select(crossLeft, crossRight)
-        .allowCrossJoin(crossLeft, crossRight)
-        .where(
-          crossLeft.field(Person.identifier).eq(Identifier.create("person-1")),
-          crossRight.field(Person.identifier).eq(Identifier.create("person-2")),
-        )
-        .one());
-
-      const partyVariable = session.subtypes(Party);
-      const partyRows = await terminal(() => session.select(partyVariable).sort(partyVariable.field(Party.identifier).asc()).rows({
-        limit: 10n,
-      }));
-      const membershipSubtypeVariable = session.subtypes(Membership);
-      const membershipFamily = session.select(membershipSubtypeVariable);
-      const membershipCount = await terminal(() =>
-        membershipFamily.countBy(membershipSubtypeVariable));
-      const baseRelation = await terminal(() => membershipFamily
-        .where(membershipSubtypeVariable.iid(insertedMembership.iid))
-        .one());
-      const subtypeRelation = await terminal(() => membershipFamily
-        .where(membershipSubtypeVariable.iid(insertedEmployment.iid))
-        .one());
-
-      const reachableSource = session.exact(Person);
-      const reachableTarget = session.exact(Person);
-      const reachable = session.reachable(
-        reachableSource,
-        reachableTarget,
-        NetworkLink,
-        NetworkLink.origin,
-        NetworkLink.destination,
-        { minDepth: 1, maxDepth: 1 },
-      );
-      const reachablePair = await terminal(() => session
-        .select(reachableSource, reachableTarget)
-        .where(
-          reachable,
-          reachableSource.field(Person.identifier).eq(Identifier.create("person-1")),
-          reachableTarget.field(Person.identifier).eq(Identifier.create("person-2")),
-        )
-        .one());
-      const networkVariable = session.exact(NetworkLink);
-      const network = await terminal(() => session
-        .select(networkVariable)
-        .where(
-          networkVariable.iid(insertedNetwork.iid),
-          networkVariable.field(NetworkLink.nickname).isPresent(),
-        )
-        .one());
-
-      const allPeopleQuery = session.select(personVariable);
-      const allFirst = await terminal(() =>
-        allPeopleQuery.sort(identifierOrder).first());
-      const scoreField = personVariable.field(Person.score);
-      const reducers = await terminal(() => allPeopleQuery.reduce(count(personVariable), sum(scoreField), min(scoreField), max(scoreField), mean(scoreField), median(scoreField), std(scoreField)));
-      const fieldGrouped = await terminal(() => allPeopleQuery
-        .groupBy(personVariable.field(Person.valBool))
-        .reduce(count(personVariable), sum(scoreField)));
-      const tupleGrouped = await terminal(() => allPeopleQuery
-        .groupBy(personVariable.field(Person.valBool), scoreField)
-        .reduce(count(personVariable), sum(scoreField)));
-      await assert.rejects(
-        async () => allPeopleQuery.reduce(sum(personVariable.field(Person.identifier))),
-        /long|double|numeric|reduc/i,
-      );
-      const eventGrouped = await terminal(() => session
-        .select(personVariable)
-        .match(eventVariable)
-        .where(personPredicate, eventPredicate)
-        .groupBy(eventVariable)
-        .reduce(count(personVariable), sum(scoreField)));
-      const named = await terminal(() => session
-        .queryNamed({ person: personVariable })
-        .where(personPredicate)
-        .one());
-      const counted = await terminal(() => pairQuery.countBy(personVariable));
-      const exists = await terminal(() => pairQuery.existsBy(personVariable));
-      const page = await terminal(() => session
-        .select(personVariable, collectedPersonVariable.collect().distinct())
-        .where(personPredicate, sameIdentifierPredicate)
-        .pageBy(personVariable, { limit: 10n, includeTotal: true }));
-
-      return {
-        one: [onePerson.iid, oneEvent.iid, oneEvent.subject.iid],
-        rows: rows.map((row: any) => [row.iid, row.identifier.value]),
-        first: first?.iid,
-        aliases_present: iids(aliasesPresent),
-        aliases_missing: iids(aliasesMissing),
-        by_iid: byIid.iid,
-        by_iid_set: iids(byIidSet),
-        offset_identifiers: offsetRows.map((row: any) => row.identifier.value),
-        by_expression: byExpression.iid,
-        cross_pair: iids(crossPair),
-        parties: partyRows.map((row: any) => [row.__typebridgeModel, row.iid]),
-        membership_count: membershipCount,
-        base_relation: [baseRelation.__typebridgeModel, baseRelation.member.iid],
-        subtype_relation: [
-          subtypeRelation.__typebridgeModel,
-          subtypeRelation.employee.iid,
-          Object.hasOwn(subtypeRelation, "member"),
-        ],
-        reachable: iids(reachablePair),
-        network: network.iid,
-        all_first: allFirst?.iid,
-        reducers: reducers.slice(0, 6),
-        std_type: typeof reducers[6],
-        field_grouped: fieldGrouped.map(([group, values]: any) => [group.value, values]),
-        tuple_grouped: tupleGrouped.map(([[boolGroup, scoreGroup], values]: any) => [
-          boolGroup.value,
-          scoreGroup.value,
-          values,
-        ]),
-        event_grouped: eventGrouped.map(([event, values]: any) => [event.iid, values]),
-        named: named.person.iid,
-        count: counted,
-        exists,
-        page: {
-          items: page.items.map(([person, collected]: any) => [person.iid, iids(collected)]),
-          limit: page.limit,
-          offset: page.offset,
-          total: page.total,
-        },
-      };
-    };
-    const direct = await queryProgram(querySession, (run) => run());
-    assertIidsEqual(direct, {
-      one: [insertedPerson.iid, insertedEvent.iid, insertedPerson.iid],
-      rows: [[insertedPerson.iid, "person-1"]],
-      first: insertedPerson.iid,
-      aliases_present: [insertedPerson.iid],
-      aliases_missing: [...batchIids, transactionPersonIid],
-      by_iid: insertedPerson.iid,
-      by_iid_set: [insertedPerson.iid, insertedBatch[0].iid],
-      offset_identifiers: ["person-2", "person-3"],
-      by_expression: insertedPerson.iid,
-      cross_pair: [insertedPerson.iid, insertedBatch[0].iid],
-      parties: [
-        [Employee.typeKey, insertedEmployee.iid],
-        [Manager.typeKey, insertedManager.iid],
-      ],
-      membership_count: 2n,
-      base_relation: [Membership.typeKey, insertedPerson.iid],
-      subtype_relation: [Employment.typeKey, insertedPerson.iid, false],
-      reachable: [insertedPerson.iid, insertedBatch[0].iid],
-      network: insertedNetwork.iid,
-      all_first: insertedPerson.iid,
-      reducers: [4n, 24n, 3n, 9n, 6, 6],
-      std_type: "number",
-      field_grouped: [[true, [4n, 24n]]],
-      tuple_grouped: [
-        [true, 3n, [1n, 3n]],
-        [true, 5n, [1n, 5n]],
-        [true, 7n, [1n, 7n]],
-        [true, 9n, [1n, 9n]],
-      ],
-      event_grouped: [[insertedEvent.iid, [1n, 3n]]],
-      named: insertedPerson.iid,
-      count: 1n,
-      exists: true,
-      page: {
-        items: [[insertedPerson.iid, [insertedPerson.iid]]],
-        limit: 10n,
-        offset: 0n,
-        total: 1n,
-      },
-    });
 
     const authority = await readFile(resolve(stage, "schema-authority.json"));
     const port = await freePort();
@@ -3803,16 +3120,7 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         assert.equal(response.status, 200);
         return Buffer.from(await response.arrayBuffer());
       }
-      async function oneRemoteExchange(
-        operation: () => Promise<any>,
-      ): Promise<any> {
-        const requestsBefore = requests.length;
-        const result = await operation();
-        assert.equal(requests.length, requestsBefore + 1);
-        return result;
-      }
 
-      // docs: remote-query-node:start
       const remoteSession = new QuerySession(
         new ExchangeConnection(advertisement, exchange),
         {
@@ -3827,7 +3135,6 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
           }),
         },
       );
-      // docs: remote-query-node:end
       if (process.env.TYPE_BRIDGE_SDK_PLAN_WITNESS !== undefined) {
         (exchange as any).planWitness = new FixturePlanWitness(
           advertisement,
@@ -3838,230 +3145,38 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
           witnessResourcePolicy(new QueryExecutionResourceLimits()),
         );
       }
-      assertIidsEqual(await queryProgram(remoteSession, oneRemoteExchange), direct);
-      const proxy = await connectProxy(`http://127.0.0.1:${port}`);
-      const proxySession = new QuerySession(proxy);
-      try {
-        assertIidsEqual(await queryProgram(proxySession, (run) => run()), direct);
-      } finally {
-        proxySession.close();
-      }
-
-      const { Plan, Pending } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/internal/index.js")).href);
-      for (const [key, transaction] of [
-        [27004601n, stagedTransaction(database)],
-        [27004602n, await proxyTransaction(proxy)],
-      ] as const) {
-        transaction.stage(Plan.build(() => Robot.insert({ robotId: key, valConstrained: 7n })));
-        const session = new QuerySession(transaction, {
-          // Seven single statements, a three-statement page and the authored insert.
-          resources: new QueryExecutionResourceLimits({ statements: 11n }),
-        });
-        const root = session.exact(Robot);
-        const query = session.select(root).where(root.field(Robot.robotId).eq(RobotId.create(key)));
-        const sort = [root.field(Robot.robotId).asc()] as const;
-        const one = await query.one();
-        const rows = await query.sort(...sort).rows({ limit: 2n });
-        const first = await query.sort(...sort).first();
-        const page = await query.sort(...sort).pageBy(root, { limit: 2n, includeTotal: true });
-        const counted = await query.countBy(root);
-        const exists = await query.existsBy(root);
-        const reduced = await query.reduce(count(root));
-        const grouped = await query.groupBy(root.field(Robot.robotId)).reduce(count(root));
-        assert.ok(one instanceof Pending);
-        assert.throws(() => one.result(), { name: "TypeBridgeError", code: "transaction_not_committed" });
-        session.close();
-        await transaction.commit();
-        const robot = one.result();
-        assert.equal(robot.robotId.value, key);
-        assertIid(robot.iid);
-        assertIidsEqual(rows.result()[0].iid, robot.iid);
-        assertIidsEqual(first.result().iid, robot.iid);
-        assert.equal(page.result().total, 1n);
-        assert.equal(counted.result(), 1n);
-        assert.equal(exists.result(), true);
-        assert.deepEqual(reduced.result(), [1n]);
-        const groups = grouped.result();
-        assert.equal(groups.length, 1);
-        assert.deepEqual(RobotId.encodeAttribute(groups[0][0]), RobotId.encodeAttribute(RobotId.create(key)));
-        assert.deepEqual(groups[0][1], [1n]);
-        transaction.close();
-        Robot.manager(database).delete(robot);
-      }
-
-      // A limit refusal is the same on every connection: category, code,
-      // path, and details.
-      const limitRefusal = async (connection: any): Promise<Record<string, unknown>> => {
-        const session = new QuerySession(connection, {
-          resources: new QueryExecutionResourceLimits({ rolePlayers: 0n }),
-        });
-        const membership = session.exact(Membership);
-        try {
-          await session.select(membership).where(membership.iid(insertedMembership.iid)).one();
-        } catch (error: any) {
-          return {
-            category: error.category,
-            code: error.code,
-            path: error.path,
-            details: error.details,
-          };
-        } finally {
-          session.close();
-        }
-        throw new Error("a zero role-player budget accepted a hydrated relation");
-      };
-      const directRefusal = await limitRefusal(database);
-      assert.equal(directRefusal.category, "resource_limit");
-      assert.deepEqual(
-        await limitRefusal(new ExchangeConnection(advertisement, exchange)),
-        directRefusal,
+      const results = await runSdkQueriesJourney(
+        generated,
+        database,
+        remoteSession,
+        requests,
+        advertisement,
+        exchange,
+        sdkQueriesCatalog,
+        sdkQueriesJourney,
+        sdkQueriesProofObservations,
       );
-      assert.deepEqual(await limitRefusal(proxy), directRefusal);
-
-      // Windows, caps, group-by keys, and reachability depth are core rules:
-      // each corpus case is refused with the corpus code on every
-      // connection, and a session with fewer selected slots refuses at its
-      // own limit.
-      const corpusCases = JSON.parse(
-        await readFile(resolve(ROOT, "tests/contracts/typed_query/corpus-v1.json"), "utf8"),
-      ).cases as { id: string; expected: { error_category: string; error_code: string } }[];
-      const corpusCode = (id: string): [string, string] => {
-        const found = corpusCases.find((entry) => entry.id === id);
-        assert.ok(found !== undefined, `missing corpus case ${id}`);
-        return [found.expected.error_category, found.expected.error_code];
-      };
-      const coreRefusal = async (
-        id: string,
-        action: () => unknown,
-      ): Promise<Record<string, unknown>> => {
-        try {
-          await action();
-        } catch (error: any) {
-          assert.deepEqual([error.category, error.code], corpusCode(id), id);
-          return { code: error.code, path: error.path, details: error.details };
-        }
-        throw new Error(`${id} was not refused`);
-      };
-      const coreRules = async (connection: any, slots: bigint | undefined) => {
-        const session = new QuerySession(
-          connection,
-          slots === undefined ? {} : { queryLimits: new QueryLimits({ selected_slots: slots }) },
-        );
-        const width = slots === undefined ? 16 : Number(slots);
-        try {
-          const person = session.exact(Person);
-          const score = person.field(Person.score);
-          const query = session.select(person);
-          const other = session.exact(Person);
-          const reachable = (minDepth: number, maxDepth: number) => () =>
-            session.reachable(
-              person,
-              other,
-              NetworkLink,
-              NetworkLink.origin,
-              NetworkLink.destination,
-              { minDepth, maxDepth },
-            );
-          return {
-            selection: await coreRefusal(
-              slots === undefined
-                ? "selection.seventeen-slot-rejection"
-                : "selection.session-slot-ceiling",
-              () =>
-                session.select(
-                  ...(Array.from({ length: width + 1 }, () => session.exact(Person)) as [any]),
-                ),
-            ),
-            groupKeys: await coreRefusal("aggregate.seventeen-group-keys", () =>
-              (query.groupBy as any)(
-                ...Array.from({ length: width + 1 }, () => score),
-              ),
-            ),
-            terms: await coreRefusal("aggregate.seventeen-terms", () =>
-              (query.reduce as any)(
-                ...Array.from({ length: width + 1 }, () => count(person)),
-              ),
-            ),
-            emptyTerms: await coreRefusal("aggregate.empty-terms", () =>
-              query.reduce(),
-            ),
-            zeroLimit: await coreRefusal("bounds.public-invalid-limit", () =>
-              query.rows({ limit: 0n }),
-            ),
-            zeroPage: await coreRefusal("bounds.public-invalid-limit", () =>
-              query.pageBy(person, { limit: 0n }),
-            ),
-            offset: await coreRefusal("bounds.public-invalid-offset", () =>
-              query.rows({ offset: (1n << 64n) - 1n, limit: 1n }),
-            ),
-            overflow: await coreRefusal("bounds.window-overflow", () =>
-              query.rows({ offset: (1n << 64n) - 2n, limit: 2n }),
-            ),
-            reversed: await coreRefusal("reachability.reversed-bounds", reachable(3, 2)),
-            deep: await coreRefusal("reachability.depth-ceiling", reachable(0, 65)),
-          };
-        } finally {
-          session.close();
-        }
-      };
-      for (const slots of [undefined, 4n]) {
-        const directRules = await coreRules(database, slots);
-        if (slots === undefined) {
-          // tests/contracts/diagnostic-json.json, group_keys.seventeen.
-          const golden = JSON.parse(
-            await readFile(resolve(ROOT, "tests/contracts/diagnostic-json.json"), "utf8"),
-          ).cases.find((entry: any) => entry.id === "group_keys.seventeen").diagnostic;
-          assert.deepEqual(directRules.groupKeys, {
-            code: golden.code,
-            path: golden.path,
-            details: golden.details,
-          });
-        }
-        const width = slots === undefined ? 16 : Number(slots);
-        assert.equal(String((directRules.selection.details as any).maximum.value), String(width));
-        assert.equal(String((directRules.groupKeys.details as any).maximum.value), String(width));
-        assert.equal(String((directRules.terms.details as any).maximum.value), String(width));
-        const requestsBefore = requests.length;
-        assert.deepEqual(
-          await coreRules(new ExchangeConnection(advertisement, exchange), slots),
-          directRules,
-        );
-        assert.deepEqual(await coreRules(proxy, slots), directRules);
-        assert.equal(requests.length, requestsBefore);
+      if (sdkQueriesIdentity === undefined) {
+        throw new Error("queries profile was not selected after report preflight");
       }
-      assert.ok(requests.every((request) => request.length > 0));
-      if (sdkQueriesReportPath !== undefined) {
-        if (
-          sdkQueriesCatalogRaw === undefined
-          || sdkQueriesJourneyRaw === undefined
-          || sdkQueriesProofObservations === undefined
-        ) {
-          throw new Error("queries contracts were not loaded after report preflight");
-        }
-        const results = await runSdkQueriesJourney(
-          generated,
-          database,
-          remoteSession,
-          requests,
-          advertisement,
-          exchange,
-          sdkQueriesCatalog,
-          sdkQueriesJourney,
-          sdkQueriesProofObservations,
-        );
-        if (sdkQueriesIdentity === undefined) {
-          throw new Error("queries profile was not selected after report preflight");
-        }
-        preparedSdkQueriesReport = await sdkQueriesReport(
-          sdkQueriesIdentity,
-          sdkQueriesCatalogRaw,
-          sdkQueriesCatalog,
-          sdkQueriesJourneyRaw,
-          semanticFingerprint,
-          projectionFingerprint,
-          results,
-        );
-      }
+      preparedSdkQueriesReport = await sdkQueriesReport(
+        sdkQueriesIdentity,
+        sdkQueriesCatalogRaw,
+        sdkQueriesCatalog,
+        sdkQueriesJourneyRaw,
+        semanticFingerprint,
+        projectionFingerprint,
+        results,
+      );
+      preparedSdkQueriesReport = await sdkQueriesReport(
+        sdkQueriesIdentity,
+        sdkQueriesCatalogRaw,
+        sdkQueriesCatalog,
+        sdkQueriesJourneyRaw,
+        semanticFingerprint,
+        projectionFingerprint,
+        results,
+      );
     } catch (error) {
       process.stderr.write(serverStderr);
       throw error;
@@ -4071,84 +3186,6 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
         server.kill("SIGKILL");
         await exited;
       }
-    }
-
-    const relationBatch = networkManager.insertMany([
-      NetworkLink.create({
-        destination: insertedBatch[1],
-        identifier: Identifier.create("network-2"),
-        origin: insertedBatch[0],
-        participant: [insertedBatch[0], insertedBatch[1]],
-      }),
-      NetworkLink.create({
-        destination: insertedPerson,
-        identifier: Identifier.create("network-3"),
-        origin: insertedBatch[1],
-        participant: [insertedBatch[1], insertedPerson],
-      }),
-    ]).items;
-    assert.ok(relationBatch.every((candidate: { iid: IidValue | null }) => candidate.iid !== null));
-    assertIidsEqual(
-      networkManager.putMany(relationBatch).items.map(modelIid),
-      relationBatch.map(modelIid),
-    );
-    const deletedRelations = networkManager.deleteManyReturning(
-      relationBatch.map(modelIid).reverse(),
-    ).items;
-    assertIidsEqual(
-      deletedRelations.map(modelIid),
-      relationBatch.map(modelIid).reverse(),
-    );
-    assert.deepEqual(
-      deletedRelations.map((relation: { identifier: { value: string } }) => relation.identifier.value),
-      relationBatch.map((relation: { identifier: { value: string } }) => relation.identifier.value).reverse(),
-    );
-    const playerIids = (relation: typeof relationBatch[number]) => ({
-      origin: relation.origin.iid,
-      destination: relation.destination.iid,
-      participants: relation.participant.map(modelIid).sort(),
-    });
-    assertIidsEqual(
-      deletedRelations.map(playerIids),
-      relationBatch.map(playerIids).reverse(),
-    );
-    for (const relation of deletedRelations) {
-      assertIid(relation.iid);
-      assert.throws(() => networkManager.delete(relation), /thing_deleted/);
-      assertIidsEqual(networkManager.getByIid(relation.iid), null);
-      assert.notEqual(personManager.getByIid(relation.origin.iid), null);
-    }
-
-    membershipManager.delete(insertedMembership);
-    assertIidsEqual(membershipManager.getByIid(insertedMembership.iid), null);
-    const deletedNetwork = oneWritten(networkManager.deleteReturning(insertedNetwork.iid));
-    assert.notEqual(deletedNetwork, null);
-    assert.equal(deletedNetwork?.identifier.value, insertedNetwork.identifier.value);
-    assertIidsEqual(deletedNetwork?.origin.iid, insertedNetwork.origin.iid);
-    assert.ok(deletedNetwork);
-    assert.throws(() => networkManager.delete(deletedNetwork), (error: unknown) => {
-      // The same refusal reads the same in every SDK.
-      assert.ok(error instanceof Error);
-      assert.equal(error.name, "TypeBridgeError");
-      assert.equal((error as TypeBridgeError).code, "thing_deleted");
-      assert.equal(error.message, "A deleted snapshot cannot be mutated");
-      return true;
-    });
-    assertIidsEqual(networkManager.getByIid(insertedNetwork.iid), null);
-    const deletedPerson = oneWritten(personManager.deleteReturning(transactionPersonIid));
-    assertIidsEqual(deletedPerson?.iid, transactionPersonIid);
-    assertIidsEqual(personManager.getByIid(transactionPersonIid), null);
-    assertIidsEqual(personManager.deleteManyReturning([transactionPersonIid]).items, []);
-    const deletedPeople = personManager.deleteManyReturning([
-      insertedBatch[1].iid, transactionPersonIid, insertedBatch[0].iid,
-    ]).items;
-    assertIidsEqual(
-      deletedPeople.map(modelIid),
-      [insertedBatch[1].iid, insertedBatch[0].iid],
-    );
-    for (const person of deletedPeople) {
-      assertIidsEqual(personManager.getByIid(person.iid), null);
-      assert.throws(() => personManager.delete(person), /thing_deleted/);
     }
   } catch (error) {
     failure = error;
@@ -4160,23 +3197,18 @@ test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, {
     failure ??= error;
   }
   try {
-    await rm(
-      ownsStage ? stage : resolve(stage, "node_modules", "@type-bridge", "node"),
-      { recursive: true, force: true },
-    );
+    await fixture?.remove();
   } catch (error) {
     failure ??= error;
   }
   if (failure !== undefined) {
     throw failure;
   }
-  if (sdkQueriesReportPath !== undefined) {
-    assert.equal(sdkQueriesIdentity?.semanticProfile, REMOTE_PROFILE);
-    if (preparedSdkQueriesReport === undefined) {
-      throw new Error("queries report was not prepared after the successful journey");
-    }
-    await publishSdkReport(sdkQueriesReportPath, preparedSdkQueriesReport);
+  assert.equal(sdkQueriesIdentity.semanticProfile, REMOTE_PROFILE);
+  if (preparedSdkQueriesReport === undefined) {
+    throw new Error("queries report was not prepared after the successful journey");
   }
+  await publishSdkReport(sdkQueriesReportPath, preparedSdkQueriesReport);
 });
 
 test(
