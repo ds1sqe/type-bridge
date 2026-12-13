@@ -158,7 +158,11 @@ A supplied host string must have a non-NULL pointer. A NULL string returns
 must use canonical text, for example `"1.5"` and `"P1DT7200S"`.
 Firing or explaining a statement with `"1.50"` or `"PT2H"` reports
 `c_plan_builder_value_invalid`. Canonical spelling gives each scalar
-value one representation in a recorded plan.
+value one representation in a recorded plan. A double that is not finite
+(`NAN`, `INFINITY`) or a Boolean other than 0 or 1 reports
+`wrong_scalar_domain`, as construction does; written to a field by
+`<m>_insert`, `<m>_set` or `<m>_get`, its path names the declaring owner and
+the field.
 
 `<m>_set_t` takes carriers, so an update can compute from the matched row; a
 zero member leaves its field unchanged. Set an optional member to

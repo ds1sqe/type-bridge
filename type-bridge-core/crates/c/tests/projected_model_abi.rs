@@ -3654,7 +3654,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         TypeBridgeStatus::InvalidArgument,
         diagnostics,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput,
-        "c_projected_value_boolean_invalid",
+        "wrong_scalar_domain",
     );
 
     diagnostics = ptr::null_mut();
@@ -3673,7 +3673,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         TypeBridgeStatus::InvalidArgument,
         diagnostics,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput,
-        "c_projected_value_double_non_finite",
+        "wrong_scalar_domain",
     );
 
     let malformed = [0xff_u8];

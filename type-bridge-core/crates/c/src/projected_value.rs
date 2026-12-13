@@ -4,8 +4,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::TypeId;
 use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
-use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
+use type_bridge_contract::sdk_diagnostic::{
+    SdkDiagnosticMessage, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+};
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime,
     TimeZoneDesignator,
@@ -346,13 +349,23 @@ unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionD
     })
 }
 
+/// A double or Boolean outside its domain, refused as a step write refuses
+/// it; construction names the attribute it constructs.
+fn wrong_scalar_domain(attribute: &TypeId) -> SdkExecutionDiagnostic {
+    let error = crate::plan_builder::wrong_scalar_domain();
+    error
+        .clone()
+        .try_with_path_prefix([SdkDiagnosticPathSegment::Type(attribute.clone())])
+        .unwrap_or(error)
+}
+
 unsafe fn open_value(
     package: *const TypeBridgeSchemaPackage,
     attribute_token: *const TypeBridgeProjectedTokenV1,
     text_input: Option<TypeBridgeByteView>,
     out_value: *mut *mut TypeBridgeProjectedValue,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    build: impl FnOnce() -> Result<CanonicalValue, SdkExecutionDiagnostic>,
+    build: impl FnOnce(&TypeId) -> Result<CanonicalValue, SdkExecutionDiagnostic>,
 ) -> TypeBridgeStatus {
     let outputs = [
         (out_value.cast(), size_of::<*mut TypeBridgeProjectedValue>()),
@@ -400,7 +413,7 @@ unsafe fn open_value(
             Ok(value) => value,
             Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
-        let canonical = match build() {
+        let canonical = match build(&attribute_id) {
             Ok(value) => value,
             Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
@@ -442,7 +455,7 @@ macro_rules! lexical_constructor {
                     Some(input),
                     out_value,
                     out_diagnostics,
-                    || {
+                    |_| {
                         let text = copied_text(input)?;
                         <$type>::from_str(&text)
                             .map(CanonicalValue::$variant)
@@ -471,7 +484,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_string_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
                 CanonicalString::new(text)
                     .map(CanonicalValue::String)
@@ -498,7 +511,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_integer_64_open(
             None,
             out_value,
             out_diagnostics,
-            || Ok(CanonicalValue::Long(input)),
+            |_| Ok(CanonicalValue::Long(input)),
         )
     }
 }
@@ -520,15 +533,10 @@ pub unsafe extern "C" fn type_bridge_projected_value_double_64_open(
             None,
             out_value,
             out_diagnostics,
-            || {
+            |attribute| {
                 CanonicalDouble::from_bits(input_bits)
                     .map(CanonicalValue::Double)
-                    .map_err(|_| {
-                        SdkExecutionDiagnostic::new(
-                            ErrorCode::C_PROJECTED_VALUE_DOUBLE_NON_FINITE,
-                            message("The projected double must contain finite IEEE binary64 bits"),
-                        )
-                    })
+                    .map_err(|_| wrong_scalar_domain(attribute))
             },
         )
     }
@@ -551,13 +559,10 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean_open(
             None,
             out_value,
             out_diagnostics,
-            || match input {
+            |attribute| match input {
                 0 => Ok(CanonicalValue::Boolean(false)),
                 1 => Ok(CanonicalValue::Boolean(true)),
-                _ => Err(SdkExecutionDiagnostic::new(
-                    ErrorCode::C_PROJECTED_VALUE_BOOLEAN_INVALID,
-                    message("The projected Boolean must be exactly zero or one"),
-                )),
+                _ => Err(wrong_scalar_domain(attribute)),
             },
         )
     }
@@ -594,7 +599,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_datetime_tz_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
                 parse_datetime_tz(&text)
                     .map(CanonicalValue::DateTimeTz)
@@ -623,7 +628,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_decimal_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
                 let decimal = DecimalValue::new(&text).map_err(|_| {
                     SdkExecutionDiagnostic::new(

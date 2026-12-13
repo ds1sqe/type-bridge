@@ -149,10 +149,10 @@ impl LiteralInput {
             Self::Long(value) => Ok(CanonicalValue::Long(value)),
             Self::Double(value) => CanonicalDouble::new(value)
                 .map(CanonicalValue::Double)
-                .map_err(|_| value_invalid()),
+                .map_err(|_| wrong_scalar_domain()),
             Self::Boolean(0) => Ok(CanonicalValue::Boolean(false)),
             Self::Boolean(1) => Ok(CanonicalValue::Boolean(true)),
-            Self::Boolean(_) => Err(value_invalid()),
+            Self::Boolean(_) => Err(wrong_scalar_domain()),
             Self::Text { view, parse } => {
                 if view.length > limits.max_string_bytes.min(limits.max_bytes)
                     || (view.data.is_null() && view.length != 0)
@@ -416,7 +416,18 @@ impl TypeBridgePlanBuilder {
                 None => self.push_value(None),
             };
         } else {
-            self.step_operand(&value)
+            let first = self.error.is_none();
+            let value = self.step_operand(&value);
+            if value.is_none()
+                && first
+                && self
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.code() == ErrorCode::WRONG_SCALAR_DOMAIN)
+            {
+                return self.push_refused_value();
+            }
+            value
         };
         self.push_value(value)
     }
@@ -1226,7 +1237,7 @@ mod tests {
         );
         assert_eq!(
             other.error.as_ref().unwrap().code().as_str(),
-            "c_plan_builder_value_invalid"
+            "wrong_scalar_domain"
         );
     }
     #[test]
@@ -1282,7 +1293,7 @@ mod tests {
         }
         assert_eq!(
             builder.error.as_ref().unwrap().code().as_str(),
-            "c_plan_builder_value_invalid"
+            "wrong_scalar_domain"
         );
     }
     #[test]

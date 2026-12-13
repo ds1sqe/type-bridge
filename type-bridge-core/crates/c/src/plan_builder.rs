@@ -131,6 +131,16 @@ fn operand_invalid() -> SdkExecutionDiagnostic {
     )
 }
 
+/// A literal outside its domain (a non-finite double, a Boolean other than
+/// zero or one): one refusal wherever it is written, as construction and
+/// the other SDKs refuse it. A field-bound statement names the field.
+pub(crate) fn wrong_scalar_domain() -> SdkExecutionDiagnostic {
+    invalid(
+        ErrorCode::WRONG_SCALAR_DOMAIN,
+        "A value does not have the field's scalar domain",
+    )
+}
+
 fn value_invalid() -> SdkExecutionDiagnostic {
     invalid(
         ErrorCode::C_PLAN_BUILDER_VALUE_INVALID,

@@ -32,6 +32,7 @@ use type_bridge_contract::query_steps::{
     Column, Condition, Row, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many,
     select,
 };
+use type_bridge_contract::sdk_diagnostic::SdkDiagnosticPathSegment;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::session::staged::{TransactionKind, TransactionOptions};
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
@@ -83,6 +84,9 @@ pub struct TypeBridgePlanStep {
 pub(crate) struct StepValues {
     things: Vec<Option<Thing>>,
     values: Vec<Option<Value>>,
+    /// The value whose refused literal is the plan's recorded error, until
+    /// a field-bound statement names the field it is written to.
+    refused: Option<u32>,
     conditions: Vec<Option<Condition>>,
     steps: Vec<Option<Step>>,
 }
@@ -182,6 +186,32 @@ impl TypeBridgePlanBuilder {
         push(&mut self.steps.values, value)
     }
 
+    /// A value whose literal was refused as the plan's recorded error.
+    pub(super) fn push_refused_value(&mut self) -> u32 {
+        let id = self.push_value(None);
+        self.steps.refused = Some(id);
+        id
+    }
+
+    /// The step value `value` written to `field`. When its literal's
+    /// refusal is the recorded error, the error names the declaring owner
+    /// and the field.
+    fn field_value(&mut self, field: &OwnsFactId, value: u32) -> Option<Value> {
+        let found = self.step_value(value);
+        if found.is_none()
+            && self.steps.refused == Some(value)
+            && let Some(error) = self.error.take()
+        {
+            self.steps.refused = None;
+            let path = [
+                SdkDiagnosticPathSegment::Type(field.owner().clone()),
+                SdkDiagnosticPathSegment::Field(field.clone()),
+            ];
+            self.error = Some(error.clone().try_with_path_prefix(path).unwrap_or(error));
+        }
+        found
+    }
+
     pub(super) fn push_condition(&mut self, condition: Option<Condition>) -> u32 {
         push(&mut self.steps.conditions, condition)
     }
@@ -197,7 +227,12 @@ impl TypeBridgePlanBuilder {
     fn assignments(&mut self, fields: &[u32], values: &[u32]) -> Option<Vec<(OwnsFactId, Value)>> {
         let mut out = Some(Vec::with_capacity(fields.len()));
         for (field, value) in fields.iter().zip(values) {
-            match (self.field_id(*field), self.step_value(*value), out.as_mut()) {
+            let field = self.field_id(*field);
+            let value = match &field {
+                Some(field) => self.field_value(field, *value),
+                None => self.step_value(*value),
+            };
+            match (field, value, out.as_mut()) {
                 (Some(field), Some(value), Some(list)) => list.push((field, value)),
                 _ => out = None,
             }
@@ -214,7 +249,8 @@ impl TypeBridgePlanBuilder {
             if value == TYPE_BRIDGE_PLAN_STEP_NO_VALUE {
                 clears.push(field);
             } else {
-                assignments.push((field, self.step_value(value)?));
+                let value = self.field_value(&field, value)?;
+                assignments.push((field, value));
             }
         }
         Some(if clears.is_empty() {
@@ -421,7 +457,12 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
     // SAFETY: forwarded pointer contract.
     unsafe {
         run(builder, Some(out_thing), &[], |b| {
-            let thing = match (b.type_id(type_id), b.field_id(field), b.step_value(value)) {
+            let (type_id, field) = (b.type_id(type_id), b.field_id(field));
+            let value = match &field {
+                Some(field) => b.field_value(field, value),
+                None => b.step_value(value),
+            };
+            let thing = match (type_id, field, value) {
                 (Some(type_id), Some(field), Some(value)) => {
                     Some(Thing::get(type_id, field.attribute().clone(), value))
                 }
@@ -1874,6 +1915,201 @@ pub(crate) mod tests {
         }
         assert!(fixture.state.opened_transactions().is_empty());
         assert_eq!(fixture.state.query_count(), 0);
+    }
+
+    /// The code and the path, one `kind:text/text` per segment, of the
+    /// first diagnostic; closes the handle.
+    fn refusal(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> (String, Vec<String>) {
+        use crate::execution_diagnostic::{
+            TypeBridgeExecutionDiagnosticPathViewV1, type_bridge_execution_diagnostics_path_get_v1,
+        };
+        let text = |view: TypeBridgeByteView| {
+            if view.length == 0 {
+                return String::new();
+            }
+            // SAFETY: the view borrows the live diagnostics handle.
+            String::from_utf8(
+                unsafe { std::slice::from_raw_parts(view.data, view.length) }.to_vec(),
+            )
+            .unwrap()
+        };
+        let mut path = Vec::new();
+        loop {
+            let mut view = MaybeUninit::<TypeBridgeExecutionDiagnosticPathViewV1>::uninit();
+            // SAFETY: a live diagnostics handle and one writable view.
+            if unsafe {
+                type_bridge_execution_diagnostics_path_get_v1(
+                    diagnostics,
+                    0,
+                    path.len(),
+                    view.as_mut_ptr(),
+                )
+            } != TypeBridgeStatus::Ok
+            {
+                break;
+            }
+            // SAFETY: initialized by the successful call.
+            let view = unsafe { view.assume_init() };
+            path.push(format!(
+                "{}:{}/{}/{}",
+                view.kind as u32,
+                text(view.primary),
+                text(view.secondary),
+                text(view.tertiary)
+            ));
+        }
+        (
+            code(std::mem::replace(&mut diagnostics, ptr::null_mut())),
+            path,
+        )
+    }
+
+    /// A double that is not finite and a Boolean other than zero or one
+    /// are one refusal, `wrong_scalar_domain`, wherever they are written:
+    /// a step insert, set or lookup names the declaring owner and the
+    /// field, and construction names the attribute.
+    #[test]
+    fn a_wrong_host_value_is_one_refusal_naming_its_field() {
+        use crate::plan_builder::idioms::{
+            type_bridge_plan_bool_literal, type_bridge_plan_bool_step_value,
+            type_bridge_plan_double_64_literal, type_bridge_plan_double_64_step_value,
+        };
+        let package = crate::entity_crud::tests::package_from_source(
+            "hostvalue",
+            "format: typebridge.schema/v2
+attributes:
+  code: { value: string }
+  level: { value: double }
+  flag: { value: boolean }
+entities:
+  gauge:
+    owns:
+      code: { key: true }
+      level: { card: { min: 0, max: 1 } }
+      flag: { card: { min: 0, max: 1 } }
+",
+        );
+        let builder = || {
+            let mut builder = Box::new(TypeBridgePlanBuilder::new());
+            builder.package = Some(Arc::clone(package.state()));
+            let gauge = builder.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("gauge".into()));
+            let level = builder.register_field(gauge, Some("level".into()));
+            let flag = builder.register_field(gauge, Some("flag".into()));
+            (builder, gauge, level, flag)
+        };
+        // The statement's refusal, read through explain.
+        let explained = |builder: &mut TypeBridgePlanBuilder, step: TypeBridgePlanStep| {
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: a live plan, a one-step array and distinct output slots.
+            let status = unsafe {
+                type_bridge_plan_step_explain(
+                    builder,
+                    &step,
+                    1,
+                    TYPE_BRIDGE_PLAN_STEP_ROWS,
+                    &mut out,
+                    &mut diagnostics,
+                )
+            };
+            assert_eq!(status, TypeBridgeStatus::InvalidArgument);
+            assert!(out.is_null());
+            refusal(diagnostics)
+        };
+        let named = |field: &str| {
+            (
+                "wrong_scalar_domain".to_owned(),
+                vec![
+                    "3:entity/gauge/".to_owned(),
+                    format!("4:entity/gauge/{field}"),
+                ],
+            )
+        };
+        // SAFETY (every block): live builders and one writable slot per call.
+        let (mut b, gauge, level, _) = builder();
+        let (mut value, mut thing, mut step) = (u32::MAX, u32::MAX, TypeBridgePlanStep::default());
+        unsafe {
+            type_bridge_plan_double_64_step_value(
+                &mut *b,
+                type_bridge_plan_double_64_literal(f64::NAN),
+                &mut value,
+            );
+            type_bridge_plan_step_insert(
+                &mut *b,
+                gauge,
+                0,
+                &level,
+                &value,
+                1,
+                ptr::null(),
+                ptr::null(),
+                0,
+                &mut step,
+                &mut thing,
+            );
+        }
+        assert_eq!(explained(&mut b, step), named("level"), "insert");
+
+        let (mut b, gauge, _, flag) = builder();
+        unsafe {
+            type_bridge_plan_bool_step_value(&mut *b, type_bridge_plan_bool_literal(2), &mut value);
+            type_bridge_plan_step_thing(&mut *b, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, gauge, &mut thing);
+            type_bridge_plan_step_set(&mut *b, thing, &flag, &value, 1, &mut step);
+        }
+        assert_eq!(explained(&mut b, step), named("flag"), "set");
+
+        let (mut b, gauge, level, _) = builder();
+        unsafe {
+            type_bridge_plan_double_64_step_value(
+                &mut *b,
+                type_bridge_plan_double_64_literal(f64::INFINITY),
+                &mut value,
+            );
+            type_bridge_plan_step_thing_key(&mut *b, gauge, level, value, &mut thing);
+            type_bridge_plan_step_of(&mut *b, thing, &mut step);
+        }
+        assert_eq!(explained(&mut b, step), named("level"), "get");
+
+        for (attribute, open) in [("level", f64::NAN.to_bits()), ("flag", 2)] {
+            let token = crate::entity_crud::tests::model_token(
+                &package,
+                type_bridge_contract::id::TypeId::new(
+                    type_bridge_contract::id::TypeKind::Attribute,
+                    attribute,
+                )
+                .unwrap(),
+            );
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: a live package and token and distinct output slots.
+            let status = unsafe {
+                if attribute == "level" {
+                    crate::projected_value::type_bridge_projected_value_double_64_open(
+                        &package,
+                        &token,
+                        open,
+                        &mut out,
+                        &mut diagnostics,
+                    )
+                } else {
+                    crate::projected_value::type_bridge_projected_value_boolean_open(
+                        &package,
+                        &token,
+                        open as u8,
+                        &mut out,
+                        &mut diagnostics,
+                    )
+                }
+            };
+            assert_ne!(status, TypeBridgeStatus::Ok);
+            assert!(out.is_null());
+            assert_eq!(
+                refusal(diagnostics),
+                (
+                    "wrong_scalar_domain".to_owned(),
+                    vec![format!("3:attribute/{attribute}/")]
+                ),
+                "construction of {attribute}"
+            );
+        }
     }
 
     #[test]
