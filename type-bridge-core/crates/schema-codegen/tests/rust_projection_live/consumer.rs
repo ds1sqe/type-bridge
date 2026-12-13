@@ -13,16 +13,12 @@ use std::time::Duration as StdDuration;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::__codegen::{EncodedScalar, IntoEncodedScalar};
-use type_bridge::value::{
-    Date as QueryDate, DateTime as QueryDateTime, DateTimeTz as QueryDateTimeTz,
-    Decimal as QueryDecimal, Double as QueryDouble, Regex, Text,
-};
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
 use type_bridge::step::{RowStage as _, count, cross, max, mean, median, min, select, std, sum};
 use type_bridge_generated_schema::*;
 use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
-use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
-use type_bridge_generated_schema::{EmploymentNew, InteractionActorRef, MembershipMemberRef, NetworkLinkNew, PersonNew};
+use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
+use type_bridge_generated_schema::{MembershipMemberRef, NetworkLinkNew, PersonNew};
 use type_bridge_generated_schema::__legacy::{IntegerCall, IntegerInput, integer_input, qualifying_score};
 
 /// A step insert of a person with every required member set.
@@ -45,12 +41,6 @@ macro_rules! person_insert {
 fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     assert_eq!(result.count(), 1, "this fixture writes exactly one root");
     result.into_items().pop().expect("one written root")
-}
-
-#[derive(type_bridge::__legacy::SelectedRow)]
-struct PersonGraph {
-    person: Person,
-    members: Vec<Person>,
 }
 
 #[derive(type_bridge::__legacy::SelectedRow)]
@@ -438,147 +428,6 @@ fn sdk_person_fields(fields: &Value) -> PersonNew {
         .into()
 }
 
-fn sdk_person_create(fields: &Value, nickname: &str) -> PersonNew {
-    sdk_person_fields(fields)
-        .foo__bar(sdk_field_long(fields, "foo__bar"))
-        .nickname(nickname)
-}
-
-fn assert_sdk_person(person: &Person, fields: &Value, nickname: &str) {
-    assert_eq!(
-        person.identifier().value(),
-        &sdk_field_string(fields, "identifier", "string")
-    );
-    let mut actual_aliases = person
-        .aliases()
-        .iter()
-        .map(|value| value.value().clone())
-        .collect::<Vec<_>>();
-    actual_aliases.sort();
-    let mut expected_aliases = sdk_aliases(fields);
-    expected_aliases.sort();
-    assert_eq!(actual_aliases, expected_aliases);
-    assert_eq!(
-        person.nickname().map(|value| value.value().as_str()),
-        Some(nickname)
-    );
-    assert_eq!(
-        person.foo__bar().map(FooBar::value),
-        Some(&sdk_field_long(fields, "foo__bar"))
-    );
-    assert_eq!(person.score().value(), &sdk_field_long(fields, "score"));
-    assert_eq!(
-        person.score__gte().map(ScoreGte::value),
-        Some(&sdk_field_long(fields, "score__gte"))
-    );
-    assert_eq!(
-        person.val_bool().value(),
-        &sdk_typed_field(fields, "val_bool", "boolean")["value"]
-            .as_bool()
-            .expect("sdk boolean value is valid")
-    );
-    assert_eq!(
-        person.val_constrained().value(),
-        &sdk_field_long(fields, "val_constrained")
-    );
-    assert_eq!(
-        person.val_date().value().as_str(),
-        sdk_field_string(fields, "val_date", "date")
-    );
-    assert_eq!(
-        person.val_datetime().value().as_str(),
-        sdk_field_string(fields, "val_datetime", "datetime")
-    );
-    assert_eq!(
-        person.val_datetime_tz().value().as_str(),
-        sdk_field_string(fields, "val_datetime_tz", "datetime_tz")
-    );
-    assert_eq!(
-        person.val_decimal().value().as_str(),
-        sdk_field_string(fields, "val_decimal", "decimal")
-    );
-    assert_eq!(
-        person.val_double().value().get().to_bits(),
-        sdk_field_double(fields, "val_double").to_bits()
-    );
-    assert_eq!(
-        person.val_duration().value().as_str(),
-        sdk_field_string(fields, "val_duration", "duration")
-    );
-}
-
-fn sdk_scalar_domains(fields: &Value) -> Vec<String> {
-    let mut domains = fields
-        .as_object()
-        .expect("sdk person fields must be an object")
-        .values()
-        .flat_map(|value| {
-            value
-                .as_array()
-                .map_or_else(|| vec![value], |values| values.iter().collect())
-        })
-        .map(|value| sdk_string(&value["kind"], "sdk scalar kind").to_owned())
-        .collect::<Vec<_>>();
-    domains.sort();
-    domains.dedup();
-    domains
-}
-
-fn sdk_model_observation(person: &Person, fields: &Value, model: &str, nickname: &str) -> Value {
-    assert_sdk_person(person, fields, nickname);
-    let mut aliases = person
-        .aliases()
-        .iter()
-        .map(|value| value.value().clone())
-        .collect::<Vec<_>>();
-    aliases.sort();
-    let reference = person.reference();
-    let reference_key = reference
-        .identifier()
-        .expect("sdk person reference carries its key")
-        .value()
-        .clone();
-    json!({
-        "aliases": aliases,
-        "key": person.identifier().value(),
-        "model": model,
-        "nickname": person.nickname().expect("sdk nickname is present").value(),
-        "reference": {"key": reference_key, "model": model},
-        "scalar_domains": sdk_scalar_domains(fields),
-    })
-}
-
-fn sdk_role_observations(
-    relation: &Membership,
-    person: &Person,
-    membership_record: &Value,
-) -> (Value, Value) {
-    let relation_model = sdk_string(&membership_record["model"], "sdk relation model");
-    let role = sdk_string(&membership_record["role"], "sdk relation role");
-    let player_model = sdk_string(&membership_record["player"]["model"], "sdk player model");
-    let player_key = match relation.member() {
-        MembershipMemberPlayer::Person(reference) => reference
-            .identifier()
-            .expect("sdk membership player carries its key")
-            .value()
-            .clone(),
-        MembershipMemberPlayer::Robot(_) => panic!("sdk membership hydrated a robot"),
-    };
-    assert_eq!(player_key, person.identifier().value().as_str());
-    (
-        json!({
-            "relation": {"model": relation_model},
-            "role": role,
-            "player": {"key": player_key, "model": player_model},
-        }),
-        json!({
-            "relation": relation_model,
-            "role": role,
-            "player": {"key": person.identifier().value(), "model": player_model},
-        }),
-    )
-}
-
 fn sdk_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -755,55 +604,6 @@ async fn require_sdk_server_version(entry: &Value) {
         Some(expected),
         "sdk evidence requires the actual detected TypeDB server version {expected}"
     );
-}
-
-fn sdk_results(catalog: &Value, observations: &BTreeMap<String, Value>) -> Vec<Value> {
-    let mut capabilities = BTreeMap::new();
-    for case in catalog["cases"]
-        .as_array()
-        .expect("sdk catalog cases must be an array")
-    {
-        let case_id = sdk_string(&case["id"], "sdk case ID").to_owned();
-        let capability = sdk_string(&case["capability_id"], "sdk capability ID").to_owned();
-        assert!(
-            capabilities.insert(case_id, capability).is_none(),
-            "sdk catalog contains a duplicate case"
-        );
-    }
-    let selected = catalog["selected_proofs"]
-        .as_array()
-        .expect("sdk selected proofs must be an array");
-    assert_eq!(selected.len(), 9, "sdk report requires nine proofs");
-    let mut rows = selected
-        .iter()
-        .map(|proof| {
-            let case_id = sdk_string(&proof["case_id"], "selected case ID").to_owned();
-            let proof_kind = sdk_string(&proof["proof_kind"], "selected proof kind").to_owned();
-            let observation_ref =
-                sdk_string(&proof["observation_ref"], "selected observation reference");
-            let capability_id = capabilities
-                .get(&case_id)
-                .unwrap_or_else(|| panic!("selected sdk case is unknown: {case_id}"))
-                .clone();
-            let observation = observations
-                .get(observation_ref)
-                .unwrap_or_else(|| panic!("selected sdk observation is unknown: {observation_ref}"))
-                .clone();
-            (case_id, capability_id, proof_kind, observation)
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by(|left, right| (&left.0, &left.2).cmp(&(&right.0, &right.2)));
-    rows.into_iter()
-        .map(|(case_id, capability_id, proof_kind, observation)| {
-            json!({
-                "case_id": case_id,
-                "capability_id": capability_id,
-                "proof_kind": proof_kind,
-                "outcome": "passed",
-                "observation": observation,
-            })
-        })
-        .collect()
 }
 
 type SdkQueriesObservationKey = (String, String);
@@ -5285,10 +5085,6 @@ async fn sdk_models_data_model_runtime_live() {
         supplement,
     );
     println!("generated Models Rust live supplement: passed");
-}
-
-fn relation_person_input(identifier: &str, alias: &str) -> PersonNew {
-    ownership_edge_person_input(identifier, &[alias], None)
 }
 
 fn ownership_edge_person_input(
