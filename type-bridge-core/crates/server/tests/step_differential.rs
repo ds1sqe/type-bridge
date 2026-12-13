@@ -469,7 +469,8 @@ async fn enumerate(db: &Database, name: &str) -> (usize, usize) {
         if matches!(
             c.selection,
             cases::Selection::GoodsOfEachSale {
-                optional_writes: true
+                optional_writes: true,
+                ..
             }
         ) && (version.starts_with("3.13") || version.starts_with("3.14"))
         {

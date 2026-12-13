@@ -2048,6 +2048,80 @@ fn a_low_item_that_may_be_absent_is_restocked_cleared_and_bought_only_optionally
     assert_eq!(roles, [&buyer_role()]);
 }
 
+/// The same writes as later steps of their own: `item.set(..)` after the
+/// rows names the item it writes, as `rows.set(&item, ..)` does. Each is
+/// refused plainly, as TypeDB refuses the raw write of the optional `$i`
+/// (`REP252`, also after a later `match $i isa! item;`), and under
+/// `optional(..)` records the plan of the one-step spelling, which keeps
+/// every account's row. Restocking only a cheap item filters the item
+/// again, refused either way. Fails if a later step matches the item again
+/// (`match isset $i;`), which drops the rows of accounts without one.
+#[test]
+fn a_later_step_writing_an_item_that_may_be_absent_writes_it_as_bound() {
+    use type_bridge_contract::query_steps::optional;
+    let account = Thing::exact(entity("account"));
+    let item = Thing::exact(entity("item"));
+    let order = Thing::exact(purchase_type());
+    let order = order.and(order.links(buyer_role(), &account));
+    let pen = Thing::get(
+        entity("item"),
+        attribute("item-id"),
+        Value::literal(text("pen")),
+    );
+    let rows = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(item.clone()),
+    ]);
+    let orders = select(vec![
+        Column::Model(account.clone()),
+        Column::Optional(order.clone()),
+    ]);
+    let stock = owns(entity("item"), "stock");
+    let (buy, _) = insert(
+        purchase_type(),
+        vec![],
+        vec![(buyer_role(), account.clone()), (item_role(), item.clone())],
+    );
+    for (later, one_step) in [
+        (
+            plan(&[rows.clone(), item.set(vec![(stock.clone(), long(10))])]),
+            rows.set(&item, vec![(stock.clone(), long(10))]),
+        ),
+        (
+            plan(&[rows.clone(), item.unset(vec![stock.clone()])]),
+            rows.unset(&item, vec![stock.clone()]),
+        ),
+        (plan(&[rows.clone(), item.delete()]), rows.delete(&item)),
+        (
+            plan(&[
+                orders.clone(),
+                order.step().link(&order, item_role(), &pen, false),
+            ]),
+            orders.link(&order, item_role(), &pen, false),
+        ),
+        (
+            plan(&[
+                orders.clone(),
+                order.step().link(&order, buyer_role(), &account, true),
+            ]),
+            orders.link(&order, buyer_role(), &account, true),
+        ),
+        (
+            plan(&[rows.clone(), item.step(), buy.clone()]),
+            plan(&[rows.clone(), buy.clone()]),
+        ),
+    ] {
+        let (later, one_step) = (later.count(), one_step.count());
+        assert_eq!(refusal(&later), "query_plan_write_unbound_target");
+        assert_eq!(bytes(&optional(&later)), bytes(&optional(&one_step)));
+    }
+    let cheap = item.and(
+        item.field(attribute("price"))
+            .compare(ValueComparator::Less, &long(5)),
+    );
+    rereads_the_optional_thing(&plan(&[rows, cheap.set(vec![(stock, long(10))])]).count());
+}
+
 /// A purchase whose only player is an item that may be absent: under
 /// `optional(..)` it is inserted and the item attached where present, as
 /// TypeDB runs `insert $b isa purchase; if { isset $i; } then { $b links

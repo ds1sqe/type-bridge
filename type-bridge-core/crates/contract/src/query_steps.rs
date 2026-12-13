@@ -1926,6 +1926,20 @@ impl Flatten {
         read
     }
 
+    /// Whether `stage` writes `thing` as it is bound, an optional column's
+    /// thing still in its `try`: it is not matched again for the write.
+    fn writes_as_bound(&self, stage: &Stage, thing: &Thing) -> bool {
+        let stage = match stage {
+            Stage::Optional(write) => write.as_ref(),
+            stage => stage,
+        };
+        self.in_try.contains(&identity(thing))
+            && stage
+                .written()
+                .iter()
+                .any(|written| identity(written) == identity(thing))
+    }
+
     /// Whether naming `thing` adds patterns: a refinement of a matched
     /// thing whose conditions are not matched yet.
     fn refines(&self, thing: &Thing) -> bool {
@@ -2889,7 +2903,22 @@ impl StepNode {
             }
             let mut things = flatten.write_inputs(stage);
             match stage {
-                Stage::Match(mentioned) => things.extend(mentioned.iter().cloned()),
+                // A write step names the thing it writes before its write
+                // (`item.set(..)` as a later step): an optional column's
+                // thing stays as it is bound for that write, as below.
+                Stage::Match(mentioned) => {
+                    let write = node.stages[index + 1..]
+                        .iter()
+                        .find(|stage| !matches!(stage, Stage::Match(_)));
+                    things.extend(
+                        mentioned
+                            .iter()
+                            .filter(|thing| {
+                                !write.is_some_and(|write| flatten.writes_as_bound(write, thing))
+                            })
+                            .cloned(),
+                    );
+                }
                 Stage::Select(columns) => {
                     for column in columns {
                         match column {
@@ -2958,10 +2987,7 @@ impl StepNode {
                      value column of the select",
                 ));
             }
-            things.retain(|thing| {
-                !(flatten.in_try.contains(&identity(thing))
-                    && written.iter().any(|w| identity(w) == identity(thing)))
-            });
+            things.retain(|thing| !flatten.writes_as_bound(stage, thing));
             flatten.join(&things)?;
             if !matches!(stage, Stage::Match(_)) {
                 flatten.end_conditions();

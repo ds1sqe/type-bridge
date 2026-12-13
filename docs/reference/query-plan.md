@@ -1504,7 +1504,10 @@ optional column's thing (a `set`, `unset`, `link`, unlink or `delete` of
 it, or an `insert` with it as a player) writes it as it is bound, only
 where it is present (`update try { $o has total 0; };`, `delete try {
 $o; };`); plain, it is refused, as TypeDB refuses each such write of an
-optional `$o` with `REP252`. A write that filters that thing further
+optional `$o` with `REP252`. That holds however the write is spelled:
+on the rows (`rows.set(&order, ..)`), or as a later step that names the
+thing (`plan(&[rows, order.set(..)])`), whose naming does not match it
+again. A write that filters that thing further
 (`set(order.and(total < 20), ..)`, a filtered delete) or reads a field of
 it the `select` did not keep (`total + 1`) would match it again after
 its `try`; it is refused the same way, plainly and under `optional(..)`,

@@ -147,9 +147,11 @@ pub enum Selection {
     SelectDistinct,
     /// `select(sale, optional(item))`: each sale with the item where it is
     /// one of the sale's goods. The writes are of that item, under
-    /// `optional(..)` when `optional_writes`.
+    /// `optional(..)` when `optional_writes`, and spelled as a later step
+    /// that names the item (`item.set(..)`) when `later_step`.
     GoodsOfEachSale {
         optional_writes: bool,
+        later_step: bool,
     },
 }
 #[derive(serde::Serialize, Clone, Debug)]
@@ -367,19 +369,19 @@ pub fn cases(n: usize) -> Vec<Case> {
         // (goods: $i); }; update $i has stock 70;` (`REP252` on 3.16).
         // Fails if the library writes it, or matches the item again and
         // drops the sales without it.
-        (Selection::GoodsOfEachSale { optional_writes: false }, Witness("restock-each-sales-item", &[Set(Literal)], (Key, Key), Option::None, None, Count)),
+        (Selection::GoodsOfEachSale { optional_writes: false, later_step: false }, Witness("restock-each-sales-item", &[Set(Literal)], (Key, Key), Option::None, None, Count)),
         // Claim: under `optional(..)` the set runs in sale 0's row only and
         // every row stays: 4, item 1's stock 70 (`update if { isset $i; }
         // then { $i has stock 70; };` on 3.16). Fails if the sales without
         // the item drop out (1) or another item is written.
-        (Selection::GoodsOfEachSale { optional_writes: true }, Witness("restock-each-sales-item-optionally", &[Set(Literal)], (Key, Key), Option::None, None, Count)),
+        (Selection::GoodsOfEachSale { optional_writes: true, later_step: false }, Witness("restock-each-sales-item-optionally", &[Set(Literal)], (Key, Key), Option::None, None, Count)),
         // Claim: a sale 10 + ticket is inserted for buyer 1 in every row,
         // and item 1 is attached after the insert where present: sale 10
         // with item 1, sales 11 to 13 without goods, 4 rows (`insert $n isa
         // sale, has ticket == $v, links (buyer: $b); if { isset $i; } then
         // { $n links (goods: $i); };` on 3.16). Fails if a row without the
         // item inserts no sale, or the insert is refused.
-        (Selection::GoodsOfEachSale { optional_writes: true }, Witness("reorder-each-sales-item-optionally", &[Reorder], (Key, Key), Option::None, None, Count)),
+        (Selection::GoodsOfEachSale { optional_writes: true, later_step: false }, Witness("reorder-each-sales-item-optionally", &[Reorder], (Key, Key), Option::None, None, Count)),
         // Claim: a raise of the optional item's stock reads the item again
         // inside its optional write, which TypeQL cannot write: `update if {
         // isset $i; $i has stock $st; } then { .. };` is `TQL0` on 3.16, and
@@ -387,7 +389,7 @@ pub fn cases(n: usize) -> Vec<Case> {
         // item (1, not 4). The library refuses it and names the spelling
         // that reads the stock in the column. Fails if the library builds
         // it.
-        (Selection::GoodsOfEachSale { optional_writes: true }, Witness("raise-each-sales-item-optionally", &[Set(Increment)], (Key, Key), Option::None, None, Count)),
+        (Selection::GoodsOfEachSale { optional_writes: true, later_step: false }, Witness("raise-each-sales-item-optionally", &[Set(Increment)], (Key, Key), Option::None, None, Count)),
     ];
     let mut cases: Vec<_> = named
         .into_iter()
@@ -587,8 +589,12 @@ pub fn cases(n: usize) -> Vec<Case> {
     }
 
     // Each write of the optional item of every sale, plain and under
-    // `optional(..)`.
-    for optional_writes in [false, true] {
+    // `optional(..)`, on the rows and as a later step naming the item: the
+    // two spellings write the item as it is bound, so the oracle is the
+    // same for both.
+    for (optional_writes, later_step) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         for op in [
             Set(Literal),
             Clear,
@@ -599,14 +605,19 @@ pub fn cases(n: usize) -> Vec<Case> {
             ConditionalPrice,
         ] {
             cases.push(Case {
-                name: format!("goods-of-each-sale/{op:?}/optional={optional_writes}"),
+                name: format!(
+                    "goods-of-each-sale/{op:?}/optional={optional_writes}/later-step={later_step}"
+                ),
                 ops: vec![op],
                 a: Key,
                 b: Key,
                 filter: Option::None,
                 window: None,
                 end: Count,
-                selection: Selection::GoodsOfEachSale { optional_writes },
+                selection: Selection::GoodsOfEachSale {
+                    optional_writes,
+                    later_step,
+                },
             });
         }
     }

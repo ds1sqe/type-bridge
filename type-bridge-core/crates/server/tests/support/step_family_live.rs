@@ -3463,13 +3463,19 @@ async fn one_handle_is_one_variable() {
                 item_names(&r.run(bare, read).await.unwrap()),
                 ["Mug", "Pen"]
             );
-            // The alike item's own tag condition was met before the reduce
-            // and is not matched again: zeroing the dear one's stock runs
-            // once (Mug), not once per item.
+            // The alike item stays optional after the reduce, so a write of
+            // it is refused before anything is sent, as TypeDB refuses
+            // `reduce $n = count groupby $other; match $other has price $p;
+            // $p > 3; update $other has stock 0;` (`REP252`, also after
+            // that later match). Fails if the write's own naming makes the
+            // item required and it runs on Mug.
+            let before = stocks().await;
             let zeroed = plan(&[per_other.clone(), over(&other, 3).set(zero())]);
-            assert_eq!(count(zeroed, write).await, 1);
-            assert_eq!(stocks().await, [0, 1, 0]);
-            reset().await;
+            assert_eq!(
+                r.run(zeroed.count(), write).await.unwrap_err(),
+                "query_plan_write_unbound_target"
+            );
+            assert_eq!(stocks().await, before);
             // A handle ends at a reduce: the tag read again after it is
             // read afresh, on the item matched afresh, as `$t2 == "blue"`
             // (TypeDB answers the same with `$t` bound again there): Pen.

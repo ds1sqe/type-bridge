@@ -90,7 +90,10 @@ fn refusal(c: &Case, s: &Statement) -> Option<Decision> {
     // its optional thing again would read it inside the write's `if`,
     // which admits only `isset` (`TQL0`); the library refuses it and
     // names the spelling that reads it in the optional column.
-    if let Selection::GoodsOfEachSale { optional_writes } = c.selection {
+    if let Selection::GoodsOfEachSale {
+        optional_writes, ..
+    } = c.selection
+    {
         for (i, w) in s.writes.iter().enumerate() {
             if !writes_thing(w).contains(&Var::Item) && !creates_with(w, Var::Item) {
                 continue;
