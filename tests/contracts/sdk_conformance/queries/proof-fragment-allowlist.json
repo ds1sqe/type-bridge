@@ -74,13 +74,16 @@
         "id": "type-bridge-c.query-native-proof",
         "sources": [
           "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-          "type-bridge-core/crates/c/src/lib.rs",
-          "type-bridge-core/crates/c/src/query.rs"
+          "type-bridge-core/crates/c/src/plan_builder/steps.rs",
+          "type-bridge-core/crates/c/src/query/proxy_connection.rs",
+          "type-bridge-core/crates/c/src/query/queries_proof.rs",
+          "type-bridge-core/crates/c/src/runtime.rs",
+          "type-bridge-core/crates/orm/src/session/staged.rs"
         ],
         "results": [
-          {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"},
-          {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"},
-          {"observation_ref": "remote_structured_diagnostic", "proof_kind": "diagnostic", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"}
+          {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"},
+          {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"},
+          {"observation_ref": "remote_structured_diagnostic", "proof_kind": "diagnostic", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"}
         ]
       }
     ]

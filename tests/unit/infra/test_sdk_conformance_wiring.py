@@ -131,7 +131,7 @@ def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
             "emitters": {
                 "Emit C queries deterministic proof fragment": (
                     "fragment",
-                    "query::tests::sdk_queries_c_deterministic_proof_fragment",
+                    "query::queries_proof::sdk_queries_c_deterministic_proof_fragment",
                 ),
             },
             "producer": "Run generated C entity and relation CRUD live smoke",
@@ -365,7 +365,7 @@ def test_local_full_suite_emits_fragments_then_compares_queries() -> None:
         "match_runtime::tests::node_direct_cancellation_fragment_is_measured_from_owned_execution",
         "schema-codegen/tests/typescript_acceptance/check.mjs",
         "remote::tests::sdk_queries_rust_deterministic_proof_fragment",
-        "query::tests::sdk_queries_c_deterministic_proof_fragment",
+        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment",
     )
     for emitter_id in emitter_ids:
         assert emitter_id in source

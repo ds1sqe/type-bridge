@@ -677,7 +677,7 @@ jobs:
         run: >-
           cargo test --locked --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-c --lib
-          query::tests::sdk_queries_c_deterministic_proof_fragment
+          query::queries_proof::sdk_queries_c_deterministic_proof_fragment
           -- --exact
 
       - name: Run generated C entity and relation CRUD live smoke

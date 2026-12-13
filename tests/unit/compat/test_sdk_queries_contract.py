@@ -172,18 +172,21 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             "type-bridge-c.query-native-proof": {
                 "sources": [
                     "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-                    "type-bridge-core/crates/c/src/lib.rs",
-                    "type-bridge-core/crates/c/src/query.rs",
+                    "type-bridge-core/crates/c/src/plan_builder/steps.rs",
+                    "type-bridge-core/crates/c/src/query/proxy_connection.rs",
+                    "type-bridge-core/crates/c/src/query/queries_proof.rs",
+                    "type-bridge-core/crates/c/src/runtime.rs",
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                     ("cancellation_remote", "remote_runtime"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                     ("remote_structured_diagnostic", "diagnostic"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                 },
             }

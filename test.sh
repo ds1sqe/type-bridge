@@ -1105,7 +1105,7 @@ run_live_lane() {
                     TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE="$sdk_c_nonce" \
                 cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
                     -p type-bridge-c --lib \
-                    query::tests::sdk_queries_c_deterministic_proof_fragment \
+                    query::queries_proof::sdk_queries_c_deterministic_proof_fragment \
                     -- --exact
         fi
         run_step "compiled generated C17 Person and Membership CRUD lifecycle" \
