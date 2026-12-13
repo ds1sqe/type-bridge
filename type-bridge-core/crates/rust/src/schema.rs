@@ -53,8 +53,13 @@ fn canonical_contract_error(error: type_bridge_contract::diagnostic::Diagnostic)
     Error::from_contract_diagnostic(error)
 }
 
+/// A record the installed projection refuses answers the projection's own
+/// refusal, as in every other SDK; a malformed record is the codec's failure.
 fn canonical_codec_error(error: type_bridge_orm::ProjectedCodecError) -> Error {
     if let Some(diagnostic) = error.record_schema_mismatch() {
+        return Error::from_sdk(diagnostic);
+    }
+    if let type_bridge_orm::ProjectedCodecError::Materialization(diagnostic) = error {
         return Error::from_sdk(diagnostic);
     }
     Error::model_validation(
@@ -2024,5 +2029,44 @@ mod tests {
         assert_eq!(verifications() - start, 3);
         assert!(bare_authority.is_none());
         assert!(!Arc::ptr_eq(&person_first, &bare));
+    }
+
+    /// Ada's stored record breaks her nickname's regex: decoding it answers
+    /// the projection's refusal, as every SDK does, not a codec failure. A
+    /// record the codec cannot read stays the codec's failure.
+    #[test]
+    fn a_refused_record_answers_the_projection_refusal() {
+        use crate::ErrorDetail;
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
+
+        let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let refusal = SdkExecutionDiagnostic::new(
+            ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+            SdkDiagnosticMessage::new("regex").unwrap(),
+        )
+        .try_at(SdkDiagnosticPathSegment::Type(person))
+        .unwrap()
+        .stored_value();
+        let error = canonical_codec_error(refusal.into());
+        assert_eq!(error.code(), ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION);
+        assert_eq!(error.category(), ErrorCategory::Integrity);
+        assert_eq!(
+            error.details().get("rule"),
+            Some(&ErrorDetail::Text("regex_constraint_violation".into()))
+        );
+        assert_eq!(error.path().len(), 1);
+
+        let malformed = canonical_codec_error(
+            type_bridge_contract::diagnostic::Diagnostic::new(
+                ErrorCode::PROJECTED_CODEC_FIELD_SET_MISMATCH,
+                "record fields do not exactly cover the installed projection",
+            )
+            .into(),
+        );
+        assert_eq!(
+            malformed.code(),
+            ErrorCode::CANONICAL_PROJECTED_CODEC_FAILURE
+        );
     }
 }

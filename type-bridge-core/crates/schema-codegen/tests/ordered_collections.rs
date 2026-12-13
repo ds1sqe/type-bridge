@@ -1125,6 +1125,11 @@ rejects(
   "ordered_distinct_duplicate",
   "field",
 );
+rejects(
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "0xa4", tags("first", "INVALID")),
+  "regex_constraint_violation",
+  "field",
+);
 
 const group = read(Local.Group, Local.Group.create({ tag: [Local.Tag.create("group")] }), "0xa3");
 const membership = read(

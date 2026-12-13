@@ -18,9 +18,9 @@ use type_bridge_contract::value::CanonicalValue;
 
 use crate::projected_model::{
     ProjectedAttributeValue, ProjectedCreate, ProjectedReference, ProjectedRolePlayer,
-    ProjectedThing, ProjectionBrand,
+    ProjectedThing, ProjectionBrand, field_path,
 };
-use crate::runtime_projection::InstalledRuntimeProjection;
+use crate::runtime_projection::{InstalledRuntimeProjection, replace_sdk_path};
 
 /// A validated ORM value admitted by the shared canonical record seam.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -395,7 +395,7 @@ pub fn materialize_record(
             installed, r#type, iid, fields, roles,
         )?)),
         ProjectedRecordContent::Reference { reference } => Ok(ProjectedCodecValue::Reference(
-            materialize_reference(installed, reference)?,
+            materialize_reference(installed, reference, false)?,
         )),
         ProjectedRecordContent::StructValue { r#type, members } => {
             let projection = installed
@@ -652,6 +652,7 @@ fn materialize_create(
             .fields()
             .iter()
             .map(|field| (field.token(), field.multiplicity())),
+        false,
     )?;
     if roles.len() != model.create().roles().len() {
         return Err(Diagnostic::new(
@@ -679,7 +680,7 @@ fn materialize_create(
                     )
                     .into());
                 };
-                references.push(materialize_reference(installed, reference)?);
+                references.push(materialize_reference(installed, reference, false)?);
             }
             materialized_roles.push((role.identity().clone(), references));
         }
@@ -718,6 +719,7 @@ fn materialize_snapshot(
             .fields()
             .iter()
             .map(|field| (field.token(), field.multiplicity())),
+        true,
     )?;
     if roles.len() != model.complete_read().roles().len() {
         return Err(Diagnostic::new(
@@ -756,11 +758,13 @@ fn materialize_snapshot(
     )?)
 }
 
+/// `stored` is true for the fields of a stored (snapshot) record.
 fn materialize_fields<'a>(
     installed: &InstalledRuntimeProjection,
     owner: &TypeId,
     fields: &[ProjectedField],
     expected: impl Iterator<Item = (&'a OwnsFactId, ProjectedMultiplicity)>,
+    stored: bool,
 ) -> Result<Vec<(OwnsFactId, Vec<ProjectedAttributeValue>)>, ProjectedCodecError> {
     let expected = expected.collect::<std::collections::BTreeMap<_, _>>();
     if fields.len() != expected.len() {
@@ -781,14 +785,10 @@ fn materialize_fields<'a>(
         })?;
         if let ProjectedMemberValues::Present { collection, values } = field.member() {
             require_collection(*collection, *multiplicity)?;
-            let attribute_type =
-                TypeId::new(TypeKind::Attribute, fact.attribute().label().as_str())?;
             let values = values
                 .iter()
                 .cloned()
-                .map(|value| {
-                    ProjectedAttributeValue::try_new(installed, attribute_type.clone(), value)
-                })
+                .map(|value| field_value(installed, &fact, value, stored))
                 .collect::<Result<Vec<_>, _>>()?;
             output.push((fact, values));
         }
@@ -796,9 +796,32 @@ fn materialize_fields<'a>(
     Ok(output)
 }
 
+/// Brand one value of field `fact`. A value that breaks its attribute's rule
+/// names the field, as any other refusal of a model field does; in a stored
+/// record it is the stored value's refusal, as the record's other rules are.
+fn field_value(
+    installed: &InstalledRuntimeProjection,
+    fact: &OwnsFactId,
+    value: CanonicalValue,
+    stored: bool,
+) -> Result<ProjectedAttributeValue, ProjectedCodecError> {
+    let attribute_type = TypeId::new(TypeKind::Attribute, fact.attribute().label().as_str())?;
+    ProjectedAttributeValue::try_new(installed, attribute_type, value).map_err(|diagnostic| {
+        let diagnostic = replace_sdk_path(diagnostic, field_path(fact.owner(), fact));
+        if stored {
+            diagnostic.stored_value()
+        } else {
+            diagnostic
+        }
+        .into()
+    })
+}
+
+/// `stored` is true for a player reference of a stored (snapshot) record.
 fn materialize_reference(
     installed: &InstalledRuntimeProjection,
     value: &ProjectedRecordReference,
+    stored: bool,
 ) -> Result<ProjectedReference, ProjectedCodecError> {
     let keys = value
         .keys()
@@ -806,12 +829,8 @@ fn materialize_reference(
         .map(|key| {
             let fact =
                 OwnsFactId::new(value.type_id().clone(), key.identity().attribute().clone())?;
-            let attribute_type =
-                TypeId::new(TypeKind::Attribute, fact.attribute().label().as_str())?;
-            Ok((
-                fact,
-                ProjectedAttributeValue::try_new(installed, attribute_type, key.value().clone())?,
-            ))
+            let value = field_value(installed, &fact, key.value().clone(), stored)?;
+            Ok((fact, value))
         })
         .collect::<Result<Vec<_>, ProjectedCodecError>>()?;
     Ok(ProjectedReference::try_new(
@@ -832,11 +851,11 @@ fn materialize_player(
             Ok(ProjectedRolePlayer::try_new_reference_for_hydration(
                 installed,
                 role,
-                materialize_reference(installed, reference)?,
+                materialize_reference(installed, reference, true)?,
             )?)
         }
         ProjectedRecordRolePlayer::Complete { reference, fields } => {
-            let reference = materialize_reference(installed, reference)?;
+            let reference = materialize_reference(installed, reference, true)?;
             let model = installed
                 .projection()
                 .models()
@@ -856,6 +875,7 @@ fn materialize_player(
                     .fields()
                     .iter()
                     .map(|field| (field.token(), field.multiplicity())),
+                true,
             )?;
             Ok(ProjectedRolePlayer::try_new_complete_for_hydration(
                 installed, role, reference, fields,
@@ -906,7 +926,7 @@ mod tests {
         const SCHEMA: &str = r#"format: typebridge.schema/v2
 attributes:
   identifier: { value: string }
-  middle: { value: string }
+  middle: { value: { type: string, regex: "^[a-z]+$" } }
   nickname: { value: string }
 entities:
   person:
@@ -1129,5 +1149,117 @@ structs:
         .unwrap();
         let error = materialize_record(&installed, &incomplete).unwrap_err();
         assert!(error.to_string().contains("exactly cover"));
+    }
+
+    /// Ada's record says her middle name is "Upper", which breaks the
+    /// attribute's regex. Created, it is her input's refusal; stored, it is
+    /// the stored value's refusal, as four nicknames over her three are.
+    /// Both name the field they break.
+    #[test]
+    fn a_record_value_breaking_its_attribute_rule_is_refused_at_its_field() {
+        use type_bridge_contract::error_code::ErrorCategory;
+        use type_bridge_contract::sdk_diagnostic::{
+            SdkDiagnosticDetailValue, SdkDiagnosticPathSegment,
+        };
+
+        let installed = codec_projection();
+        let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let field_id =
+            |name: &str| OwnsFactId::new(person.clone(), AttributeId::new(name).unwrap()).unwrap();
+        let identifier_value = ProjectedAttributeValue::try_new(
+            &installed,
+            TypeId::new(TypeKind::Attribute, "identifier").unwrap(),
+            identifier("ada"),
+        )
+        .unwrap();
+        let ada = ProjectedCreate::try_new(
+            &installed,
+            person.clone(),
+            vec![(field_id("identifier"), vec![identifier_value])],
+            vec![],
+        )
+        .unwrap();
+        let record = record_from_create(&installed, &ada).unwrap();
+        let ProjectedRecordContent::EntityCreate { fields, .. } = record.content() else {
+            panic!("expected entity create record");
+        };
+        let with = |name: &str, values: &[&str]| {
+            let mut fields = fields.clone();
+            let field = fields
+                .iter_mut()
+                .find(|field| field.identity().attribute().label().as_str() == name)
+                .unwrap();
+            *field = ProjectedField::new(
+                field.identity().clone(),
+                ProjectedMemberValues::Present {
+                    collection: ProjectedCollectionMode::Unordered,
+                    values: values.iter().map(|value| identifier(value)).collect(),
+                },
+            );
+            fields
+        };
+        let refusal = |content: ProjectedRecordContent| {
+            let record = ProjectedRecord::try_new(
+                record.semantic_profile().clone(),
+                record.declared_schema_identity().clone(),
+                content,
+            )
+            .unwrap();
+            match materialize_record(&installed, &record).unwrap_err() {
+                ProjectedCodecError::Materialization(diagnostic) => diagnostic,
+                other => panic!("expected a projection refusal, got {other}"),
+            }
+        };
+        let at = |name: &str| {
+            vec![
+                SdkDiagnosticPathSegment::Type(person.clone()),
+                SdkDiagnosticPathSegment::Field(field_id(name)),
+            ]
+        };
+        let rule = |diagnostic: &SdkExecutionDiagnostic| {
+            diagnostic
+                .details()
+                .iter()
+                .find_map(|(key, value)| match value {
+                    SdkDiagnosticDetailValue::Code(code) if key.as_str() == "rule" => {
+                        Some(code.as_str().to_owned())
+                    }
+                    _ => None,
+                })
+        };
+
+        let created = refusal(ProjectedRecordContent::EntityCreate {
+            r#type: person.clone(),
+            fields: with("middle", &["Upper"]),
+        });
+        assert_eq!(created.category(), ErrorCategory::InvalidInput);
+        assert_eq!(created.code(), ErrorCode::REGEX_CONSTRAINT_VIOLATION);
+        assert_eq!(created.path(), at("middle"));
+
+        let stored = |fields| {
+            refusal(ProjectedRecordContent::EntitySnapshot {
+                r#type: person.clone(),
+                iid: "0x01".into(),
+                fields,
+            })
+        };
+        for (name, values, broken) in [
+            (
+                "middle",
+                &["Upper"][..],
+                ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+            ),
+            (
+                "nickname",
+                &["a", "b", "c", "d"][..],
+                ErrorCode::FIELD_CARDINALITY_VIOLATION,
+            ),
+        ] {
+            let refused = stored(with(name, values));
+            assert_eq!(refused.category(), ErrorCategory::Integrity);
+            assert_eq!(refused.code(), ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION);
+            assert_eq!(rule(&refused).as_deref(), Some(broken.as_str()));
+            assert_eq!(refused.path(), at(name));
+        }
     }
 }

@@ -639,7 +639,7 @@ fn stored_value_at(
     )
 }
 
-fn replace_sdk_path(
+pub(crate) fn replace_sdk_path(
     diagnostic: SdkExecutionDiagnostic,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
