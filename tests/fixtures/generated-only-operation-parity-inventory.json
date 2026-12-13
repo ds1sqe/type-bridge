@@ -416,14 +416,11 @@
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "generated_lifecycle_hooks_and_atomic_mutation_batches",
                 ".update_many(typed_update_inputs(vec![",
-                ".delete_many(&typed_iids(&[first_employment_iid, second_employment_iid]))",
+                ".delete_many(&typed_iids(&batch_links",
                 "empty person update batch",
                 "empty relation delete batch",
-                "assert_eq!(value.aliases()[0].value(), expected)",
-                "assert_eq!(partially_matched.input_indexes(), &[0])",
-                "assert_eq!(first_after_commit.aliases()[0].value(), \"matched-update\")"
+                "duplicate_batch_target"
               ]
             }
           ]
@@ -432,7 +429,7 @@
     },
     {
       "id": "lifecycle_hook_ordering_cancellation_and_post_failure",
-      "status": "accepted_live",
+      "status": "removed_in_3_0",
       "required_bindings": [
         "rust"
       ],
@@ -441,20 +438,18 @@
           "surface": "generated_entity_and_relation_manager_hooks",
           "evidence": [
             {
-              "mode": "live",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
+              "mode": "offline",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
               "anchors": [
-                "RecordingLifecycleHook::new(\"second\"",
-                ".only(type_bridge::__legacy::CrudOperation::Update)",
-                ".rejecting(\"cancel-b\")",
-                ".failing_after()",
-                "post-hook failure is non-fatal after atomic update",
-                "relation delete batch with hooks"
+                "const CONSUMER_TESTS: [&str; 13]"
               ]
             }
           ]
         }
-      }
+      },
+      "replacements": [
+        "Application code around db.write and write_transaction step statements; 3.0 has no manager hook registry"
+      ]
     },
     {
       "id": "python_filtered_callback_update_and_filtered_delete",
@@ -567,17 +562,16 @@
           ]
         },
         "rust": {
-          "surface": "generated_transaction_managers_and_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_write_transaction_commit_rollback_and_drop",
-                "multi-operation commit",
+                "multi-statement commit",
                 "explicit rollback",
-                "F4 second read count",
-                "F4 read transaction closes"
+                "a staged read answers at commit"
               ]
             }
           ]
@@ -1313,15 +1307,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_relation_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_plain_inherited_abstract_role_parity",
-                "PlainActivity::new(person.reference())",
-                "participant identifier predicate"
+                "PlainActivity::insert(&person)",
+                "plain activity row"
               ]
             }
           ]
@@ -1363,16 +1357,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_entity_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_unkeyed_entity_iid_lifecycle_and_singular_query",
-                "Counter::new(42)",
-                "singular keyless counter result",
-                "bounded-many keyless counter uses IID ordering"
+                "Counter::insert(42)",
+                "two keyless counters are not one"
               ]
             }
           ]

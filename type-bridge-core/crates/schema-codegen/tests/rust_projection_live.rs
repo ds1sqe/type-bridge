@@ -45,7 +45,7 @@ const SDK_QUERIES_CATALOG_RELATIVE: &str = "tests/contracts/sdk_conformance/quer
 /// The generated live fixture profile when `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE`
 /// is unset; it pairs with TypeDB 3.16.0-rc0, the tested server.
 const DEFAULT_ACCEPTANCE_PROFILE: &str = "typedb-3.13.6/v1";
-const CONSUMER_TESTS: [&str; 15] = [
+const CONSUMER_TESTS: [&str; 13] = [
     "generated_sdk_report_journeys",
     "generated_schema_handshake_and_tokens",
     "generated_entity_crud_batches_and_scalar_domains",
@@ -53,11 +53,9 @@ const CONSUMER_TESTS: [&str; 15] = [
     "generated_inheritance_exact_and_subtype_reads",
     "generated_relation_query_and_remote_lifecycle",
     "generated_one_program_under_direct_and_proxy_connections",
-    "generated_managers_share_direct_and_http_proxy_terminals",
     "generated_integer_keys_and_polymorphic_role_parity",
     "generated_plain_inherited_abstract_role_parity",
     "generated_unkeyed_entity_iid_lifecycle_and_singular_query",
-    "generated_lifecycle_hooks_and_atomic_mutation_batches",
     "generated_write_transaction_commit_rollback_and_drop",
     "sdk_models_data_model_runtime_live",
     "sdk_serialization_live",
@@ -884,9 +882,6 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     assert!(consumer_stdout.contains("F2C-03 public generated relation lifecycle: passed"));
     assert!(consumer_stdout.contains("generated sdk report journeys: passed"));
     assert!(consumer_stdout.contains("F2D public write transaction lifecycle: passed"));
-    assert!(
-        consumer_stdout.contains("generated lifecycle hooks and atomic mutation batches: passed")
-    );
     assert!(consumer_stdout.contains("F3 public generated query lifecycle: passed"));
     assert!(consumer_stdout.contains("F4 public selected/read/remote lifecycle: passed"));
     assert!(consumer_stdout.contains("F5 public relation parity and bounded reachability: passed"));
@@ -960,7 +955,6 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     println!("F2B-03 public generated entity lifecycle: passed");
     println!("F2C-03 public generated relation lifecycle: passed");
     println!("F2D public write transaction lifecycle: passed");
-    println!("generated lifecycle hooks and atomic mutation batches: passed");
     println!("F3 public generated query lifecycle: passed");
     println!("F4 public selected/read/remote lifecycle: passed");
     println!("F5 public relation parity and bounded reachability: passed");

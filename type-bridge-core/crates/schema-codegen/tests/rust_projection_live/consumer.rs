@@ -18,10 +18,29 @@ use type_bridge::value::{
     Decimal as QueryDecimal, Double as QueryDouble, Regex, Text,
 };
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
+use type_bridge::step::{RowStage as _, count, select, sum};
+use type_bridge_generated_schema::*;
 use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
-use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, CounterValue, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
+use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, ContractorCode, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, InteractionActorPlayer, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PersonRef, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
 use type_bridge_generated_schema::{EmploymentNew, InteractionActorRef, MembershipMemberRef, NetworkLinkNew, PersonNew};
 use type_bridge_generated_schema::__legacy::{IntegerCall, IntegerInput, integer_input, qualifying_score};
+
+/// A step insert of a person with every required member set.
+macro_rules! person_insert {
+    ($identifier:expr) => {
+        Person::insert()
+            .identifier($identifier)
+            .score(70)
+            .val_bool(true)
+            .val_constrained(55)
+            .val_date(Date::try_new("2026-08-03").unwrap())
+            .val_datetime(DateTime::try_new("2026-08-03T03:55:00").unwrap())
+            .val_datetime_tz(DateTimeTz::try_new("2026-08-03T03:55:00Z").unwrap())
+            .val_decimal(Decimal::try_new("128.45").unwrap())
+            .val_double(8.14)
+            .val_duration(Duration::try_new("P6D").unwrap())
+    };
+}
 
 fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     assert_eq!(result.count(), 1, "this fixture writes exactly one root");
@@ -38,112 +57,6 @@ struct PersonGraph {
 struct SdkNetworkShape {
     origin: Person,
     participants: Vec<Person>,
-}
-
-#[derive(Clone)]
-struct RecordingLifecycleHook {
-    name: &'static str,
-    events: Arc<Mutex<Vec<String>>>,
-    reject_value: Option<&'static str>,
-    fail_after: bool,
-    only_operation: Option<type_bridge::__legacy::CrudOperation>,
-}
-
-impl RecordingLifecycleHook {
-    fn new(name: &'static str, events: Arc<Mutex<Vec<String>>>) -> Self {
-        Self {
-            name,
-            events,
-            reject_value: None,
-            fail_after: false,
-            only_operation: None,
-        }
-    }
-
-    fn rejecting(mut self, value: &'static str) -> Self {
-        self.reject_value = Some(value);
-        self
-    }
-
-    fn failing_after(mut self) -> Self {
-        self.fail_after = true;
-        self
-    }
-
-    fn only(mut self, operation: type_bridge::__legacy::CrudOperation) -> Self {
-        self.only_operation = Some(operation);
-        self
-    }
-
-    fn input_contains(context: &type_bridge::__legacy::HookContext<'_>, expected: &str) -> bool {
-        context.input().is_some_and(|input| {
-            input.fields().iter().any(|(_, values)| {
-                values
-                    .iter()
-                    .any(|value| value.as_string() == Some(expected))
-            })
-        })
-    }
-}
-
-impl type_bridge::__legacy::LifecycleHook for RecordingLifecycleHook {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn before_operation<'a>(
-        &'a self,
-        context: &'a mut type_bridge::__legacy::HookContext<'_>,
-    ) -> type_bridge::__legacy::HookFuture<
-        'a,
-        std::result::Result<type_bridge::__legacy::PreHookResult, type_bridge::__legacy::HookError>,
-    > {
-        Box::pin(async move {
-            let saw_first = self.name == "first" || context.metadata().contains_key("hook:first");
-            self.events.lock().expect("hook event lock").push(format!(
-                "pre:{}:{:?}:first={saw_first}",
-                self.name,
-                context.operation()
-            ));
-            context.set_metadata(format!("hook:{}", self.name), true);
-            if self
-                .reject_value
-                .is_some_and(|value| Self::input_contains(context, value))
-            {
-                return Ok(type_bridge::__legacy::PreHookResult::Reject {
-                    reason: format!("{} rejected generated input", self.name),
-                });
-            }
-            Ok(type_bridge::__legacy::PreHookResult::Continue)
-        })
-    }
-
-    fn after_operation<'a>(
-        &'a self,
-        context: &'a type_bridge::__legacy::HookContext<'_>,
-    ) -> type_bridge::__legacy::HookFuture<'a, std::result::Result<(), type_bridge::__legacy::HookError>> {
-        Box::pin(async move {
-            let saw_both = context.metadata().contains_key("hook:first")
-                && context.metadata().contains_key("hook:second");
-            self.events.lock().expect("hook event lock").push(format!(
-                "post:{}:{:?}:both={saw_both}",
-                self.name,
-                context.operation()
-            ));
-            if self.fail_after {
-                return Err(type_bridge::__legacy::HookError::Internal {
-                    hook_name: self.name.to_owned(),
-                    source: Box::new(std::io::Error::other("expected post-hook failure")),
-                });
-            }
-            Ok(())
-        })
-    }
-
-    fn should_run(&self, context: &type_bridge::__legacy::HookContext<'_>) -> bool {
-        self.only_operation
-            .is_none_or(|operation| operation == context.operation())
-    }
 }
 
 static PLAN_WITNESS: Mutex<Option<Value>> = Mutex::new(None);
@@ -293,27 +206,6 @@ impl ProxyExchange for HttpTransport {
                 .map_err(transport_error)?
                 .to_vec())
         })
-    }
-}
-
-struct ManagerCaptureTransport {
-    inner: HttpTransport,
-    requests: Arc<Mutex<Vec<Vec<u8>>>>,
-}
-
-impl ProxyExchange for ManagerCaptureTransport {
-    fn capabilities(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + '_>> {
-        self.inner.capabilities()
-    }
-
-    fn exchange<'a>(
-        &'a self,
-        request: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>> {
-        self.requests.lock().unwrap().push(request.to_vec());
-        self.inner.exchange(request)
     }
 }
 
@@ -2090,13 +1982,9 @@ async fn sdk_queries_remote_cancellation(
     let before_cancellation = AnswerCancellation::default();
     before_cancellation.cancel();
     let exchanges_before = exchange_count.load(Ordering::SeqCst);
-    let mut before_session = remote
-        .query_with_resources(QueryExecutionResourceLimits::default(), before_cancellation);
-    let before_person = before_session
-        .exact::<Person>();
-    let before_result = before_session
-        .select(before_person)
-        .count()
+    let before_result = remote
+        .with_cancellation(before_cancellation)
+        .read(Person::all().count())
         .await;
     let before_partial_result = before_result.is_ok();
     let before_error = before_result.expect_err("queries pre-cancelled remote query must fail");
@@ -2123,13 +2011,9 @@ async fn sdk_queries_remote_cancellation(
     .expect("queries decode-cancel remote connects")
     .with_schema(SCHEMA)
     .expect("queries decode-cancel remote schema binds");
-    let mut decode_session = decode_remote
-        .query_with_resources(QueryExecutionResourceLimits::default(), decode_cancellation);
-    let decode_person = decode_session
-        .exact::<Person>();
-    let decode_result = decode_session
-        .select(decode_person)
-        .count()
+    let decode_result = decode_remote
+        .with_cancellation(decode_cancellation)
+        .read(Person::all().count())
         .await;
     let decode_partial_result = decode_result.is_ok();
     let decode_error = decode_result.expect_err("queries remote decode cancellation must fail");
@@ -4912,127 +4796,48 @@ fn direct_connection_policy() -> DirectConnectionPolicy {
 
 /// One query program; the connection is the only thing that differs.
 async fn one_program(connection: &Connection<AppSchema>) -> Value {
-    let mut session = connection.query();
-    let person = session.exact::<Person>();
-    let member = session.exact::<Person>();
-    let employment = session
-        .exact::<Employment>();
-    let identifier = person.field(Person::IDENTIFIER);
-    let score = person.field(Person::SCORE);
-    let people = session
-        .select(person)
-        .where_(identifier.starts_with(Text::new("p-6").expect("one-program prefix")));
+    let people = Person::where_(Person::IDENTIFIER.starts_with("p-6"));
+    let sorted = || people.clone().sort(Person::IDENTIFIER);
     let iids = |values: &[Person]| {
         values
             .iter()
             .map(|value| value.iid().as_str().to_owned())
             .collect::<Vec<_>>()
     };
-    let rows = people
-        .sort(identifier.asc())
-        .rows(RowsOptions::new(10))
-        .await
-        .expect("one-program rows");
-    let first = people
-        .sort(identifier.asc())
-        .first()
+    let rows = connection.read(sorted().limit(10)).await.expect("one-program rows");
+    let first = connection
+        .read(sorted().first())
         .await
         .expect("one-program first")
         .expect("one-program first row");
-    let page = people
-        .sort(identifier.asc())
-        .page_by(person, PageOptions::new(1).include_total(true))
-        .await
-        .expect("one-program page");
-    let totals: (u64, i64) = people
-        .reduce((aggregate::count(person), score.sum()))
+    let (count, score): (u64, i64) = connection
+        .read(people.clone().reduce((count(), sum(Person::SCORE))))
         .await
         .expect("one-program aggregate");
-    let employed = session
-        .select(employment)
-        .matching(member)
-        .where_(
-            employment.role(Employment::EMPLOYEE).links(member)
-                & member
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new("p-600").expect("one-program employee key")),
-        )
-        .one()
+    let employed = connection
+        .read(Employment::where_(Employment::EMPLOYEE.eq(&Person::get("p-600"))).one())
         .await
         .expect("one-program employment");
-    let observed = json!({
+    json!({
         "rows": iids(&rows),
         "first": first.iid().as_str(),
-        "page": [iids(page.items()), page.total()],
-        "count": people.count().await.expect("one-program count"),
-        "exists": people.exists().await.expect("one-program exists"),
-        "aggregate": [totals.0, totals.1],
+        "count": connection.read(people.clone().count()).await.expect("one-program count"),
+        "aggregate": [count, score],
         "employment": employed.iid().as_str(),
-    });
-    drop(people);
-    drop(session);
-
-    // A limit refusal belongs to the program too: its category, code, path,
-    // and details are the same on every connection.
-    let mut limited = connection
-        .query_with_resources(zero_role_players(), AnswerCancellation::default());
-    let mut observed = observed;
-    observed["limit_refusal"] = role_player_refusal(&mut limited, employed.iid().as_str()).await;
-    observed
-}
-
-fn zero_role_players() -> QueryExecutionResourceLimits {
-    QueryExecutionResourceLimits {
-        role_players: 0,
-        ..QueryExecutionResourceLimits::default()
-    }
-}
-
-/// The refusal of hydrating one employment under a zero role-player budget.
-async fn role_player_refusal(
-    session: &mut QuerySession<'_, AppSchema>,
-    employment_iid: &str,
-) -> Value {
-    let employment = session
-        .exact::<Employment>();
-    let error = session
-        .select(employment)
-        .where_(employment.iid(&type_bridge::Iid::new(employment_iid).unwrap()))
-        .one()
-        .await
-        .expect_err("a zero role-player budget refuses a hydrated relation");
-    assert_eq!(error.category(), ErrorCategory::ResourceLimit);
-    json!({
-        "category": error.category().as_str(),
-        "code": error.code().as_str(),
-        "path": format!("{:?}", error.path()),
-        "details": format!("{:?}", error.details()),
     })
 }
 
 #[tokio::test]
 async fn generated_one_program_under_direct_and_proxy_connections() {
     let db = database().await;
-    let workers = [
-        one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-600", "one-program-a"))
-                .await
-                .expect("one-program person a"),
-        ),
-        one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("p-601", "one-program-b"))
-                .await
-                .expect("one-program person b"),
-        ),
-    ];
-    let employment = one_written(
-        db.relations::<Employment>()
-            .insert(Employment::new(workers[0].reference()))
-            .await
-            .expect("one-program employment insert"),
-    );
+    let worker = Person::get("p-600");
+    let employments = Employment::where_(Employment::EMPLOYEE.eq(&worker));
+    db.write(person_insert!("p-600").one()).await.expect("one-program person a");
+    db.write(person_insert!("p-601").one()).await.expect("one-program person b");
+    let employment = db
+        .write(Employment::insert(&worker).one())
+        .await
+        .expect("one-program employment insert");
 
     let direct = SCHEMA
         .connect(direct_connection_policy())
@@ -5040,9 +4845,8 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
         .expect("direct connection opens");
     assert!(matches!(direct, Connection::Direct(_)));
     let remote_url = env::var("TYPE_BRIDGE_REMOTE_URL").expect("proxy server URL");
-    let proxy_policy = || ProxyConnectionPolicy::new(ProxyEndpoint::new(remote_url.clone()));
     let proxy = SCHEMA
-        .connect(proxy_policy())
+        .connect(ProxyConnectionPolicy::new(ProxyEndpoint::new(remote_url)))
         .await
         .expect("proxy connection opens");
     assert!(matches!(proxy, Connection::Proxy(_)));
@@ -5051,297 +4855,24 @@ async fn generated_one_program_under_direct_and_proxy_connections() {
     assert_eq!(direct_observed["employment"], employment.iid().as_str());
     assert_eq!(direct_observed["count"], 2);
     assert_eq!(one_program(&proxy).await, direct_observed);
-    // A typed terminal sees the earlier write on the same commit snapshot.
+    // A read staged after a write sees it on the same commit.
     for (connection, score) in [(&direct, 91_i64), (&proxy, 92_i64)] {
-        let mut tx = match connection {
-            Connection::Direct(database) => database.transaction(Default::default()),
-            Connection::Proxy(database) => database
-                .transaction(Default::default())
-                .await
-                .expect("staged proxy transaction"),
-        };
-        let mut builder = type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new();
-        let person = builder.exact::<Person>();
-        let identifier = builder.field(person, Person::IDENTIFIER);
-        builder.where_(identifier.eq("p-600".to_owned()));
-        builder.update(person, Person::SCORE, score);
-        let write = builder.build(&SCHEMA).expect("staged update plan");
-        tx.stage(&write).expect("queue write");
-        let pending: type_bridge::__legacy::query::Pending<Person> = {
-            let mut session = tx.query();
-            let person = session.exact::<Person>();
-            session
-                .select(person)
-                .where_(
-                    person
-                        .field(Person::IDENTIFIER)
-                        .eq(Identifier::new("p-600").unwrap()),
-                )
-                .one()
-                .await
-                .expect("queue typed read")
-        };
-        assert!(pending.result().is_err());
+        let mut tx = connection.write_transaction().await.expect("write transaction");
+        tx.stage(worker.clone().set(Person::SCORE, score).count())
+            .expect("queue write");
+        let read = tx.stage(worker.clone().one()).expect("queue typed read");
+        assert!(read.result().is_err(), "a staged read answers at commit");
         tx.commit().await.expect("staged write and read commit");
-        assert_eq!(
-            *pending.result().expect("staged person").score().value(),
-            score
-        );
+        assert_eq!(*read.result().expect("staged person").score().value(), score);
     }
     drop(proxy);
     drop(direct);
 
-    // The connection's answer ceiling binds a session that asks for the
-    // defaults: the zero role-player budget, set only on the connection,
-    // refuses the same way on both transports.
-    let ceilinged = [
-        SCHEMA
-            .connect(direct_connection_policy().answer_limits(zero_role_players()))
-            .await
-            .expect("ceilinged direct connection opens"),
-        SCHEMA
-            .connect(proxy_policy().answer_limits(zero_role_players()))
-            .await
-            .expect("ceilinged proxy connection opens"),
-    ];
-    for connection in &ceilinged {
-        let mut session = connection.query();
-        assert_eq!(
-            role_player_refusal(&mut session, employment.iid().as_str()).await,
-            direct_observed["limit_refusal"],
-            "a session must not exceed its connection's answer ceiling"
-        );
-    }
-    drop(ceilinged);
-
-    db.relations::<Employment>()
-        .delete(employment.iid())
+    db.write(employments.delete().count()).await.expect("one-program employment cleanup");
+    db.write(Person::where_(Person::IDENTIFIER.starts_with("p-6")).delete().count())
         .await
-        .expect("one-program employment cleanup");
-    for worker in &workers {
-        db.entities::<Person>()
-            .delete(worker.iid())
-            .await
-            .expect("one-program person cleanup");
-    }
+        .expect("one-program person cleanup");
     println!("05.5 one program under direct and proxy connections: passed");
-}
-
-async fn manager_program(
-    connection: &Connection<AppSchema>,
-    workers: &[Person; 2],
-    exchanges: Option<&AtomicUsize>,
-) -> Value {
-    let before_empty = exchanges.map_or(0, |counter| counter.load(Ordering::SeqCst));
-    let empty = connection
-        .relations::<Membership>()
-        .put_many(Vec::<<Membership as type_bridge::__codegen::CompleteModel>::Create>::new())
-        .await
-        .unwrap();
-    assert_eq!(empty.count(), 0);
-    assert!(empty.items().is_empty());
-    assert!(empty.input_indexes().is_empty());
-    if let Some(counter) = exchanges {
-        assert_eq!(counter.load(Ordering::SeqCst), before_empty);
-    }
-    macro_rules! exercise {
-        ($manager:expr, $field:expr, $label:expr, $make:expr, $observe:expr) => {{
-            let manager = $manager;
-            let make = $make;
-            let observe = $observe;
-            let base = exchanges.map_or(0, |counter| counter.load(Ordering::SeqCst));
-            let mut calls = 0;
-            macro_rules! terminal {
-                ($call:expr) => {{
-                    let result = $call.await.unwrap_or_else(|error| panic!("{}: {error:?}", stringify!($call)));
-                    calls += 1;
-                    if let Some(counter) = exchanges {
-                        assert_eq!(counter.load(Ordering::SeqCst), base + calls, "{}", stringify!($call));
-                    }
-                    result
-                }};
-            }
-            let baseline = terminal!(manager.all()).len();
-            assert_eq!(terminal!(manager.count()), baseline as u64);
-            assert!(terminal!(manager.get_by_iid(&type_bridge::Iid::new("0xffff").unwrap())).is_none());
-            assert_eq!(terminal!(manager.filter().unwrap().all()).len(), baseline);
-            let absent = manager.where_($field, ProjectedManagerComparison::Eq,
-                &Identifier::new(format!("manager-absent-{}", $label)).unwrap()).unwrap();
-            assert!(terminal!(absent.first()).is_none());
-            assert_eq!(terminal!(manager.filter().unwrap().count()), baseline as u64);
-            assert_eq!(terminal!(manager.filter().unwrap().exists()), baseline != 0);
-            let subtype_count = terminal!(manager.subtypes().all()).len();
-            assert_eq!(terminal!(manager.subtypes().count()), subtype_count as u64);
-            assert!(terminal!(manager.subtypes().get_by_iid(&type_bridge::Iid::new("0xffff").unwrap())).is_none());
-
-            let inserted = one_written(terminal!(manager.insert(make("a", "insert"))));
-            let first_iid = inserted.iid().as_str().to_owned();
-            assert_eq!(observe(&inserted), "insert");
-            let put = one_written(terminal!(manager.put(make("a", "put"))));
-            assert_eq!(put.iid().as_str(), first_iid);
-            assert_eq!(observe(&put), "put");
-            let updated = one_written(terminal!(manager.update(&type_bridge::Iid::new(&first_iid).unwrap(), make("a", "update"))));
-            assert_eq!(updated.iid().as_str(), first_iid);
-            assert_eq!(observe(&updated), "update");
-            terminal!(manager.delete(&type_bridge::Iid::new(&first_iid).unwrap()));
-            let many = terminal!(manager.insert_many(["b", "c", "d"].map(|key| make(key, "many-insert")).to_vec()));
-            assert_eq!(many.items().len(), 3);
-            let iids = many.items().iter().zip(many.input_indexes()).map(|(item, index)| {
-                assert_eq!(observe(item), "many-insert");
-                (*index, item.iid().as_str().to_owned())
-            }).collect::<BTreeMap<_, _>>();
-            assert_eq!(iids.keys().copied().collect::<Vec<_>>(), [0, 1, 2]);
-            let put_many = terminal!(manager.put_many(["b", "c", "d"].map(|key| make(key, "many-put")).to_vec()));
-            assert_eq!(put_many.items().len(), 3);
-            for (item, index) in put_many.items().iter().zip(put_many.input_indexes()) {
-                assert_eq!(item.iid().as_str(), iids[index]);
-                assert_eq!(observe(item), "many-put");
-            }
-            let update_many = terminal!(manager.update_many(typed_update_inputs(["b", "c", "d"].iter().enumerate()
-                .map(|(index, key)| (iids[&index].clone(), make(key, "many-update"))).collect())));
-            assert_eq!(update_many.items().len(), 3);
-            for (item, index) in update_many.items().iter().zip(update_many.input_indexes()) {
-                assert_eq!(item.iid().as_str(), iids[index]);
-                assert_eq!(observe(item), "many-update");
-            }
-            terminal!(manager.delete_many(&typed_iids(&[iids[&0].clone()])));
-            let deleted = one_written(terminal!(manager.delete_returning(&type_bridge::Iid::new(&iids[&1]).unwrap())));
-            assert_eq!(deleted.iid().as_str(), iids[&1]);
-            assert_eq!(observe(&deleted), "many-update");
-            let deleted_many = terminal!(manager.delete_many_returning(&typed_iids(&[iids[&2].clone()])));
-            assert_eq!(deleted_many.items().len(), 1);
-            assert_eq!(deleted_many.input_indexes(), [0]);
-            assert_eq!(deleted_many.items()[0].iid().as_str(), iids[&2]);
-            assert_eq!(observe(&deleted_many.items()[0]), "many-update");
-            assert_eq!(calls, 20);
-            json!({"model": $label, "baseline": baseline, "subtypes": subtype_count,
-                "terminals": calls, "batch_count": 3, "delete_snapshots": 2})
-        }};
-    }
-    let people = exercise!(
-        connection.entities::<Person>(),
-        Person::IDENTIFIER,
-        "person",
-        |key: &str, version: &str| ownership_edge_person_input(
-            &format!("manager-person-{key}"),
-            &[&format!("manager-alias-{key}")],
-            Some(version)
-        ),
-        |person: &Person| person.nickname().unwrap().value().clone()
-    );
-    let links = exercise!(
-        connection.relations::<NetworkLink>(),
-        NetworkLink::IDENTIFIER,
-        "network-link",
-        |key: &str, version: &str| NetworkLink::new().identifier(Identifier::new(format!("manager-link-{key}")).unwrap()).destination(PersonRef::from_key(workers[1].identifier().clone()).unwrap()).origin(PersonRef::from_key(workers[0].identifier().clone()).unwrap()).nickname(Nickname::new(version.to_owned()).unwrap()).participant(vec![
-                PersonRef::from_key(workers[0].identifier().clone()).unwrap(),
-                PersonRef::from_key(workers[1].identifier().clone()).unwrap()
-            ]),
-        |link: &NetworkLink| {
-            assert_eq!(link.participant().len(), 2);
-            link.nickname().unwrap().value().clone()
-        }
-    );
-    json!([people, links])
-}
-
-#[tokio::test]
-async fn generated_managers_share_direct_and_http_proxy_terminals() {
-    let db = database().await;
-    let workers = [
-        one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("manager-seed-a", "manager-seed-a"))
-                .await
-                .unwrap(),
-        ),
-        one_written(
-            db.entities::<Person>()
-                .insert(relation_person_input("manager-seed-b", "manager-seed-b"))
-                .await
-                .unwrap(),
-        ),
-    ];
-    let direct = SCHEMA.connect(direct_connection_policy()).await.unwrap();
-    let exchanges = Arc::new(AtomicUsize::new(0));
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let proxy = SCHEMA
-        .connect(ProxyConnectionPolicy::with_exchange(
-            ManagerCaptureTransport {
-                inner: HttpTransport::recording(
-                    env::var("TYPE_BRIDGE_REMOTE_URL").unwrap(),
-                    Arc::clone(&exchanges),
-                ),
-                requests: Arc::clone(&requests),
-            },
-        ))
-        .await
-        .unwrap();
-    let trace = env::var_os("SMOKE_TRACE_FILE").map(|path| {
-        let path = PathBuf::from(path);
-        let start = fs::read_to_string(&path).unwrap().lines().count();
-        (path, start)
-    });
-    let direct_results = manager_program(&direct, &workers, None).await;
-    assert_eq!(
-        manager_program(&proxy, &workers, Some(&exchanges)).await,
-        direct_results
-    );
-    assert_eq!(exchanges.load(Ordering::SeqCst), 40);
-    let captured = requests.lock().unwrap();
-    assert_eq!(captured.len(), 40);
-    // Each model runs 20 terminals, one plan each: updates carry no key check.
-    for request in captured.iter() {
-        let value: Value = serde_json::from_slice(request).unwrap();
-        assert_eq!(value["plans"].as_array().unwrap().len(), 1);
-    }
-    drop(captured);
-    if let Some((path, start)) = trace {
-        let data = fs::read_to_string(path).unwrap();
-        let events = data
-            .lines()
-            .skip(start)
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .collect::<Vec<_>>();
-        let requests = events
-            .iter()
-            .filter(|event| event["event"] == "request")
-            .collect::<Vec<_>>();
-        assert_eq!(requests.len(), 40);
-        let mut writes = 0;
-        for request in requests {
-            let id = &request["id"];
-            let plans = events
-                .iter()
-                .filter(|event| event["event"] == "plan" && event["id"] == *id)
-                .collect::<Vec<_>>();
-            assert_eq!(plans.len(), 1);
-            assert_eq!(plans[0]["index"], 0);
-            assert_eq!(plans[0]["result_refs"], 0);
-            let commits = events
-                .iter()
-                .filter(|event| event["event"] == "commit" && event["id"] == *id)
-                .collect::<Vec<_>>();
-            assert_eq!(commits.len(), 1);
-            assert_eq!(commits[0]["committed"], true);
-            assert_eq!(commits[0]["code"], "ok");
-            if plans.iter().any(|plan| plan["writes"] == true) {
-                writes += 1;
-                assert_eq!(commits[0]["kind"], "write");
-            } else {
-                assert_eq!(commits[0]["kind"], "read");
-            }
-        }
-        assert_eq!(writes, 20);
-    }
-    drop(proxy);
-    drop(direct);
-    for worker in workers {
-        db.entities::<Person>().delete(worker.iid()).await.unwrap();
-    }
-    println!(
-        "06.6 generated managers: 20 entity and 20 relation terminals, direct/HTTP proxy, one exchange each: passed"
-    );
 }
 
 #[tokio::test]
@@ -5620,520 +5151,109 @@ async fn generated_integer_keys_and_polymorphic_role_parity() {
 #[tokio::test]
 async fn generated_plain_inherited_abstract_role_parity() {
     let db = database().await;
-    let person_baseline = db
-        .entities::<Person>()
-        .count()
+    let person = Person::get("plain-activity-person");
+    let activities = PlainActivity::where_(PlainActivity::PARTICIPANT.eq(&person));
+    let written = db
+        .write(person_insert!("plain-activity-person").one())
         .await
-        .expect("person baseline");
-    let activity_baseline = db
-        .relations::<PlainActivity>()
-        .count()
+        .expect("plain activity participant insert");
+    let activity = db
+        .write(PlainActivity::insert(&person).one())
         .await
-        .expect("plain activity baseline");
+        .expect("plain activity insert");
 
-    let person = one_written(
-        db.entities::<Person>()
-            .insert(ownership_edge_person_input(
-                "plain-activity-person",
-                &["plain-activity-person"],
-                Some("plain-activity-participant"),
-            ))
-            .await
-            .expect("plain activity participant insert"),
-    );
-    let activity = one_written(
-        db.relations::<PlainActivity>()
-            .insert(
-                PlainActivity::new(person.reference()),
-            )
-            .await
-            .expect("plain activity insert"),
-    );
-    assert_eq!(activity.participant().iid().as_str(), person.iid().as_str());
-
-    let stored = db
-        .relations::<PlainActivity>()
-        .get_by_iid(activity.iid())
+    // The participant role is declared on an abstract ancestor; the
+    // relation still reads back through its concrete player.
+    let (queried_activity, queried_participant) = db
+        .read(select((&activities, &person)).one())
         .await
-        .expect("plain activity lookup")
-        .expect("plain activity exists");
-    assert_eq!(stored.participant().iid().as_str(), person.iid().as_str());
+        .expect("plain activity row");
+    assert_eq!(queried_activity.iid(), activity.iid());
+    assert_eq!(queried_participant.iid(), written.iid());
 
-    {
-        let mut session = db.query();
-        let activity_binding = session.exact::<PlainActivity>();
-        let participant = session.exact::<Person>();
-        let (queried_activity, queried_participant) = session
-            .select((activity_binding, participant))
-            .where_(
-                activity_binding
-                    .role(PlainActivity::PARTICIPANT)
-                    .links(participant)
-                    & participant
-                        .field(Person::IDENTIFIER)
-                        .eq(Identifier::new("plain-activity-person")
-                            .expect("participant identifier predicate")),
-            )
-            .one()
-            .await
-            .expect("plain activity row");
-        assert_eq!(queried_activity.iid().as_str(), activity.iid().as_str());
-        assert_eq!(queried_participant.iid().as_str(), person.iid().as_str());
-    }
-
-    db.relations::<PlainActivity>()
-        .delete(activity.iid())
-        .await
-        .expect("plain activity cleanup");
-    db.entities::<Person>()
-        .delete(person.iid())
-        .await
-        .expect("plain activity participant cleanup");
-    assert_eq!(
-        db.entities::<Person>().count().await.unwrap(),
-        person_baseline
-    );
-    assert_eq!(
-        db.relations::<PlainActivity>().count().await.unwrap(),
-        activity_baseline
-    );
+    db.write(activities.delete().count()).await.expect("plain activity cleanup");
+    db.write(person.delete().count()).await.expect("plain activity participant cleanup");
+    assert_eq!(db.read(activities.count()).await.unwrap(), 0);
     println!("generated plain-inherited abstract role parity: passed");
 }
 
 #[tokio::test]
 async fn generated_unkeyed_entity_iid_lifecycle_and_singular_query() {
     let db = database().await;
-    let baseline = db
-        .entities::<Counter>()
-        .count()
+    let forty_two = Counter::where_(Counter::COUNTER_VALUE.eq(42));
+    let counter = db
+        .write(Counter::insert(42).one())
         .await
-        .expect("counter baseline");
-    let counter = one_written(
-        db.entities::<Counter>()
-            .insert(
-                Counter::new(42),
-            )
-            .await
-            .expect("counter insert"),
-    );
-    assert!(!counter.iid().as_str().is_empty());
+        .expect("counter insert");
     assert_eq!(counter.counter_value().value(), &42);
 
     let stored = db
-        .entities::<Counter>()
-        .get_by_iid(counter.iid())
+        .read(Counter::all().where_iid(counter.iid()).one())
         .await
-        .expect("counter exact read")
-        .expect("counter exists");
-    assert_eq!(stored.iid().as_str(), counter.iid().as_str());
-    assert_eq!(stored.counter_value().value(), &42);
+        .expect("counter iid read");
+    assert_eq!(stored, counter);
+    assert_eq!(db.read(forty_two.clone().one()).await.unwrap(), counter);
 
-    {
-        let mut session = db.query();
-        let binding = session.exact::<Counter>();
-        let query = session
-            .select(binding)
-            .where_(
-                binding
-                    .field(Counter::COUNTER_VALUE)
-                    .eq(CounterValue::new(42).expect("counter predicate")),
-            );
-        let queried = query
-            .clone()
-            .one()
-            .await
-            .expect("singular keyless counter result");
-        assert_eq!(queried.iid().as_str(), counter.iid().as_str());
-        let duplicate = one_written(
-            db.entities::<Counter>()
-                .insert(Counter::new(42))
-                .await
-                .expect("second keyless counter"),
-        );
-        let bounded = query
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("bounded-many keyless counter uses IID ordering");
-        let mut expected_iids = vec![counter.iid().as_str(), duplicate.iid().as_str()];
-        expected_iids.sort();
-        assert_eq!(
-            bounded.iter().map(|item| item.iid().as_str()).collect::<Vec<_>>(),
-            expected_iids
-        );
-        let repeated = query.rows(RowsOptions::new(2)).await.unwrap();
-        assert_eq!(
-            repeated.iter().map(|item| item.iid().as_str()).collect::<Vec<_>>(),
-            expected_iids
-        );
-        db.entities::<Counter>().delete(duplicate.iid()).await.unwrap();
-    }
+    // A keyless model has no identity but its iid: an equal second
+    // counter is a second thing, and a singular read refuses the pair.
+    let duplicate = db
+        .write(Counter::insert(42).one())
+        .await
+        .expect("second keyless counter");
+    assert_ne!(duplicate.iid(), counter.iid());
+    let mut both = db
+        .read(forty_two.clone().limit(2))
+        .await
+        .expect("two keyless counters");
+    both.sort_by(|a, b| a.iid().as_str().cmp(b.iid().as_str()));
+    let mut expected = vec![counter.clone(), duplicate.clone()];
+    expected.sort_by(|a, b| a.iid().as_str().cmp(b.iid().as_str()));
+    assert_eq!(both, expected);
+    db.read(forty_two.clone().one())
+        .await
+        .expect_err("two keyless counters are not one");
 
-    db.entities::<Counter>()
-        .delete(counter.iid())
+    db.write(Counter::all().where_iids([counter.iid(), duplicate.iid()]).delete().count())
         .await
         .expect("counter cleanup");
-    assert_eq!(db.entities::<Counter>().count().await.unwrap(), baseline);
+    assert_eq!(db.read(forty_two.count()).await.unwrap(), 0);
     println!("generated unkeyed entity IID lifecycle and singular query: passed");
-}
-
-#[tokio::test]
-async fn generated_lifecycle_hooks_and_atomic_mutation_batches() {
-    let db = database().await;
-    let person_baseline = db
-        .entities::<Person>()
-        .count()
-        .await
-        .expect("hook parity person baseline");
-    let employment_baseline = db
-        .relations::<Employment>()
-        .count()
-        .await
-        .expect("hook parity employment baseline");
-
-    let people = db
-        .entities::<Person>()
-        .insert_many(vec![
-            relation_person_input("p-400", "original-a"),
-            relation_person_input("p-401", "original-b"),
-            relation_person_input("p-402", "removed-control"),
-        ])
-        .await
-        .expect("hook parity people insert")
-        .into_items();
-    let first_iid = people[0].iid().as_str().to_owned();
-    let second_iid = people[1].iid().as_str().to_owned();
-    let absent_iid = people[2].iid().as_str().to_owned();
-    db.entities::<Person>()
-        .delete(&type_bridge::Iid::new(&absent_iid).unwrap())
-        .await
-        .expect("hook parity control removal");
-
-    let filtered_events = Arc::new(Mutex::new(Vec::new()));
-    let mut operation_filtered = db.entities::<Person>();
-    operation_filtered.add_hook(Arc::new(
-        RecordingLifecycleHook::new("update-only", Arc::clone(&filtered_events))
-            .only(type_bridge::__legacy::CrudOperation::Update),
-    ));
-    one_written(
-        operation_filtered
-            .put(relation_person_input("p-400", "original-a"))
-            .await
-            .expect("operation-filtered hook skips put"),
-    );
-    assert!(filtered_events.lock().expect("hook event lock").is_empty());
-    one_written(
-        operation_filtered
-            .update(&type_bridge::Iid::new(&first_iid).unwrap(), relation_person_input("p-400", "original-a"))
-            .await
-            .expect("operation-filtered hook runs update"),
-    );
-    assert_eq!(
-        filtered_events.lock().expect("hook event lock").as_slice(),
-        [
-            "pre:update-only:Update:first=false",
-            "post:update-only:Update:both=false",
-        ]
-    );
-
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let mut rejecting = db.entities::<Person>();
-    rejecting.add_hook(Arc::new(RecordingLifecycleHook::new(
-        "first",
-        Arc::clone(&events),
-    )));
-    rejecting.add_hook(Arc::new(
-        RecordingLifecycleHook::new("second", Arc::clone(&events)).rejecting("cancel-b"),
-    ));
-    let rejected = rejecting
-        .update_many(typed_update_inputs(vec![
-            (
-                first_iid.clone(),
-                relation_person_input("p-400", "would-change-a"),
-            ),
-            (
-                second_iid.clone(),
-                relation_person_input("p-401", "cancel-b"),
-            ),
-        ]))
-        .await;
-    let error = match rejected {
-        Ok(_) => panic!("second generated pre-hook must cancel the whole batch"),
-        Err(error) => error,
-    };
-    assert_eq!(error.code(), type_bridge::ErrorCode::LIFECYCLE_HOOK_REJECTED);
-    assert_eq!(
-        events.lock().expect("hook event lock").as_slice(),
-        [
-            "pre:first:Update:first=true",
-            "pre:second:Update:first=true",
-            "pre:first:Update:first=true",
-            "pre:second:Update:first=true",
-        ]
-    );
-    for (iid, expected) in [(&first_iid, "original-a"), (&second_iid, "original-b")] {
-        let value = db
-            .entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(iid).unwrap())
-            .await
-            .expect("cancelled hook parity read")
-            .expect("cancelled hook parity person exists");
-        assert_eq!(value.aliases()[0].value(), expected);
-    }
-
-    let partially_matched = db
-        .entities::<Person>()
-        .update_many(typed_update_inputs(vec![
-            (
-                first_iid.clone(),
-                relation_person_input("p-400", "matched-update"),
-            ),
-            (absent_iid.clone(), relation_person_input("p-402", "absent")),
-        ]))
-        .await
-        .expect("a missing input does not discard matched writes");
-    assert_eq!(partially_matched.count(), 1);
-    assert_eq!(partially_matched.input_indexes(), &[0]);
-    assert_eq!(partially_matched.items()[0].iid().as_str(), first_iid);
-    assert_eq!(
-        partially_matched.items()[0].aliases()[0].value(),
-        "matched-update"
-    );
-    let first_after_commit = db
-        .entities::<Person>()
-        .get_by_iid(&type_bridge::Iid::new(&first_iid).unwrap())
-        .await
-        .expect("partial-match durable read")
-        .expect("matched person survives commit");
-    assert_eq!(first_after_commit.aliases()[0].value(), "matched-update");
-
-    events.lock().expect("hook event lock").clear();
-    let mut hooked = db.entities::<Person>();
-    hooked.add_hook(Arc::new(RecordingLifecycleHook::new(
-        "first",
-        Arc::clone(&events),
-    )));
-    hooked.add_hook(Arc::new(
-        RecordingLifecycleHook::new("second", Arc::clone(&events)).failing_after(),
-    ));
-    let updated = hooked
-        .update_many(typed_update_inputs(vec![
-            (
-                first_iid.clone(),
-                relation_person_input("p-400", "updated-a"),
-            ),
-            (
-                second_iid.clone(),
-                relation_person_input("p-401", "updated-b"),
-            ),
-        ]))
-        .await
-        .expect("post-hook failure is non-fatal after atomic update")
-        .into_items();
-    assert_eq!(updated[0].aliases()[0].value(), "updated-a");
-    assert_eq!(updated[1].aliases()[0].value(), "updated-b");
-    assert_eq!(
-        events.lock().expect("hook event lock").as_slice(),
-        [
-            "pre:first:Update:first=true",
-            "pre:second:Update:first=true",
-            "pre:first:Update:first=true",
-            "pre:second:Update:first=true",
-            "post:second:Update:both=true",
-            "post:first:Update:both=true",
-            "post:second:Update:both=true",
-            "post:first:Update:both=true",
-        ]
-    );
-
-    let employment = db
-        .relations::<Employment>()
-        .insert_many(vec![
-            Employment::new(updated[0].reference()),
-            Employment::new(updated[1].reference()),
-        ])
-        .await
-        .expect("hook parity employment insert batch")
-        .into_items();
-    let first_employment_iid = employment[0].iid().as_str().to_owned();
-    let second_employment_iid = employment[1].iid().as_str().to_owned();
-
-    events.lock().expect("hook event lock").clear();
-    let mut hooked_relations = db.relations::<Employment>();
-    hooked_relations.add_hook(Arc::new(RecordingLifecycleHook::new(
-        "first",
-        Arc::clone(&events),
-    )));
-    hooked_relations.add_hook(Arc::new(
-        RecordingLifecycleHook::new("second", Arc::clone(&events)).failing_after(),
-    ));
-    let updated_relations = hooked_relations
-        .update_many(typed_update_inputs(vec![
-            (
-                first_employment_iid.clone(),
-                Employment::new(updated[1].reference()),
-            ),
-            (
-                second_employment_iid.clone(),
-                Employment::new(updated[0].reference()),
-            ),
-        ]))
-        .await
-        .expect("relation update batch commits despite post-hook failure")
-        .into_items();
-    assert_eq!(updated_relations[0].iid().as_str(), first_employment_iid);
-    assert_eq!(updated_relations[1].iid().as_str(), second_employment_iid);
-    assert!(
-        events
-            .lock()
-            .expect("hook event lock")
-            .iter()
-            .any(|event| event == "post:first:Update:both=true")
-    );
-
-    events.lock().expect("hook event lock").clear();
-    hooked_relations
-        .delete_many(&typed_iids(&[first_employment_iid, second_employment_iid]))
-        .await
-        .expect("relation delete batch with hooks");
-    assert_eq!(
-        db.relations::<Employment>()
-            .count()
-            .await
-            .expect("hook parity final employment count"),
-        employment_baseline
-    );
-    assert_eq!(
-        events
-            .lock()
-            .expect("hook event lock")
-            .iter()
-            .filter(|event| event.starts_with("post:"))
-            .count(),
-        4
-    );
-
-    hooked
-        .delete_many(&typed_iids(&[first_iid, second_iid]))
-        .await
-        .expect("entity delete batch with hooks");
-    assert_eq!(
-        db.entities::<Person>()
-            .count()
-            .await
-            .expect("hook parity final person count"),
-        person_baseline
-    );
-    println!("generated lifecycle hooks and atomic mutation batches: passed");
 }
 
 #[tokio::test]
 async fn generated_write_transaction_commit_rollback_and_drop() {
     let db = database().await;
-    let transaction_person_baseline = db
-        .entities::<Person>()
-        .count()
-        .await
-        .expect("transaction person baseline");
-    let tx = db.__eager_write().await.expect("write transaction opens");
-    let committed_worker = one_written(
-        tx.entities::<Person>()
-            .insert(relation_person_input("p-300", "f2d-committed"))
-            .await
-            .expect("transaction person insert"),
-    );
-    let committed_employment = one_written(
-        tx.relations::<Employment>()
-            .insert(
-                Employment::new(committed_worker.reference()),
-            )
-            .await
-            .expect("transaction employment insert"),
-    );
-    assert!(
-        tx.entities::<Person>()
-            .get_by_iid(committed_worker.iid())
-            .await
-            .expect("uncommitted read inside the open transaction")
-            .is_some()
-    );
-    let uncommitted = tx.entities::<Person>()
-        .filter().expect("borrowed filter")
-        .where_(Person::IDENTIFIER, ProjectedManagerComparison::Eq,
-            &Identifier::new("p-300".to_owned()).expect("borrowed key"))
-        .expect("borrowed key predicate");
-    assert_eq!(uncommitted.count().await.expect("uncommitted count"), 1);
-    assert!(uncommitted.exists().await.expect("uncommitted existence"));
-    let uncommitted_rows = uncommitted.all().await.expect("uncommitted rows");
-    assert_eq!(uncommitted_rows.len(), 1);
-    assert_eq!(uncommitted_rows[0].iid(), committed_worker.iid());
-    assert_eq!(uncommitted.first().await.expect("uncommitted first").unwrap().iid(), committed_worker.iid());
-    assert!(db.entities::<Person>().get_by_iid(committed_worker.iid()).await
-        .expect("uncommitted row remains invisible outside caller transaction").is_none());
-    tx.commit().await.expect("multi-operation commit");
-    assert!(
-        db.entities::<Person>()
-            .get_by_iid(committed_worker.iid())
-            .await
-            .expect("committed person visible")
-            .is_some()
-    );
-    assert!(
-        db.relations::<Employment>()
-            .get_by_iid(committed_employment.iid())
-            .await
-            .expect("committed employment visible")
-            .is_some()
-    );
+    let committed = Person::get("p-300");
+    let employments = Employment::where_(Employment::EMPLOYEE.eq(&committed));
 
-    let tx = db.__eager_write().await.expect("second write transaction opens");
-    let rolled = one_written(
-        tx.entities::<Person>()
-            .insert(relation_person_input("p-301", "f2d-rolled"))
-            .await
-            .expect("rolled-back person insert"),
-    );
-    let rolled_iid = rolled.iid().as_str().to_owned();
-    tx.rollback().await.expect("explicit rollback");
-    assert!(
-        db.entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(&rolled_iid).unwrap())
-            .await
-            .expect("rolled-back person invisible")
-            .is_none()
-    );
+    // Two statements staged in one transaction become visible together.
+    let mut tx = db.write_transaction().await.expect("write transaction opens");
+    let worker = tx.stage(person_insert!("p-300").one()).expect("person staged");
+    let employment = tx
+        .stage(Employment::insert(&committed).one())
+        .expect("employment staged");
+    assert_eq!(db.read(committed.clone().count()).await.unwrap(), 0);
+    tx.commit().await.expect("multi-statement commit");
+    let worker = worker.result().expect("committed person");
+    assert_eq!(db.read(committed.clone().one()).await.unwrap(), worker);
+    let employment = employment.result().expect("committed employment");
+    assert_eq!(db.read(employments.clone().one()).await.unwrap(), employment);
 
-    let tx = db.__eager_write().await.expect("third write transaction opens");
-    let dropped = one_written(
-        tx.entities::<Person>()
-            .insert(relation_person_input("p-302", "f2d-dropped"))
-            .await
-            .expect("dropped-transaction person insert"),
-    );
-    let dropped_iid = dropped.iid().as_str().to_owned();
-    drop(tx);
-    assert!(
-        db.entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(&dropped_iid).unwrap())
-            .await
-            .expect("dropped-transaction person invisible")
-            .is_none()
-    );
+    // A rolled-back or dropped transaction writes nothing.
+    let mut tx = db.write_transaction().await.expect("second write transaction opens");
+    tx.stage(person_insert!("p-301").one()).expect("person staged");
+    tx.rollback().expect("explicit rollback");
+    let tx_dropped = {
+        let mut tx = db.write_transaction().await.expect("third write transaction opens");
+        tx.stage(person_insert!("p-302").one()).expect("person staged");
+        tx
+    };
+    drop(tx_dropped);
+    let unwritten = Person::where_(Person::IDENTIFIER.eq("p-301").or(Person::IDENTIFIER.eq("p-302")));
+    assert_eq!(db.read(unwritten.count()).await.unwrap(), 0);
 
-    db.relations::<Employment>()
-        .delete(committed_employment.iid())
-        .await
-        .expect("transaction employment cleanup");
-    db.entities::<Person>()
-        .delete(committed_worker.iid())
-        .await
-        .expect("transaction person cleanup");
-    assert_eq!(
-        db.entities::<Person>()
-            .count()
-            .await
-            .expect("transaction final person count"),
-        transaction_person_baseline
-    );
+    db.write(employments.delete().count()).await.expect("transaction employment cleanup");
+    db.write(committed.delete().count()).await.expect("transaction person cleanup");
     println!("F2D public write transaction lifecycle: passed");
 }
 
@@ -7931,26 +7051,25 @@ fn typed_update_inputs<T>(inputs: Vec<(String, T)>) -> Vec<(type_bridge::Iid, T)
 #[tokio::test]
 async fn temporal_values_survive_hydration_and_replacement_updates() {
     let db = database().await;
-    let create = Person::new()
-        .identifier(Identifier::new("temporal-fidelity").unwrap())
-        .score(Score::new(1).unwrap())
-        .val_bool(ValBool::new(true).unwrap())
-        .val_constrained(ValConstrained::new(40).unwrap())
-        .val_date(ValDate::new(Date::try_new("-0001-01-01").unwrap()).unwrap())
-        .val_datetime(
-            ValDatetime::new(DateTime::try_new("2024-01-01T00:00:00.123456789").unwrap()).unwrap(),
+    let stored = db
+        .write(
+            Person::insert()
+                .identifier("temporal-fidelity")
+                .score(1)
+                .val_bool(true)
+                .val_constrained(40)
+                .val_date(Date::try_new("-0001-01-01").unwrap())
+                .val_datetime(DateTime::try_new("2024-01-01T00:00:00.123456789").unwrap())
+                .val_datetime_tz(
+                    DateTimeTz::try_new("2024-01-01T00:00:00.123456789[Asia/Seoul]").unwrap(),
+                )
+                .val_decimal(Decimal::try_new("0.0000001").unwrap())
+                .val_double(3.5)
+                .val_duration(Duration::try_new("P1M").unwrap())
+                .one(),
         )
-        .val_datetime_tz(
-            ValDatetimeTz::new(
-                DateTimeTz::try_new("2024-01-01T00:00:00.123456789[Asia/Seoul]").unwrap(),
-            )
-            .unwrap(),
-        )
-        .val_decimal(ValDecimal::new(Decimal::try_new("0.0000001").unwrap()).unwrap())
-        .val_double(ValDouble::new(CanonicalDouble::try_new(3.5).unwrap()).unwrap())
-        .val_duration(ValDuration::new(Duration::try_new("P1M").unwrap()).unwrap());
-    let inserted = one_written(db.entities::<Person>().insert(create).await.unwrap());
-    let stored = db.entities::<Person>().get_by_iid(inserted.iid()).await.unwrap().unwrap();
+        .await
+        .unwrap();
     let assert_temporal = |person: &Person| {
         assert_eq!(person.val_date().value().as_str(), "-0001-01-01");
         assert_eq!(person.val_datetime().value().as_str(), "2024-01-01T00:00:00.123456789");
@@ -7958,32 +7077,13 @@ async fn temporal_values_survive_hydration_and_replacement_updates() {
         assert_eq!(person.val_duration().value().as_str(), "P1M");
     };
     assert_temporal(&stored);
-    let mut replacement = Person::new()
-        .aliases(stored.aliases().to_vec())
-        .identifier(stored.identifier().clone())
-        .score(2)
-        .val_bool(stored.val_bool().clone())
-        .val_constrained(stored.val_constrained().clone())
-        .val_date(stored.val_date().clone())
-        .val_datetime(stored.val_datetime().clone())
-        .val_datetime_tz(stored.val_datetime_tz().clone())
-        .val_decimal(stored.val_decimal().clone())
-        .val_double(stored.val_double().clone())
-        .val_duration(stored.val_duration().clone());
-    if let Some(value) = stored.foo__bar() {
-        replacement = replacement.foo__bar(value.clone());
-    }
-    if let Some(value) = stored.nickname() {
-        replacement = replacement.nickname(value.clone());
-    }
-    if let Some(value) = stored.score__gte() {
-        replacement = replacement.score__gte(value.clone());
-    }
-    let updated = one_written(db.entities::<Person>().update(stored.iid(), replacement).await.unwrap());
+    // Setting another field rewrites the row; the temporal values stay exact.
+    let person = Person::get("temporal-fidelity");
+    let updated = db.write(person.clone().set(Person::SCORE, 2).one()).await.unwrap();
     assert_temporal(&updated);
-    let reread = db.entities::<Person>().get_by_iid(stored.iid()).await.unwrap().unwrap();
+    let reread = db.read(person.clone().one()).await.unwrap();
     assert_temporal(&reread);
     assert_eq!(reread.score().value(), &2);
-    db.entities::<Person>().delete(stored.iid()).await.unwrap();
+    db.write(person.delete().count()).await.unwrap();
     db.close().unwrap();
 }

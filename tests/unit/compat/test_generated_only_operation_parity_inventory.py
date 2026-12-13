@@ -84,7 +84,7 @@ def test_generated_only_operation_inventory_is_complete_and_source_tied() -> Non
         assert set(operation["support"]) == required_bindings, operation["id"]
         if operation["status"] == "removed_in_3_0":
             assert operation["replacements"], operation["id"]
-            assert required_bindings == {"python"}, operation["id"]
+            assert len(required_bindings) == 1, operation["id"]
         if operation["status"] == "uniform_unsupported":
             assert operation["diagnostic"] == "query_remote_native_only_operation"
 
@@ -162,6 +162,7 @@ def test_removed_seed_records_are_not_accepted_capability_evidence() -> None:
     assert removed == {
         "python_filtered_callback_update_and_filtered_delete",
         "python_key_fallback_update_delete_without_iid",
+        "lifecycle_hook_ordering_cancellation_and_post_failure",
     }
     accepted = {
         operation["id"]
