@@ -1991,13 +1991,6 @@ fn validate_create_roles(
         }
         output.insert(role_id.clone(), references);
     }
-    if type_id.kind() == TypeKind::Relation && output.values().all(Vec::is_empty) {
-        return Err(diagnostic_at(
-            ErrorCode::RELATION_REQUIRES_PLAYER,
-            "A relation requires at least one player to survive commit",
-            type_path(type_id),
-        ));
-    }
     Ok((output, present_roles))
 }
 

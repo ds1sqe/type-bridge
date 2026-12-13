@@ -9227,11 +9227,6 @@
     },
     {
       "category": "invalid_input",
-      "code": "relation_requires_player",
-      "message": "A relation requires at least one player to survive commit"
-    },
-    {
-      "category": "invalid_input",
       "code": "relation_requires_role_player",
       "message": "Projected relation writes require at least one final role player"
     },

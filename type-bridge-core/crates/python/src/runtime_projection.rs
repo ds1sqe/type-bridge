@@ -12563,18 +12563,11 @@ class StructBase:
             let runtime = PyRuntimeProjection {
                 package: local_package,
             };
-            let refusal = runtime
+            // An event with no player is a value, as TypeDB runs `insert
+            // $e isa event;`.
+            runtime
                 .validate_create(py, local_class.clone_ref(py), local_instance)
-                .unwrap_err();
-            assert_eq!(
-                refusal
-                    .value(py)
-                    .getattr("code")
-                    .unwrap()
-                    .extract::<String>()
-                    .unwrap(),
-                "relation_requires_player"
-            );
+                .unwrap();
 
             let foreign_instance = foreign_package
                 .class(&event_id, ProjectedModelForm::Complete)

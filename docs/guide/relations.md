@@ -59,7 +59,10 @@ ada = Person.get("ada")
 ```
 
 The employee and employer bindings identify the stored players. A role
-accepts the player types declared by its `plays` facts.
+accepts the player types declared by its `plays` facts. A relation with
+no player is a value too, where every role admits none: its insert
+answers its row, as TypeDB's does, and TypeDB drops the relation at
+commit.
 
 ## Query through roles
 

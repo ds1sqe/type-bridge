@@ -3152,14 +3152,15 @@ functions:
         );
         close_diagnostics(&mut diagnostics);
 
-        let refusal = ProjectedCreate::try_new(
+        // An event with no player is a value, as TypeDB runs `insert $e isa
+        // event;`.
+        ProjectedCreate::try_new(
             &fixture.package.state.installed_projection,
             TypeId::new(TypeKind::Relation, "event").unwrap(),
             vec![],
             vec![],
         )
-        .unwrap_err();
-        assert_eq!(refusal.code().as_str(), "relation_requires_player");
+        .unwrap();
         let event_create = person_create(&fixture.package);
         assert_eq!(
             unsafe {

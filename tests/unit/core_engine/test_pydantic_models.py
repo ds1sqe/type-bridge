@@ -344,6 +344,10 @@ def test_relation_create_player_forms(generated: ModuleType) -> None:
     assert m.Basket(entry=p).encode_create() != m.Basket(entry=p, entries=[]).encode_create()
     with pytest.raises((ValidationError, TypeBridgeError)):
         m.Purchase(product=m.ItemRef(sku="a"))
+    # A basket with no player is a value, written as TypeDB runs `insert $b
+    # isa basket;` (it answers the row and drops the basket at commit).
+    # Fails if the model refuses it.
+    assert "insert" in str(m.Basket.insert(m.Basket()).explain())
 
 
 def test_bulk_write_inputs(generated: ModuleType) -> None:

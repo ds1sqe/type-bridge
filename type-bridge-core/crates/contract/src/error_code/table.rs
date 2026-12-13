@@ -2106,7 +2106,6 @@ codes! {
     REGEX_CONSTRAINT_VIOLATION = "regex_constraint_violation", InvalidInput, "The canonical scalar violates a projected regular expression";
     REGEX_VIOLATION = "regex_violation", InvalidInput, "Regex violation";
     RELATION_HYDRATION_AMBIGUOUS = "relation_hydration_ambiguous", Integrity, "The exact relation IID resolved to more than one logical relation";
-    RELATION_REQUIRES_PLAYER = "relation_requires_player", InvalidInput, "A relation requires at least one player to survive commit";
     RELATION_REQUIRES_ROLE_PLAYER = "relation_requires_role_player", InvalidInput, "Projected relation writes require at least one final role player";
     REMOTE_APPLICATION_FAILURE = "remote_application_failure", Provider, "The application's remote transport failed";
     REMOTE_CODE_UNKNOWN = "remote_code_unknown", Provider, "The remote executor reported a code this client does not know";

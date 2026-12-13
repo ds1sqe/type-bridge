@@ -2094,9 +2094,11 @@ async fn helper_relation_updates_with_many_players_and_none() {
         .into_items()
         .pop()
         .expect("one written root");
-    let refused =
-        ProjectedCreate::try_new(&installed, tagging.clone(), vec![], vec![]).unwrap_err();
-    assert_eq!(refused.code().as_str(), "relation_requires_player");
+    // A tagging with no player is a value; this executor's own write plan
+    // still refuses it before sending, and one tagging stays.
+    let empty = ProjectedCreate::try_new(&installed, tagging.clone(), vec![], vec![]).unwrap();
+    let refused = crud.insert_relation(&db, &empty).await.unwrap_err();
+    assert_eq!(refused.code().as_str(), "write_plan_invalid");
     assert_eq!(crud.count_relations(&db, &tagging).await.unwrap(), 1);
     db.delete_database().await.unwrap();
     db.close().unwrap();

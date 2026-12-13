@@ -897,17 +897,22 @@ fn all_operations_validate_empty_authority_and_store_ordinals() {
     assert_eq!(batch.row_at(1).map(|(ordinal, _)| ordinal), Some(1));
 }
 
+/// A membership with no player is a value, as TypeDB runs `insert $m isa
+/// membership, has identifier "empty";`; this manager batch still refuses
+/// it as a row before any provider work, and a delete batch builds.
 #[test]
-fn relation_creates_refuse_playerless_values_before_any_batch_or_provider_work() {
+fn a_membership_with_no_player_is_a_value_the_manager_batch_refuses() {
     let installed = installed(BindingTarget::Python);
     let membership = type_id(TypeKind::Relation, "membership");
-    let error = roleless_membership_create(&installed, "empty").unwrap_err();
-    assert_eq!(error.category(), ErrorCategory::InvalidInput);
-    assert_eq!(error.code().as_str(), "relation_requires_player");
-    assert_eq!(
-        error.path(),
-        [SdkDiagnosticPathSegment::Type(membership.clone())]
-    );
+    let empty = roleless_membership_create(&installed, "empty").unwrap();
+    let error = ProjectedBatch::try_new(
+        &installed,
+        membership.clone(),
+        ProjectedBatchOperation::Insert,
+        vec![ProjectedBatchRow::Create(empty)],
+    )
+    .unwrap_err();
+    assert_eq!(error.code().as_str(), "relation_requires_role_player");
     ProjectedBatch::try_new(
         &installed,
         membership,

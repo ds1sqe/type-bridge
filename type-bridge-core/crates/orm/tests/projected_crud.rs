@@ -2638,8 +2638,11 @@ async fn two_distinct_players_in_one_role_hydrate_from_several_documents() {
     assert_eq!(state.commits, 1);
 }
 
-#[tokio::test]
-async fn relation_update_without_players_refuses_before_provider_work() {
+/// A tagging with no player is a create value: TypeDB runs `insert $t isa
+/// tagging;`, answers its row and drops the relation at commit, so the
+/// model holds no refusal of its own. Fails if building it is refused.
+#[test]
+fn a_tagging_with_no_player_is_a_create_value() {
     let documents_set = SchemaDocumentSet::parse([(
         DocumentId::new("projected-crud-optional-role.yaml").unwrap(),
         r#"format: typebridge.schema/v2
@@ -2675,24 +2678,14 @@ plays:
         .unwrap(),
     )
     .unwrap();
-    let diagnostic = ProjectedCreate::try_new(
+    let tagging = ProjectedCreate::try_new(
         &installed,
         type_id(TypeKind::Relation, "tagging"),
         vec![],
         vec![],
     )
-    .unwrap_err();
-    assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
-    assert_eq!(diagnostic.code().as_str(), "relation_requires_player");
-    assert_eq!(
-        diagnostic.path(),
-        &[
-            type_bridge_contract::sdk_diagnostic::SdkDiagnosticPathSegment::Type(type_id(
-                TypeKind::Relation,
-                "tagging"
-            ))
-        ]
-    );
+    .unwrap();
+    assert!(tagging.roles().values().all(Vec::is_empty));
 }
 
 #[tokio::test]

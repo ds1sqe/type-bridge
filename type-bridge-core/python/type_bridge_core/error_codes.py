@@ -1865,7 +1865,6 @@ type ErrorCode = Literal[
     "regex_constraint_violation",
     "regex_violation",
     "relation_hydration_ambiguous",
-    "relation_requires_player",
     "relation_requires_role_player",
     "remote_application_failure",
     "remote_code_unknown",
