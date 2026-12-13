@@ -318,8 +318,12 @@ export interface StepConnection {
  */
 export interface StepPackage {
   projection(): NativeProjectionHandle;
-  /** A host value as the native literal of plan type `kind`. */
-  literal(kind: string, value: unknown): unknown;
+  /**
+   * A host value as the native literal of plan type `kind`. A value given for
+   * a field is checked as construction checks it: a value written or looked up
+   * also against the attribute's constraints, a compared value by its domain.
+   */
+  literal(kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly write: boolean }): unknown;
   /** A value cell of plan type `kind`. */
   value(kind: string, raw: unknown): unknown;
   /** An attribute model `typeKey` holding `raw`. */
@@ -399,11 +403,20 @@ class StepPred {
   }
 }
 
-/** An expression's native value, or a host value of plan type `kind` as a literal. */
-function operand(pkg: StepPackage, kind: string, value: unknown, self: Self): NativeStepValue {
-  if (value instanceof StepExpr) return inPackage(value, pkg).lower(self);
-  const literal = pkg.literal(kind, value);
-  return call(() => native().NodeStepValue.literal(kind, literal));
+/**
+ * An expression's native value, or a host value of plan type `kind` as a
+ * literal, checked now (for `field` as the package checks a field's value).
+ */
+function operand(
+  pkg: StepPackage, kind: string, value: unknown, field?: { readonly spec: StepFieldSpec; readonly write: boolean },
+): (self: Self) => NativeStepValue {
+  if (value instanceof StepExpr) {
+    const expr = inPackage(value, pkg);
+    return (self) => expr.lower(self);
+  }
+  const literal = pkg.literal(kind, value, field);
+  const lowered = call(() => native().NodeStepValue.literal(kind, literal));
+  return () => lowered;
 }
 
 class StepExpr {
@@ -416,13 +429,16 @@ class StepExpr {
   ) {}
 
   compare(comparator: string, other: unknown): StepPred {
-    return new StepPred(this.pkg, (self) => call(() => this.lower(self).compare(comparator, operand(this.pkg, this.kind, other, self))));
+    const field = this instanceof StepField ? { spec: this.spec, write: false } : undefined;
+    const right = operand(this.pkg, this.kind, other, field);
+    return new StepPred(this.pkg, (self) => call(() => this.lower(self).compare(comparator, right(self))));
   }
 
   arith(op: string, other: unknown): StepExpr {
     const kind = op === "div" || (op === "mod" && this.kind !== "integer") ? "double" : this.kind;
+    const right = operand(this.pkg, this.kind, other);
     return new StepExpr(this.pkg, kind, (self) =>
-      call(() => native().NodeStepValue.arith(op, this.lower(self), operand(this.pkg, this.kind, other, self))));
+      call(() => native().NodeStepValue.arith(op, this.lower(self), right(self))));
   }
 }
 for (const [name, comparator] of Object.entries(COMPARATORS)) {
@@ -483,10 +499,12 @@ function thingOf(value: unknown, pkg: StepPackage): NativeStepThing {
 export function stepFunction<V>(
   pkg: StepPackage, name: string, kind: string, args: readonly (readonly [string | null, unknown])[],
 ): Expr<never, V> {
+  const lowered = args.map(([domain, value]) => domain === null ? null : operand(pkg, domain, value));
   return new StepExpr(pkg, kind, (self) => call(() => {
-    const values = args.map(([domain, value]) => domain === null
-      ? native().NodeStepValue.thing(thingOf(value, pkg))
-      : operand(pkg, domain, value, self));
+    const values = args.map(([, value], index) => {
+      const lower = lowered[index];
+      return lower ? lower(self) : native().NodeStepValue.thing(thingOf(value, pkg));
+    });
     return native().NodeStepValue.function(name, values);
   })) as unknown as Expr<never, V>;
 }
@@ -723,7 +741,7 @@ class StepBinding extends StepRows {
         continue;
       }
       owns.push(spec.owns);
-      lowered.push((self) => operand(this.pkg, spec.kind, value, self));
+      lowered.push(operand(this.pkg, spec.kind, value, { spec, write: true }));
     }
     return this.written((step) => {
       const fields = lowered.map((lower) => lower(this));
@@ -849,8 +867,7 @@ class StepModel {
     const name = this.spec.key;
     if (name === null) throw tableError("internal_failure", "get is only defined on a model with one key");
     const field = this.field(name);
-    const literal = this.pkg.literal(field.kind, key);
-    const value = call(() => native().NodeStepValue.literal(field.kind, literal));
+    const value = operand(this.pkg, field.kind, key, { spec: field, write: true })(null);
     return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
   }
 
@@ -879,7 +896,7 @@ class StepModel {
       for (const item of Array.isArray(value) ? value : [value]) {
         if (item instanceof StepExpr) matched = true;
         owns.push(field.owns);
-        fieldValues.push(operand(this.pkg, field.kind, item, null));
+        fieldValues.push(operand(this.pkg, field.kind, item, { spec: field, write: true })(null));
       }
     }
     for (const name of Object.keys(this.spec.roles)) {

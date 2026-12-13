@@ -854,7 +854,7 @@ interface NativeRuntimeProjectionHandle {
     queryLimits?: NativeQueryLimits | null,
   ): NativeMatchSessionHandle;
   matchModelType(typeKey: string): string;
-  validateAttributeValueJson(typeKey: string, valueJson: string): string;
+  validateAttributeValueJson(typeKey: string, valueJson: string, owns?: string | null, domainOnly?: boolean): string;
   validateHydratedAttributeValueJson(typeKey: string, valueJson: string): void;
   validateFieldValueJson(typeKey: string, fieldName: string, valueJson: string): void;
   validateMemberCardinality(typeKey: string, memberName: string, count: number): void;

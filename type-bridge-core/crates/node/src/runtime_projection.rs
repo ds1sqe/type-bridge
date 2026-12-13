@@ -2508,12 +2508,18 @@ impl NodeRuntimeProjection {
         Ok(id.label().as_str().to_owned())
     }
 
-    /// Validate one generated attribute scalar through the installed Rust projection.
+    /// Check one host value of a generated attribute, as Python's
+    /// `validate_attribute_value` does: its scalar domain, then, unless
+    /// `domain_only`, the attribute's constraints. A value outside the domain
+    /// is `wrong_scalar_domain`, naming the field `owns` (`{owner,
+    /// attribute}`, the declaring ownership) when given, else the attribute.
     #[napi(js_name = "validateAttributeValueJson")]
     pub fn validate_attribute_value_json(
         &self,
         type_key: String,
         value_json: String,
+        owns: Option<String>,
+        domain_only: Option<bool>,
     ) -> napi::Result<String> {
         let id = type_id_from_key(&type_key)?;
         if id.kind() != TypeKind::Attribute {
@@ -2535,13 +2541,30 @@ impl NodeRuntimeProjection {
         let wire: ScalarWire = serde_json::from_str(&value_json)
             .map_err(|error| invalid_error(format!("invalid projected scalar wire: {error}")))?;
         let expected = ValueType::from(value_type);
-        let canonical = if projection_uses_ordered_collections(self.package.projection.projection())
-        {
-            project_attribute_scalar(&self.package.projection, id, &wire, expected)
+        let path = match owns.as_deref() {
+            Some(owns) => {
+                let field = crate::step_runtime::owns_id(owns)?;
+                vec![
+                    SdkDiagnosticPathSegment::Type(field.owner().clone()),
+                    SdkDiagnosticPathSegment::Field(field),
+                ]
+            }
+            None => vec![SdkDiagnosticPathSegment::Type(id.clone())],
+        };
+        let ordered = projection_uses_ordered_collections(self.package.projection.projection());
+        let value = if ordered {
+            scalar_to_ordered_attribute(&wire, expected)
+        } else {
+            scalar_to_attribute(&wire, expected)
+        }
+        .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path)))?;
+        let canonical = if domain_only == Some(true) {
+            canonical_struct_scalar(&value)?
+        } else if ordered {
+            ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
                 .map(|value| value.value().clone())
                 .map_err(napi_sdk_diagnostic)?
         } else {
-            let value = scalar_to_attribute(&wire, expected)?;
             self.package
                 .projection
                 .validate_attribute_value(&id, &value)
@@ -9546,7 +9569,7 @@ entities:
         })
         .unwrap();
         let error = runtime
-            .validate_attribute_value_json(score, overflow)
+            .validate_attribute_value_json(score, overflow, None, None)
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
         assert_eq!(diagnostic["category"], "invalid_input");
@@ -9559,7 +9582,7 @@ entities:
         })
         .unwrap();
         let error = runtime
-            .validate_attribute_value_json(double, nonfinite)
+            .validate_attribute_value_json(double, nonfinite, None, None)
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
         assert_eq!(diagnostic["code"], "wrong_scalar_domain");
@@ -9573,6 +9596,8 @@ entities:
                     value: Value::String("2026-07-29T01:02:03.120".into()),
                 })
                 .unwrap(),
+                None,
+                None,
             )
             .unwrap();
         let datetime_tz = type_key(TypeKind::Attribute, "val-datetime-tz");
@@ -9584,6 +9609,8 @@ entities:
                     value: Value::String("2026-07-29T01:02:03.120Z".into()),
                 })
                 .unwrap(),
+                None,
+                None,
             )
             .unwrap();
         let error = runtime
@@ -9594,6 +9621,8 @@ entities:
                     value: Value::String("2026-07-29T01:02:03.1200Z".into()),
                 })
                 .unwrap(),
+                None,
+                None,
             )
             .unwrap_err();
         let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
@@ -9601,7 +9630,7 @@ entities:
     }
 
     #[test]
-    fn unordered_scalar_admission_retains_the_legacy_plain_error_contract() {
+    fn a_wrong_scalar_names_the_attribute_or_the_field_in_every_package() {
         let runtime = runtime_for_schema(UNORDERED_SCHEMA, "node-legacy-admission.yaml");
         let score = type_key(TypeKind::Attribute, "score");
         let overflow = serde_json::to_string(&ScalarWire {
@@ -9610,10 +9639,37 @@ entities:
         })
         .unwrap();
         let error = runtime
-            .validate_attribute_value_json(score, overflow)
+            .validate_attribute_value_json(score.clone(), overflow.clone(), None, None)
             .unwrap_err();
-        assert_eq!(error.reason, "long envelope is outside i64");
-        assert!(serde_json::from_str::<Value>(&error.reason).is_err());
+        let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
+        assert_eq!(diagnostic["category"], "invalid_input");
+        assert_eq!(diagnostic["code"], "wrong_scalar_domain");
+        assert_eq!(
+            diagnostic["path"],
+            serde_json::json!([{"kind": "type", "value": {"kind": "attribute", "label": "score"}}])
+        );
+        // Given a field, the refusal names its declaring owner and the field,
+        // whether or not the attribute's constraints are checked.
+        let owns = r#"{"owner":{"kind":"entity","label":"person"},"attribute":"score"}"#;
+        for domain_only in [None, Some(true)] {
+            let error = runtime
+                .validate_attribute_value_json(
+                    score.clone(),
+                    overflow.clone(),
+                    Some(owns.into()),
+                    domain_only,
+                )
+                .unwrap_err();
+            let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(diagnostic["code"], "wrong_scalar_domain");
+            assert_eq!(
+                diagnostic["path"],
+                serde_json::json!([
+                    {"kind": "type", "value": {"kind": "entity", "label": "person"}},
+                    {"kind": "field", "value": {"owner": {"kind": "entity", "label": "person"}, "attribute": "score"}},
+                ])
+            );
+        }
     }
 
     #[test]

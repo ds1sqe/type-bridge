@@ -58,7 +58,7 @@ fn attribute(label: &str) -> napi::Result<AttributeId> {
 }
 
 /// A field identity as the plan builder takes it: `{owner, attribute}`.
-fn owns_id(json: &str) -> napi::Result<OwnsFactId> {
+pub(crate) fn owns_id(json: &str) -> napi::Result<OwnsFactId> {
     let owns = (|| {
         let value: serde_json::Value = serde_json::from_str(json).ok()?;
         let owner: TypeId = serde_json::from_value(value.get("owner")?.clone()).ok()?;

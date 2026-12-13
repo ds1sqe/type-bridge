@@ -705,6 +705,7 @@ function matchesScalar(
     case "boolean":
       return typeof value === "boolean";
     case "date":
+      return typeof value === "string" || (value instanceof Date && value.getTime() % 86_400_000 === 0);
     case "datetime":
     case "datetime_tz":
       return typeof value === "string" || (value instanceof Date && Number.isFinite(value.getTime()));
@@ -720,6 +721,29 @@ function validateScalar(name: string, value: unknown, valueType: ScalarValueType
 function freezeValue(value: unknown): unknown {
   return Array.isArray(value) ? Object.freeze([...value]) : value;
 }
+
+/**
+ * Check a host value of attribute `typeKey` natively, as construction does:
+ * its scalar domain, then, unless `domainOnly`, the attribute's constraints.
+ * A value outside the domain is `wrong_scalar_domain`, naming the field
+ * `owns` when given, else the attribute.
+ */
+function checkAttributeValue(typeKey: string, value: unknown, owns: string | null = null, domainOnly = false): ScalarWire {
+  const valueType = runtimeModels.get(typeKey)?.definition.valueType;
+  if (valueType == null) throw tableError("internal_failure", "the attribute is not registered by this package");
+  // A host value of another domain has no wire; the native check refuses it.
+  const wire = matchesScalar(value, valueType) ? scalarToWire(valueType, value) : { valueType, value: null };
+  return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, domainOnly)) as ScalarWire;
+}
+
+/** A field's declaring ownership, `{owner, attribute}`: an inherited field's owner is a supertype. */
+function fieldOwns(field: FieldTokenDefinition<string, string>): string {
+  const declaring = (field.metadata as { readonly declaring_id?: unknown } | null)?.declaring_id;
+  return JSON.stringify(declaring ?? { owner: JSON.parse(field.owner) as unknown, attribute: JSON.parse(field.attribute) as unknown });
+}
+
+/** Each attribute's constructor taking the field its value is given for. */
+const attributeConstructors = new Map<string, (input: unknown, owns: string) => unknown>();
 
 export function defineFieldToken<
   Owner extends string,
@@ -794,6 +818,7 @@ export function defineModel<
     iid: string | null,
     members: readonly CreateMemberDefinition[],
     context: string,
+    owns: string | null = null,
   ): Complete => {
     const createInput = members === definition.createMembers;
     if (iid !== null && (typeof iid !== "string" || iid.length === 0)) {
@@ -805,12 +830,7 @@ export function defineModel<
       iid: iid === null ? null : new Iid(iid),
     };
     if (definition.valueType !== null) {
-      validateScalar(`${context} value`, input, definition.valueType);
-      const wire = JSON.parse(requireProjection().validateAttributeValueJson(
-        definition.typeKey,
-        JSON.stringify(scalarToWire(definition.valueType, input)),
-      )) as ScalarWire;
-      installAttributeScalar(result, wire);
+      installAttributeScalar(result, checkAttributeValue(definition.typeKey, input, owns));
     } else {
       assertRecord(input, `${context} input`);
       const allowed = new Map(members.map((member) => [member.name, member]));
@@ -826,14 +846,14 @@ export function defineModel<
           validateCreateMemberCount(definition.typeKey, member.name, value);
         }
         if (createInput && Object.hasOwn(definition.fields, member.name) && value != null) {
-          const entry = runtimeModels.get(fieldAttributeTypeKey(definition.fields, member.name));
-          const create = entry?.token.create;
-          const scalar = entry?.definition.valueType;
-          if (typeof create === "function" && scalar != null) {
+          const create = attributeConstructors.get(fieldAttributeTypeKey(definition.fields, member.name));
+          const field = fieldTokenStates.get((definition.fields as Readonly<Record<string, object>>)[member.name]!);
+          if (create !== undefined && field !== undefined) {
+            // A host value is constructed as its field's attribute; a model value is taken as given.
             const wrap = (item: unknown): unknown =>
-              matchesScalar(item, scalar)
-                ? create(item)
-                : item;
+              typeof item === "object" && item !== null && Object.hasOwn(item, "__typebridgeModel")
+                ? item
+                : create(item, fieldOwns(field));
             value = Array.isArray(value) ? value.map(wrap) : wrap(value);
           }
         }
@@ -866,6 +886,10 @@ export function defineModel<
           `${definition.name}.create`,
         )
     : undefined;
+  if (definition.valueType !== null && definition.createEnabled) {
+    attributeConstructors.set(definition.typeKey, (input, owns) =>
+      materializeComplete(input, null, definition.createMembers, `${definition.name}.create`, owns));
+  }
   const reference = definition.referenceEnabled
     ? (iid: Iid | null, keys: unknown): unknown => {
         if (iid !== null && !(iid instanceof Iid)) {
@@ -2442,7 +2466,11 @@ function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"
 
 export const __stepPackage: StepPackage = {
   projection: () => requireProjection().nativeHandle(),
-  literal: (kind, value) => encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value),
+  literal: (kind, value, field) => {
+    // A field's value is checked as construction checks it; a comparison takes any value of the domain.
+    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.owns, !field.write);
+    return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
+  },
   value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
   attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),
   model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
@@ -2529,12 +2557,10 @@ export function __stepModel<Model, Fields, Token extends object, K extends (keyo
     const field = fieldTokenStates.get(issued);
     const attributeType = field === undefined ? undefined : attributeTypeKeys.get(field.attribute);
     if (field === undefined || attributeType === undefined) continue;
-    const attribute = JSON.parse(field.attribute) as string;
-    // Writes name the declaring ownership; an inherited field's owner is a supertype.
-    const declaring = (field.metadata as { readonly declaring_id?: unknown } | null)?.declaring_id;
     fields[name] = {
-      attribute,
-      owns: JSON.stringify(declaring ?? { owner: JSON.parse(field.owner) as unknown, attribute }),
+      attribute: JSON.parse(field.attribute) as string,
+      // Writes name the declaring ownership.
+      owns: fieldOwns(field),
       kind: stepKind(attributeType),
       attributeType,
     };

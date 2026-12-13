@@ -55,7 +55,11 @@ import {
   schemaAuthority,
 } from "./generated_package/dist/legacy.js";
 import * as Foreign from "./generated_foreign/dist/legacy.js";
-import { Employee as StepEmployee } from "./generated_package/dist/index.js";
+import {
+  Employee as StepEmployee,
+  Person as StepPerson,
+  Rank as StepRank,
+} from "./generated_package/dist/index.js";
 import {
   DirectConnectionPolicy as OrderedDirectConnectionPolicy,
   Identifier as OrderedIdentifier,
@@ -69,6 +73,41 @@ import {
   ValDouble as OrderedValDouble,
   connect as orderedConnect,
 } from "./generated_ordered/dist/legacy.js";
+
+// A wrong host value (a number for an Integer, a boolean for an Integer, a
+// Date that is no UTC midnight for a Date) is one refusal wherever it is
+// given: construction, a step write, a key lookup or a compared value. It
+// is wrong_scalar_domain, naming the declaring owner and the field; the
+// key `identifier` is declared by the abstract `party`.
+{
+  const field = (owner, attribute) => [
+    { kind: "type", value: { kind: "entity", label: owner } },
+    { kind: "field", value: { owner: { kind: "entity", label: owner }, attribute } },
+  ];
+  const rank = field("employee", "rank");
+  const eve = { identifier: "E1", partyName: "Eve" };
+  const notMidnight = new Date("2024-01-02T03:04:00Z");
+  for (const [path, give] of [
+    [rank, () => StepEmployee.create({ ...eve, rank: 1 })],
+    [rank, () => StepEmployee.insert({ ...eve, rank: 1 })],
+    [rank, () => StepEmployee.put([{ ...eve, rank: true }])],
+    [rank, () => StepEmployee.get("E1").set({ rank: 1.5 })],
+    [rank, () => StepEmployee.where(StepEmployee.rank.gt(1.5))],
+    [field("party", "identifier"), () => StepEmployee.get(7n)],
+    [field("person", "val_date"), () => StepPerson.insert({ identifier: "P1", valDate: notMidnight })],
+  ]) {
+    assert.throws(give, (error) => {
+      assert.ok(error instanceof TypeBridgeError, String(error));
+      assert.deepEqual([error.category, error.code, error.path], ["invalid_input", "wrong_scalar_domain", path]);
+      return true;
+    });
+  }
+  // An attribute constructed alone names the attribute.
+  assert.throws(() => StepRank.create(1), {
+    code: "wrong_scalar_domain", path: [{ kind: "type", value: { kind: "attribute", label: "rank" } }],
+  });
+  assert.equal(StepEmployee.create({ ...eve, rank: 1n }).rank.value, 1n);
+}
 
 const putEmployee = StepEmployee.put({ identifier: "E1", partyName: "Eve", rank: 1n });
 assert.doesNotThrow(() => putEmployee.explain());
@@ -226,9 +265,9 @@ assert.equal(reference.iid.toString(), "0xa1");
 assert.equal(reference.iid, referenceIid);
 assert.throws(() => Person.reference("0xa1", { identifier }), TypeError);
 assert(reference.iid instanceof Iid);
-assert.throws(() => Identifier.create({}), TypeError);
-assert.throws(() => Score.create(3), TypeError);
-assert.throws(() => Score.create(1n << 63n), TypeError);
+for (const wrong of [() => Identifier.create({}), () => Score.create(3), () => Score.create(1n << 63n)]) {
+  assert.throws(wrong, { code: "wrong_scalar_domain" });
+}
 
 const hydrateComplete = Object.getOwnPropertySymbols(Identifier).find(
   (symbol) => symbol.description === "typebridge.hydrate-complete",
@@ -334,8 +373,8 @@ assert.equal(
 );
 
 assert.equal(OrderedScore.create(3n).value, 3n);
-assert.throws(() => OrderedScore.create(1n << 63n), TypeError);
-assert.throws(() => OrderedValDouble.create(Number.POSITIVE_INFINITY), TypeError);
+assert.throws(() => OrderedScore.create(1n << 63n), { code: "wrong_scalar_domain" });
+assert.throws(() => OrderedValDouble.create(Number.POSITIVE_INFINITY), { code: "wrong_scalar_domain" });
 const fractionalInstant = new Date("2026-07-29T01:02:03.120Z");
 assert.equal(
   OrderedValDatetime.create(fractionalInstant).value.toISOString(),

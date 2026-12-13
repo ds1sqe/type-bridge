@@ -323,8 +323,15 @@ export interface StepConnection {
  */
 export interface StepPackage {
     projection(): NativeProjectionHandle;
-    /** A host value as the native literal of plan type `kind`. */
-    literal(kind: string, value: unknown): unknown;
+    /**
+     * A host value as the native literal of plan type `kind`. A value given for
+     * a field is checked as construction checks it: a value written or looked up
+     * also against the attribute's constraints, a compared value by its domain.
+     */
+    literal(kind: string, value: unknown, field?: {
+        readonly spec: StepFieldSpec;
+        readonly write: boolean;
+    }): unknown;
     /** A value cell of plan type `kind`. */
     value(kind: string, raw: unknown): unknown;
     /** An attribute model `typeKey` holding `raw`. */
