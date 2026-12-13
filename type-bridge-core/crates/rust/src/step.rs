@@ -877,6 +877,52 @@ impl<M: Model> Binding<M> {
         Rows::new(self.thing.delete(), self.fault.clone())
     }
 
+    /// Link `player` in `role` on every matched relation; the plan
+    /// answers the relations it wrote.
+    #[must_use]
+    pub fn link<O: Model, Players, P: Playing>(
+        &self,
+        role: RoleToken<O, Players>,
+        player: &Binding<P>,
+    ) -> Rows<M, Write, M::Schema>
+    where
+        M: NominalUpcast<O>,
+        Players: RolePlayerBinding<P::Root, P::Mode>,
+    {
+        self.edge(role, player, false)
+    }
+
+    /// Unlink `player` from `role` on every matched relation; the plan
+    /// answers the relations it wrote.
+    #[must_use]
+    pub fn unlink<O: Model, Players, P: Playing>(
+        &self,
+        role: RoleToken<O, Players>,
+        player: &Binding<P>,
+    ) -> Rows<M, Write, M::Schema>
+    where
+        M: NominalUpcast<O>,
+        Players: RolePlayerBinding<P::Root, P::Mode>,
+    {
+        self.edge(role, player, true)
+    }
+
+    fn edge<O: Model, Players, P>(
+        &self,
+        role: RoleToken<O, Players>,
+        player: &Binding<P>,
+        unlink: bool,
+    ) -> Rows<M, Write, M::Schema> {
+        let (role, fault) = role_of(role);
+        let fault = self.fault.clone().and(&fault).and(&player.fault);
+        let step = self.thing.step();
+        let step = match role {
+            Some(role) => step.link(&self.thing, role, &player.thing, unlink),
+            None => step,
+        };
+        Rows::new(step, fault)
+    }
+
     /// Order the rows by `keys`.
     #[must_use]
     pub fn sort<O: Model>(self, keys: impl SortKeys<O>) -> Rows<M, Read, M::Schema>
@@ -909,27 +955,61 @@ impl<M: Model> Binding<M> {
         )
     }
 
-    /// Group the matched rows by `key` and reduce each group to one row.
+    /// Group the matched rows by `key`, a field token or a tuple of them,
+    /// and reduce each group to one row.
     #[must_use]
-    pub fn group_by<O: Model, A: QueryValued>(self, key: FieldToken<O, A>) -> Grouped<M, A::Domain>
-    where
-        M: NominalUpcast<O>,
-    {
-        let (value, fault) = field_of(&self.thing, key);
+    pub fn group_by<G: GroupKey<M>>(self, key: G) -> Grouped<M, G::Key> {
+        let mut fault = self.fault.clone();
+        let keys = key.__keys(&self.thing, &mut fault);
         Grouped {
-            key: value,
-            fault: self.fault.clone().and(&fault),
+            keys,
+            fault,
             thing: self.thing,
             marker: PhantomData,
         }
     }
 }
 
-/// Rows of `M` grouped by a value of domain `D`; finish with
+/// The key of [`Binding::group_by`]: one field token of `M`, answering
+/// its value, or a tuple of two or three, answering a tuple of values.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a group key of `{M}`",
+    label = "expected a field token of the binding's model, or a tuple of them"
+)]
+pub trait GroupKey<M> {
+    /// The key's value in each group's row.
+    type Key;
+    #[doc(hidden)]
+    fn __keys(self, thing: &Thing, fault: &mut Fault) -> Vec<Value>;
+}
+impl<M: NominalUpcast<O>, O: Model, A: QueryValued> GroupKey<M> for FieldToken<O, A> {
+    type Key = A::Domain;
+    fn __keys(self, thing: &Thing, fault: &mut Fault) -> Vec<Value> {
+        let (value, field_fault) = field_of(thing, self);
+        *fault = fault.clone().and(&field_fault);
+        vec![value]
+    }
+}
+macro_rules! group_keys {
+    ($($k:ident $i:tt),+) => {
+        impl<M, $($k: GroupKey<M>),+> GroupKey<M> for ($($k,)+) {
+            type Key = ($($k::Key,)+);
+            fn __keys(self, thing: &Thing, fault: &mut Fault) -> Vec<Value> {
+                let mut keys = Vec::new();
+                $(keys.extend(self.$i.__keys(thing, fault));)+
+                keys
+            }
+        }
+    };
+}
+group_keys!(A 0, B 1);
+group_keys!(A 0, B 1, C 2);
+
+/// Rows of `M` grouped by a key of type `D`; finish with
 /// [`Grouped::reduce`].
 pub struct Grouped<M, D> {
     thing: Thing,
-    key: Value,
+    keys: Vec<Value>,
     fault: Fault,
     marker: PhantomData<fn() -> (M, D)>,
 }
@@ -942,7 +1022,7 @@ impl<M: Model, D> Grouped<M, D> {
     pub fn reduce<R: Reduce<M>>(self, reducers: R) -> Plan<Vec<(D, R::Out)>, Read, M::Schema> {
         let (reducers, fault) = reducers.__reducers(&self.thing);
         Plan::new(
-            self.thing.step().reduce(vec![self.key], reducers),
+            self.thing.step().reduce(self.keys, reducers),
             self.fault.and(&fault),
         )
     }

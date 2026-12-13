@@ -251,6 +251,41 @@ async fn clears_optional_fields_on_both_routes() -> type_bridge::Result<()> {
     Ok(())
 }
 
+/// A purchase moves to another buyer: one plan unlinks the old buyer and
+/// links the new one, and the stored purchase has only the new buyer.
+#[tokio::test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+async fn a_purchase_moves_to_another_buyer_on_both_routes() -> type_bridge::Result<()> {
+    use type_bridge::Connection;
+
+    for route in ["direct", "proxy"] {
+        let (name, raw) = seeded(&format!("sdk-relink-{route}")).await;
+        let db = if route == "direct" {
+            Connection::Direct(database(name).await)
+        } else {
+            Connection::Proxy(proxy_database(&name).await)
+        };
+        db.write(purchase("O1")).await?;
+        db.write(Account::insert().account_id("A2").balance(10))
+            .await?;
+        let (old, new) = (Account::get("A1"), Account::get("A2"));
+        let order = Purchase::where_(Purchase::ORDER_ID.eq("O1"));
+        let moved = db
+            .write(plan((
+                new.clone(),
+                order.unlink(Purchase::BUYER, &old),
+                order.link(Purchase::BUYER, &new),
+            )))
+            .await?;
+        assert_eq!(moved.len(), 1, "{route}");
+        let bought_by = |buyer| Purchase::where_(Purchase::BUYER.eq(&buyer)).count();
+        assert_eq!(db.read(bought_by(new)).await?, 1, "{route}");
+        assert_eq!(db.read(bought_by(old)).await?, 0, "{route}");
+        drop_database(raw).await;
+    }
+    Ok(())
+}
+
 /// A checkout line of two at price 40 charges the buyer twice the price:
 /// the stored balance is 100 - 40 * 2 = 20.
 #[tokio::test]
@@ -379,6 +414,19 @@ async fn sdk_typed_reads_and_writes_answer_their_types() {
         .expect("group_by");
     groups.sort_unstable();
     assert_eq!(groups, vec![(5, (1,)), (60, (1,))]);
+    let mut pairs: Vec<((i64, String), (u64,))> = db
+        .read(
+            Account::all()
+                .group_by((Account::BALANCE, Account::ACCOUNT_ID))
+                .reduce((count(),)),
+        )
+        .await
+        .expect("group_by a tuple");
+    pairs.sort_unstable();
+    assert_eq!(
+        pairs,
+        vec![((5, "A2".to_owned()), (1,)), ((60, "A1".to_owned()), (1,))]
+    );
 
     let mut read = db.read_transaction().await.expect("read block");
     let page = read

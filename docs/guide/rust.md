@@ -167,6 +167,12 @@ let sold: Vec<Item> = db.write(in_stock.set(Item::STOCK, in_stock.stock() - 1)).
 // None clears an optional field. In a chain, clears run after assignments.
 let updated: Vec<Item> = db.write(item.set(Item::STOCK, 3).set(Item::PRICE, None)).await?;
 let gone: u64 = db.write(Item::where_(Item::STOCK.eq(0)).delete().count()).await?;
+// link and unlink change a relation's players, one role edge each.
+let (old, new) = (Account::get("A1"), Account::get("A2"));
+let order = Purchase::where_(Purchase::ORDER_ID.eq("O1"));
+let moved: Vec<Purchase> = db
+    .write(plan((new.clone(), order.unlink(Purchase::BUYER, &old), order.link(Purchase::BUYER, &new))))
+    .await?;
 ```
 
 A model also travels as JSON: the object TypeDB's `fetch { $x.* }` prints,
@@ -218,6 +224,10 @@ let pairs: Vec<(Account, Item)> = db.read(cross((&Account::all(), &Item::all()))
 let (item_count, revenue): (u64, i64) = db.read(Item::all().reduce((count(), sum(Item::PRICE)))).await?;
 let per_price: Vec<(i64, (u64,))> = db
     .read(Item::all().group_by(Item::PRICE).reduce((count(),)))
+    .await?;
+// A tuple of fields groups by each combination, keyed by a tuple.
+let per_pair: Vec<((i64, i64), (u64,))> = db
+    .read(Item::all().group_by((Item::PRICE, Item::STOCK)).reduce((count(),)))
     .await?;
 ```
 
@@ -333,9 +343,9 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 | `.first()` | `Option<Item>` |
 | `.one()` | `Item` |
 | `.count()`, `.exists()` | `u64`, `bool` |
-| `insert`, `put`, `set`, `delete` | `Vec<Item>` |
+| `insert`, `put`, `set`, `delete`, `link`, `unlink` | `Vec<Item>` |
 | `select((..))`, `cross((..))` | `Vec<(A, B, ..)>` |
-| `reduce((..))`, `group_by(F).reduce((..))` | `(..)`, `Vec<(key, (..))>` |
+| `reduce((..))`, `group_by(F).reduce((..))`, `group_by((F, G)).reduce((..))` | `(..)`, `Vec<(key, (..))>`, `Vec<((f, g), (..))>` |
 | `plan((.., last))` | the last step's answer |
 
 `db.read` takes only plans that write nothing ("a write plan cannot be

@@ -92,6 +92,11 @@ fn every_result_type_fits_what_the_core_records() {
         "Values"
     );
     check!(Account::all().group_by(Account::BALANCE).reduce((count(),)) => Vec<(i64, (u64,))>, "Values");
+    check!(
+        Account::all().group_by((Account::BALANCE, Account::ACCOUNT_ID)).reduce((count(),))
+            => Vec<((i64, String), (u64,))>,
+        "Values"
+    );
 
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     check!(select((&buyer, &lines)).limit(10) => Vec<(Account, Purchase)>, "Rows");
@@ -112,6 +117,11 @@ fn every_result_type_fits_what_the_core_records() {
     check!(item.set(Item::STOCK, 0).set(Item::PRICE, 5) => Vec<Item>, "Rows");
     check!(item.delete() => Vec<Item>, "Rows");
     check!(item.delete().count() => u64, "Count");
+
+    // A relation's players change by link and unlink, as in TypeQL.
+    let order = Purchase::where_(Purchase::BUYER.eq(&buyer));
+    let other = Account::get("A2");
+    check!(plan((other.clone(), order.unlink(Purchase::BUYER, &buyer), order.link(Purchase::BUYER, &other))) => Vec<Purchase>, "Rows");
 }
 
 #[test]
