@@ -4608,10 +4608,7 @@ test(
         pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
       );
       const {
-        Employment, ExchangeConnection, Identifier, Person, QueryExecutionResourceLimits,
-        QuerySession, Score,
-        ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal,
-        ValDouble, ValDuration,
+        Employment, ExchangeConnection, Identifier, Person, QueryExecutionResourceLimits, QuerySession,
       } = generated;
 
       database = connectIntegration();
@@ -4623,22 +4620,18 @@ test(
         await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
       );
       await defineSchema(database, await readFile(SDK_MODELS_PROVIDER_SCHEMA, "utf8"));
+      const steps = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+      const [employment] = await (database as any).write(steps.plan(
+        steps.Person.insert({
+          identifier: "v5-live-person", score: 70n, valBool: true, valConstrained: 55n,
+          valDate: new Date("2026-08-03T00:00:00.000Z"), valDatetime: new Date("2026-08-03T03:55:00.000Z"),
+          valDatetimeTz: new Date("2026-08-03T03:55:00.000Z"), valDecimal: "128.45", valDouble: 8.14,
+          valDuration: "P6D",
+        }),
+        steps.Employment.insert({ employee: steps.Person.get("v5-live-person") }),
+      ));
       const personManager = Person.manager(database);
       const employmentManager = Employment.manager(database);
-      const person = oneWritten(personManager.insert(Person.create({
-        aliases: [],
-        identifier: Identifier.create("v5-live-person"),
-        score: Score.create(70n),
-        valBool: ValBool.create(true),
-        valConstrained: ValConstrained.create(55n),
-        valDate: ValDate.create(new Date("2026-08-03T00:00:00.000Z")),
-        valDatetime: ValDatetime.create(new Date("2026-08-03T03:55:00.000Z")),
-        valDatetimeTz: ValDatetimeTz.create(new Date("2026-08-03T03:55:00.000Z")),
-        valDecimal: ValDecimal.create("128.45"),
-        valDouble: ValDouble.create(8.14),
-        valDuration: ValDuration.create("P6D"),
-      })));
-      const employment = oneWritten(employmentManager.insert(Employment.create({ employee: person })));
 
       // One employment query, run on the direct and the exchange connection.
       const employmentPair = async (session: any): Promise<[any, any]> => {
@@ -4747,8 +4740,6 @@ test(
         relation_snapshot_b64: Buffer.from(relationSnapshot).toString("base64"),
         remote_exchange_count: requests.length,
       });
-      employmentManager.delete(employment);
-      personManager.delete(person);
     } catch (error) {
       failure ??= error;
     }
