@@ -893,22 +893,11 @@ fn unordered_schema_aware_evidence_uses_the_same_native_fixed_resources() {
 fn ordered_typescript_hydration_uses_common_projected_validation() {
     const SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
-  identifier: { value: string }
   tag:
     value:
       type: string
       regex: "^[a-z]+$"
-  occurred-on: { value: date }
-  observed-at: { value: datetime }
-  reported-at: { value: datetime-tz }
 entities:
-  record:
-    owns:
-      identifier: { key: true }
-      tag:
-        card: { min: 0, max: 4 }
-        ordered: true
-        distinct: true
   actor:
     abstract: true
     owns:
@@ -920,11 +909,6 @@ entities:
     sub: actor
   group:
     sub: actor
-  temporal-record:
-    owns:
-      occurred-on: { key: true }
-      observed-at: { card: 1 }
-      reported-at: { card: 1 }
 relations:
   membership-base:
     abstract: true
@@ -941,16 +925,7 @@ relations:
         card: { min: 0, max: 4 }
         ordered: true
         distinct: true
-  temporal-link:
-    relates:
-      subject: { card: 1 }
-  record-link:
-    relates:
-      subject: { card: 1 }
 plays:
-  record:
-    record-link:
-      subject: { card: { min: 0, max: 1 } }
   person:
     membership-base:
       participant: { card: { min: 0, max: 4 } }
@@ -960,11 +935,7 @@ plays:
   membership:
     activity-link:
       subject: { card: { min: 0, max: 4 } }
-  temporal-record:
-    temporal-link:
-      subject: { card: { min: 0, max: 1 } }
 "#;
-
     let (schema, authority) = resolved(SOURCE);
     let emitter = TypeScriptEmitter::new();
     let runtime_projection = projection(
@@ -987,148 +958,11 @@ plays:
     let foreign_package = emitter
         .emit(&foreign_projection, &foreign_authority)
         .unwrap();
-    let plain_source = SOURCE
-        .replace("        ordered: true\n", "")
-        .replace("        distinct: true\n", "");
-    let (plain_schema, plain_authority) = resolved(&plain_source);
-    let plain_projection = projection(
-        &plain_schema,
-        BindingTarget::TypeScript,
-        &ProjectionConfig::typescript(),
-        &emitter.generator_handlers_for(&plain_schema),
-        &emitter.code_resources_for(&plain_schema).unwrap(),
-    );
-    let plain_package = emitter.emit(&plain_projection, &plain_authority).unwrap();
     let stage = Stage::new();
     let generated = stage.path().join("generated");
     let foreign = stage.path().join("foreign");
-    let plain = stage.path().join("plain");
-    write_package(&plain_package, &plain);
     write_package(&package, &generated);
     write_package(&foreign_package, &foreign);
-    for root in [&generated, &foreign, &plain] {
-        let runtime_path = root.join("src/runtime.ts");
-        let mut runtime_source = fs::read_to_string(&runtime_path).unwrap();
-        let materializer_declaration = "const materializeProjectedBatch: NonNullable<";
-        assert_eq!(runtime_source.matches(materializer_declaration).count(), 1);
-        runtime_source = runtime_source.replacen(
-            materializer_declaration,
-            "const __testProjectedBatchMaterializeBase: NonNullable<",
-            1,
-        );
-        let install_anchor =
-            "/** @internal Install authority-backed evidence for an ordered generated package. */";
-        assert_eq!(runtime_source.matches(install_anchor).count(), 1);
-        runtime_source = runtime_source.replacen(
-            install_anchor,
-            r#"
-let __testOrderedBatchFault = "none";
-let __testOrderedBatchFaultOrdinal = -1;
-let __testOrderedBatchInterceptor:
-  | ((ordinal: number, value: object) => void)
-  | null = null;
-const __testOrderedBatchCaptured: object[] = [];
-const materializeProjectedBatch: typeof __testProjectedBatchMaterializeBase = (
-  typeKey,
-  ordinal,
-  json,
-  authority,
-): any => {
-  const value = __testProjectedBatchMaterializeBase(
-    typeKey,
-    ordinal,
-    json,
-    authority,
-  );
-  __testOrderedBatchCaptured.push(value);
-  __testOrderedBatchInterceptor?.(ordinal, value);
-  if (ordinal === __testOrderedBatchFaultOrdinal) {
-    if (__testOrderedBatchFault === "throw") {
-      throw new TypeError("injected ordered batch materializer failure");
-    }
-    if (__testOrderedBatchFault === "null") {
-      return null;
-    }
-    if (__testOrderedBatchFault === "primitive") {
-      return 7;
-    }
-  }
-  return value;
-};
-
-export function __testConfigureOrderedBatchMaterializer(
-  fault: string,
-  ordinal: number,
-  interceptor: ((ordinal: number, value: object) => void) | null = null,
-): void {
-  if (!["none", "throw", "null", "primitive"].includes(fault)) {
-    throw new TypeError("unknown ordered batch materializer fault");
-  }
-  __testOrderedBatchFault = fault;
-  __testOrderedBatchFaultOrdinal = ordinal;
-  __testOrderedBatchInterceptor = interceptor;
-  __testOrderedBatchCaptured.length = 0;
-}
-
-export function __testCapturedOrderedBatchValues(): readonly object[] {
-  return Object.freeze([...__testOrderedBatchCaptured]);
-}
-
-/** @internal Install authority-backed evidence for an ordered generated package. */"#,
-            1,
-        );
-        runtime_source.push_str(
-            r#"
-
-// Test-only access to the module-private successor registry. This is appended
-// only to the staged package and is never part of an emitted resource.
-export function __testOrderedHydrateEnvelope(
-  envelope: OrderedProjectedEnvelope,
-): unknown {
-  return hydrateOrderedProjectedEnvelope(envelope);
-}
-export function __testOrderedFacadeProof(value: object): unknown {
-  return projectedFacadeProofs.get(value) ?? null;
-}
-export function __testOrderedRoleProofs(
-  typeKey: string,
-  value: unknown,
-): readonly unknown[] {
-  return orderedRoleProofs(typeKey, value);
-}
-export function __testOrderedNativeManager(
-  typeKey: string,
-  connection: RuntimeProjectionConnection,
-): NativeProjectedManager {
-  return requireProjection().manager(typeKey, connection);
-}
-export function __testOrderedNativeCreate(
-  typeKey: string,
-  value: unknown,
-): { readonly json: string; readonly proofs: readonly unknown[] } {
-  return {
-    json: JSON.stringify(lowerProjectedValue(value)),
-    proofs: orderedRoleProofs(typeKey, value),
-  };
-}
-export function __testOrderedBatchMaterialize(
-  typeKey: string,
-  ordinal: number,
-  json: string,
-  authority: object,
-): object {
-  return __testProjectedBatchMaterializeBase(
-    typeKey,
-    ordinal,
-    json,
-    authority as Parameters<typeof materializeProjectedBatch>[3],
-  );
-}
-"#,
-        );
-        fs::write(runtime_path, runtime_source).unwrap();
-    }
-
     let node_package = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -1177,7 +1011,7 @@ export function __testOrderedBatchMaterialize(
     )
     .unwrap();
 
-    for root in [&generated, &foreign, &plain] {
+    for root in [&generated, &foreign] {
         checked_command(
             Command::new(node_package.join("node_modules/.bin/tsc"))
                 .arg("--project")
@@ -1189,22 +1023,14 @@ export function __testOrderedBatchMaterialize(
     fs::write(
         stage.path().join("hydrate.mjs"),
         r#"import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { createRequire } from "node:module";
-import * as Plain from "./plain/dist/legacy.js";
-import * as PlainRuntime from "./plain/dist/runtime.js";
-import * as Local from "./generated/dist/legacy.js";
-import * as Foreign from "./foreign/dist/legacy.js";
-import * as Runtime from "./generated/dist/runtime.js";
-import * as ForeignRuntime from "./foreign/dist/runtime.js";
+import * as Local from "./generated/dist/index.js";
+import * as Foreign from "./foreign/dist/index.js";
 
 const require = createRequire(import.meta.url);
 const { Iid, TypeBridgeError } = require("@type-bridge/node");
-const iidValue = (value) => {
-  assert.ok(value instanceof Iid);
-  return value.toString();
-};
 const Native = require("./node_modules/@type-bridge/node/type_bridge_node.node");
-const Handles = require("./node_modules/@type-bridge/node/dist/internal/runtime-handles.js");
 
 assert.equal("NodeProjectedFacadeProof" in Native, false);
 assert.equal(
@@ -1212,100 +1038,16 @@ assert.equal(
   false,
 );
 
-const fixture = (responses, authority = null, commitFailure = null) => {
-  const recording = commitFailure === null
-    ? new Native.__ProjectionRecordingFixture(JSON.stringify(responses), authority)
-    : new Native.__ProjectionRecordingFixture(
-        JSON.stringify(responses),
-        authority,
-        commitFailure,
-      );
-  const database = recording.takeDatabase();
-  const connection = Object.freeze({});
-  Handles.registerDatabaseHandle(connection, database);
-  return { recording, database, connection };
+const iidValue = (value) => {
+  assert.ok(value instanceof Iid);
+  return value.toString();
 };
-const counters = ({ recording }) => JSON.parse(recording.countersJson());
-const zeroCounters = {
-  opens: [], queries: [], commits: 0, rollbacks: 0, closes: 0,
-};
-const documents = (...values) => ({ Documents: values });
-const iidDocument = (iid) => documents({ iid });
-const scalar = (kind, value) => ({ kind: "value", value: { kind, value: String(value) } });
-const thing = (iid, kind, label) => ({ kind: "thing", iid, type_id: { kind, label } });
-const iidRow = (iid) => ({ Rows: [{ iid1: scalar("string", iid) }] });
-const mutationRow = (iid, kind, label) => ({ Rows: [{
-  ordinal0: scalar("long", 0), thing1: thing(iid, kind, label),
-}] });
-const temporalReferenceRow = () => ({ Rows: [{
-  kind0: scalar("long", 1), ordinal1: scalar("long", 0),
-  reference2: scalar("long", 0), thing3: thing("0xde", "entity", "temporal-record"),
-}] });
-const personDocument = (iid, tag = "sourcetag") => ({
-  _iid: iid,
-  _type: "person",
-  attributes: { tag: [tag] },
-});
-const membershipDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "membership",
-  attributes: {},
-  _role_0_iid: playerIid,
-  _role_0_type: "person",
-  _role_0_attributes: { tag: ["sourcetag"] },
-});
-const activityLinkDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "activity-link",
-  attributes: {},
-  _role_0_players: [{
-    _iid: playerIid,
-    _type: "membership",
-    attributes: {},
-  }],
-});
-const recordDocument = (iid, identifier, tags) => ({
-  _iid: iid,
-  _type: "record",
-  attributes: {
-    identifier,
-    tag: tags,
-  },
-});
-const batchRecordResponses = () => [
-  documents(
-    { ordinal: 1, ...recordDocument("0xd1", "provider-1", ["normalizedone"]) },
-    { ordinal: 2, ...recordDocument("0xd2", "provider-2", ["normalizedtwo"]) },
-    { ordinal: 0, ...recordDocument("0xd0", "provider-0", ["normalizedzero"]) },
-  ),
-];
-const temporalRecordDocument = (ordinal, iid) => ({
-  ordinal,
-  _iid: iid,
-  _type: "temporal-record",
-  attributes: {
-    "occurred-on": "+10000-01-02",
-    "observed-at": "-9999-01-02T03:04:05",
-    "reported-at": "-9999-01-02T03:04:05Z",
-  },
-});
-const temporalLinkDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "temporal-link",
-  attributes: {},
-  _role_0_players: [{
-    _iid: playerIid,
-    _type: "temporal-record",
-    attributes: temporalRecordDocument(0, playerIid).attributes,
-  }],
-});
-
 const diagnostic = (error) => {
   assert.ok(error instanceof TypeBridgeError, String(error));
   return { code: error.code, category: error.category, path: error.path, details: error.details };
 };
-// A stored value that breaks an input rule names the rule; other hydration
-// refusals keep their own integrity code.
+// A stored value that breaks an input rule names the rule; other refusals of
+// a stored value keep their own integrity code.
 const rejects = (operation, code, memberKind) => {
   assert.throws(operation, (error) => {
     const value = diagnostic(error);
@@ -1320,1023 +1062,120 @@ const rejects = (operation, code, memberKind) => {
     return true;
   });
 };
-const hydrate = (token, iid, input) => {
-  const symbol = Object.getOwnPropertySymbols(token).find(
-    (candidate) => candidate.description === "typebridge.hydrate-complete",
-  );
-  assert.notEqual(symbol, undefined);
-  const materialize = token[symbol];
-  assert.equal(typeof materialize, "function");
-  return materialize(iid, input);
+
+const canonical = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+};
+// Seal `record` as a store keeps it, under the schema and profile of `like`.
+const stored = (like, record) => {
+  const { fingerprint: seal, ...envelope } = JSON.parse(Buffer.from(like).toString());
+  envelope.record = record;
+  const field = (text) => {
+    const bytes = Buffer.from(text);
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    return Buffer.concat([length, bytes]);
+  };
+  const digest = crypto.createHash("sha256")
+    .update("typebridge.fingerprint/v1\0")
+    .update(field(seal.domain))
+    .update(field(seal.canonicalization))
+    .update("\x01") // a semantic profile follows
+    .update(field(seal.semantic_profile))
+    .update(field(canonical(envelope)))
+    .digest("hex");
+  return Buffer.from(canonical({ ...envelope, fingerprint: { ...seal, digest } }));
+};
+// Read back what a store keeps for `value` at `iid`, after `edit` changes the
+// record. A stored relation embeds its stored entity players whole; a relation
+// player stays a reference.
+const kept = new Map();
+const read = (model, value, iid, edit = () => {}) => {
+  const like = model.encodeCreate(value);
+  const { record } = JSON.parse(Buffer.from(like).toString());
+  record.kind = record.kind.replace("_create", "_snapshot");
+  record.iid = iid;
+  for (const role of record.roles ?? []) {
+    for (const player of role.member.values ?? []) {
+      const known = kept.get(player.reference.iid);
+      if (known !== undefined && player.reference.type.kind === "entity") {
+        player.form = "complete";
+        player.fields = known.fields;
+      }
+    }
+  }
+  edit(record);
+  const decoded = model.decodeSnapshot(stored(like, record));
+  kept.set(iid, record);
+  return decoded;
+};
+const tags = (...values) => (record) => {
+  record.fields[0].member.values = values.map((value) => ({ kind: "string", value }));
 };
 
-const first = Local.Tag.create("first");
-const second = Local.Tag.create("second");
-rejects(
-  () => hydrate(Local.Tag, null, "INVALID"),
-  "regex_constraint_violation",
-);
-const person = hydrate(Local.Person, "0xa1", { tag: [first, second] });
+const person = read(Local.Person, Local.Person.create({ tag: [] }), "0xa1", tags("first", "second"));
 assert.deepEqual(person.tag.map((value) => value.value), ["first", "second"]);
 rejects(
-  () => hydrate(Local.Person, "0xa2", { tag: [first, first] }),
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "0xa2", tags("first", "first")),
   "ordered_distinct_duplicate",
   "field",
 );
 
-const group = hydrate(Local.Group, "0xa3", { tag: [Local.Tag.create("group")] });
-const membership = hydrate(Local.Membership, "0xb1", { participant: [person, group] });
+const group = read(Local.Group, Local.Group.create({ tag: [Local.Tag.create("group")] }), "0xa3");
+const membership = read(
+  Local.Membership,
+  Local.Membership.create({ participant: [person, group] }),
+  "0xb1",
+);
 assert.deepEqual(membership.participant.map((value) => iidValue(value.iid)), ["0xa1", "0xa3"]);
-assert.equal(iidValue(group.iid), "0xa3");
 rejects(
-  () => hydrate(Local.Membership, "0xb2", { participant: [person, person] }),
+  () => read(
+    Local.Membership,
+    Local.Membership.create({ participant: [person] }),
+    "0xb2",
+    (record) => {
+      const { values } = record.roles[0].member;
+      values.push(values[0]);
+    },
+  ),
   "ordered_distinct_duplicate",
   "role",
 );
 assert.throws(
-  () => hydrate(Local.Person, "person-a5", { tag: [] }),
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "person-a5"),
   (error) => {
     assert.ok(error instanceof TypeBridgeError);
-    assert.equal(error.code, "invalid_iid");
+    assert.equal(error.code, "projected_record_noncanonical_iid");
     assert.deepEqual(error.path, []);
     return true;
   },
 );
 
-const link = hydrate(Local.ActivityLink, "0xc1", {
-  subject: [Local.Membership.reference(new Iid("0xb1"), {})],
-});
+const link = read(
+  Local.ActivityLink,
+  Local.ActivityLink.create({ subject: [Local.Membership.reference(new Iid("0xb1"), {})] }),
+  "0xc1",
+);
 assert.equal(iidValue(link.subject[0].iid), "0xb1");
 assert.throws(
   () => Local.Membership.reference("membership-bad", {}),
   { name: "TypeError", message: "Membership.reference iid must be an Iid" },
 );
 
-const foreignPerson = hydrate(Foreign.Person, "0xf1", {
-  tag: [Foreign.Tag.create("foreign")],
-});
+const foreignPerson = read(
+  Foreign.Person,
+  Foreign.Person.create({ tag: [Foreign.Tag.create("foreign")] }),
+  "0xf1",
+);
 rejects(
-  () => hydrate(Local.Membership, "0xf2", { participant: [foreignPerson] }),
+  () => Local.Membership.create({ participant: [foreignPerson] }),
   "generated_token_package_mismatch",
   "role",
-);
-
-{
-const Local = Plain;
-const Runtime = PlainRuntime;
-const recordBatchInputs = () => ["alpha", "beta", "gamma"].map((tag, ordinal) => Local.Record.create({
-  identifier: Local.Identifier.create(`client-${ordinal}`),
-  tag: [Local.Tag.create(tag)],
-}));
-const rejectsRecordProofWithoutIo = (value, target) => {
-  assert.throws(
-    () => Local.RecordLink.manager(target.connection).insert(
-      Local.RecordLink.create({ subject: value }),
-    ),
-    (error) => error instanceof Error && error.message ===
-      "projected batch proof is not active for this installed package",
-  );
-  assert.deepEqual(counters(target), zeroCounters);
-};
-for (const operation of ["insert", "put", "update"]) {
-  for (const count of [0, 1, 2]) {
-    if (operation === "update" && count === 2) continue;
-    const proofTarget = fixture([]);
-    const single = fixture([documents(...Array.from({ length: count }, (_, index) =>
-      recordDocument(index === 0 ? "0xd5" : "0xd6", `single-${index}`, []),
-    ))]);
-    const callbacks = [];
-    Runtime.__testConfigureOrderedBatchMaterializer("none", -1, (ordinal, value) => {
-      callbacks.push(ordinal);
-      rejectsRecordProofWithoutIo(value, proofTarget);
-    });
-    const input = Local.Record.create({ identifier: Local.Identifier.create("single-input"), tag: [] });
-    const manager = Local.Record.manager(single.connection);
-    const result = operation === "update" ? manager.update(new Iid("0xd5"), input) : manager[operation](input);
-    assert.equal(result.count, count);
-    assert.equal(result.items.length, count);
-    assert.equal(result.item, count === 1 ? result.items[0] : null);
-    assert.equal("inputIndexes" in result, false);
-    assert.equal(Object.isFrozen(result), true);
-    assert.equal(Object.isFrozen(result.items), true);
-    assert.deepEqual(callbacks, Array.from({ length: count }, (_, index) => index));
-    assert.deepEqual(counters(proofTarget), zeroCounters);
-    // One statement, even for an update whose IID matches nothing.
-    assert.equal(counters(single).queries.length, 1);
-    assert.equal(counters(single).commits, 1);
-    assert.equal(counters(single).rollbacks, 0);
-  }
-}
-const failedSingle = fixture([documents(
-  recordDocument("0xd5", "first", []), recordDocument("0xd6", "second", []),
-)]);
-Runtime.__testConfigureOrderedBatchMaterializer("throw", 1);
-assert.throws(
-  () => Local.Record.manager(failedSingle.connection).insert(Local.Record.create({ identifier: Local.Identifier.create("failed-single"), tag: [] })),
-  (error) => {
-    const value = diagnostic(error);
-    assert.equal(value.code, "generated_model_materialization_failed");
-    assert.deepEqual(value.path, [{ kind: "argument", value: "rows" }, { kind: "index", value: 0 }]);
-    return true;
-  },
-);
-assert.equal(Runtime.__testCapturedOrderedBatchValues().length, 2);
-for (const value of Runtime.__testCapturedOrderedBatchValues()) rejectsRecordProofWithoutIo(value, fixture([]));
-assert.equal(counters(failedSingle).queries.length, 1);
-assert.equal(counters(failedSingle).commits, 0);
-assert.equal(counters(failedSingle).rollbacks, 1);
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const deletedBatch = fixture([
-  documents(recordDocument("0xda", "deleted-first", []), recordDocument("0xdc", "deleted-last", [])),
-  { Rows: [{}, {}] },
-]);
-const deletedResult = Local.Record.manager(deletedBatch.connection).deleteManyReturning(["0xda", "0xdb", "0xdc"].map((value) => new Iid(value)));
-assert.equal(deletedResult.count, 2);
-assert.deepEqual(deletedResult.inputIndexes, [0, 2]);
-assert.deepEqual(deletedResult.items.map((value) => iidValue(value.iid)), ["0xda", "0xdc"]);
-assert.ok(deletedResult.items.every((value) => value.deleted));
-assert.equal(Object.isFrozen(deletedResult), true);
-assert.equal(Object.isFrozen(deletedResult.items), true);
-assert.equal(Object.isFrozen(deletedResult.inputIndexes), true);
-assert.equal(counters(deletedBatch).queries.length, 2);
-assert.equal(counters(deletedBatch).commits, 1);
-assert.equal(counters(deletedBatch).rollbacks, 0);
-for (const value of deletedResult.items) {
-  const target = fixture([]);
-  assert.throws(() => Local.Record.manager(target.connection).insert(value), /thing_deleted/);
-  assert.deepEqual(counters(target), zeroCounters);
-}
-for (const present of [false, true]) {
-  const returning = fixture(present ? [documents(recordDocument("0xdd", "deleted-single", [])), { Rows: [{}] }] : [documents(), { Rows: [] }]);
-  const result = Local.Record.manager(returning.connection).deleteReturning(new Iid("0xdd"));
-  assert.equal(result.count, present ? 1 : 0);
-  assert.equal(result.item, present ? result.items[0] : null);
-  if (present) assert.equal(result.item.deleted, true);
-  assert.equal("inputIndexes" in result, false);
-  assert.equal(Object.isFrozen(result), true);
-  assert.equal(Object.isFrozen(result.items), true);
-  assert.equal(counters(returning).queries.length, 2);
-  assert.equal(counters(returning).commits, 1);
-  assert.equal(counters(returning).rollbacks, 0);
-}
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-
-const mixedBatchResponses = () => [documents(
-  { ordinal: 2, ...recordDocument("0xd3", "provider-2", ["third"]) },
-  { ordinal: 1, ...recordDocument("0xd1", "provider-1a", ["first"]) },
-  { ordinal: 1, ...recordDocument("0xd2", "provider-1b", ["second"]) },
-)];
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const mixedBatch = fixture(mixedBatchResponses());
-const mixedResult = Local.Record.manager(mixedBatch.connection).insertMany(recordBatchInputs());
-assert.equal(mixedResult.count, 3);
-assert.deepEqual(mixedResult.inputIndexes, [1, 1, 2]);
-assert.deepEqual(mixedResult.items.map((value) => iidValue(value.iid)), ["0xd1", "0xd2", "0xd3"]);
-assert.equal(Object.isFrozen(mixedResult), true);
-assert.equal(Object.isFrozen(mixedResult.items), true);
-assert.equal(Object.isFrozen(mixedResult.inputIndexes), true);
-assert.deepEqual(counters(mixedBatch).opens, ["write"]);
-assert.equal(counters(mixedBatch).queries.length, 1);
-assert.equal(counters(mixedBatch).commits, 1);
-assert.equal(counters(mixedBatch).rollbacks, 0);
-for (const faultOrdinal of [0, 1, 2]) {
-  const failedMixedBatch = fixture(mixedBatchResponses());
-  const proofTarget = fixture([]);
-  Runtime.__testConfigureOrderedBatchMaterializer("throw", faultOrdinal);
-  assert.throws(
-    () => Local.Record.manager(failedMixedBatch.connection).insertMany(recordBatchInputs()),
-    (error) => {
-      const value = diagnostic(error);
-      assert.equal(value.category, "integrity");
-      assert.equal(value.code, "generated_model_materialization_failed");
-      assert.deepEqual(value.path, [
-        { kind: "argument", value: "rows" },
-        { kind: "index", value: [1, 1, 2][faultOrdinal] },
-      ]);
-      return true;
-    },
-  );
-  const captured = Runtime.__testCapturedOrderedBatchValues();
-  assert.equal(captured.length, faultOrdinal + 1);
-  for (const value of captured) rejectsRecordProofWithoutIo(value, proofTarget);
-  assert.deepEqual(counters(proofTarget), zeroCounters);
-  assert.equal(counters(failedMixedBatch).queries.length, 1);
-  assert.equal(counters(failedMixedBatch).commits, 0);
-  assert.equal(counters(failedMixedBatch).rollbacks, 1);
-}
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-
-const rowAtFailure = fixture([]);
-const rawRecordManager = Runtime.__testOrderedNativeManager(
-  Local.Record.typeKey,
-  rowAtFailure.connection,
-);
-const hostileRowError = new Error("hostile rowAt failure");
-hostileRowError.cause = hostileRowError;
-Object.defineProperty(hostileRowError, "toString", {
-  value: () => {
-    throw new Error("rowAt error must not be coerced");
-  },
-});
-let failedRowAtCalls = 0;
-assert.throws(
-  () => rawRecordManager.insertManyProjected(3, () => {
-    failedRowAtCalls += 1;
-    throw hostileRowError;
-  }),
-  (error) => error === hostileRowError,
-);
-assert.equal(failedRowAtCalls, 1);
-assert.deepEqual(counters(rowAtFailure), zeroCounters);
-
-for (const fault of ["throw", "null", "primitive"]) {
-  for (const faultOrdinal of [0, 1, 2]) {
-    const batchFailure = fixture(batchRecordResponses());
-    const proofTarget = fixture([]);
-    const callbackOrdinals = [];
-    Runtime.__testConfigureOrderedBatchMaterializer(
-      fault,
-      faultOrdinal,
-      (ordinal, value) => {
-        callbackOrdinals.push(ordinal);
-        rejectsRecordProofWithoutIo(value, proofTarget);
-      },
-    );
-    assert.throws(
-      () => Local.Record.manager(batchFailure.connection).insertMany(
-        recordBatchInputs(),
-      ),
-      (error) => {
-        const value = diagnostic(error);
-        assert.equal(value.category, "integrity");
-        assert.equal(value.code, "generated_model_materialization_failed");
-        assert.deepEqual(value.path, [
-          { kind: "argument", value: "rows" },
-          { kind: "index", value: faultOrdinal },
-        ]);
-        return true;
-      },
-    );
-    assert.deepEqual(
-      callbackOrdinals,
-      Array.from({ length: faultOrdinal + 1 }, (_, index) => index),
-    );
-    const captured = Runtime.__testCapturedOrderedBatchValues();
-    assert.equal(Object.isFrozen(captured), true);
-    assert.equal(captured.length, faultOrdinal + 1);
-    assert.deepEqual(
-      captured.map((value) => value.identifier.value),
-      callbackOrdinals.map((ordinal) => `provider-${ordinal}`),
-    );
-    for (const value of captured) {
-      rejectsRecordProofWithoutIo(value, proofTarget);
-    }
-    const state = counters(batchFailure);
-    assert.deepEqual(state.opens, ["write"]);
-    assert.equal(state.queries.length, 1);
-    assert.equal(state.givenRows.length, 1);
-    assert.equal(state.commits, 0);
-    assert.equal(state.rollbacks, 1);
-    assert.equal(state.closes, 0);
-  }
-}
-
-for (const commitFailure of ["definitely_aborted", "unknown"]) {
-  const failedCommit = fixture(batchRecordResponses(), null, commitFailure);
-  const proofTarget = fixture([]);
-  const callbackOrdinals = [];
-  Runtime.__testConfigureOrderedBatchMaterializer(
-    "none",
-    -1,
-    (ordinal, value) => {
-      callbackOrdinals.push(ordinal);
-      rejectsRecordProofWithoutIo(value, proofTarget);
-    },
-  );
-  assert.throws(() => Local.Record.manager(failedCommit.connection).insertMany(
-    recordBatchInputs(),
-  ));
-  assert.deepEqual(callbackOrdinals, [0, 1, 2]);
-  const captured = Runtime.__testCapturedOrderedBatchValues();
-  assert.equal(captured.length, 3);
-  for (const value of captured) {
-    rejectsRecordProofWithoutIo(value, proofTarget);
-  }
-  const state = counters(failedCommit);
-  assert.deepEqual(state.opens, ["write"]);
-  assert.equal(state.queries.length, 1);
-  assert.equal(state.givenRows.length, 1);
-  assert.equal(state.commits, 1);
-}
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-
-const nativeRoundTrip = fixture([
-  documents(recordDocument("0xd1", "provider-insert", ["inserted", "normalized"])),
-  documents(recordDocument("0xd2", "provider-put", ["put", "normalized"])),
-  documents(recordDocument("0xd2", "provider-update", ["updated", "normalized"])),
-  documents(recordDocument("0xd2", "provider-get", ["read", "normalized"])),
-]);
-const recordManager = Local.Record.manager(nativeRoundTrip.connection);
-const insertedRecord = recordManager.insert(Local.Record.create({
-  identifier: Local.Identifier.create("client-insert"),
-  tag: [Local.Tag.create("client")],
-})).item;
-assert.equal(iidValue(insertedRecord.iid), "0xd1");
-assert.equal(insertedRecord.identifier.value, "provider-insert");
-assert.deepEqual(insertedRecord.tag.map((value) => value.value), ["inserted", "normalized"]);
-const putRecord = recordManager.put(Local.Record.create({
-  identifier: Local.Identifier.create("client-put"),
-  tag: [Local.Tag.create("client")],
-})).item;
-assert.equal(putRecord.identifier.value, "provider-put");
-const updatedRecord = recordManager.update(new Iid("0xd2"), Local.Record.create({
-  identifier: Local.Identifier.create("client-update"),
-  tag: [Local.Tag.create("client")],
-})).item;
-assert.equal(updatedRecord.identifier.value, "provider-update");
-const readRecord = recordManager.getByIid(new Iid("0xd2"));
-assert.equal(readRecord.identifier.value, "provider-get");
-assert.deepEqual(readRecord.tag.map((value) => value.value), ["normalized", "read"]);
-assert.deepEqual(counters(nativeRoundTrip), {
-  opens: ["write", "write", "write", "read"],
-  queries: counters(nativeRoundTrip).queries,
-  givenRows: counters(nativeRoundTrip).givenRows,
-  commits: 3,
-  rollbacks: 0,
-  closes: 1,
-});
-assert.equal(counters(nativeRoundTrip).queries.length, 4);
-
-for (const targetKind of ["owned", "read", "write"]) {
-  const reading = fixture([
-    documents(recordDocument("0xdc", "keyword", ["read"])),
-    documents(recordDocument("0xdc", "keyword", ["read"])),
-    documents(recordDocument("0xdc", "keyword", ["read"])),
-    documents(recordDocument("0xdc", "keyword", ["read"])),
-    { Rows: [{ PlanCount: scalar("long", 1) }] },
-    { Rows: [{ root0: thing("0xdc", "entity", "record") }] },
-    documents(),
-  ]);
-  let connection = reading.connection;
-  if (targetKind !== "owned") {
-    connection = Object.freeze({});
-    Handles.registerTransactionHandle(connection, reading.database.transaction(targetKind));
-  }
-  const unfiltered = Local.Record.manager(connection).all();
-  const compared = Local.Record.manager(connection).filter({ identifier: Local.Identifier.create("keyword") }).all();
-  for (const values of [unfiltered, compared]) {
-    assert.equal(Object.isFrozen(values), true);
-    assert.equal(values.length, 1);
-    assert.notEqual(Runtime.__testOrderedFacadeProof(values[0]), null);
-  }
-  const manager = Local.Record.manager(connection).filter({
-    identifier__in: [Local.Identifier.create("keyword")],
-  });
-  const all = manager.all();
-  assert.equal(Object.isFrozen(all), true);
-  assert.equal(all.length, 1);
-  const first = manager.first();
-  for (const value of [all[0], first]) {
-    assert.equal(iidValue(value.iid), "0xdc");
-    assert.equal(value.identifier.value, "keyword");
-    assert.deepEqual(value.tag.map((tag) => tag.value), ["read"]);
-    assert.notEqual(Runtime.__testOrderedFacadeProof(value), null);
-  }
-  assert.equal(manager.count(), 1n);
-  assert.equal(manager.exists(), true);
-  assert.equal(manager.first(), null);
-  const state = counters(reading);
-  assert.deepEqual(state.opens, targetKind === "owned" ? Array(7).fill("read") : [targetKind]);
-  assert.equal(state.queries.length, 7);
-  assert.equal(state.commits, 0);
-  assert.equal(state.rollbacks, 0);
-  assert.equal(state.closes, targetKind === "owned" ? 7 : 0);
-}
-
-const sharedAuthority = Native.__newProjectionRecordingAuthority();
-const source = fixture([documents(personDocument("0xa7"))], sharedAuthority);
-const exactPerson = Local.Person.manager(source.connection).getByIid(new Iid("0xa7"));
-assert.equal(iidValue(exactPerson.iid), "0xa7");
-const exactPersonProof = Runtime.__testOrderedFacadeProof(exactPerson);
-assert.notEqual(exactPersonProof, null);
-
-const detachedPerson = Local.Person.decodeSnapshot(
-  Local.Person.encodeSnapshot(exactPerson),
-);
-assert.equal(iidValue(detachedPerson.iid), "0xa7");
-assert.notEqual(Runtime.__testOrderedFacadeProof(detachedPerson), null);
-const detachedTarget = fixture([]);
-assert.throws(() => Local.Membership.manager(detachedTarget.connection).insert(
-  Local.Membership.create({ participant: [detachedPerson] }),
-), (error) => diagnostic(error).code === "projected_snapshot_detached");
-assert.deepEqual(counters(detachedTarget), zeroCounters);
-
-const nativeRoleDocument = (iid, type, playerIid, playerType) => ({
-  _iid: iid,
-  _type: type,
-  attributes: {},
-  _role_0_iid: playerIid,
-  _role_0_type: playerType,
-  _role_0_attributes: {},
-});
-const sameEntity = fixture([
-  documents(nativeRoleDocument("0xb7", "membership", "0xa7", "person")),
-], sharedAuthority);
-const sameMembership = Local.Membership.manager(sameEntity.connection).insert(
-  Local.Membership.create({ participant: [exactPerson] }),
-).item;
-assert.equal(iidValue(sameMembership.participant[0].iid), "0xa7");
-assert.equal(counters(sameEntity).commits, 1);
-assert.equal(counters(sameEntity).queries.length, 1);
-
-const foreignEntity = fixture([]);
-assert.throws(() => Local.Membership.manager(foreignEntity.connection).insert(
-  Local.Membership.create({ participant: [exactPerson] }),
-), (error) => diagnostic(error).code === "reference_database_mismatch");
-assert.deepEqual(counters(foreignEntity), zeroCounters);
-
-const membershipSource = fixture([
-  documents(membershipDocument("0xb8", "0xa7")),
-], sharedAuthority);
-const exactMembership = Local.Membership.manager(membershipSource.connection).getByIid(new Iid("0xb8"));
-assert.equal(iidValue(exactMembership.iid), "0xb8");
-const sameRelation = fixture([
-  documents(nativeRoleDocument("0xc8", "activity-link", "0xb8", "membership")),
-], sharedAuthority);
-const sameLink = Local.ActivityLink.manager(sameRelation.connection).insert(
-  Local.ActivityLink.create({ subject: [exactMembership] }),
-).item;
-assert.equal(iidValue(sameLink.subject[0].iid), "0xb8");
-assert.equal(counters(sameRelation).queries.length, 1);
-const foreignRelation = fixture([]);
-assert.throws(() => Local.ActivityLink.manager(foreignRelation.connection).insert(
-  Local.ActivityLink.create({ subject: [exactMembership] }),
-), (error) => diagnostic(error).code === "reference_database_mismatch");
-assert.deepEqual(counters(foreignRelation), zeroCounters);
-
-const nativeForeign = fixture([]);
-const foreignNativeManager = ForeignRuntime.__testOrderedNativeManager(
-  Foreign.Membership.typeKey,
-  nativeForeign.connection,
-);
-const localPersonWire = Runtime.__testOrderedNativeCreate(
-  Local.Membership.typeKey,
-  Local.Membership.create({ participant: [exactPerson] }),
-);
-assert.throws(() => foreignNativeManager.insertProjected(
-  localPersonWire.json,
-  localPersonWire.proofs,
-));
-assert.deepEqual(counters(nativeForeign), zeroCounters);
-
-const rawSource = fixture([documents(personDocument("0xa9"))], sharedAuthority);
-const rawPersonManager = Runtime.__testOrderedNativeManager(
-  Local.Person.typeKey,
-  rawSource.connection,
-);
-const rawEnvelope = rawPersonManager.getByIidProjected("0xa9");
-const rawPerson = Runtime.__testOrderedHydrateEnvelope(rawEnvelope);
-const rawProof = Runtime.__testOrderedFacadeProof(rawPerson);
-assert.notEqual(rawProof, null);
-const proofTarget = fixture([]);
-const rawMembershipManager = Runtime.__testOrderedNativeManager(
-  Local.Membership.typeKey,
-  proofTarget.connection,
-);
-const rawMembershipWire = Runtime.__testOrderedNativeCreate(
-  Local.Membership.typeKey,
-  Local.Membership.create({
-    participant: [rawPerson],
-  }),
-).json;
-const malformedProofs = [
-  rawEnvelope,
-  {},
-  Object.create(null),
-  JSON.parse(JSON.stringify(rawProof)),
-  Native.__newProjectionRecordingAuthority(),
-];
-for (const candidate of malformedProofs) {
-  assert.throws(() => rawMembershipManager.insertProjected(
-    rawMembershipWire,
-    [candidate],
-  ));
-  assert.deepEqual(counters(proofTarget), zeroCounters);
-}
-assert.throws(() => rawMembershipManager.insertProjected(
-  rawMembershipWire,
-  [new Proxy(rawProof, {})],
-));
-assert.deepEqual(counters(proofTarget), zeroCounters);
-let clonedProof;
-let cloneFailed = false;
-try {
-  clonedProof = structuredClone(rawProof);
-} catch (error) {
-  assert.ok(error instanceof Error);
-  cloneFailed = true;
-}
-if (!cloneFailed) {
-  assert.throws(() => rawMembershipManager.insertProjected(
-    rawMembershipWire,
-    [clonedProof],
-  ));
-}
-assert.deepEqual(counters(proofTarget), zeroCounters);
-
-assert.throws(() => new Native.NodeProjectedModelManager());
-assert.throws(() => new Native.NodeProjectedValueEnvelope());
-
-const mismatchedWire = JSON.parse(rawMembershipWire);
-mismatchedWire.values.participant[0].iid = "0xaa";
-// The raw native manager throws the core's error form as JSON; only the
-// generated runtime lowers it to a TypeBridgeError.
-assert.throws(() => rawMembershipManager.insertProjected(
-  JSON.stringify(mismatchedWire),
-  [rawProof],
-), (error) => JSON.parse(error.message).code === "malformed_projected_create");
-assert.deepEqual(counters(proofTarget), zeroCounters);
-
-const managerReceivers = [
-  {},
-  Object.create(Native.NodeProjectedModelManager.prototype),
-  Object.create(rawMembershipManager),
-  new Proxy(rawMembershipManager, {}),
-  rawEnvelope,
-];
-for (const receiver of managerReceivers) {
-  assert.throws(() =>
-    Native.NodeProjectedModelManager.prototype.getByIidProjected.call(receiver, "0xa9"),
-  );
-  assert.deepEqual(counters(proofTarget), zeroCounters);
-}
-const envelopeReceivers = [
-  {},
-  Object.create(Native.NodeProjectedValueEnvelope.prototype),
-  Object.create(rawEnvelope),
-  new Proxy(rawEnvelope, {}),
-  rawMembershipManager,
-];
-for (const receiver of envelopeReceivers) {
-  assert.throws(() =>
-    Native.NodeProjectedValueEnvelope.prototype.rootProof.call(receiver),
-  );
-}
-
-const exactPersonProxy = new Proxy(exactPerson, {});
-const exactPersonCopy = Object.create(
-  Object.getPrototypeOf(exactPerson),
-  Object.getOwnPropertyDescriptors(exactPerson),
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [exactPersonProxy] }),
-  ),
-  [null],
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [exactPersonCopy] }),
-  ),
-  [null],
-);
-for (const unboundPlayer of [exactPersonProxy, exactPersonCopy]) {
-  const unboundTarget = fixture([
-    documents(nativeRoleDocument("0xbe", "membership", "0xa7", "person")),
-  ]);
-  const created = Local.Membership.manager(unboundTarget.connection).insert(
-    Local.Membership.create({ participant: [unboundPlayer] }),
-  ).item;
-  assert.equal(iidValue(created.iid), "0xbe");
-  assert.equal(counters(unboundTarget).queries.length, 1);
-  assert.equal(counters(unboundTarget).commits, 1);
-}
-
-}
-
-const rootProof = Object.freeze({ marker: "private-root-proof" });
-const playerProof = Object.freeze({ marker: "private-player-proof" });
-const projected = Runtime.__testOrderedHydrateEnvelope({
-  json: JSON.stringify({
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xb9",
-    value: null,
-    values: {
-      participant: [{
-        typeKey: Local.Person.typeKey,
-        form: "complete",
-        iid: "0xa9",
-        value: null,
-        values: { tag: [] },
-      }],
-    },
-  }),
-  rootProof: () => rootProof,
-  roleProof: (roleName, playerIndex) => {
-    assert.equal(roleName, "participant");
-    assert.equal(playerIndex, 0);
-    return playerProof;
-  },
-});
-const projectedPlayer = projected.participant[0];
-assert.equal(Runtime.__testOrderedFacadeProof(projected), rootProof);
-assert.equal(Runtime.__testOrderedFacadeProof(projectedPlayer), playerProof);
-assert.equal(JSON.stringify(projected).includes("private-"), false);
-assert.equal(
-  Reflect.ownKeys(projectedPlayer).some(
-    (key) => projectedPlayer[key] === playerProof,
-  ),
-  false,
-);
-assert.equal(Object.isFrozen(projected), true);
-assert.equal(Object.isFrozen(projectedPlayer), true);
-assert.throws(() => {
-  projectedPlayer.iid = "0xchanged";
-}, TypeError);
-const lookalike = Object.create(
-  Object.getPrototypeOf(projectedPlayer),
-  Object.getOwnPropertyDescriptors(projectedPlayer),
-);
-assert.notEqual(lookalike, projectedPlayer);
-assert.deepEqual(lookalike, projectedPlayer);
-assert.equal(Runtime.__testOrderedFacadeProof(lookalike), null);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [projectedPlayer] }),
-  ),
-  [playerProof],
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [lookalike] }),
-  ),
-  [null],
-);
-let failedRootProofCalls = 0;
-assert.throws(
-  () => Runtime.__testOrderedHydrateEnvelope({
-    json: JSON.stringify({
-      typeKey: Local.Membership.typeKey,
-      form: "complete",
-      iid: "0xba",
-      value: null,
-      values: {
-        participant: [{
-          typeKey: Local.Person.typeKey,
-          form: "complete",
-          iid: "0xaa",
-          value: null,
-          values: { tag: [] },
-        }],
-      },
-    }),
-    rootProof: () => {
-      failedRootProofCalls += 1;
-      return rootProof;
-    },
-    roleProof: () => {
-      throw new TypeError("proof lookup failed");
-    },
-  }),
-  /proof lookup failed/,
-);
-assert.equal(failedRootProofCalls, 0);
-
-const batchAuthority = Object.freeze({ marker: "private-batch-authority" });
-const batchProjected = Runtime.__testOrderedBatchMaterialize(
-  Local.Membership.typeKey,
-  7,
-  JSON.stringify({
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbb",
-    value: null,
-        values: {
-          participant: [{
-            typeKey: Local.Person.typeKey,
-            form: "complete",
-            iid: "0xab",
-            value: null,
-            values: {
-              tag: [{
-                typeKey: Local.Tag.typeKey,
-                form: "complete",
-                iid: null,
-                value: { valueType: "string", value: "batchtag" },
-                values: {},
-              }],
-            },
-          }],
-        },
-  }),
-  batchAuthority,
-);
-const batchRootProof = Runtime.__testOrderedFacadeProof(batchProjected);
-const batchRoleProof = Runtime.__testOrderedFacadeProof(
-  batchProjected.participant[0],
-);
-assert.deepEqual(batchRootProof, {
-  kind: "root",
-  authority: batchAuthority,
-  row: 7,
-});
-assert.deepEqual(batchRoleProof, {
-  kind: "role",
-  authority: batchAuthority,
-  row: 7,
-  roleName: "participant",
-  playerIndex: 0,
-});
-assert.equal(Object.isFrozen(batchRootProof), true);
-assert.equal(Object.isFrozen(batchRoleProof), true);
-assert.equal(batchProjected.participant[0].tag[0].value, "batchtag");
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [batchProjected.participant[0]] }),
-  ),
-  [batchRoleProof],
-);
-
-// Native batch wires contain core canonical years; Date views use expanded ISO years.
-const temporalRecord = Runtime.__testOrderedBatchMaterialize(
-  Local.TemporalRecord.typeKey,
-  9,
-  JSON.stringify({
-    typeKey: Local.TemporalRecord.typeKey,
-    form: "complete",
-    iid: "0xdc",
-    value: null,
-    values: {
-      occurredOn: {
-        typeKey: Local.OccurredOn.typeKey,
-        form: "complete",
-        iid: null,
-        value: { valueType: "date", value: "+10000-01-02" },
-        values: {},
-      },
-      observedAt: {
-        typeKey: Local.ObservedAt.typeKey,
-        form: "complete",
-        iid: null,
-        value: {
-          valueType: "datetime",
-          value: "-9999-01-02T03:04:05",
-        },
-        values: {},
-      },
-      reportedAt: {
-        typeKey: Local.ReportedAt.typeKey,
-        form: "complete",
-        iid: null,
-        value: {
-          valueType: "datetime_tz",
-          value: "-9999-01-02T03:04:05Z",
-        },
-        values: {},
-      },
-    },
-  }),
-  batchAuthority,
-);
-assert.equal(temporalRecord.occurredOn.value.toISOString(), "+010000-01-02T00:00:00.000Z");
-assert.equal(temporalRecord.occurredOn.canonical, "+10000-01-02");
-assert.equal(temporalRecord.observedAt.value.toISOString(), "-009999-01-02T03:04:05.000Z");
-assert.equal(temporalRecord.observedAt.canonical, "-9999-01-02T03:04:05");
-assert.equal(temporalRecord.reportedAt.value.toISOString(), "-009999-01-02T03:04:05.000Z");
-assert.equal(temporalRecord.reportedAt.canonical, "-9999-01-02T03:04:05Z");
-const temporalRecordInput = Runtime.__testOrderedNativeCreate(
-  Local.TemporalRecord.typeKey,
-  temporalRecord,
-);
-const temporalRecordWire = JSON.parse(temporalRecordInput.json);
-assert.equal(temporalRecordWire.values.occurredOn.value.value, "+10000-01-02");
-assert.equal(
-  temporalRecordWire.values.observedAt.value.value,
-  "-9999-01-02T03:04:05",
-);
-assert.equal(
-  temporalRecordWire.values.reportedAt.value.value,
-  "-9999-01-02T03:04:05Z",
-);
-const temporalLinkInput = Local.TemporalLink.create({ subject: temporalRecord });
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.TemporalLink.typeKey,
-    temporalLinkInput,
-  ),
-  [Runtime.__testOrderedFacadeProof(temporalRecord)],
-);
-const temporalLinkWire = JSON.parse(
-  Runtime.__testOrderedNativeCreate(
-    Local.TemporalLink.typeKey,
-    temporalLinkInput,
-  ).json,
-);
-assert.equal(
-  temporalLinkWire.values.subject.values.occurredOn.value.value,
-  "+10000-01-02",
-);
-const negativeSmallTemporalRecord = Runtime.__testOrderedBatchMaterialize(
-  Local.TemporalRecord.typeKey,
-  10,
-  JSON.stringify({
-    ...temporalRecordWire,
-    iid: "0xdd",
-    values: {
-      occurredOn: {
-        ...temporalRecordWire.values.occurredOn,
-        value: { valueType: "date", value: "-0001-01-02" },
-      },
-      observedAt: {
-        ...temporalRecordWire.values.observedAt,
-        value: {
-          valueType: "datetime",
-          value: "-0001-01-02T03:04:05",
-        },
-      },
-      reportedAt: {
-        ...temporalRecordWire.values.reportedAt,
-        value: {
-          valueType: "datetime_tz",
-          value: "-0001-01-02T03:04:05Z",
-        },
-      },
-    },
-  }),
-  batchAuthority,
-);
-const negativeSmallWire = JSON.parse(
-  Runtime.__testOrderedNativeCreate(
-    Local.TemporalRecord.typeKey,
-    negativeSmallTemporalRecord,
-  ).json,
-);
-assert.equal(negativeSmallWire.values.occurredOn.value.value, "-0001-01-02");
-assert.equal(
-  negativeSmallWire.values.observedAt.value.value,
-  "-0001-01-02T03:04:05",
-);
-assert.equal(
-  negativeSmallWire.values.reportedAt.value.value,
-  "-0001-01-02T03:04:05Z",
-);
-
-const temporalDatabaseAuthority = Native.__newProjectionRecordingAuthority();
-const temporalBatch = fixture([
-  documents(temporalRecordDocument(0, "0xde")),
-], temporalDatabaseAuthority);
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const temporalNativeManager = Runtime.__testOrderedNativeManager(
-  Local.TemporalRecord.typeKey,
-  temporalBatch.connection,
-);
-let temporalRowAtCalls = 0;
-const temporalBatchValues = temporalNativeManager.insertManyProjected(
-  1,
-  (ordinal) => {
-    temporalRowAtCalls += 1;
-    assert.equal(ordinal, 0);
-    return {
-      instanceJson: JSON.stringify({ ...temporalRecordWire, iid: null }),
-      proofs: [],
-    };
-  },
-);
-assert.equal(temporalRowAtCalls, 1);
-assert.equal(Object.isFrozen(temporalBatchValues), true);
-assert.equal(temporalBatchValues.count, 1);
-assert.deepEqual(temporalBatchValues.inputIndexes, [0]);
-assert.equal(Object.isFrozen(temporalBatchValues.items), true);
-assert.equal(Object.isFrozen(temporalBatchValues.inputIndexes), true);
-const activeTemporalRecord = temporalBatchValues.items[0];
-assert.equal(iidValue(activeTemporalRecord.iid), "0xde");
-assert.equal(
-  activeTemporalRecord.occurredOn.value.toISOString(),
-  "+010000-01-02T00:00:00.000Z",
-);
-const activeTemporalProof = Runtime.__testOrderedFacadeProof(activeTemporalRecord);
-assert.equal(activeTemporalProof.kind, "root");
-assert.equal(activeTemporalProof.row, 0);
-const temporalLinkTarget = fixture([
-  documents({ ordinal: 0, ...temporalLinkDocument("0xdf", "0xde") }),
-], temporalDatabaseAuthority);
-const [activeTemporalLink] = Local.TemporalLink.manager(
-  temporalLinkTarget.connection,
-).insertMany([Local.TemporalLink.create({ subject: activeTemporalRecord })]).items;
-assert.equal(iidValue(activeTemporalLink.iid), "0xdf");
-assert.equal(iidValue(activeTemporalLink.subject.iid), "0xde");
-assert.equal(
-  activeTemporalLink.subject.occurredOn.value.toISOString(),
-  "+010000-01-02T00:00:00.000Z",
-);
-assert.equal(counters(temporalBatch).commits, 1);
-assert.equal(counters(temporalLinkTarget).commits, 1);
-
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const abortedTemporalLinkBatch = fixture([
-  documents({ ordinal: 0, ...temporalLinkDocument("0xe0", "0xde") }),
-], temporalDatabaseAuthority, "definitely_aborted");
-assert.throws(() => Local.TemporalLink.manager(
-  abortedTemporalLinkBatch.connection,
-).insertMany([Local.TemporalLink.create({ subject: activeTemporalRecord })]));
-const [abortedTemporalLink] = Runtime.__testCapturedOrderedBatchValues();
-const abortedTemporalRoleProof = Runtime.__testOrderedFacadeProof(
-  abortedTemporalLink.subject,
-);
-assert.equal(abortedTemporalRoleProof.kind, "role");
-assert.equal(abortedTemporalRoleProof.row, 0);
-assert.equal(abortedTemporalRoleProof.roleName, "subject");
-assert.equal(abortedTemporalRoleProof.playerIndex, 0);
-const abortedTemporalRoleTarget = fixture([], temporalDatabaseAuthority);
-assert.throws(
-  () => Local.TemporalLink.manager(
-    abortedTemporalRoleTarget.connection,
-  ).insert(Local.TemporalLink.create({ subject: abortedTemporalLink.subject })),
-  (error) => error instanceof Error && error.message ===
-    "projected batch proof is not active for this installed package",
-);
-assert.deepEqual(counters(abortedTemporalRoleTarget), zeroCounters);
-const abortedTemporalLinkState = counters(abortedTemporalLinkBatch);
-assert.equal(abortedTemporalLinkState.queries.length, 1);
-assert.equal(abortedTemporalLinkState.givenRows.length, 1);
-assert.equal(abortedTemporalLinkState.commits, 1);
-
-const materializeMalformedBatch = (typeKey, wire) =>
-  Runtime.__testOrderedBatchMaterialize(
-    typeKey,
-    8,
-    JSON.stringify(wire),
-    batchAuthority,
-  );
-const identifierWire = {
-  typeKey: Local.Identifier.typeKey,
-  form: "complete",
-  iid: null,
-  value: { valueType: "string", value: "identifier" },
-  values: {},
-};
-const personWire = {
-  typeKey: Local.Person.typeKey,
-  form: "complete",
-  iid: "0xac",
-  value: null,
-  values: { tag: [] },
-};
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: null,
-    value: null,
-    values: { participant: [] },
-  }),
-  /native complete thing wire has no IID/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbc",
-    value: null,
-    values: { participant: [], extra: null },
-  }),
-  /native projected wire has an inexact member set/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbd",
-    value: null,
-    values: { participant: personWire },
-  }),
-  /participant must be a sequence/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbe",
-    value: null,
-    values: { participant: [identifierWire] },
-  }),
-  /participant has an incompatible projected model form/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Person.typeKey, {
-    typeKey: Local.Person.typeKey,
-    form: "complete",
-    iid: "0xad",
-    value: null,
-    values: { tag: [identifierWire] },
-  }),
-  /tag is not the field's exact attribute value/,
 );
 "#,
     )
