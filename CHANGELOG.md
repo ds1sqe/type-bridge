@@ -2415,6 +2415,23 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- The generated-live `manager` and `manager-tls` parity modes, their
+  comparator and recorded manager filter explanations are gone with the
+  legacy managers they compared; the TLS lane and the release artifact
+  journey run the step delete story.
+- The writes suite's shop checkout runs on step statements in Python,
+  TypeScript, Rust and C: a cart is one
+  `plan(buyer, stocks, balance, order lines).count()`, and every
+  program reports its plans through the SDK's plan bytes accessor. The
+  shop recording moved once (steps match subtypes, each step reads its
+  values where it runs, write answers are counts); every answer value,
+  the stored state and the proxy commit log are unchanged.
+- Python's conformance producers and acceptance checks (the typed-query
+  examples, the projected live journey and parity report, the codec
+  corpus, the generated live stories, the runtime and typing checks)
+  run on the public generated package and step statements. The models
+  journey observes a foreign package's record refused by every SDK's
+  public decode (`projected_record_schema_mismatch`).
 - A write of an optional column's thing follows one rule however it
   is spelled: on the rows (`rows.set(&item, ..)`) or as a later step
   that names it (`plan(&[rows, item.set(..)])`, and the same for
@@ -2969,6 +2986,26 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- Python answers a host value of the wrong type for a field with one
+  refusal, `wrong_scalar_domain` naming the field, at construction,
+  assignment, a step `insert`, `put` or `set`, and a key lookup;
+  before, steps answered `query_builder_scalar_host_type`,
+  `invalid_canonical_scalar`, `query_builder_scalar_integer_range` or
+  a bare `TypeError`. A decimal given as text is refused at a step
+  write as at construction.
+- Python raises `generated_token_package_mismatch` (integrity) for a
+  role player from another generated package, and Python and Node
+  raise `projected_record_schema_mismatch` (invalid_input) when
+  decoding one record of another schema, as Rust, C and every archive
+  do; Python's record codecs raise `TypeBridgeError` with the
+  refusal's code instead of a bare `ValueError`.
+- A relation that inherits a role from its supertype can be encoded
+  and stored as a projected record
+  (`projected_record_role_owner_mismatch` is removed).
+- A read over a step proxy cancelled while its reply is pending
+  reports `provider_cancelled`, and a cancelled Python asyncio task
+  raises `CancelledError`, instead of `provider_operation_failed`.
+- Python types `!=` on a model field like `==`.
 - A value column beside an optional column in a `select` followed by
   more steps is read in that column's `try`, as the answer reads it;
   before, it made the optional column required and dropped the rows
