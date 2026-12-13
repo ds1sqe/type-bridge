@@ -543,17 +543,22 @@ impl NodeDatabase {
         kind: Option<String>,
         timeout_milliseconds: Option<napi::bindgen_prelude::BigInt>,
         collect_phase_timestamps: Option<bool>,
+        cancellation: Option<&match_runtime::NodeQueryCancellation>,
     ) -> Result<staged_transaction_runtime::NodeStagedTransaction> {
         let mut options = staged_transaction_runtime::staged_options(
             kind.as_deref(),
             timeout_milliseconds,
             collect_phase_timestamps,
         )?;
+        let cancellation = cancellation.map(match_runtime::NodeQueryCancellation::inner);
         // A connection ceiling, or a derived handle's tighter limits, bound
-        // every staged answer, value plans included.
-        if let Some(ceiling) = self.db.answer_limits() {
-            options = options
-                .with_answer_limits(staged_transaction_runtime::staged_answer_limits(ceiling));
+        // every staged answer, value plans included; a cancellable handle's
+        // token interrupts them.
+        if self.db.answer_limits().is_some() || cancellation.is_some() {
+            options = options.with_answer_limits(staged_transaction_runtime::staged_answer_limits(
+                self.db.answer_limits().unwrap_or_default(),
+                cancellation.clone().unwrap_or_default(),
+            ));
         }
         Ok(staged_transaction_runtime::NodeStagedTransaction::new(
             self.db.transaction(options),
@@ -562,7 +567,8 @@ impl NodeDatabase {
         .with_origin(type_bridge_orm::ProjectedQueryOrigin::for_database(
             &self.db,
         ))
-        .with_limits(self.db.answer_limits().unwrap_or_default()))
+        .with_limits(self.db.answer_limits().unwrap_or_default())
+        .with_cancellation(cancellation))
     }
 
     /// A handle over the same connection whose plans run under `limits`.

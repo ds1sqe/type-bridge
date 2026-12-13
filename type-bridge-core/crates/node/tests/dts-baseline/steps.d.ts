@@ -21,19 +21,21 @@ export interface Pred<S> {
     or<S2>(other: Pred<S2>): Pred<S | S2>;
     not(): Pred<S>;
 }
+/** What a value of `V` compares with: an Integer and a Double compare with each other, as in TypeDB. */
+type Comparable<V> = V extends bigint | number ? bigint | number : V;
 interface Comparisons<S, V, TextReceiver> {
     eq(other: V): Pred<S>;
-    eq<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    eq<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     ne(other: V): Pred<S>;
-    ne<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    ne<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     lt(other: V): Pred<S>;
-    lt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    lt<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     le(other: V): Pred<S>;
-    le<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    le<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     gt(other: V): Pred<S>;
-    gt<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    gt<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     ge(other: V): Pred<S>;
-    ge<S2>(other: Expr<S2, V>): Pred<S | S2>;
+    ge<S2>(other: Expr<S2, Comparable<V>>): Pred<S | S2>;
     contains(this: TextReceiver, other: string): Pred<S>;
     contains<S2>(this: TextReceiver, other: Expr<S2, string>): Pred<S | S2>;
     startsWith(this: TextReceiver, other: string): Pred<S>;

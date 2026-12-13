@@ -45,6 +45,10 @@ export async function steps(): Promise<void> {
   is<typeof b, Models.Interaction | null>(true);
   is<typeof c, Models.Interaction[]>(true);
   const people = Person.where(Person.score.gt(0n), Person.aliases.eq("x"));
+  // An Integer and a Double field compare with each other, as in TypeDB; a text field compares with neither.
+  Person.where(Person.valDouble.ne(Person.score), Person.score.ge(Person.valDouble));
+  // @ts-expect-error an Integer field does not compare with a String field
+  Person.where(Person.score.eq(Person.identifier));
   const d = await db.read(people.where(people.aliases.isPresent(), people.aliases.startsWith("x")).sort(people.identifier).limit(10));
   is<typeof d, Models.Person[]>(true);
   const e = await db.read(Person.all().count());

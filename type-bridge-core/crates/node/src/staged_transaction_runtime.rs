@@ -271,6 +271,7 @@ impl NodePendingPlanAnswer {
 /// take `limits` directly. The deadline stays the transaction's timeout.
 pub(crate) fn staged_answer_limits(
     limits: type_bridge_orm::QueryExecutionResourceLimits,
+    cancellation: type_bridge_orm::session::backend::AnswerCancellation,
 ) -> type_bridge_orm::session::backend::AnswerLimits {
     use type_bridge_orm::session::backend::{AnswerLimits, BoundedAnswerLimits};
     let limits = limits.effective();
@@ -279,7 +280,7 @@ pub(crate) fn staged_answer_limits(
             max_items: limits.items,
             max_bytes: limits.bytes,
             deadline: None,
-            cancellation: Default::default(),
+            cancellation,
         },
         max_graph_nodes: limits.graph_nodes,
         max_attribute_values: limits.attribute_values,
@@ -297,6 +298,8 @@ pub struct NodeStagedTransaction {
     runtime: Arc<ProviderRuntimeOwner>,
     origin: type_bridge_orm::ProjectedQueryOrigin,
     limits: type_bridge_orm::QueryExecutionResourceLimits,
+    /// The opening handle's cancellation; its commit answers to it.
+    cancellation: Option<type_bridge_orm::session::backend::AnswerCancellation>,
 }
 
 impl NodeStagedTransaction {
@@ -306,7 +309,17 @@ impl NodeStagedTransaction {
             runtime,
             origin: type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
             limits: type_bridge_orm::QueryExecutionResourceLimits::default(),
+            cancellation: None,
         }
+    }
+
+    /// Commit under the opening handle's cancellation.
+    pub(crate) fn with_cancellation(
+        mut self,
+        cancellation: Option<type_bridge_orm::session::backend::AnswerCancellation>,
+    ) -> Self {
+        self.cancellation = cancellation;
+        self
     }
 
     /// Bound each staged step's answer by the opening handle's limits.
@@ -373,8 +386,21 @@ impl NodeStagedTransaction {
         let entry = crate::perf_stages::entry();
         let _entered = entry.enter();
         let inner = Arc::clone(&self.inner);
+        // A cancellable handle commits with its answer policy, as its reads run.
+        let policy = self.cancellation.clone().map(|cancellation| {
+            type_bridge_orm::MatchExecutionLimits::from_policy(self.limits, cancellation)
+        });
         let work = async move {
-            let result = inner.lock().await.commit().await;
+            let mut transaction = inner.lock().await;
+            let result = match &policy {
+                Some(limits) => {
+                    let deadline = type_bridge_orm::QueryExecutionDeadline::from_timeout(
+                        type_bridge_orm::QueryTimeout::NONE,
+                    );
+                    transaction.commit_with_policy(deadline, limits).await
+                }
+                None => transaction.commit().await,
+            };
             result.map_err(|error| crate::match_runtime::napi_sdk_diagnostic(error.diagnostic()))
         };
         // The span closes when the provider runtime finishes the commit.

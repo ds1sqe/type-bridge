@@ -59,6 +59,10 @@ import {
   Employee as StepEmployee,
   Person as StepPerson,
   Rank as StepRank,
+  decodeArchive as rootDecodeArchive,
+  decodeArchiveControlled as rootDecodeArchiveControlled,
+  encodeArchive as rootEncodeArchive,
+  encodeArchiveControlled as rootEncodeArchiveControlled,
 } from "./generated_package/dist/index.js";
 import {
   DirectConnectionPolicy as OrderedDirectConnectionPolicy,
@@ -107,6 +111,22 @@ import {
     code: "wrong_scalar_domain", path: [{ kind: "type", value: { kind: "attribute", label: "rank" } }],
   });
   assert.equal(StepEmployee.create({ ...eve, rank: 1n }).rank.value, 1n);
+}
+
+// The package root composes its canonical records into one archive and
+// splits it back byte for byte, as Python's root does; a cut archive is
+// refused with its code.
+{
+  const hex = (bytes) => Buffer.from(bytes).toString("hex");
+  const records = [
+    StepEmployee.encodeCreate(StepEmployee.create({ identifier: "E1", partyName: "Eve", rank: 1n })),
+    StepRank.encodeAttribute(StepRank.create(2n)),
+  ];
+  const archive = rootEncodeArchive(records);
+  assert.deepEqual(rootDecodeArchive(archive).map(hex), records.map(hex));
+  assert.equal(hex(rootEncodeArchiveControlled(records, {})), hex(archive));
+  assert.deepEqual(rootDecodeArchiveControlled(archive, {}).map(hex), records.map(hex));
+  assert.throws(() => rootDecodeArchive(archive.subarray(0, archive.length - 1)), TypeBridgeError);
 }
 
 const putEmployee = StepEmployee.put({ identifier: "E1", partyName: "Eve", rank: 1n });

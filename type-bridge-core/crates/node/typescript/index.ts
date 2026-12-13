@@ -5,8 +5,9 @@ import { normalizeTimeoutMilliseconds, type TimeoutMilliseconds } from "./timeou
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
 export { RawTransaction, type RawValue } from "./raw-query.js";
 import { loadNative } from "./internal/native.js";
-import type { QueryExecutionResourceLimits, QueryLimits } from "./runtime-projection.js";
-import type { NativeStagedTransaction, NativeQueryExecutionResources, NativeQueryLimits } from "./internal/native.js";
+import { joinCancellation, type QueryCancellation, type QueryExecutionResourceLimits, type QueryLimits } from "./runtime-projection.js";
+import type { NativeStagedTransaction, NativeQueryCancellation, NativeQueryExecutionResources, NativeQueryLimits } from "./internal/native.js";
+import { handleCancellation, registerCancellation } from "./internal/runtime-handles.js";
 import { stagedTransaction } from "./internal/staging.js";
 import { bindStepPackage, connectionPackages, fireSteps, type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import {
@@ -59,7 +60,7 @@ export interface NativeDatabase {
   planDatabaseDeleteControlled(timeoutMilliseconds?: bigint | null, cancellation?: NativeMigrationCancellation | null): NativeManagedDatabaseDeletionPlan;
   resetDatabase(): void;
   transaction(transactionType?: TransactionType): NativeTransactionContext;
-  stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean): NativeStagedTransaction;
+  stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean, cancellation?: NativeQueryCancellation): NativeStagedTransaction;
   withAnswerLimits(limits: NativeQueryExecutionResources): NativeDatabase;
 }
 
@@ -759,6 +760,19 @@ export class Database {
    */
   withLimits(limits: QueryExecutionResourceLimits): Database {
     const derived = createRustDatabaseFromNative(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
+    registerCancellation(derived, handleCancellation(this));
+    return bindStepPackage(derived, connectionPackages.get(this));
+  }
+
+  /**
+   * A handle over the same connection whose `read` and `write` answer to
+   * `token`: cancelling it interrupts their statements and commits. A
+   * handle derived again answers to every token on its way. Closing either
+   * handle closes the connection.
+   */
+  withCancellation(token: QueryCancellation): Database {
+    const derived = createRustDatabaseFromNative(this.#native);
+    registerCancellation(derived, joinCancellation(handleCancellation(this), token));
     return bindStepPackage(derived, connectionPackages.get(this));
   }
 

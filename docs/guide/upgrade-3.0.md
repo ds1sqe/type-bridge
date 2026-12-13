@@ -764,7 +764,7 @@ const line = await db.write(purchase); // a plan(...) value; null wrote nothing
 | `plan.canonicalBytes()` | `plan.planBytes()`, one canonical plan per element in execution order |
 | `db.stagedTransaction()`, `proxy.transaction()`, `tx.stage(plan)`, `await tx.commit()`, `Pending`, `pending.result()`, `Matched`, `StagedTransaction` | `const [a, b] = await db.write((tx) => [tx.stage(p), tx.stage(q)])`; `.count()` for a number of written things |
 | `db.transaction(kind)`, `TransactionContext`, managers on a transaction | A `read` or `write` block; raw TypeQL keeps `db.rawTransaction(kind)` |
-| Session and transaction `timeoutMilliseconds`, `resources` and `cancellation` options | `db.withLimits(new QueryExecutionResourceLimits({ .. }))`, `proxy.withLimits(..)` |
+| Session and transaction `timeoutMilliseconds`, `resources` and `cancellation` options | `db.withLimits(new QueryExecutionResourceLimits({ .. }))`, `proxy.withLimits(..)`; `db.withCancellation(token)`, `proxy.withCancellation(token)` |
 | `integer64`, `double64`, `decimal`, `date`, `datetime`, `datetimetz`, `duration`, `boolean`, `string`, `integer64FromNumberUnsafe`, `AttributeValue` | Plain values typed by the field: a `bigint` for an integer, a `number` for a double, a `string` for a decimal or duration, a `Date` or canonical text for a temporal |
 | `ExchangeConnection` | `connectProxy(endpoint, { headers, advertisement })`; see [Node host-exchange connections](#node-host-exchange-connections) |
 | Generated schema functions taking a session | Call the generated function in `select(..)` for a single required scalar result; pass bindings for model parameters |
@@ -781,8 +781,8 @@ Behavior that changes with the move:
 - `withLimits` returns a cheap handle over the same connection whose `read`
   and `write` run under the given limits. Limits only tighten: a value looser
   than the handle's own (the connection's policy or the defaults) is clamped
-  to it. A running `read` or `write` cannot be cancelled; bound it with
-  `timeoutMilliseconds`.
+  to it. `withCancellation(token)` derives a handle whose `read` and `write`
+  a `QueryCancellation` interrupts.
 - In a migration callback, `tx.read` and `tx.write` take a step plan or
   a synchronous block of staged plans. Use `tx.executeQuery` for raw TypeQL.
   The migration owns the transaction and commits or rolls it back.

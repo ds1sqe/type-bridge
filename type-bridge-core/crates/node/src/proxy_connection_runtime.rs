@@ -177,12 +177,19 @@ impl NodeProxyConnection {
         let mut options =
             crate::staged_transaction_runtime::staged_options(kind.as_deref(), None, None)?;
         let limits = self.limits();
-        if self.limits.is_some() {
+        let token = cancellation.map(NodeQueryCancellation::inner);
+        if self.limits.is_some() || token.is_some() {
             // A derived handle's limits bound every staged answer, value
-            // plans included; the connection tightens them again.
+            // plans included; the connection tightens them again. A
+            // cancellable handle's token interrupts them.
             options = options.with_answer_limits(
-                crate::staged_transaction_runtime::staged_answer_limits(limits),
+                crate::staged_transaction_runtime::staged_answer_limits(
+                    limits,
+                    token.clone().unwrap_or_default(),
+                ),
             );
+        }
+        if self.limits.is_some() {
             options.collect_phase_timestamps |= limits.collect_phase_timestamps;
             options.timeout = Some(
                 options
@@ -191,9 +198,7 @@ impl NodeProxyConnection {
                     .constrained_by(limits.timeout_milliseconds),
             );
         }
-        let cancellation = cancellation
-            .map(NodeQueryCancellation::inner)
-            .unwrap_or_default();
+        let cancellation = token.clone().unwrap_or_default();
         let connection = Arc::clone(&self.connection);
         let owner = Arc::clone(&self.runtime);
         settle(&env, &self.runtime, async move {
@@ -203,7 +208,8 @@ impl NodeProxyConnection {
                 .map_err(napi_sdk_diagnostic)?;
             Ok(
                 crate::staged_transaction_runtime::NodeStagedTransaction::new(transaction, owner)
-                    .with_limits(limits),
+                    .with_limits(limits)
+                    .with_cancellation(token),
             )
         })
     }

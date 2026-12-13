@@ -2528,6 +2528,24 @@ test("generated step values read, write and stage directly and over the proxy", 
         await assert.rejects(target.read(person(first) as any), { code: "transaction_read_only" });
         assert.equal(await target.read(Person.get(first).count()), 0n);
       });
+      await t.test(`${target === database ? "direct" : "proxy"} statements answer to their handle's cancellation`, async () => {
+        const token = new generated.QueryCancellation();
+        const handle = target.withCancellation(token);
+        assert.equal(await handle.read(Person.get(first).count()), 0n);
+        // Cancelled after the call and before its commit, the write does not land.
+        const write = handle.write(person(first));
+        token.cancel();
+        await assert.rejects(write, { code: "provider_cancelled" });
+        await assert.rejects(handle.read(Person.get(first).count()), { code: "provider_cancelled" });
+        assert.equal(await target.read(Person.get(first).count()), 0n);
+        // A handle derived again answers to every token on its way, and a derived limit keeps it.
+        const parent = new generated.QueryCancellation();
+        const nested = target.withCancellation(parent).withCancellation(new generated.QueryCancellation())
+          .withLimits(new generated.QueryExecutionResourceLimits({ items: 100n }));
+        assert.equal(await nested.read(Person.get(first).count()), 0n);
+        parent.cancel();
+        await assert.rejects(nested.read(Person.get(first).count()), { code: "provider_cancelled" });
+      });
       // One write block: both inserts in one transaction, each narrowed to its model with `.one()`.
       const [p1, p2] = await target.write((tx: any) => [tx.stage(person(first).one()), tx.stage(person(second).one())]);
       for (const [model, identifier] of [[p1, first], [p2, second]]) {

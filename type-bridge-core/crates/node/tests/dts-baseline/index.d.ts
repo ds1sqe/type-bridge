@@ -2,8 +2,8 @@ export type { TimeoutMilliseconds } from "./timeouts.js";
 import { type TimeoutMilliseconds } from "./timeouts.js";
 import { RawTransaction, type NativeRawTransaction, type RawValue } from "./raw-query.js";
 export { RawTransaction, type RawValue } from "./raw-query.js";
-import type { QueryExecutionResourceLimits, QueryLimits } from "./runtime-projection.js";
-import type { NativeStagedTransaction, NativeQueryExecutionResources, NativeQueryLimits } from "./internal/native.js";
+import { type QueryCancellation, type QueryExecutionResourceLimits, type QueryLimits } from "./runtime-projection.js";
+import type { NativeStagedTransaction, NativeQueryCancellation, NativeQueryExecutionResources, NativeQueryLimits } from "./internal/native.js";
 import { type Kind as StepKind, type Plan as StepPlan, type Results as StepResults, type Staged as StepStaged, type Tx as StepTx } from "./steps.js";
 import { type NativePlanAuthority } from "./internal/plan-internals.js";
 export { CommitConflict, CommitOutcomeUnknown, CommitRejected, RawQueryError, TypeBridgeError, } from "./errors.js";
@@ -29,7 +29,7 @@ export interface NativeDatabase {
     planDatabaseDeleteControlled(timeoutMilliseconds?: bigint | null, cancellation?: NativeMigrationCancellation | null): NativeManagedDatabaseDeletionPlan;
     resetDatabase(): void;
     transaction(transactionType?: TransactionType): NativeTransactionContext;
-    stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean): NativeStagedTransaction;
+    stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean, cancellation?: NativeQueryCancellation): NativeStagedTransaction;
     withAnswerLimits(limits: NativeQueryExecutionResources): NativeDatabase;
 }
 export interface NativeManagedDatabaseDeletionPlan {
@@ -323,6 +323,13 @@ export declare class Database {
      * either handle closes the connection.
      */
     withLimits(limits: QueryExecutionResourceLimits): Database;
+    /**
+     * A handle over the same connection whose `read` and `write` answer to
+     * `token`: cancelling it interrupts their statements and commits. A
+     * handle derived again answers to every token on its way. Closing either
+     * handle closes the connection.
+     */
+    withCancellation(token: QueryCancellation): Database;
     /** Fire a read plan in its own read transaction. */
     read<T>(plan: StepPlan<T, "read">): Promise<T>;
     /** Stage read plans in one read transaction; resolves to the results the block returns. */

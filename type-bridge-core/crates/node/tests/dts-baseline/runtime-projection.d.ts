@@ -71,6 +71,11 @@ export declare class QueryCancellation {
     /** @internal Attach an abort side effect without exposing mutable native state. */
     onCancelled(listener: () => void): () => void;
 }
+/**
+ * @internal A token cancelled when either `first` or `second` is; `second`
+ * itself when there is no `first`.
+ */
+export declare function joinCancellation(first: QueryCancellation | undefined, second: QueryCancellation): QueryCancellation;
 /** One caller-owned request/response exchange. No retry is performed. */
 /** TLS for a proxy endpoint; `custom_root` trusts the `tlsRootCa` bundle only. */
 export type ProxyTlsMode = "disabled" | "native_roots" | "custom_root";
@@ -136,6 +141,12 @@ export declare class ProxyConnection {
      * handle's own (the connection's `answerLimits`) is clamped to it.
      */
     withLimits(limits: QueryExecutionResourceLimits): ProxyConnection;
+    /**
+     * A handle over the same proxy connection whose `read` and `write` answer
+     * to `token`: cancelling it interrupts their statements and commits. A
+     * handle derived again answers to every token on its way.
+     */
+    withCancellation(token: QueryCancellation): ProxyConnection;
     /** Fire a read plan in its own read transaction. */
     read<T>(plan: StepPlan<T, "read">): Promise<T>;
     /** Stage read plans in one read transaction; resolves to the results the block returns. */

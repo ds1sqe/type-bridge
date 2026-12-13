@@ -14,7 +14,7 @@ import type {
 } from "./internal/native.js";
 import { ownedByteSnapshot } from "./owned-bytes.js";
 import { planAuthorityHandle, planNativeCall, planNativePromise } from "./internal/plan-internals.js";
-import { registerProxyHandle } from "./internal/runtime-handles.js";
+import { handleCancellation, registerCancellation, registerProxyHandle } from "./internal/runtime-handles.js";
 import { proxyTransaction } from "./internal/staging.js";
 
 /**
@@ -170,6 +170,18 @@ export class QueryCancellation {
   }
 }
 
+/**
+ * @internal A token cancelled when either `first` or `second` is; `second`
+ * itself when there is no `first`.
+ */
+export function joinCancellation(first: QueryCancellation | undefined, second: QueryCancellation): QueryCancellation {
+  if (first === undefined) return second;
+  const joined = new QueryCancellation();
+  first.onCancelled(() => joined.cancel());
+  second.onCancelled(() => joined.cancel());
+  return joined;
+}
+
 /** One caller-owned request/response exchange. No retry is performed. */
 
 /** TLS for a proxy endpoint; `custom_root` trusts the `tlsRootCa` bundle only. */
@@ -304,6 +316,18 @@ export class ProxyConnection {
    */
   withLimits(limits: QueryExecutionResourceLimits): ProxyConnection {
     const derived = new ProxyConnection(planNativeCall(() => this.#native.withAnswerLimits(limits.nativeHandle())));
+    registerCancellation(derived, handleCancellation(this));
+    return bindStepPackage(derived, connectionPackages.get(this));
+  }
+
+  /**
+   * A handle over the same proxy connection whose `read` and `write` answer
+   * to `token`: cancelling it interrupts their statements and commits. A
+   * handle derived again answers to every token on its way.
+   */
+  withCancellation(token: QueryCancellation): ProxyConnection {
+    const derived = new ProxyConnection(this.#native);
+    registerCancellation(derived, joinCancellation(handleCancellation(this), token));
     return bindStepPackage(derived, connectionPackages.get(this));
   }
 

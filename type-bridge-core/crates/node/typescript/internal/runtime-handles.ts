@@ -5,6 +5,7 @@ import type {
   MigrationTransaction,
 } from "../index.js";
 import type { TransactionContext } from "./eager.js";
+import type { QueryCancellation } from "../runtime-projection.js";
 
 const databaseHandles = new WeakMap<object, NativeDatabase>();
 const transactionHandles = new WeakMap<object, NativeTransactionContext>();
@@ -62,4 +63,16 @@ export function registerProxyHandle(proxy: object, native: import("./native.js")
 /** @internal A proxy connection's native handle, if `proxy` is one. */
 export function proxyHandle(proxy: unknown): import("./native.js").NativeProxyConnection | undefined {
   return typeof proxy === "object" && proxy !== null ? proxyHandles.get(proxy) : undefined;
+}
+
+const cancellations = new WeakMap<object, QueryCancellation>();
+
+/** @internal Make a derived handle's statements answer to `token`. */
+export function registerCancellation(handle: object, token: QueryCancellation | undefined): void {
+  if (token !== undefined) cancellations.set(handle, token);
+}
+
+/** @internal The token a handle's statements answer to, if any. */
+export function handleCancellation(handle: object): QueryCancellation | undefined {
+  return cancellations.get(handle);
 }

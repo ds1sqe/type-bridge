@@ -384,6 +384,21 @@ the defaults) is clamped to it, so a derived handle never widens. Closing
 either `Database` handle closes the connection. `ProxyConnection.withLimits`
 works the same way.
 
+```ts
+import { QueryCancellation } from "./generated/typescript/dist/index.js";
+
+const stop = new QueryCancellation();
+const cancellable = db.withCancellation(stop);
+const counting = cancellable.read(Item.all().count());
+stop.cancel(); // counting rejects with provider_cancelled
+```
+
+`withCancellation` derives a handle in the same way whose `read` and `write`
+answer to the token: cancelling it interrupts their statements and commits,
+and a cancelled write is not committed unless it was already dispatched. A
+handle derived again, by `withCancellation` or `withLimits`, answers to every
+token on its way. `ProxyConnection.withCancellation` works the same way.
+
 Every `timeoutMilliseconds` option accepts `number | bigint`. Numbers must be
 nonnegative safe integers; bigints must be nonnegative and fit the engine's u64
 range. Zero disables the deadline; an out-of-range value is refused with
