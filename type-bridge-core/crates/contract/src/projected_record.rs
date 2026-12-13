@@ -351,15 +351,10 @@ impl ProjectedRole {
         &self.member
     }
 
-    fn normalize(&mut self, relation: &TypeId) -> Result<usize, Diagnostic> {
-        if relation.kind() != TypeKind::Relation
-            || relation.label() != self.identity.declaring_relation()
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::PROJECTED_RECORD_ROLE_OWNER_MISMATCH,
-                "projected role identity belongs to a different relation type",
-            ));
-        }
+    // A role is named by the relation that declares it, which may be an
+    // ancestor of the record's relation; the projection decides whether
+    // the relation has it.
+    fn normalize(&mut self) -> Result<usize, Diagnostic> {
         let ProjectedMemberValues::Present { collection, values } = &mut self.member else {
             return Ok(1);
         };
@@ -512,7 +507,7 @@ impl ProjectedRecordContent {
             } => {
                 require_kind(r#type, TypeKind::Relation)?;
                 normalize_fields(fields, r#type, &mut weight)?;
-                normalize_roles(roles, r#type, &mut weight)
+                normalize_roles(roles, &mut weight)
             }
             Self::EntitySnapshot {
                 r#type,
@@ -532,7 +527,7 @@ impl ProjectedRecordContent {
                 require_kind(r#type, TypeKind::Relation)?;
                 require_iid(iid)?;
                 normalize_fields(fields, r#type, &mut weight)?;
-                normalize_roles(roles, r#type, &mut weight)
+                normalize_roles(roles, &mut weight)
             }
             Self::Reference { reference } => {
                 weight = checked_weight(weight, reference.normalize()?)?;
@@ -856,14 +851,10 @@ fn normalize_fields(
     Ok(())
 }
 
-fn normalize_roles(
-    roles: &mut [ProjectedRole],
-    relation: &TypeId,
-    weight: &mut usize,
-) -> Result<(), Diagnostic> {
+fn normalize_roles(roles: &mut [ProjectedRole], weight: &mut usize) -> Result<(), Diagnostic> {
     ensure_count(roles.len(), ErrorCode::PROJECTED_RECORD_MEMBER_LIMIT)?;
     for role in roles.iter_mut() {
-        *weight = checked_weight(*weight, role.normalize(relation)?)?;
+        *weight = checked_weight(*weight, role.normalize()?)?;
     }
     roles.sort_unstable_by(|left, right| left.identity.cmp(&right.identity));
     if roles
@@ -1014,6 +1005,30 @@ mod tests {
                 .any(|bytes| bytes == b"origin")
         );
         assert_eq!(ProjectedRecord::decode(&bytes).unwrap(), record);
+    }
+
+    #[test]
+    fn a_relation_names_a_role_its_ancestor_declares() {
+        // plain-activity sub base-activity inherits `relates participant`,
+        // whose identity stays base-activity:participant, as in TypeDB.
+        let (profile, declared) = authority();
+        let record = ProjectedRecord::try_new(
+            profile,
+            declared,
+            ProjectedRecordContent::RelationCreate {
+                r#type: TypeId::new(TypeKind::Relation, "plain-activity").unwrap(),
+                fields: Vec::new(),
+                roles: vec![ProjectedRole::new(
+                    RoleId::new("base-activity", "participant").unwrap(),
+                    ProjectedMemberValues::Absent,
+                )],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ProjectedRecord::decode(&record.encode().unwrap()).unwrap(),
+            record
+        );
     }
 
     #[test]

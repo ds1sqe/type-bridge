@@ -6861,11 +6861,6 @@
       "message": "projected reference key belongs to a different thing type"
     },
     {
-      "category": "invalid_contract",
-      "code": "projected_record_role_owner_mismatch",
-      "message": "projected role identity belongs to a different relation type"
-    },
-    {
       "category": "resource_limit",
       "code": "projected_record_role_player_limit",
       "message": "Projected record role player limit"

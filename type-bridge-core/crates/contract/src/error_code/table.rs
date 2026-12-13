@@ -1548,7 +1548,6 @@ codes! {
     PROJECTED_RECORD_MISSING_REFERENCE_IDENTITY = "projected_record_missing_reference_identity", InvalidContract, "a key-backed projected reference requires exactly one key";
     PROJECTED_RECORD_NONCANONICAL_IID = "projected_record_noncanonical_iid", InvalidContract, "projected record IID is not canonical";
     PROJECTED_RECORD_REFERENCE_KEY_OWNER_MISMATCH = "projected_record_reference_key_owner_mismatch", InvalidContract, "projected reference key belongs to a different thing type";
-    PROJECTED_RECORD_ROLE_OWNER_MISMATCH = "projected_record_role_owner_mismatch", InvalidContract, "projected role identity belongs to a different relation type";
     PROJECTED_RECORD_ROLE_PLAYER_LIMIT = "projected_record_role_player_limit", ResourceLimit, "Projected record role player limit";
     PROJECTED_RECORD_SCHEMA_MISMATCH = "projected_record_schema_mismatch", InvalidInput, "Canonical projected record schema identity does not match the package";
     PROJECTED_RECORD_TYPE_KIND_MISMATCH = "projected_record_type_kind_mismatch", InvalidContract, "projected record type kind does not match its record kind";

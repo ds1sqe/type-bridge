@@ -1386,7 +1386,6 @@ export type ErrorCode =
   | "projected_record_missing_reference_identity"
   | "projected_record_noncanonical_iid"
   | "projected_record_reference_key_owner_mismatch"
-  | "projected_record_role_owner_mismatch"
   | "projected_record_role_player_limit"
   | "projected_record_schema_mismatch"
   | "projected_record_type_kind_mismatch"
