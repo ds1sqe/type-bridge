@@ -3494,6 +3494,12 @@ def test_generated_step_firing_live(
             assert by_name["B"] == expected
             event = by_name["A"][0] if scope is m.collect else by_name["A"]
             assert type(event) is m.Event and event.subject.identifier.value == "A"
+        # Beside the identifiers alone, each row carries its own events.
+        subjects = {
+            identifier.value: [event.subject.identifier.value for event in related]
+            for identifier, related in db.read(m.select(people.identifier, m.collect(events)))
+        }
+        assert subjects == {"A": ["A"], "B": []}
 
         # A literal insert answers a list; one() answers the counter.
         with db.write() as tx:

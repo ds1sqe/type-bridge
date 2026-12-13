@@ -2604,6 +2604,9 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.deepEqual(groupedRows, [[updatedActor, members], [p2, []]]);
       assert.deepEqual(groupedRows[0][1].map((m: typeof interaction) => m.iid.toString()), members.map(m => m.iid.toString()));
       assert.deepEqual(await target.read(grouped.limit(1)), groupedRows.slice(0, 1));
+      // Beside the identifiers alone, each row carries its own members.
+      const byIdentifier = await target.read(select(ours.identifier, collect(activity)).sort(ours.identifier));
+      assert.deepEqual(byIdentifier, [[first, members], [second, []]]);
       // A write answers what its rows bind, as TypeDB does: the second
       // person, matched after the write, and the actor's score read by a new
       // handle after it.
