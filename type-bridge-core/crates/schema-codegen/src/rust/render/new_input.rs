@@ -222,8 +222,14 @@ pub(super) fn render(
             val.push_str(".unwrap_or_default()");
         }
         if s.players.is_none() {
+            // A non-finite double is refused at its field, as a step write's is.
+            let double = |v: &str| {
+                format!(
+                    "CanonicalDouble::try_new({v}).map_err(|e| prefix_validation_path(e, &ValidationPath::root().join({field:?})))"
+                )
+            };
             let make = if s.domain == "f64" {
-                format!("|v| CanonicalDouble::try_new(v).and_then({wrapper}::new)")
+                format!("|v| {}.and_then({wrapper}::new)", double("v"))
             } else {
                 format!("{wrapper}::new")
             };
@@ -232,7 +238,7 @@ pub(super) fn render(
             } else if !s.member.required {
                 format!("{val}.map({make}).transpose()?")
             } else if s.domain == "f64" {
-                format!("{wrapper}::new(CanonicalDouble::try_new({val})?)?")
+                format!("{wrapper}::new({}?)?", double(&val))
             } else {
                 format!("{wrapper}::new({val})?")
             };

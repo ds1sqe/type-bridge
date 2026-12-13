@@ -442,7 +442,7 @@ fn hydration_rejects_identity_shape_attribute_cardinality_and_domain_failures() 
         (
             "ratio",
             AttributeValue::Double(f64::NAN),
-            "noncanonical_double",
+            "wrong_scalar_domain",
         ),
     ] {
         let mut invalid = attributes.clone();

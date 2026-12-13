@@ -3041,9 +3041,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(TimezoneOwner::new().build().is_ok());
 
     // Checked scalar wrappers make invalid representations fail on generated attribute paths.
-    assert_eq!(scalar_double(f64::NAN).unwrap_err().code(), "noncanonical_double");
-    assert_eq!(scalar_double(f64::INFINITY).unwrap_err().code(), "noncanonical_double");
-    assert_eq!(scalar_double(f64::NEG_INFINITY).unwrap_err().code(), "noncanonical_double");
+    assert_eq!(scalar_double(f64::NAN).unwrap_err().code(), "wrong_scalar_domain");
+    assert_eq!(scalar_double(f64::INFINITY).unwrap_err().code(), "wrong_scalar_domain");
+    assert_eq!(scalar_double(f64::NEG_INFINITY).unwrap_err().code(), "wrong_scalar_domain");
     assert_eq!(scalar_decimal("1.00").unwrap_err().code(), "noncanonical_decimal");
     assert_eq!(scalar_date("2026-99-99").unwrap_err().code(), "noncanonical_date");
     assert_eq!(scalar_datetime("not-a-datetime").unwrap_err().code(), "noncanonical_datetime");

@@ -43,7 +43,7 @@ use type_bridge_contract::query_steps::{
     self as core_steps, Column, Condition, Step, Thing, Value,
 };
 use type_bridge_contract::schema::OwnsFactId;
-use type_bridge_contract::value::{CanonicalDouble as CoreDouble, CanonicalString, CanonicalValue};
+use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
 pub use decode::Decode;
 #[cfg(feature = "typedb")]
@@ -58,6 +58,8 @@ use crate::__codegen::{
     RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
+use crate::entity_codec::map_validation_error;
+use crate::error::ModelValidationPhase;
 use crate::plan::recording::{Scalar, ScalarInput};
 use crate::schema::PlanSchema;
 use sealed::PlanKind;
@@ -111,11 +113,23 @@ mod sealed {
 /// when the plan is explained or staged.
 #[doc(hidden)]
 #[derive(Clone, Default)]
-pub struct Fault(Option<Arc<Diagnostic>>);
+pub struct Fault(Option<Arc<crate::Error>>);
 
 impl Fault {
     fn of(diagnostic: Diagnostic) -> Self {
-        Self(Some(Arc::new(diagnostic)))
+        Self::refused(crate::Error::from_contract_diagnostic(diagnostic))
+    }
+
+    fn refused(error: crate::Error) -> Self {
+        Self(Some(Arc::new(error)))
+    }
+
+    /// This fault of a value written to `owns`, naming the field.
+    fn of_field(self, owns: Option<&OwnsFactId>) -> Self {
+        match (self.0, owns) {
+            (Some(error), Some(owns)) => Self::refused(error.again().of_field(owns)),
+            (error, _) => Self(error),
+        }
     }
 
     /// The earlier fault, or `other`'s.
@@ -129,9 +143,7 @@ impl Fault {
 
     fn check(&self) -> crate::Result<()> {
         match &self.0 {
-            Some(diagnostic) => Err(crate::Error::from_contract_diagnostic(
-                diagnostic.as_ref().clone(),
-            )),
+            Some(error) => Err(error.again()),
             None => Ok(()),
         }
     }
@@ -366,25 +378,23 @@ impl<D: Scalar, S> Arg<D, S> for Expr<Option<D>, S> {
     }
 }
 
+// Checked as construction checks it: a non-finite double is
+// `wrong_scalar_domain`. A field written with it names the field.
 fn literal(input: ScalarInput) -> (Value, Fault) {
-    let canonical =
-        match input {
-            ScalarInput::Encoded(EncodedScalar::String(value)) => {
-                CanonicalString::new(value).map(CanonicalValue::String)
-            }
-            ScalarInput::Encoded(value) => value
-                .to_canonical_value(&ValidationPath::root())
-                .map_err(|_| {
-                    Diagnostic::new(
-                        ErrorCode::INVALID_CANONICAL_SCALAR,
-                        "scalar value is outside its canonical domain",
-                    )
-                }),
-            ScalarInput::Double(value) => CoreDouble::new(value).map(CanonicalValue::Double),
-        };
+    let root = ValidationPath::root();
+    let refused = |error| map_validation_error(error, ModelValidationPhase::Input);
+    let canonical = match input {
+        ScalarInput::Encoded(EncodedScalar::String(value)) => CanonicalString::new(value)
+            .map(CanonicalValue::String)
+            .map_err(crate::Error::from_contract_diagnostic),
+        ScalarInput::Encoded(value) => value.to_canonical_value(&root).map_err(refused),
+        ScalarInput::Double(value) => CanonicalDouble::try_new(value)
+            .and_then(|value| EncodedScalar::Double(value).to_canonical_value(&root))
+            .map_err(refused),
+    };
     match canonical {
         Ok(value) => (Value::literal(value), Fault::default()),
-        Err(diagnostic) => (placeholder(), Fault::of(diagnostic)),
+        Err(error) => (placeholder(), Fault::refused(error)),
     }
 }
 
@@ -578,7 +588,7 @@ fn compare<O: Model, A>(
     (right, fault): (Value, Fault),
 ) -> Cond<O> {
     let (owns, token_fault) = owns_of(token);
-    let fault = token_fault.and(&fault);
+    let fault = token_fault.and(&fault.of_field(owns.as_ref()));
     Cond::new(
         move |thing| match &owns {
             Some(owns) => thing
@@ -764,7 +774,9 @@ impl<M: Playing> Binding<M> {
         let (type_id, fault) = type_of::<M>();
         let (owns, token_fault) = owns_of(key);
         let (value, value_fault) = value.__value();
-        let fault = fault.and(&token_fault).and(&value_fault);
+        let fault = fault
+            .and(&token_fault)
+            .and(&value_fault.of_field(owns.as_ref()));
         let thing = match owns {
             Some(owns) => crate::__steps::get(type_id, owns.attribute().clone(), value),
             None => Thing::exact(type_id),
@@ -1271,7 +1283,10 @@ impl<M: Model> Set<M> {
     {
         let (owns, token_fault) = owns_of(field);
         let (value, value_fault) = value.__assigned();
-        self.fault = self.fault.and(&token_fault).and(&value_fault);
+        self.fault = self
+            .fault
+            .and(&token_fault)
+            .and(&value_fault.of_field(owns.as_ref()));
         if let Some(owns) = owns {
             match value {
                 Some(value) => self.fields.push((owns, value)),
@@ -1428,12 +1443,7 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
                     }
                 }
             }
-            Err(error) => {
-                fault = fault.and(&Fault::of(Diagnostic::new(
-                    error.code(),
-                    error.message().to_owned(),
-                )));
-            }
+            Err(error) => fault = fault.and(&Fault::refused(error)),
         }
         Self::build(fields, Vec::new(), fault, Vec::new())
     }
@@ -1516,7 +1526,10 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
         let identity = field.evidence_json().0;
         let (owns, token_fault) = owns_of(field);
         let (value, value_fault) = value.__value();
-        let fault = self.fault.and(&token_fault).and(&value_fault);
+        let fault = self
+            .fault
+            .and(&token_fault)
+            .and(&value_fault.of_field(owns.as_ref()));
         if let Some(owns) = owns {
             self.fields.push((owns, value));
         }
@@ -1543,7 +1556,7 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
         let mut written = false;
         for value in values {
             let (value, value_fault) = value.__value();
-            fault = fault.and(&value_fault);
+            fault = fault.and(&value_fault.of_field(owns.as_ref()));
             if let Some(owns) = &owns {
                 self.fields.push((owns.clone(), value));
             }

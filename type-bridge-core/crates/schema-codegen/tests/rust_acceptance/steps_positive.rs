@@ -176,9 +176,32 @@ fn main() {
     explained(&Employment::where_(Employment::EMPLOYEE.eq(&Actor::all())));
 
     // A multi-valued field takes its values as a list.
-    let aliased = Person::insert()
+    let insert = |double: f64| {
+        Person::insert()
+            .identifier("P9")
+            .aliases(["first", "second"])
+            .score(42)
+            .val_bool(true)
+            .val_constrained(50)
+            .val_date(Date::try_new("2026-07-28").expect("date"))
+            .val_datetime(DateTime::try_new("2026-07-28T03:55:00").expect("datetime"))
+            .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z").expect("datetime-tz"))
+            .val_decimal(Decimal::try_new("123.45").expect("decimal"))
+            .val_double(double)
+            .val_duration(Duration::try_new("P1D").expect("duration"))
+    };
+    let aliased = insert(3.14);
+    let _: PhantomData<Vec<Person>> = out(&aliased);
+    explained(&aliased);
+
+    // A non-finite double is the one value of the right host type outside
+    // its field's domain. Wherever it is written it is one refusal,
+    // wrong_scalar_domain: construction names the field as its other
+    // refusals do, and a step names it with its declaring owner, as an
+    // owner constraint's refusal does.
+    let built = Person::new()
+        .aliases(["first"])
         .identifier("P9")
-        .aliases(["first", "second"])
         .score(42)
         .val_bool(true)
         .val_constrained(50)
@@ -186,10 +209,26 @@ fn main() {
         .val_datetime(DateTime::try_new("2026-07-28T03:55:00").expect("datetime"))
         .val_datetime_tz(DateTimeTz::try_new("2026-07-28T03:55:00Z").expect("datetime-tz"))
         .val_decimal(Decimal::try_new("123.45").expect("decimal"))
-        .val_double(3.14)
-        .val_duration(Duration::try_new("P1D").expect("duration"));
-    let _: PhantomData<Vec<Person>> = out(&aliased);
-    explained(&aliased);
+        .val_double(f64::NAN)
+        .val_duration(Duration::try_new("P1D").expect("duration"))
+        .build()
+        .unwrap_err();
+    assert_eq!((built.code().as_str(), built.field()), ("wrong_scalar_domain", "val_double"));
+    let field = [
+        type_bridge::ErrorPathSegment::Identifier("entity:person".into()),
+        type_bridge::ErrorPathSegment::Identifier("person:val_double".into()),
+    ];
+    for refused in [
+        insert(f64::NAN).explain(),
+        person.set(Person::VAL_DOUBLE, f64::INFINITY).explain(),
+        Person::where_(Person::VAL_DOUBLE.gt(f64::NAN)).explain(),
+    ] {
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            (refused.category(), refused.code().as_str(), refused.path()),
+            (type_bridge::ErrorCategory::InvalidInput, "wrong_scalar_domain", &field[..]),
+        );
+    }
 
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let rows = select((&person, optional(&lines))).limit(10);

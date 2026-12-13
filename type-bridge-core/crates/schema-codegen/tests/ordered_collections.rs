@@ -2445,7 +2445,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(error.field(), "type.participant[1].type");
 
     let error = CanonicalDouble::try_new(f64::INFINITY).unwrap_err();
-    assert_eq!((error.code().as_str(), error.field()), ("noncanonical_double", ""));
+    assert_eq!((error.code().as_str(), error.field()), ("wrong_scalar_domain", ""));
 
     let duplicate_field_row = HydratedRow::new(
         Person::TYPE_ID_JSON,

@@ -264,12 +264,12 @@ impl CanonicalDouble {
     ///
     /// # Errors
     ///
-    /// Returns `noncanonical_double` for NaN or either infinity.
+    /// Returns `wrong_scalar_domain` for NaN or either infinity.
     pub fn try_new(value: f64) -> Result<Self, ValidationError> {
         if value.is_nan() || value.is_infinite() {
             return Err(ValidationError::new(
                 "",
-                crate::ErrorCode::NONCANONICAL_DOUBLE,
+                crate::ErrorCode::WRONG_SCALAR_DOMAIN,
             ));
         }
         Ok(Self(value.to_bits()))
@@ -279,13 +279,13 @@ impl CanonicalDouble {
     ///
     /// # Errors
     ///
-    /// Returns `noncanonical_double` when `bits` encodes NaN or infinity.
+    /// Returns `wrong_scalar_domain` when `bits` encodes NaN or infinity.
     pub fn try_from_bits(bits: u64) -> Result<Self, ValidationError> {
         let val = f64::from_bits(bits);
         if val.is_nan() || val.is_infinite() {
             return Err(ValidationError::new(
                 "",
-                crate::ErrorCode::NONCANONICAL_DOUBLE,
+                crate::ErrorCode::WRONG_SCALAR_DOMAIN,
             ));
         }
         Ok(Self(bits))
@@ -820,7 +820,7 @@ impl EncodedScalar {
             Self::Double(d) => CanonicalDouble::new(d.get())
                 .map(CanonicalValue::Double)
                 .map_err(|_| {
-                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DOUBLE)
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
                 }),
             Self::Boolean(b) => Ok(CanonicalValue::Boolean(*b)),
             Self::Decimal(d) => {
@@ -1966,11 +1966,11 @@ mod tests {
         assert_eq!(double_ok.get(), 3.125);
         assert_eq!(
             CanonicalDouble::try_new(f64::NAN).unwrap_err().code(),
-            "noncanonical_double"
+            "wrong_scalar_domain"
         );
         assert_eq!(
             CanonicalDouble::try_new(f64::INFINITY).unwrap_err().code(),
-            "noncanonical_double"
+            "wrong_scalar_domain"
         );
         let neg_zero = CanonicalDouble::try_new(-0.0).unwrap();
         let pos_zero = CanonicalDouble::try_new(0.0).unwrap();

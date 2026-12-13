@@ -11,6 +11,8 @@ use std::fmt;
 
 pub use type_bridge_contract::error_code::{CommitFailure, ErrorCategory, ErrorCode};
 use type_bridge_contract::failure::Failure;
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
     SdkDiagnosticDetailValue, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
     SdkProjectionEvidenceSlotPresence, SdkQueryDiagnosticPathKind,
@@ -230,6 +232,32 @@ impl Error {
 
     /// A generated-model refusal. A value the database returned that breaks
     /// an input rule is `stored_value_constraint_violation`, naming the rule.
+    /// The same refusal once more, without its source; a step's fault is
+    /// reported each time its plan is explained or staged.
+    pub(crate) fn again(&self) -> Self {
+        Self(Box::new(Inner {
+            code: self.0.code,
+            message: self.0.message.clone(),
+            path: self.0.path.clone(),
+            details: self.0.details.clone(),
+            failure: self.0.failure.clone(),
+            commit_failure: self.0.commit_failure,
+            source: None,
+        }))
+    }
+
+    /// This refusal of a value written to `owns`, naming the field as an
+    /// owner constraint's refusal does; a refusal with a path keeps it.
+    pub(crate) fn of_field(mut self, owns: &OwnsFactId) -> Self {
+        if self.0.path.is_empty() {
+            self.0.path = vec![
+                ErrorPathSegment::Identifier(type_identifier(owns.owner())),
+                ErrorPathSegment::Identifier(field_identifier(owns)),
+            ];
+        }
+        self
+    }
+
     pub(crate) fn model_validation(
         phase: ModelValidationPhase,
         code: ErrorCode,
@@ -610,27 +638,38 @@ fn flatten_sdk_path(segment: &SdkDiagnosticPathSegment) -> String {
     }
 }
 
+/// A type as a path names it: `entity:person`.
+fn type_identifier(type_id: &TypeId) -> String {
+    let kind = match type_id.kind() {
+        TypeKind::Entity => "entity",
+        TypeKind::Relation => "relation",
+        TypeKind::Attribute => "attribute",
+        TypeKind::Struct => "struct",
+    };
+    format!("{kind}:{}", type_id.label().as_str())
+}
+
+/// A field as a path names it, with its declaring owner: `person:name`.
+fn field_identifier(owns: &OwnsFactId) -> String {
+    format!(
+        "{}:{}",
+        owns.owner().label().as_str(),
+        owns.attribute().label().as_str()
+    )
+}
+
 fn typed_sdk_path(segment: &SdkDiagnosticPathSegment) -> ErrorPathSegment {
     match segment {
         SdkDiagnosticPathSegment::Argument(value) => {
             ErrorPathSegment::Field(value.as_str().to_owned())
         }
         SdkDiagnosticPathSegment::Index(value) => ErrorPathSegment::Index(*value),
-        SdkDiagnosticPathSegment::Type(value) => ErrorPathSegment::Identifier(format!(
-            "{}:{}",
-            match value.kind() {
-                type_bridge_contract::id::TypeKind::Entity => "entity",
-                type_bridge_contract::id::TypeKind::Relation => "relation",
-                type_bridge_contract::id::TypeKind::Attribute => "attribute",
-                type_bridge_contract::id::TypeKind::Struct => "struct",
-            },
-            value.label().as_str()
-        )),
-        SdkDiagnosticPathSegment::Field(value) => ErrorPathSegment::Identifier(format!(
-            "{}:{}",
-            value.owner().label().as_str(),
-            value.attribute().label().as_str()
-        )),
+        SdkDiagnosticPathSegment::Type(value) => {
+            ErrorPathSegment::Identifier(type_identifier(value))
+        }
+        SdkDiagnosticPathSegment::Field(value) => {
+            ErrorPathSegment::Identifier(field_identifier(value))
+        }
         SdkDiagnosticPathSegment::Role(value) => ErrorPathSegment::Identifier(format!(
             "{}:{}",
             value.declaring_relation().as_str(),
