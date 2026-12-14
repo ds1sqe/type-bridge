@@ -207,6 +207,15 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let letter = Letter::insert("l1").nickname("draft");
     assert!(letter.explain()?.text().contains("has nickname"));
     db.write(letter).await?;
+    // A refused nickname names the letter, even though document declares it.
+    let oversized = "x".repeat(type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES + 1);
+    let refused = Letter::get("l1").set(Letter::NICKNAME, oversized)
+        .explain().expect_err("the nickname exceeds the string limit");
+    assert_eq!(refused.code().as_str(), "canonical_string_limit_exceeded");
+    assert_eq!(
+        format!("{:?}", refused.path()),
+        r#"[Identifier("entity:letter"), Identifier("letter:nickname")]"#
+    );
     let rename = Letter::get("l1").set(Letter::NICKNAME, "signed");
     assert!(rename.explain()?.text().contains("has nickname"));
     db.write(rename).await?;

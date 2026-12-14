@@ -124,10 +124,16 @@ impl Fault {
         Self(Some(Arc::new(error)))
     }
 
-    /// This fault of a value written to `owns`, naming the field.
-    fn of_field(self, owns: Option<&OwnsFactId>) -> Self {
+    /// A write names the thing receiving the value. A comparison or key
+    /// lookup keeps the field token's declaring owner.
+    fn of_field(self, owns: Option<&OwnsFactId>, written: Option<&Thing>) -> Self {
         match (self.0, owns) {
-            (Some(error), Some(owns)) => Self::refused(error.again().of_field(owns)),
+            (Some(error), Some(owns)) => {
+                let field = written.and_then(|thing| {
+                    OwnsFactId::new(thing.type_id().clone(), owns.attribute().clone()).ok()
+                });
+                Self::refused(error.again().of_field(field.as_ref().unwrap_or(owns)))
+            }
             (error, _) => Self(error),
         }
     }
@@ -588,7 +594,7 @@ fn compare<O: Model, A>(
     (right, fault): (Value, Fault),
 ) -> Cond<O> {
     let (owns, token_fault) = owns_of(token);
-    let fault = token_fault.and(&fault.of_field(owns.as_ref()));
+    let fault = token_fault.and(&fault.of_field(owns.as_ref(), None));
     Cond::new(
         move |thing| match &owns {
             Some(owns) => thing
@@ -776,7 +782,7 @@ impl<M: Playing> Binding<M> {
         let (value, value_fault) = value.__value();
         let fault = fault
             .and(&token_fault)
-            .and(&value_fault.of_field(owns.as_ref()));
+            .and(&value_fault.of_field(owns.as_ref(), None));
         let thing = match owns {
             Some(owns) => crate::__steps::get(type_id, owns.attribute().clone(), value),
             None => Thing::exact(type_id),
@@ -1286,7 +1292,7 @@ impl<M: Model> Set<M> {
         self.fault = self
             .fault
             .and(&token_fault)
-            .and(&value_fault.of_field(owns.as_ref()));
+            .and(&value_fault.of_field(owns.as_ref(), Some(&self.thing)));
         if let Some(owns) = owns {
             match value {
                 Some(value) => self.fields.push((owns, value)),
@@ -1533,7 +1539,7 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
         let fault = self
             .fault
             .and(&token_fault)
-            .and(&value_fault.of_field(owns.as_ref()));
+            .and(&value_fault.of_field(owns.as_ref(), Some(&self.created.1)));
         if let Some(owns) = owns {
             self.fields.push((owns, value));
         }
@@ -1560,7 +1566,7 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
         let mut written = false;
         for value in values {
             let (value, value_fault) = value.__value();
-            fault = fault.and(&value_fault.of_field(owns.as_ref()));
+            fault = fault.and(&value_fault.of_field(owns.as_ref(), Some(&self.created.1)));
             if let Some(owns) = &owns {
                 self.fields.push((owns.clone(), value));
             }

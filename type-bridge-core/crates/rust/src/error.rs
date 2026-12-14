@@ -246,13 +246,12 @@ impl Error {
         }))
     }
 
-    /// This refusal of a value written to `owns`, naming the field as an
-    /// owner constraint's refusal does; a refusal with a path keeps it.
+    /// Name the field on `owns` unless the refusal already has a path.
     pub(crate) fn of_field(mut self, owns: &OwnsFactId) -> Self {
         if self.0.path.is_empty() {
             self.0.path = vec![
-                ErrorPathSegment::Identifier(type_identifier(owns.owner())),
-                ErrorPathSegment::Identifier(field_identifier(owns)),
+                typed_sdk_path(&SdkDiagnosticPathSegment::Type(owns.owner().clone())),
+                typed_sdk_path(&SdkDiagnosticPathSegment::Field(owns.clone())),
             ];
         }
         self
