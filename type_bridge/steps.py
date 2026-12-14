@@ -764,6 +764,8 @@ type _NullableReadArg[T] = _ReadColumn[T] | _NullableProjected[T]
 type _NullableArg[T] = _Column[T] | _NullableProjected[T]
 type _ReadArg[T] = _ReadColumn[T] | _Projected[T]
 type _Arg[T] = _Column[T] | _Projected[T]
+# A group key: a field, or a binding to group by its things.
+type _Key[T] = _Query[T, object] | _Projected[T]  # pyright: ignore[reportInvalidTypeArguments]
 
 
 class Column[T](_ReadColumn[T]):
@@ -800,7 +802,10 @@ def cross[A: mv.Model, B: mv.Model](
     _package(left._model.__tb_registry__, right._model.__tb_registry__)
     windows = tuple(q._step for q in (left, right) if q._windows)
     return Cross(
-        _CreateScope(left._model), _step_cross(left._thing, right._thing), windows, (None, None)
+        _CreateScope(left._model),
+        _step_cross(left._thing, right._thing),
+        windows,
+        (0, (None, None)),
     )
 
 
@@ -1113,7 +1118,7 @@ def select(*columns: object) -> Plan[object]:
                     if part not in prefix:
                         prefix.append(part)
     step = _step_select(native)
-    layout = tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands)
+    layout = (0, tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands))
     return (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
 
 

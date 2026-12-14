@@ -1508,7 +1508,7 @@ impl AuthoredPlanProjection {
 
 #[path = "step_model_rows.rs"]
 mod step_model_rows;
-pub(crate) use step_model_rows::{StepProjection, StepSlot};
+pub(crate) use step_model_rows::{StepLayout, StepProjection};
 
 impl PyRuntimeProjection {
     fn attribute_domain(

@@ -1445,7 +1445,7 @@ class _StepProgram:
     def execute(
         self,
         transaction: PyTransactionContext,
-        layout: tuple[tuple[str, type[object]] | None, ...] | None,
+        layout: tuple[int, tuple[tuple[str, type[object]] | None, ...]] | None,
     ) -> object: ...
     def stage(self, transaction: Transaction) -> _StagedStep: ...
 
@@ -1455,7 +1455,7 @@ class _StagedStep:
 
     def __new__(cls) -> Never: ...
     def result(
-        self, layout: tuple[tuple[str, type[object]] | None, ...] | None = None
+        self, layout: tuple[int, tuple[tuple[str, type[object]] | None, ...]] | None = None
     ) -> object: ...
     def outcome_json(self) -> str: ...
 

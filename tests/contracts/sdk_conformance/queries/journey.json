@@ -311,8 +311,8 @@
     {
       "observation_ref": "grouped_reducer",
       "path": "/groups/binding",
-      "bindings": ["python", "node", "rust"],
-      "reason": "Steps group by values only, while TypeDB groups by a concept variable: Python's group_by refuses a model binding with query_plan_step_value_unbound, Node's groupBy takes fields only, and Rust's group_by takes field tokens only."
+      "bindings": ["node", "rust"],
+      "reason": "Node and Rust steps group by values only, while TypeDB groups by a concept variable: Node's groupBy takes fields only, and Rust's group_by takes field tokens only."
     },
     {
       "observation_ref": "topology",

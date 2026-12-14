@@ -99,8 +99,11 @@ def std(field: _Number) -> Reduction[s.mv.Double | None]:
     return Reduction("std", field)
 
 
-# None denotes a bare model. A projection carries a slot for each column.
-type _Layout = tuple[tuple[str, type[object]] | None, ...] | None
+# None denotes a bare model, the domain "count" a reducer's count. A
+# projection carries how many leading columns are group keys, then a slot
+# for each column.
+type _Slot = tuple[str, type[object]] | None
+type _Layout = tuple[int, tuple[_Slot, ...]] | None
 
 
 def _slot(field: object) -> tuple[str, type[object]]:
@@ -113,18 +116,18 @@ def _slot(field: object) -> tuple[str, type[object]]:
 
 
 def _reduction_layout(
-    keys: tuple[s._Projected[object], ...], terms: tuple[Reduction[object], ...]
+    keys: tuple[s._Key[object], ...], terms: tuple[Reduction[object], ...]
 ) -> _Layout:
-    slots: list[tuple[str, type[object]] | None] = [_slot(key) for key in keys]
+    slots: list[_Slot] = [None if isinstance(key, s._Query) else _slot(key) for key in keys]
     for term in terms:
-        if term._field is None:  # count
-            slots.append(None)
+        if term._field is None:
+            slots.append(("count", int))
             continue
         domain = term._field._domain
         if term._name == "std" or (term._name in ("mean", "median") and domain != "decimal"):
             domain = "double"
         slots.append((domain, s._domain_class(domain)))
-    return tuple(slots)
+    return len(keys), tuple(slots)
 
 
 class Plan[R]:
@@ -220,13 +223,19 @@ class _RowOps[M, R](Plan[R]):
         return self._window(lambda step: step.sort(terms))
 
     def _reduce(
-        self, keys: tuple[s._Projected[object], ...], terms: tuple[Reduction[object], ...]
+        self, keys: tuple[s._Key[object], ...], terms: tuple[Reduction[object], ...]
     ) -> _Step:
         if not all(isinstance(term, Reduction) for term in terms):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a reduction term must be a step reducer")
         context = self._scope()
+        # A binding key groups by the thing, TypeQL's `groupby $p`.
         return self._step.reduce(
-            [_scalar(context, key) for key in keys],
+            [
+                _StepValue.thing(key._in(context))
+                if isinstance(key, s._Query)
+                else _scalar(context, key)
+                for key in keys
+            ],
             [
                 (term._name, _scalar(context, term._field) if term._field is not None else None)
                 for term in terms
@@ -266,24 +275,24 @@ class _RowOps[M, R](Plan[R]):
         )
 
     @overload
-    def group_by[A](self, a: s._Projected[A], /) -> Group[A]: ...
+    def group_by[A](self, a: s._Key[A], /) -> Group[A]: ...
     @overload
-    def group_by[A, B](self, a: s._Projected[A], b: s._Projected[B], /) -> Group[tuple[A, B]]: ...
+    def group_by[A, B](self, a: s._Key[A], b: s._Key[B], /) -> Group[tuple[A, B]]: ...
     @overload
     def group_by[A, B, C](
-        self, a: s._Projected[A], b: s._Projected[B], c: s._Projected[C], /
+        self, a: s._Key[A], b: s._Key[B], c: s._Key[C], /
     ) -> Group[tuple[A, B, C]]: ...
     @overload
     def group_by(
         self,
-        a: s._Projected[object],
-        b: s._Projected[object],
-        c: s._Projected[object],
-        d: s._Projected[object],
+        a: s._Key[object],
+        b: s._Key[object],
+        c: s._Key[object],
+        d: s._Key[object],
         /,
-        *rest: s._Projected[object],
+        *rest: s._Key[object],
     ) -> Group[tuple[object, ...]]: ...
-    def group_by(self, first: s._Projected[object], /, *keys: s._Projected[object]) -> object:
+    def group_by(self, first: s._Key[object], /, *keys: s._Key[object]) -> object:
         return Group[object](self, (first, *keys))
 
 
@@ -324,26 +333,24 @@ class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
         )
 
     @overload
-    def group_by[A](self, a: s._Projected[A], /) -> ReadGroup[A]: ...
+    def group_by[A](self, a: s._Key[A], /) -> ReadGroup[A]: ...
     @overload
-    def group_by[A, B](
-        self, a: s._Projected[A], b: s._Projected[B], /
-    ) -> ReadGroup[tuple[A, B]]: ...
+    def group_by[A, B](self, a: s._Key[A], b: s._Key[B], /) -> ReadGroup[tuple[A, B]]: ...
     @overload
     def group_by[A, B, C](
-        self, a: s._Projected[A], b: s._Projected[B], c: s._Projected[C], /
+        self, a: s._Key[A], b: s._Key[B], c: s._Key[C], /
     ) -> ReadGroup[tuple[A, B, C]]: ...
     @overload
     def group_by(
         self,
-        a: s._Projected[object],
-        b: s._Projected[object],
-        c: s._Projected[object],
-        d: s._Projected[object],
+        a: s._Key[object],
+        b: s._Key[object],
+        c: s._Key[object],
+        d: s._Key[object],
         /,
-        *rest: s._Projected[object],
+        *rest: s._Key[object],
     ) -> ReadGroup[tuple[object, ...]]: ...
-    def group_by(self, first: s._Projected[object], /, *keys: s._Projected[object]) -> object:
+    def group_by(self, first: s._Key[object], /, *keys: s._Key[object]) -> object:
         return ReadGroup[object](self, (first, *keys))
 
 
@@ -356,9 +363,7 @@ class ReadRows[M](_ReadOps[M, list[M]], Rows[M]):
 
 
 class Group[K]:
-    def __init__(
-        self, source: _RowOps[object, object], keys: tuple[s._Projected[object], ...]
-    ) -> None:
+    def __init__(self, source: _RowOps[object, object], keys: tuple[s._Key[object], ...]) -> None:
         self._source = source
         self._keys = keys
 

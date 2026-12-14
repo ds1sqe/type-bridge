@@ -872,11 +872,8 @@ def _sdk_queries_observe(
             m.std(people.score),
         ),
     )
-    # A step groups by values, never by a model: TypeDB's `groupby $p` has no
-    # step spelling, which the journey records as a Python gap.
-    with pytest.raises(TypeBridgeError) as by_model:
-        db.read(people.group_by(cast(Any, people)).reduce(m.count()))
-    assert by_model.value.code == "query_plan_step_value_unbound"
+    # A binding key groups by the person, TypeDB's `groupby $p`.
+    by_person = read(None, people.group_by(people).reduce(m.count()))
     by_score = read("grouped_reducer.field", people.group_by(people.score).reduce(m.count()))
     by_pair = read(
         "grouped_reducer.field_tuple",
@@ -897,6 +894,17 @@ def _sdk_queries_observe(
             "std_bits": bits(std),
         },
         "groups": {
+            "binding": sorted(
+                (
+                    {
+                        "model": _sdk_queries_model(m, person),
+                        "key": _sdk_queries_key(person),
+                        "count": n,
+                    }
+                    for person, (n,) in by_person
+                ),
+                key=lambda group: group["key"],
+            ),
             "field": sorted(
                 ({"key": score.value, "count": n} for score, (n,) in by_score),
                 key=lambda group: group["key"],

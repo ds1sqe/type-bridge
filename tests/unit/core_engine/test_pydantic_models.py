@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
-from typing import Literal
+from typing import Any, Literal, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -852,6 +852,16 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         items.group_by(items.sku).reduce(m.sum_(items.stock), m.count())._program().result_json()
     ) == {"kind": "values", "groups": 1, "reducers": ["sum", "count"]}
     assert json.loads(items.reduce(m.mean(items.stock))._program().result_json())["groups"] == 0
+    # A binding key groups by the thing, TypeQL's `groupby $item`: the core
+    # answers rows of the item and its reductions, and the layout says how
+    # many leading cells are keys.
+    by_item = items.group_by(items, items.sku).reduce(m.count())
+    assert [
+        column["kind"] for column in json.loads(by_item._program().result_json())["columns"]
+    ] == ["model", "value", "value"]
+    keys, (item_slot, sku_slot, count_slot) = cast(Any, by_item._layout)
+    assert (keys, item_slot, sku_slot[0], count_slot) == (2, None, "string", ("count", int))
+    assert "groupby $item" in str(items.group_by(items).reduce(m.count()).explain())
     page = items.sort(m.Item.sku.desc()).offset(1).limit(2)
     assert select(page.stock + 1)._program().plan_bytes() == (
         m.plan(page, select(items.stock + 1))._program().plan_bytes()

@@ -682,7 +682,7 @@ impl PyStepProgram {
         &self,
         py: Python<'_>,
         transaction: &crate::orm_runtime::PyTransactionContext,
-        layout: Option<Vec<crate::runtime_projection::StepSlot>>,
+        layout: Option<crate::runtime_projection::StepLayout>,
     ) -> PyResult<Py<PyAny>> {
         let projection = self.projection.as_ref().ok_or_else(missing_projection)?;
         let (context, runtime) = transaction.handles();
@@ -697,14 +697,7 @@ impl PyStepProgram {
             self.program.execute(&context, limits, &signal, deadline),
         )
         .map_err(crate::orm_runtime::py_orm_error)?;
-        projection.result(
-            py,
-            &self.program,
-            &outcome,
-            origin,
-            limits,
-            layout.as_deref(),
-        )
+        projection.result(py, &self.program, &outcome, origin, limits, layout.as_ref())
     }
 
     /// Queue the statement in `transaction`; its outcome resolves at commit.
@@ -741,7 +734,7 @@ impl PyStagedStep {
     fn result(
         &self,
         py: Python<'_>,
-        layout: Option<Vec<crate::runtime_projection::StepSlot>>,
+        layout: Option<crate::runtime_projection::StepLayout>,
     ) -> PyResult<Py<PyAny>> {
         let outcome = self.pending.outcome().map_err(|error| match error {
             // The block exit reports the cause. Only a committed handle has a result.
@@ -755,7 +748,7 @@ impl PyStagedStep {
             &outcome,
             self.origin.clone(),
             self.limits,
-            layout.as_deref(),
+            layout.as_ref(),
         )
     }
 

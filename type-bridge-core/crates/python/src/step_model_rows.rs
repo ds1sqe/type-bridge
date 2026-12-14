@@ -2,8 +2,12 @@
 use super::*;
 use type_bridge_contract::query_steps::{ResultColumn, StepResult};
 
-/// Scalar domain and result class. Models and count need no host metadata.
+/// Scalar domain and result class; `None` is a model. A count is the
+/// domain `count`, answered as a Python `int`.
 pub(crate) type StepSlot = Option<(String, Py<PyType>)>;
+
+/// How many leading cells of a row are group keys, then one slot per cell.
+pub(crate) type StepLayout = (usize, Vec<StepSlot>);
 
 /// Retain the same installed model classes for compilation and result hydration.
 #[derive(Clone)]
@@ -40,7 +44,7 @@ impl StepProjection {
         outcome: &type_bridge_orm::step_program::StepOutcome,
         origin: type_bridge_orm::ProjectedQueryOrigin,
         limits: type_bridge_orm::QueryExecutionResourceLimits,
-        layout: Option<&[StepSlot]>,
+        layout: Option<&StepLayout>,
     ) -> PyResult<Py<PyAny>> {
         use type_bridge_orm::step_rows::{RowModels, step_rows_with_limits};
         let registry = self.registry()?;
@@ -75,10 +79,10 @@ impl StepProjection {
         py: Python<'_>,
         result: &StepResult,
         row: &serde_json::Value,
-        layout: Option<&[StepSlot]>,
+        layout: Option<&StepLayout>,
     ) -> PyResult<Py<PyAny>> {
         let cells = row.as_array().ok_or_else(step_cell_shape)?;
-        let slots = layout.unwrap_or(&[None]);
+        let (groups, slots) = layout.map_or((0, &[None][..]), |(groups, slots)| (*groups, slots));
         if cells.len() != slots.len() {
             return Err(step_cell_shape());
         }
@@ -92,6 +96,14 @@ impl StepProjection {
         for (i, (cell, slot)) in cells.iter().zip(slots).enumerate() {
             let value = if cell.is_null() {
                 py.None()
+            } else if let Some((domain, _)) = slot
+                && domain == "count"
+            {
+                let count: i64 = cell
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(step_cell_shape)?;
+                count.into_pyobject(py)?.into_any().unbind()
             } else if let Some((domain, class)) = slot {
                 let value = self.0.step_scalar(py, cell, domain, class)?;
                 // Schema functions return domain classes with no class-level registry.
@@ -103,12 +115,6 @@ impl StepProjection {
                     value.bind(py).setattr("__tb_registry__", self.1.bind(py))?;
                 }
                 value
-            } else if matches!(result, StepResult::Values { .. }) {
-                let count: i64 = cell
-                    .as_str()
-                    .and_then(|s| s.parse().ok())
-                    .ok_or_else(step_cell_shape)?;
-                count.into_pyobject(py)?.into_any().unbind()
             } else if matches!(columns.get(i), Some(ResultColumn::Collect { .. })) {
                 let members = cell
                     .as_array()
@@ -125,16 +131,17 @@ impl StepProjection {
         if layout.is_none() {
             return values.pop().ok_or_else(step_cell_shape);
         }
-        if let StepResult::Values { groups, .. } = result
-            && *groups > 0
-        {
-            if *groups >= values.len() {
+        // A grouped reduction answers (key, reductions). The core answers
+        // values for value keys and rows for a model key; the layout says
+        // how many keys either has.
+        if groups > 0 {
+            if groups >= values.len() {
                 return Err(step_cell_shape());
             }
-            let reduced = PyTuple::new(py, values.split_off(*groups))?
+            let reduced = PyTuple::new(py, values.split_off(groups))?
                 .into_any()
                 .unbind();
-            let key = if *groups == 1 {
+            let key = if groups == 1 {
                 values.pop().ok_or_else(step_cell_shape)?
             } else {
                 PyTuple::new(py, values)?.into_any().unbind()
