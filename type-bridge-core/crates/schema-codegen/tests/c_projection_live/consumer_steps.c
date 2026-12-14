@@ -140,6 +140,9 @@ typedef struct step_live {
   const type_bridge_database_t *database;
   const type_bridge_proxy_connection_t *proxy;
   const char *proof;
+  /* The plan twin call the next fired statement is, on the direct
+   * connection: a capture build records its plans under this name. */
+  const char *label;
   type_bridge_plan_builder_t *plan;
   type_bridge_rows_result_t *rows;
   type_bridge_execution_diagnostics_t *diagnostics;
@@ -253,9 +256,12 @@ static void close_live(step_live_t *live) {
  * previous answer is freed first. */
 static int fire_steps(step_live_t *live, bool write, const tb_step_t *steps, size_t count,
                       uint32_t result) {
+  const char *label = live->proxy == NULL ? live->label : NULL;
   type_bridge_status_t status;
+  live->label = NULL;
   type_bridge_rows_result_free(&live->rows);
   type_bridge_execution_diagnostics_close(&live->diagnostics);
+  if (label != NULL) plan_mark(label);
   if (live->proxy != NULL) {
     status = write ? type_bridge_proxy_connection_write(live->proxy, live->plan, steps, count,
                                                         result, &live->rows, &live->diagnostics)
@@ -267,6 +273,7 @@ static int fire_steps(step_live_t *live, bool write, const tb_step_t *steps, siz
                    : type_bridge_database_read(live->database, live->plan, steps, count,
                                                result, &live->rows, &live->diagnostics);
   }
+  if (label != NULL) plan_mark("");
   REQUIRE(status == TYPE_BRIDGE_STATUS_OK && live->rows != NULL);
   return 1;
 }
@@ -913,8 +920,9 @@ static int json_members(step_json_t *json, const fixture_membership_plan_exact_v
   return 1;
 }
 
-/* The query membership, read by IID: every row with its members. */
-static int read_membership(step_live_t *live, size_t *out_count) {
+/* The query membership, read by IID as `result`: every row with its
+ * members. */
+static int read_membership(step_live_t *live, uint32_t result, size_t *out_count) {
   fixture_membership_handle_t membership;
   const type_bridge_iid_t *one[1];
   tb_step_t step;
@@ -925,7 +933,7 @@ static int read_membership(step_live_t *live, size_t *out_count) {
                                                                 one, 1u)) ==
               TYPE_BRIDGE_STATUS_OK);
   REQUIRE(fixture_membership_rows(live->plan, membership, &step) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  REQUIRE(fire(live, false, step, result));
   return answered_rows(live, out_count);
 }
 
@@ -940,7 +948,7 @@ static int lane_model_values(step_live_t *live) {
   double written_double;
   size_t count = 0u;
   size_t index;
-  REQUIRE(read_membership(live, &count) && count == 1u);
+  REQUIRE(read_membership(live, TYPE_BRIDGE_PLAN_STEP_ONE, &count) && count == 1u);
   REQUIRE(fixture_membership_at(live->rows, 0u, 0u, &membership, &live->diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           membership->kind == fixture_membership_model.ordinal &&
@@ -951,6 +959,7 @@ static int lane_model_values(step_live_t *live) {
 
   REQUIRE(fixture_person_get(live->plan, query_ada.identifier, &ada) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(fixture_person_rows(live->plan, ada, &step) == TYPE_BRIDGE_STATUS_OK);
+  live->label = "model_values_and_references.person";
   REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ONE));
   REQUIRE(fixture_person_at(live->rows, 0u, 0u, &person, &live->diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
@@ -999,12 +1008,15 @@ static int lane_owner_iid_set(step_live_t *live) {
   tb_step_t step;
   both[0] = crud.ada.typed;
   both[1] = crud.dana.typed;
+  live->label = "owner_iid_set.owner_keys";
   REQUIRE(people_where(live, owns_score, &owners));
+  live->label = "owner_iid_set.optional_present_keys";
   REQUIRE(people_where(live, owns_nickname, &present));
   REQUIRE(fixture_person_all(live->plan, &listed) == TYPE_BRIDGE_STATUS_OK &&
           fixture_person_where(live->plan, &listed,
                                type_bridge_plan_step_iid_in(live->plan, listed.binding, both,
                                                             2u)) == TYPE_BRIDGE_STATUS_OK);
+  live->label = "owner_iid_set.iid_set_keys";
   REQUIRE(by_identifier(live, listed, &step) &&
           read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &iids));
   json_put(&json, "{\"iid_set_keys\":");
@@ -1069,8 +1081,10 @@ static int json_staff(step_live_t *live, uint8_t exact, step_json_t *json) {
 static int lane_exact_subtypes(step_live_t *live) {
   step_json_t json = {{0}, 0u, true};
   json_put(&json, "{\"declared_model\":\"employee\",\"exact\":");
+  live->label = "exact_subtypes.exact";
   REQUIRE(json_staff(live, 1u, &json));
   json_put(&json, ",\"subtypes\":");
+  live->label = "exact_subtypes.subtypes";
   REQUIRE(json_staff(live, 0u, &json));
   json_put(&json, "}");
   REQUIRE(emit_json(live, "exact_subtypes", &json));
@@ -1081,9 +1095,13 @@ static int lane_exact_subtypes(step_live_t *live) {
 static int lane_scalar_boolean(step_live_t *live) {
   step_keys_t both, either, negated, compared;
   step_json_t json = {{0}, 0u, true};
+  live->label = "scalar_boolean.and";
   REQUIRE(people_where(live, high_and_true, &both));
+  live->label = "scalar_boolean.or";
   REQUIRE(people_where(live, NULL, &either));
+  live->label = "scalar_boolean.not";
   REQUIRE(people_where(live, not_true, &negated));
+  live->label = "scalar_boolean.field_comparison";
   REQUIRE(people_where(live, score_at_least_floor, &compared));
   json_put(&json, "{\"and_keys\":");
   json_keys(&json, &both);
@@ -1111,7 +1129,7 @@ static int lane_roles(step_live_t *live) {
   tb_step_t step;
   size_t count = 0u;
   size_t row;
-  REQUIRE(read_membership(live, &count));
+  REQUIRE(read_membership(live, TYPE_BRIDGE_PLAN_STEP_ROWS, &count));
   json_put(&hydrated, "{\"rows\":[");
   for (row = 0u; row < count; ++row) {
     REQUIRE(fixture_membership_at(live->rows, row, 0u, &membership, &live->diagnostics) ==
@@ -1123,12 +1141,18 @@ static int lane_roles(step_live_t *live) {
   }
   json_put(&hydrated, "]}");
   REQUIRE(count == 1u);
+  live->label = "roles.membership";
+  REQUIRE(read_membership(live, TYPE_BRIDGE_PLAN_STEP_ONE, &count) && count == 1u);
+  REQUIRE(fixture_membership_at(live->rows, 0u, 0u, &membership, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          membership->kind == fixture_membership_model.ordinal);
   json_put(&roles, "{\"membership\":{\"players\":");
   REQUIRE(json_members(&roles, &membership->value.membership));
   json_put(&roles, ",\"relation\":\"membership\",\"role\":\"member\"},");
 
   REQUIRE(fixture_network_link_get(live->plan, "query-link", &h) == TYPE_BRIDGE_STATUS_OK &&
           fixture_network_link_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  live->label = "roles.network";
   REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ONE));
   REQUIRE(fixture_network_link_at(live->rows, 0u, 0u, &link, &live->diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
@@ -1200,6 +1224,7 @@ static int lane_topology(step_live_t *live) {
           TYPE_BRIDGE_STATUS_OK);
   {
     step_keys_t lefts, rights;
+    live->label = "topology.cross_join";
     REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
     REQUIRE(person_keys(live, 0u, &lefts) && person_keys(live, 1u, &rights));
     for (row = 0u; row < lefts.count; ++row) {
@@ -1261,6 +1286,7 @@ static int lane_selection_shapes(step_live_t *live) {
   REQUIRE(fixture_network_link_rows(p, link, &steps[0]) == TYPE_BRIDGE_STATUS_OK);
   REQUIRE(type_bridge_plan_step_select(p, kinds, columns, 2u, &steps[1]) ==
           TYPE_BRIDGE_STATUS_OK);
+  live->label = "selection_shapes.positional";
   REQUIRE(fire_steps(live, false, steps, 2u, TYPE_BRIDGE_PLAN_STEP_ROWS));
   /* Under Models the setup writes no participants (STEP_UNORDERED_LISTS). */
   REQUIRE(person_keys(live, 0u, &origins) && origins.count <= 1u);
@@ -1323,6 +1349,7 @@ static int lane_terminals(step_live_t *live) {
               TYPE_BRIDGE_STATUS_OK);
   REQUIRE(fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
   requests = traced_requests(live);
+  live->label = "terminals.one";
   REQUIRE(read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ONE, &one) && one.count == 1u);
   if (requests >= 0) {
     /* one() through the proxy is one request. */
@@ -1333,18 +1360,23 @@ static int lane_terminals(step_live_t *live) {
                      exchanges) < (int)sizeof(fact) &&
             emit_fact(live->proof, "remote_one_exchange", fact));
   }
+  live->label = "terminals.first";
   REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
           read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_FIRST, &first) && first.count == 1u);
+  live->label = "terminals.rows";
   REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
           type_bridge_plan_step_limit(live->plan, step, 2u, &step) == TYPE_BRIDGE_STATUS_OK &&
           read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows));
+  live->label = "terminals.page";
   REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
           type_bridge_plan_step_offset(live->plan, step, offset, &step) ==
               TYPE_BRIDGE_STATUS_OK &&
           type_bridge_plan_step_limit(live->plan, step, limit, &step) == TYPE_BRIDGE_STATUS_OK &&
           read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &page));
   REQUIRE(people(live, &h) && fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  live->label = "terminals.count";
   REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_COUNT) && answered_integer(live, &count));
+  live->label = "terminals.exists";
   REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_EXISTS) &&
           type_bridge_rows_result_bool(live->rows, 0u, 0u, &exists, &live->diagnostics) ==
               TYPE_BRIDGE_STATUS_OK);
@@ -1481,6 +1513,7 @@ static int lane_grouped_reducer(step_live_t *live) {
   for (index = 2u; index < 7u; ++index) values[index] = values[1];
   REQUIRE(type_bridge_plan_step_reduce(p, step, NULL, 0u, reducers, values, 7u, &step) ==
           TYPE_BRIDGE_STATUS_OK);
+  live->label = "grouped_reducer.global";
   REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
   for (index = 0u; index < 4u; ++index) {
     REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, index, &integers[index],
@@ -1492,10 +1525,13 @@ static int lane_grouped_reducer(step_live_t *live) {
     memcpy(&bits[index], &doubles[index], sizeof(bits[index]));
   }
   json_put(&json, "{\"groups\":{\"binding\":");
+  live->label = "grouped_reducer.binding";
   REQUIRE(json_binding_groups(live, &json));
   json_put(&json, ",\"field\":");
+  live->label = "grouped_reducer.field";
   REQUIRE(json_field_groups(live, 1u, &json));
   json_put(&json, ",\"field_tuple\":");
+  live->label = "grouped_reducer.field_tuple";
   REQUIRE(json_field_groups(live, 2u, &json));
   json_put(&json,
            "},\"reducers\":{\"count\":%" PRId64 ",\"max\":%" PRId64 ",\"mean_bits\":\"%016" PRIx64
@@ -1530,6 +1566,7 @@ static int lane_schema_function(step_live_t *live) {
                                                          fixture_person_plan_score(p, h))) ==
             TYPE_BRIDGE_STATUS_OK);
     REQUIRE(by_identifier(live, h, &step));
+    live->label = nested ? "schema_function.nested" : "schema_function.simple";
     REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && answered_rows(live, &count) &&
             count == 2u);
     for (row = 0u; row < 2u; ++row) {
@@ -1549,6 +1586,7 @@ static int lane_schema_function(step_live_t *live) {
 static int lane_scalar_domain(step_live_t *live) {
   step_keys_t keys;
   step_json_t json = {{0}, 0u, true};
+  live->label = "scalar_domain.rows";
   REQUIRE(people_where(live, score_at_least_operand, &keys));
   json_put(&json, "{\"domain\":\"long\",\"keys\":");
   json_keys(&json, &keys);

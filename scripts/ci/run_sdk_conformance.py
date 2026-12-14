@@ -281,7 +281,6 @@ def query_environment(
                 str(path) for path in fragments
             ),
             "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE": nonce,
-            "TYPE_BRIDGE_SDK_PLAN_WITNESS": str(directory / f"capture/{binding}-exchange.json"),
         }
         | plan_capture_environment(directory / "capture", binding)
     )
@@ -357,8 +356,6 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
     profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
     capture = directory / "capture"
     for binding in BINDINGS:
-        # A producer on steps witnesses its calls by trace alone.
-        exchange = capture / f"{binding}-exchange.json"
         plan_parity.native_witness(
             "queries",
             profile,
@@ -366,7 +363,6 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
             capture / f"{binding}-native.jsonl",
             directory / f"plans/{binding}.json",
             identities=capture / f"{binding}-records.jsonl",
-            exchange=exchange if exchange.exists() else None,
         )
 
 

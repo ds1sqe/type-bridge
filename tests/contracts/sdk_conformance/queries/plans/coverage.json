@@ -17,11 +17,6 @@
       "reason": "Existing setup, cleanup, lifecycle, budget, diagnostic or additional CRUD probes remain required by the journey and frozen-answer gate; the selected native recipes have their own call twins."
     },
     "exact_subtypes": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "exact_subtypes.exact",
         "exact_subtypes.subtypes"
@@ -29,11 +24,6 @@
       "kind": "native"
     },
     "grouped_reducer": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "grouped_reducer.binding",
         "grouped_reducer.field",
@@ -43,22 +33,12 @@
       "kind": "native"
     },
     "hydrated_result": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "roles.membership"
       ],
       "kind": "native"
     },
     "model_values_and_references": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "model_values_and_references.person",
         "roles.membership"
@@ -66,11 +46,6 @@
       "kind": "native"
     },
     "owner_iid_set": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "owner_iid_set.iid_set_keys",
         "owner_iid_set.optional_present_keys",
@@ -84,11 +59,6 @@
       "reason": "Existing setup, cleanup, lifecycle, budget, diagnostic or additional CRUD probes remain required by the journey and frozen-answer gate; the selected native recipes have their own call twins."
     },
     "remote_one_exchange": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "terminals.one"
       ],
@@ -105,11 +75,6 @@
       "reason": "Existing setup, cleanup, lifecycle, budget, diagnostic or additional CRUD probes remain required by the journey and frozen-answer gate; the selected native recipes have their own call twins."
     },
     "roles": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "roles.membership",
         "roles.network"
@@ -117,11 +82,6 @@
       "kind": "native"
     },
     "scalar_boolean": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "scalar_boolean.and",
         "scalar_boolean.field_comparison",
@@ -131,22 +91,12 @@
       "kind": "native"
     },
     "scalar_domain": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "scalar_domain.rows"
       ],
       "kind": "native"
     },
     "schema_function": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "schema_function.nested",
         "schema_function.simple"
@@ -154,11 +104,6 @@
       "kind": "native"
     },
     "selection_shapes": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "selection_shapes.positional"
       ],
@@ -171,11 +116,6 @@
       "kind": "native"
     },
     "terminals": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "terminals.count",
         "terminals.exists",
@@ -187,11 +127,6 @@
       "kind": "native"
     },
     "topology": {
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
       "calls": [
         "topology.cross_join"
       ],

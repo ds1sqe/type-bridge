@@ -524,33 +524,13 @@ def native_witness(
     output: Path,
     *,
     identities: Path | None = None,
-    exchange: Path | None = None,
 ) -> None:
     """Publish the exact selected native lowerings from the private conformance sink.
 
-    ``exchange`` is the witness a producer still on the legacy managers keeps
-    of its proxy exchanges: its records and the calls coverage still names for
-    the binding join the traced ones. A call has one source, and a trace no
-    selected call wrote is empty.
+    A trace no selected call wrote is empty.
     """
     calls: dict[str, Any] = {}
     records: dict[str, list[str]] = {}
-    if exchange is not None:
-        produced = _json_value(
-            _regular_bytes(exchange, "exchange plan witness", 16 * 1024 * 1024), "plan witness"
-        )
-        witness_calls(produced, suite, profile, binding)
-        coverage = _load_json(
-            ROOT / f"tests/contracts/sdk_conformance/{suite}/plans/coverage.json", "plan coverage"
-        ).value
-        covered = {
-            call
-            for observation in coverage["observations"].values()
-            if binding in observation.get("bindings", BINDINGS)
-            for call in observation["calls"]
-        }
-        calls = {name: call for name, call in produced["calls"].items() if name in covered}
-        records = dict(produced["records"])
     traced: dict[str, Any] = {}
     lines = (
         _regular_bytes(trace, "native trace", 16 * 1024 * 1024).splitlines()
@@ -567,8 +547,6 @@ def native_witness(
             or type(frame["plans"]) is not list
         ):
             _fail("plan_trace_frame", "native trace must retain named calls and ordered plans")
-        if frame["call"] in calls:
-            _fail("plan_witness_call", "a call is witnessed by its exchange or its trace, not both")
         plans = traced.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
         if "hydration" in frame:
             if len(frame["plans"]) != 1:
