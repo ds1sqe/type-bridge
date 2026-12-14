@@ -67,8 +67,9 @@ in raw TypeQL through `Database.execute_query`.
 ## Function shapes
 
 TypeDB supports scalar, stream, parameterized, and composite returns. Use a
-bounded limit for streams and test the exact function syntax against every
-supported server line your deployment uses. TypeBridge validates binding/result
+bounded limit for streams and test the function body on TypeDB 3.16.
+TypeBridge 3.0 supports this line from `3.16.0-rc0` and refuses older
+servers at connect. TypeBridge validates binding/result
 shape, but the TypeDB server executes the function body.
 
 See [Split-YAML](split-yaml-v1.md), [generated bindings](generator.md), and

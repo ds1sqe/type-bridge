@@ -195,19 +195,14 @@ def _semver_spelling(version: str) -> str:
 def embedded_driver_version() -> str:
     """Return the typedb-driver version compiled into the Rust runtime.
 
-    Every ORM transaction executes through the embedded Rust drivers; their
-    accepted-band set is gated independently of the optional installed Python
-    driver. The latter is consulted only for direct ``typedb.driver`` access.
-    Delegates to ``type_bridge_core.embedded_driver_version``.
-
-    Returns the embedded driver pin.  Use
-    :func:`embedded_driver_versions` to get all compiled-in bands.
+    ORM transactions use the embedded Rust driver. The optional Python
+    driver is used only for direct ``typedb.driver`` access.
     """
     return _core.embedded_driver_version()
 
 
 def embedded_driver_versions() -> dict[int, str]:
-    """Return all driver versions compiled into the Rust runtime, keyed by band.
+    """Return the embedded driver version keyed by protocol band.
 
     Delegates to ``type_bridge_core.embedded_driver_versions``.  The default
     build returns ``{10: "3.16.0-rc0"}``.

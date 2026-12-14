@@ -35,7 +35,7 @@ const AUTHORITY_FILES: [(&str, &str, &str); 3] = [
     (
         "journey",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "4e5012602b9e3a8d2e70322112e735dbf0af8d12c08857df716eb79c0aa561e0",
+        "88496f6e46901de151b9cb6d31d4909db2a0f1c275ca4ff5e3315f17eb439129",
     ),
     (
         "provider",

@@ -3,6 +3,9 @@
 TypeBridge applications define their schema in Split-YAML and import generated
 Python models for typed reads and writes.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## 1. Create the workspace
 
 Create `typebridge.yaml`:

@@ -136,8 +136,8 @@ The step programs read abstract models through their subtype bindings.
 
 Typed queries and managers require the same scalar value type, including numeric
 types. Plan and raw comparisons are passed to TypeDB without client predicate
-evidence comparison. TypeDB 3.14.0 and 3.16.0-rc0 compare integer
-`9007199254740993` equal to double `9007199254740992.0` and report decimal
+evidence comparison. TypeDB 3.16.0-rc0 compares integer
+`9007199254740993` equal to double `9007199254740992.0` and reports decimal
 `-0.10000000000000001dec` greater than double `-0.1` (a probable upstream ordering
 bug). Cross-type results can also depend on query shape; Plan follows its exact
 emitted TypeQL statement. See the comparison section of the typed-query guide before using this

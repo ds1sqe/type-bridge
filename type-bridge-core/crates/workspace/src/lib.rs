@@ -66,8 +66,9 @@ pub use workspace_yaml::{
 
 /// The preferred server-semantic profile for newly authored workspaces.
 ///
-/// It pairs with TypeDB 3.14.0 or newer; 3.16 is the tested server.
-/// Existing workspaces keep the profile they declare.
+/// The profile name identifies frozen schema semantics. TypeBridge 3.0
+/// supports only TypeDB 3.16 from `3.16.0-rc0` and refuses older servers
+/// at connect.
 pub const TYPEBRIDGE_WORKSPACE_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 /// Frozen server-semantic profiles accepted for workspace generation.
 ///

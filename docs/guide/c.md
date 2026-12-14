@@ -7,7 +7,8 @@ publication and platform claims follow the [C release procedure](../development/
 
 The SDK shares Rust-owned schema, statement, migration, serialization,
 cancellation, diagnostics and resource policies with the other SDKs. It
-supports TypeDB 3.16; see
+supports only TypeDB 3.16, starting with `3.16.0-rc0`. It refuses older
+servers at connect. See
 [TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
 The selected distribution does not cover static linking or other platforms.
 
@@ -610,9 +611,7 @@ Direct raw transactions retain provider state after query errors. A caught error
 allows continuation and normal commit while the provider still reports the
 transaction open. If it has closed, further queries report
 `raw_transaction_failed`, commit reports it with a definite abort outcome, and
-earlier writes cannot commit. On TypeDB 3.13.6 and 3.14.0, failed matches
-leave read and write transactions open; failed inserts and defines close
-their transactions.
+earlier writes cannot commit.
 
 Raw errors are contract diagnostics JSON with the table code and its
 category and TypeDB's message verbatim. A provider refusal is
@@ -631,17 +630,15 @@ that follows returns `COMMIT_REJECTED`.
 
 ## Raw TypeQL
 
-Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
-comparison operators. Statements of steps refuse that shape before execution;
-raw text cannot be guarded. Use two independent attribute witnesses or remove
-the redundant comparison.
+Never compare an attribute variable with itself in raw TypeQL, such as
+`$x == $x`. TypeBridge rejects attribute self-comparisons in typed plans.
+Raw text bypasses this check. Bind two independent attribute witnesses or
+remove the redundant comparison.
 The upstream report is
 [typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
 
 Raw TypeQL also bypasses the step layer's duration range check.
-On TypeDB 3.14.0 an owned `P2D` matched equality but neither `> P1D`
-nor `< P3D`. Use equality or compare a derived numeric value.
+Use equality or compare a derived numeric value.
 
 `type_bridge_database_execute_query` sends unchecked TypeQL to TypeDB.
 See [raw execution](queries.md#raw-typeql-execution) for transaction behavior.

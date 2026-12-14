@@ -7,6 +7,9 @@ CLI, and server surfaces. The generated C SDK targets the ABI 3.0 shared
 runtime on the verified Ubuntu 24.04 x86_64 matrix; see the
 [C SDK guide](../docs/guide/c.md).
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Workspace structure
 
 ```

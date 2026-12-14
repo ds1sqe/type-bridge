@@ -260,8 +260,8 @@ capability-advertisement trust.
 
 | Symptom | Check |
 | --- | --- |
-| Connect or protocol failure | TypeDB version, accepted driver band, address, credentials, TLS scheme/options |
-| Feature rejected before I/O | Feature gate and the TypeDB version window (3.16) |
+| Connect or protocol failure | TypeDB 3.16 (from `3.16.0-rc0`), address, credentials and TLS options. Older servers are refused at connect. |
+| Feature rejected before I/O | Provider capabilities and input row transport |
 | Schema conflict | Existing types and migration history; do not jump to force recreation |
 | Missing type during CRUD | Ensure the schema migration was applied before data operations |
 | Relation player cannot be matched | Supply a hydrated IID or every key attribute |

@@ -43,11 +43,11 @@ environments:
 one named environment and enforce its `migrate` policy. TypeDB-backed
 `migration apply`, `migration verify`, `migration rollback --execute`,
 and `migration upgrade-profile` run on workspace semantic profile
-`typedb-3.13.6/v1` against any server the connection admits: TypeDB 3.14 up
-to 3.16 (tested on 3.16), or a newer line with one warning per connection that
-it is "not tested or supported by this TypeBridge release". The connection
-refuses anything older than 3.16.0-rc0 with `provider_version_unsupported`; the
-migration adds no version check of its own. Offline authoring remains available for supported semantic profiles.
+`typedb-3.13.6/v1`. TypeBridge 3.0 supports only TypeDB 3.16, starting
+with `3.16.0-rc0`. It refuses older servers at connect with
+`provider_version_unsupported`. Newer lines are untested and unsupported.
+TypeBridge admits them with one warning per connection. Migrations use
+the connection's version check.
 
 ## Author and apply a change
 
@@ -377,27 +377,38 @@ their permanent cutover binding remains checked against the database.
 
 ## Move a history to a new TypeDB line
 
-A migration history is bound to the semantic profile it was authored on. A
-`typedb-3.13.6/v1` history moves between admitted TypeDB servers without a
-bridge, since they all share that profile.
+A migration history records the schema semantics used to author it.
+Moving a `typedb-3.13.6/v1` history to TypeDB 3.16 needs no profile bridge.
 
-TypeBridge 3.0 no longer supports TypeDB 3.12. A `typedb-3.12.1/v1` history
-needs one profile bridge, authored by the latest TypeBridge 2.3.x (2.3.1 or
-newer admits TypeDB 3.14) before upgrading:
+1. **Finish all 2.3.x work on TypeDB 3.14.** Use the latest TypeBridge
+    2.3.x (2.3.1 or later admits 3.14). If necessary, move the managed
+    database and its journal (`<database>__tb_journal`) to 3.14 together.
+    Complete any archive adoption before upgrading.
+2. For a `typedb-3.12.1/v1` history, set
+    `compatibility.semantic-profile: typedb-3.13.6/v1` in `typebridge.yaml`.
+    Still on 2.3.x and TypeDB 3.14, run the following command once per
+    environment and commit the bridge manifest it writes.
 
-1. Quiesce writers and move the managed database and its migration journal
-   (`<database>__tb_journal`) to a TypeDB 3.14 server with TypeDB's own
-   `database export` and `database import`.
-2. Set `compatibility.semantic-profile: typedb-3.13.6/v1` in `typebridge.yaml`.
-3. With TypeBridge 2.3.x, run once per environment and commit the bridge
-   manifest it writes:
+    ```bash
+    type-bridge --manifest typebridge.yaml migration upgrade-profile \
+      --environment production --to typedb-3.13.6/v1
+    ```
 
-   ```bash
-   type-bridge --manifest typebridge.yaml migration upgrade-profile \
-     --environment production --to typedb-3.13.6/v1
-   ```
+3. **Move both databases to TypeDB 3.16.** Stop writers and back up both
+    databases at the same point in time. Use `database export` in the 3.14
+    console and `database import` in the 3.16 console for each database,
+    or stop 3.14 and open its data directory in place with 3.16.
+4. **Install TypeBridge 3.0**, regenerate packages and run
+    `migration verify --environment production` before resuming writes.
+    Keep 2.3.x on TypeDB 3.14 and use 3.0 only on 3.16.
 
-4. Install 3.0 and continue with `migration make` and `migration apply`.
+On a throwaway copy, TypeDB 3.16.0-rc0 imported a 3.14.0 export and also
+opened a 3.14.0 data directory in place without a migration message.
+Both routes returned identical schema and data reads for all nine scalar
+value types, `@key`, `@card` and a function. The in-place test also
+committed a data write and a schema `define`. The test had no journal.
+The journal is a separate database of ordinary data, so move it the same
+way. See [the two transfer routes](upgrade-3.0.md#two-ways-to-move-the-databases).
 
 3.0 refuses an unbridged 3.12.1 history in `make`, `plan`, `apply`, and
 `verify` with `migration_history_profile_upgrade_required` and the hint

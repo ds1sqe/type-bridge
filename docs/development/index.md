@@ -17,8 +17,8 @@ for the working agreement and command map.
   release closure
 - [Core engine](core-engine.md) -- shared ORM execution path and binding
   boundary
-- [TypeDB concepts and compatibility](typedb.md) -- driver bands, supported
-  versions, and TypeQL behavior
+- [TypeDB concepts and compatibility](typedb.md) -- the embedded driver,
+  supported versions and TypeQL behavior
 - [Abstract type concepts](abstract-types.md) -- interface hierarchies and
   polymorphic queries
 - [Performance tracking](performance.md) -- perf results, local benchmark

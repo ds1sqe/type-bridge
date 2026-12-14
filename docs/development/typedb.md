@@ -2,31 +2,25 @@
 
 ## Server and driver compatibility
 
-TypeBridge supports TypeDB 3.16, from `3.16.0-rc0` (container
-`typedb/typedb:3.16.0-rc0`, moving to `3.16.0` when TypeDB releases it). The
-window is what the embedded driver reaches: typedb-driver 3.16.0-rc0 speaks
-network protocol 8.3, and a server accepts only a driver whose protocol is not
-newer than its own, so 3.14 and 3.15 (protocol 8.2) refuse it. The 3.14.0
-driver reached 3.14 to 3.16 but cannot carry vectors: on 3.16 it hangs on any
-answer that holds one. Pre-release versions order by SemVer, so `3.16.0-rc0`
-is below `3.16.0` and `3.16.0-alpha` is below the window.
+TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
+Use `typedb/typedb:3.16.0-rc0` for the tested server. TypeBridge embeds
+one driver, `typedb-driver` 3.16.0-rc0, which speaks protocol 8.3 (band 10).
 
-The connection is the one version check. A server older than 3.16.0-rc0 is
-refused at connect with `provider_version_unsupported` ("3.16.0-rc0 or
-newer"), before TypeBridge opens an application data transaction. A server
-newer than 3.16 is admitted with one warning per connection,
-`typedb_runtime_unmeasured_server`: "not tested or supported by this
-TypeBridge release". It reuses `typedb-3.13.6/v1`, protocol band 10 and the
-accepted-band set `[10, 9]`; admission does not guarantee compatibility. Generated packages, the C runtime and
-migrations have no second version gate: they run on whatever the connection
-admits. Generated Python, TypeScript/Node, Rust and C use the same Rust rule.
-Earlier releases' windows are listed in
-[TypeDB versions](../getting-started/installation.md#typedb-versions).
+The connection checks the server version before opening an application
+transaction. It refuses older servers with `provider_version_unsupported`.
+Pre-release versions follow SemVer ordering, so `3.16.0-alpha` falls below
+the floor and `3.16.0` is above it. Newer lines are **unsupported**.
+TypeBridge admits them with one `typedb_runtime_unmeasured_server` warning
+per connection and uses the same driver and frozen profile.
+
+Generated Python, TypeScript/Node, Rust and C packages and migrations
+share this check. To move an existing database, follow the
+[3.0 upgrade guide](../guide/upgrade-3.0.md#move-to-typedb-316).
 
 | Dimension | Supported value |
 | --- | --- |
 | Supported TypeDB window | 3.16 (from `3.16.0-rc0`) |
-| Tested server | 3.16 (`3.16.0-rc0` until `3.16.0` is released) |
+| Tested server | `3.16.0-rc0` |
 | Admitted, untested | newer than 3.16, with a warning |
 | Refused at connect | below 3.16.0-rc0 |
 | Semantic profile | `typedb-3.13.6/v1` (identifier, not a server requirement) |
@@ -51,10 +45,8 @@ TypeBridge 2.3.x has bridged them, see
 
 ### Protocol providers
 
-The native runtime uses the official `typedb-driver` 3.16.0-rc0 provider for
-protocol band 10 (network protocol 8.3) on every admitted server. No
-application-side provider selection is required. Band 9 is protocol 8.2, the
-3.14.0 driver's; a 3.16 server accepts both, a 3.14 server only band 9.
+The native runtime uses band 10 on every admitted server. Applications
+use the same provider for all operations.
 
 A vector value (`vector(N, "float32")`) crosses the runtime as its float32
 elements: a `given` input is `GivenValue::Vector`, and a row value or a fetch
@@ -78,7 +70,7 @@ guarantee.
 ### Version discovery
 
 By default, `Database.connect()` probes `GET /v1/version` on the TypeDB HTTP
-port (default `8000`) and then opens the matching native provider. Configure the
+port (default `8000`) and then opens the native driver. Configure the
 HTTP port when it is remapped. Here the environment supplies the address,
 database name and HTTP port for the running server:
 
@@ -107,9 +99,10 @@ admin.connect()
 admin.close()
 ```
 
-An explicit version skips HTTP discovery, validates the semantic version, and
-selects the matching provider. Raw band numbers, malformed versions, and
-unsupported versions are rejected before provider work.
+The runtime validates the declaration before opening the driver. It rejects
+raw band numbers, malformed versions and versions below the floor. If a
+declaration bypasses discovery but the server refuses the driver's protocol,
+the connection reports the server's protocol refusal.
 
 Node exposes the same options:
 
@@ -118,7 +111,7 @@ import { Database } from "@type-bridge/node";
 
 const pinned = Database.connect("localhost:1729", "application", {
   httpPort: 9000,
-  serverVersion: "3.16.0",
+  serverVersion: "3.16.0-rc0",
 });
 ```
 
@@ -165,65 +158,42 @@ credentials when rendered, reject policies from another generated package,
 and inherit their optional connection and answer limits across data
 operations. Repeated `close()` calls are safe.
 
-### Feature gates
+### Schema annotations and input rows
 
-The connection check determines whether TypeBridge can attempt a connection;
-individual features may have a higher minimum. The current gated features,
-`@doc` / `@meta` schema annotations and `given` rows, exist from TypeDB 3.12,
-below the 3.16.0-rc0 window floor, so every admitted server passes them.
-
-Feature gates live in the Rust version authority and are consumed by all
-bindings. A too-old server produces the same actionable TypeBridge diagnostic
-instead of a server-side syntax failure.
+TypeDB 3.16 supports `@doc`, `@meta` and `given`. These features need no
+additional version check. A custom backend must still report its server
+version and support row transport to execute parameterized `given` queries.
 
 ### Optional write blocks
 
-An optional write (a field set only in some rows of `update_many`, a `put`
-row that sets nothing, an optional plan item) is spelled for the server the
-connection reports, by the same version authority:
+TypeBridge guards a write with one `isset` for each optional input the
+item reads. This deletion runs only when both the owner and the old value
+are present.
 
 ```typeql
-# TypeDB 3.15 and newer
 delete if { isset $owner; isset $old; } then { has $old of $owner; };
-# TypeDB 3.14 (no `if` in write stages)
-delete try { has $old of $owner; };
 ```
 
-TypeDB 3.15 deprecates `try` in write stages ("Try blocks are no longer
-supported in write stages"), and 3.16.0-rc0 crashes on a write `try` whose
-two optional things are the first present and the second absent in a row.
-The `isset` list names every optional variable the item reads; an item that
-reads none is written as the plain statement. Without a server version
-(offline `lower` and `explain`) the library prints the `if` form. The plan
-does not change; only its TypeQL does.
-
-The spelling is only as right as the version the connection reports. A
-custom `DriverBackend` whose `server_version()` returns `None` gets the `if`
-form, which TypeDB 3.14 refuses with a syntax error, so a backend in front
-of 3.14 must report its version. A caller-supplied `server_version` in the
-connect options (the gRPC-only path that skips the HTTP probe) that is
-older than the real server, such as 3.14 declared for a 3.16 server, sends
-`try` to 3.16, which can crash 3.16.0-rc0.
+An item with no optional inputs runs in every row. Offline `lower` and
+`explain`, direct execution and proxy execution use the same spelling.
+Avoid raw `try` blocks in write stages. TypeDB 3.16.0-rc0 can crash when
+the first of two optional things is present and the second is absent.
 
 ### Optional reads
 
-A read of a variable that may be absent (bound in an earlier `try`, a
-`min` that may have no value, an optional `given` column) is spelled by the
-same version switch as write blocks. TypeDB 3.15 and newer log "Deprecated usage of optional
-variable or try blocks" for the 3.14 forms and inject the `isset`
-themselves, so both spellings answer the same rows and documents:
+An earlier `try`, an empty `min` or an optional `given` column can leave a
+variable unset. TypeBridge uses the following forms on TypeDB 3.16.
 
-| Read | TypeDB 3.15 and newer | TypeDB 3.14 |
-| --- | --- | --- |
-| a match block that reads an optional variable | `isset $a, $b;` first in that block | the block as is |
-| presence / absence of an optional input | `isset $in;` / `not { isset $in; };` | `$in == $in;` / `not { $in == $in; };` |
-| `iid` / `label` of an optional variable in a fetch | in the `try` that binds an optional role player `$x`, `let $x_iid = iid($x);`, read as `$x_iid?`; for a `$x` of an earlier stage, the fetch entry `( match isset $x; let $x_iid = iid($x); return first $x_iid; )`, so no match before the fetch merges rows | `iid($x)` |
-| a fetch entry over an optional variable | `"k": $x?`, `{ $x?.* }` | `"k": $x`, `{ $x.* }` |
+| Read | TypeQL |
+| --- | --- |
+| Match block reading optional variables | Start the block with `isset $a, $b;` |
+| Presence or absence of an input | `isset $in;` or `not { isset $in; };` |
+| Optional fetch entry | `"k": $x?` or `{ $x?.* }` |
+| IID or label of an optional role player | Compute `let $x_iid = iid($x);` in the `try` that binds the player and fetch `$x_iid?`. Use the same pattern for `label`. |
 
-TypeDB 3.14.0 has neither form and refuses each with a syntax error
-(`[TQL03]`): `match isset $n;` fails at `$n`, and `fetch { "name": $n? };`
-fails at the `?`. So 3.14 gets the 3.14 column byte for byte, and without a
-server version the library prints the 3.15 column, as for write blocks.
+For a binding from an earlier stage, the fetch entry uses
+`( match isset $x; let $v = iid($x); return first $v; )`. It returns null
+when `$x` is absent and avoids merging rows in a match before the fetch.
 
 ## Lifecycle
 
@@ -234,9 +204,8 @@ cancelled. Close is idempotent.
 
 Node synchronous native work occupies the JavaScript event-loop thread, so
 `Database.close()` cannot interrupt a synchronous call out of band.
-Cancellable Node work uses Promise-returning execution plus a deadline. The
-explicit shutdown behavior tracks the upstream 3.12.1 lifecycle issue in #196
-and does not patch the packaged TypeDB driver.
+Cancellable Node work uses Promise-returning execution plus a deadline. TypeBridge uses the
+unmodified upstream driver for shutdown.
 
 ## TypeDB concepts preserved by generated projections
 
@@ -340,9 +309,9 @@ as rejection evidence.
 
 When changing TypeDB integration:
 
-1. Update the Rust version/feature authority first.
+1. Update the Rust version authority first.
 2. Preserve fail-closed discovery before data work.
-3. Exercise both retained providers and every binding that advertises the path.
+3. Exercise the embedded driver and every binding that advertises the path.
 4. Regenerate native notices when dependencies change.
 5. Validate exact wheel, npm, Cargo, and container artifacts.
 6. Keep the public support table, workflow matrix, and runtime diagnostics

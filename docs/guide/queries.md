@@ -40,18 +40,18 @@ for grouped reductions and explicit cross joins.
 
 ## Raw TypeQL execution
 
-Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
-comparison operators. Generic Plan builds refuse that shape before execution;
-raw text cannot be guarded. Use two independent attribute witnesses or remove
-the redundant comparison.
+TypeBridge 3.0 supports only TypeDB 3.16 from `3.16.0-rc0` and refuses
+older servers at connect. This check also applies to raw queries.
+
+Never compare an attribute variable with itself in raw TypeQL, such as
+`$x == $x`. TypeBridge rejects attribute self-comparisons in typed plans.
+Raw text bypasses this check. Bind two independent attribute witnesses or
+remove the redundant comparison.
 The upstream report is
 [typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
 
 Raw TypeQL also bypasses the plan builder's duration range check.
-On TypeDB 3.14.0 an owned `P2D` matched equality but neither `> P1D`
-nor `< P3D`. Use equality or compare a derived numeric value.
-
+Use equality or compare a derived numeric value.
 
 Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
 to TypeDB as written, and TypeDB's output comes back as it
@@ -96,11 +96,6 @@ If the provider closed it, earlier writes cannot commit: further queries raise
 Open a new transaction in that case. Call `rollback()` or set
 `commit_on_exit=False` to discard pending writes.
 
-Measured on TypeDB 3.13.6 and 3.14.0: a failed `match` leaves both read
-and write transactions open; a later valid query or write succeeds. A failed
-`insert` closes its write transaction, and a failed `define` closes its schema
-transaction. This behavior comes from provider state, rather than transaction
-kind or query-text classification.
 On a proxy connection a raw
 transaction holds one query, because `/v3/raw` runs each request as its own
 transaction. A second query raises `RawQueryError` with code

@@ -15,8 +15,11 @@ types in the [crate API](https://docs.rs/type-bridge-schema-compat/3.0.0). Treat
 a matching shadow report only as evidence for the explicitly shared domain.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0, requires Rust 1.88+, and evaluates schemas against the TypeDB 3.13.6
-semantic baseline. The wider runtime supports TypeDB 3.16.
+3.0.0, requires Rust 1.88+, and evaluates schemas against the frozen
+`typedb-3.13.6/v1` profile.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 ## Corpus completion criterion
 

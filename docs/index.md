@@ -9,6 +9,9 @@ once, project typed models for Python, TypeScript/Node, Rust, and C, then use th
 same Rust-owned query, migration, validation, and ORM semantics locally or
 through the TypeBridge server.
 
+TypeBridge 3.0 supports only [TypeDB 3.16](getting-started/installation.md#typedb-versions)
+from `3.16.0-rc0`. It refuses older servers at connect.
+
 <div class="grid cards" markdown>
 
 -   :fontawesome-brands-python:{ .lg .middle } **Python**

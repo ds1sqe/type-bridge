@@ -31,9 +31,11 @@ table.
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause; exact upstream license text reproduced below |
 | `curve25519-dalek` | 5.1.0 | BSD-3-Clause; exact upstream license text reproduced below |
 
-The official 3.16.0-rc0 Rust driver is a pre-release of the 3.16 series and
-is exercised against TypeDB Server 3.16.0-rc0. There is no active, consumed,
-or release-input TypeBridge band-9 driver or protocol fork.
+TypeBridge 3.0 supports only TypeDB 3.16, starting with 3.16.0-rc0.
+It refuses older servers at connect. The official 3.16.0-rc0 Rust driver
+is a pre-release tested against TypeDB Server 3.16.0-rc0.
+There is no active, consumed, or release-input TypeBridge band-9 driver
+or protocol fork.
 The runtime consumes the exact official upstream packages listed above.
 
 ## Corresponding source and archive provenance

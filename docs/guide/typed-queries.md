@@ -6,6 +6,9 @@ The examples below also show how to build and execute TypeScript and Rust step p
 See [Debugging plans](debugging.md) to inspect built plans and follow native
 execution and hydration through the host logger.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Bind a model
 
 In Python, start with a model binding from the [quick-start schema](../getting-started/quickstart.md):
@@ -135,9 +138,9 @@ Use raw TypeQL, or outside TypeScript the generic Plan builder, for cross-numeri
 these pass the comparison to TypeDB unchanged and use TypeDB semantics, without
 a client-side predicate evidence comparison.
 
-Cross-type numeric comparison can lose precision. On TypeDB 3.13.6 and
-3.14.0, integer `9007199254740993` compares equal to double
-`9007199254740992.0`. Those versions also report decimal
+Cross-type numeric comparison can lose precision. On TypeDB 3.16.0-rc0,
+integer `9007199254740993` compares equal to double
+`9007199254740992.0`. The server also reports decimal
 `-0.10000000000000001dec > -0.1` (double), a probable upstream ordering bug.
 Cross-type results can also depend on query shape: a hand-written attribute
 comparison and a statement with explicit typed attribute bindings can return
@@ -383,21 +386,10 @@ the snapshot even if the caller changed its local object's age to 99 without
 saving it. For a subtype-inclusive core plan, `_type: "report"` and
 `_type: "memo"` hydrate the corresponding concrete document types.
 
-Capturing data adds work that plain deletion does not perform. On TypeDB
-3.14.0, deleting 5,000 entities through the same subtype-inclusive filter gave
-these medians:
-
-| Execution route | Plain delete | Snapshot delete | Overhead |
-| --- | ---: | ---: | ---: |
-| Direct staged transaction | 0.450 s | 1.366 s | +203% |
-| In-process staged proxy router | 0.515 s | 3.366 s | +553% |
-
-Each median uses three measured runs after one warm-up, alternating plain and
-snapshot deletion. Timing includes commit and answer materialization; seeding
-and absence checks are excluded. The proxy measurement includes request/reply
-encoding, signing and verification through `/v3/staged`, but excludes external
-TCP/TLS transport. These are local measurements, not a latency guarantee.
-Snapshot overhead is measured and documented; it is not subject to a +10% gate.
+Snapshot deletion reads and materializes the selected data before deleting
+it. Plain deletion avoids that work. To estimate the cost for your workload,
+compare the two operations on the same data, including commit and answer
+materialization. For a proxy, include the signed request and reply.
 
 ### Generated plan authoring
 

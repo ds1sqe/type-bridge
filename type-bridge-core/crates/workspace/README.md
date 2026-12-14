@@ -20,8 +20,10 @@ confined to the validated workspace authority.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
 3.0.0 and requires Rust 1.88+. Each workspace selects the frozen
-`typedb-3.13.6/v1` semantic profile;
-database operations support TypeDB 3.16 where capabilities permit.
+`typedb-3.13.6/v1` semantic profile.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-workspace/3.0.0) ·

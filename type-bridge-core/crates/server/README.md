@@ -44,6 +44,9 @@ therefore runs before the reply bytes exist; the test
 `library_entry_runs_the_hooks_in_order_and_commits` pins this order.
 
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Generate staged authority
 
 The server is a generic executor, not a schema compiler. Author only Split YAML
@@ -101,7 +104,7 @@ database = "my_database"
 username = "admin"
 password = "password"
 http_port = 8000              # default; used for connect-time version probing
-server_version = "3.14.0"     # optional; skips HTTP probing for gRPC-only TypeDB
+server_version = "3.16.0-rc0" # optional exact version for gRPC-only TypeDB
 tls = true
 tls-root-ca = "certs/root.pem" # optional; omit for native trust roots
 

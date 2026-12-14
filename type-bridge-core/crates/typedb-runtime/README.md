@@ -25,7 +25,10 @@ bounded answer limits for all provider reads.
 | `band10` | yes | Official TypeDB driver 3.16.0-rc0; supports TypeDB 3.16 |
 
 `band10` is the only band and must be enabled. The crate is released in lockstep with
-TypeBridge 3.0.0, requires Rust 1.88+, and supports TypeDB 3.16.
+TypeBridge 3.0.0 and requires Rust 1.88+.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-typedb-runtime/3.0.0) ·

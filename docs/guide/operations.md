@@ -1,7 +1,7 @@
 # Operate and upgrade TypeBridge
 
-Operational choices depend on the execution boundary and TypeDB version, not
-on a separate semantic implementation.
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 ## Run
 
@@ -11,7 +11,7 @@ on a separate semantic implementation.
 - [Logging](logging.md) covers the Python logger hierarchy, query visibility,
   sensitive data, and debugging.
 - [TypeDB compatibility](../development/typedb.md) records supported servers,
-  driver bands, interpreters, native targets, and feature gates.
+  the embedded driver, interpreters and native targets.
 
 ## Upgrade
 

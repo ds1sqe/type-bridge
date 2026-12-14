@@ -20,8 +20,12 @@ or compare only the resulting verified schema values. Split YAML remains the
 authoring source; emitted authority artifacts are generated outputs.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Resolution accepts the frozen TypeDB 3.13.6 semantic profile (and the retired 3.12.1 profile for recorded migration history); database-facing TypeBridge components
-support TypeDB 3.16.
+3.0.0 and requires Rust 1.88+. Resolution uses the frozen
+`typedb-3.13.6/v1` profile. The retired `typedb-3.12.1/v1` profile is
+retained for recorded migration history.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema/3.0.0) ·

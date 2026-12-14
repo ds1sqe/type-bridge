@@ -4,6 +4,9 @@ These examples start with one Split-YAML workspace, generate application
 bindings, and use those bindings for data and queries. No Python or Node class
 is used as schema authority.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Generate the bindings
 
 From the repository root:

@@ -97,10 +97,10 @@ bounded operation transaction; a caller-owned transaction groups several
 operations atomically. Native database, transaction, prepared-request, and
 reply handles are one-shot/lease-aware and reject use after close or consume.
 
-Provider selection first obtains or accepts an exact server version, admits
-3.16.0-rc0 or newer, and then uses band 10. Lines newer than the 3.16
-window reuse the same profile with one warning per connection; older versions
-fail at connect, before application data work. See
+The runtime discovers the exact server version or accepts an explicit
+declaration. It supports only TypeDB 3.16 from `3.16.0-rc0` and refuses
+older servers at connect. It admits newer lines with a warning per
+connection. Every connection uses the same embedded driver (band 10). See
 [TypeDB integration](typedb.md).
 
 ## Migration and archive separation

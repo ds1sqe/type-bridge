@@ -12,9 +12,10 @@ The image always serves `GET /health`. `[staged].enabled` adds
 V1 and V2 route answers HTTP 404 with
 `{"error":"route_removed","use":"/v3/staged"}`.
 
-The generated Rust SDK is source code, and `typedb/typedb:3.16.0-rc0` is an
-upstream integration dependency. Neither is republished as another
-TypeBridge image.
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+Supply TypeDB separately, for example with `typedb/typedb:3.16.0-rc0`.
+The generated Rust SDK ships as source code.
 
 ## Pull by immutable digest
 

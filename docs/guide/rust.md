@@ -5,6 +5,9 @@ plans as typed step values, typed transactions and one-exchange remote
 execution. A plan returns the same Rust type directly and over the proxy.
 Rust 1.88 or newer is required.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Distribution
 
 The Rust SDK is distributed from crates.io as a complete,
@@ -578,17 +581,15 @@ after an unknown outcome. Staged errors keep the failing plan's index in
 
 ## Raw TypeQL
 
-Never compare an attribute variable with itself (for example, `$x == $x`) in
-raw TypeQL. This crashes TypeDB 3.13.6 and 3.14.0, including other
-comparison operators. Plans refuse that shape before execution; raw text
-cannot be guarded. Use two independent attribute witnesses or remove
-the redundant comparison.
+Never compare an attribute variable with itself in raw TypeQL, such as
+`$x == $x`. TypeBridge rejects attribute self-comparisons in typed plans.
+Raw text bypasses this check. Bind two independent attribute witnesses or
+remove the redundant comparison.
 The upstream report is
 [typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
 
 Raw TypeQL also bypasses the plans' duration range check.
-On TypeDB 3.14.0 an owned `P2D` matched equality but neither `> P1D`
-nor `< P3D`. Use equality or compare a derived numeric value.
+Use equality or compare a derived numeric value.
 
 
 Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
@@ -617,9 +618,7 @@ Direct raw contexts share one real transaction across calls. After a query
 error, a provider transaction that remains open can continue and commit normally.
 When the provider closes it, further queries return
 `raw_transaction_failed` and commit returns it with a definite abort outcome
-(`commit_failure()` is `Rejected`); earlier writes cannot commit. On TypeDB
-3.13.6 and 3.14.0, failed matches leave read and write transactions open,
-while failed inserts and defines close their transactions.
+(`commit_failure()` is `Rejected`); earlier writes cannot commit.
 
 On a proxy
 connection a raw transaction holds one query, because `/v3/raw` runs each

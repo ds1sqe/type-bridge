@@ -5,8 +5,9 @@ commit. A condition and its writes belong in the same transaction, but that
 alone does not protect data the transaction only reads. Use the schema's
 constraints or a deliberate write to the shared record that guards the rule.
 
-The TypeQL examples below run on TypeDB 3.16. They describe server behavior;
-transaction and query errors still need handling in your chosen driver.
+These examples use TypeDB 3.16, the only supported line from `3.16.0-rc0`.
+TypeBridge refuses older servers at connect. Handle transaction and query
+errors in your chosen driver.
 
 To run these recipes from TypeBridge in Python, TypeScript, Rust or C, see
 [Using TypeBridge transactions](#using-typebridge-transactions). For a whole
@@ -65,10 +66,6 @@ constraint and deletion locks above are what matter. A same-value update of
 a cardinality-constrained ownership still buffers a write and takes its
 lock; it is not a no-op for conflict detection. A transaction with neither
 writes nor locks cannot have a data isolation conflict.
-
-These rules follow the 3.13.6 server's
-[commit-lock construction](https://github.com/typedb/typedb/blob/3.13.6/concept/thing/thing_manager.rs#L1962-L2119)
-and [dependency checks](https://github.com/typedb/typedb/blob/3.13.6/storage/record.rs#L136-L197).
 
 ## Schema and starting data
 
@@ -314,11 +311,9 @@ already performed by the application. Keep payment calls, messages and
 other irreversible effects out of a transaction retry loop unless they
 have their own idempotency protocol.
 
-The 3.13.6 [storage commit pipeline](https://github.com/typedb/typedb/blob/3.13.6/storage/storage.rs#L268-L345)
-can fail while recording an already applied commit's status. Later
-[transaction cleanup](https://github.com/typedb/typedb/blob/3.13.6/database/transaction.rs#L499-L617)
-can also fail after data or schema commits. These are why an error must not
-be treated as synonymous with rollback.
+A failure while recording the outcome or cleaning up a transaction can
+occur after the commit takes effect. If the outcome is unknown, check the
+stored result before retrying.
 
 ## Why the conflicting winner is not reported
 

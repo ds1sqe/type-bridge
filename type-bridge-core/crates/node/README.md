@@ -7,6 +7,9 @@ schema YAML. Plan, hydration, and execution semantics live in the shared Rust
 engine; application models, their fields and roles come only from the
 generated package.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Build
 
 ```bash
@@ -48,7 +51,7 @@ import { Person } from "./generated/index.js";
 
 const db = Database.connect("127.0.0.1:1729", "example", {
   httpPort: 8000,
-  serverVersion: "3.14.0",
+  serverVersion: "3.16.0-rc0",
 });
 await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
@@ -86,11 +89,9 @@ never enables TLS implicitly.
 
 `db.close()` synchronously marks the connection terminal and dispatches the
 upstream driver's shutdown request; once dispatched, the connection admits no
-new work. The unmodified upstream 3.14.0 driver releases its final callback
-worker when the last native driver lease drops, so a retained closed handle is
-not a synchronous worker-join boundary. Close is also not an out-of-band
-cancellation channel. `read` and `write` return Promises and run off the
-JavaScript thread; bound them with `db.withLimits(limits)`, a handle over the
+new work. Do not rely on close to join the final callback worker
+synchronously or to interrupt an operation. `read` and `write` return
+Promises and run off the JavaScript thread. Bound them with `db.withLimits(limits)`, a handle over the
 same connection whose plans run under limits that only tighten
 (`timeoutMilliseconds`, `items` and the other answer dimensions).
 

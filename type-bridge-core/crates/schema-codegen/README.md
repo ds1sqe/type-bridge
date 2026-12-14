@@ -27,8 +27,11 @@ close, recovery, and alias checks. Public C support covers the signed
 Ubuntu 24.04 x86_64 shared-runtime release archives.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Generated runtime packages follow the TypeBridge
-support matrix: TypeDB 3.16 on the `typedb-3.13.6/v1` profile.
+3.0.0 and requires Rust 1.88+. Generated runtime packages use the frozen
+`typedb-3.13.6/v1` profile.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-schema-codegen/3.0.0) ·

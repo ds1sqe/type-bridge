@@ -177,8 +177,8 @@ outcomes, including the unknown outcome a proxy can report.
 ## Run it
 
 The programs are `examples/shop/{python,ts,rust,c}`, and their schema is the
-workspace in `tests/contracts/sdk_conformance/writes/shop`. Against a TypeDB
-3.16 server:
+workspace in `tests/contracts/sdk_conformance/writes/shop`. Run them on TypeDB
+3.16 starting with `3.16.0-rc0`. TypeBridge refuses older servers at connect.
 
 ```bash
 uv run python scripts/ci/run_sdk_conformance.py writes \

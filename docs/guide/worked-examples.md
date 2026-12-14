@@ -9,7 +9,9 @@ use the shop `Account`, `Item` and `OrderLine` schema, extended with abstract
 
 From a configured source checkout, install the locked Python development and
 Node dependencies (`uv sync --extra dev` and `npm ci --prefix
-type-bridge-core/crates/node`). Start a supported TypeDB server, then run:
+type-bridge-core/crates/node`). Use TypeDB 3.16 starting with `3.16.0-rc0`.
+TypeBridge 3.0 refuses older servers at connect. With the server running,
+set the connection details and run the walkthrough.
 
 ```bash
 export TYPEDB_ADDRESS=127.0.0.1:1729

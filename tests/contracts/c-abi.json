@@ -2,7 +2,7 @@
   "format": "typebridge.c-abi/v1",
   "version": "3.0.0",
   "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-  "header_sha256": "ea222ee9171f65c8af3b89f9d457f350ab7da36bdd295a78da00af6f49d935fe",
+  "header_sha256": "f7b5b63391d4a1e2457f92dcad8bab3cd83ab5ae1248b4ca7e8080bcc2f6f65d",
   "handles": [
     "type_bridge_canonical_bytes_t",
     "type_bridge_canonical_archive_builder_t",

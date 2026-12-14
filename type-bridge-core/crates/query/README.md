@@ -20,8 +20,10 @@ an unvalidated contract plan directly to a provider. Typed query plans are
 validated by native plan construction in `type-bridge-contract`.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Its semantic contracts target TypeDB
-3.16 on the `typedb-3.13.6/v1` profile.
+3.0.0 and requires Rust 1.88+. It uses the frozen `typedb-3.13.6/v1` profile.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-query/3.0.0) ·

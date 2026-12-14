@@ -11,11 +11,9 @@ pkg-config package names together.
 
 ## Runtime and server migration
 
-- TypeBridge 3.0 supports TypeDB 3.14 up to 3.16 and is tested on 3.16.
-  Servers older than 3.14.0 are refused at connect; generated packages and
-  migrations add no second version check. TypeDB 3.11 to 3.13, band 8 and
-  the 3.12 semantic profile are removed; see
-  [Drop TypeDB 3.12](#drop-typedb-312).
+- TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+  It refuses older servers at connect. Finish all 2.3.x work on TypeDB 3.14,
+  [move both databases to 3.16](#move-to-typedb-316), then install 3.0.
 - C moves to ABI 3.0.0, a breaking line: regenerate every C package and
   rebuild every consumer against the ABI 3.0 runtime; see
   [C ABI 3.0](#c-abi-30-package-and-database-names).
@@ -35,38 +33,53 @@ For raw TypeQL behavior, see [the escape hatch](queries.md#raw-typeql-execution)
 The following sections give common source migrations. The complete checklist
 at the end includes every 3.0 Breaking entry and its replacement.
 
-## Drop TypeDB 3.12
+## Move to TypeDB 3.16
 
-3.0 refuses TypeDB 3.13.x and older at connect with
-`provider_version_unsupported` (`3.14.0 or newer`). `typedb-3.13.6/v1` is the
-only selectable and generated semantic profile; its name is an identifier, not
-a server requirement. A workspace naming `typedb-3.12.1/v1` is refused with
-"workspace requires the frozen TypeDB 3.13.6 semantic profile". The Python
-`typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
+Keep TypeBridge 2.3.x on TypeDB 3.14 until the move is complete. Connect
+TypeBridge 3.0 only after moving the databases to TypeDB 3.16. An older
+server fails the 3.0 connection check with `provider_version_unsupported`.
+The optional Python `typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
 
-Before (2.3.x, TypeDB 3.12.3):
+1. **Finish on 2.3.x.** Use the latest TypeBridge 2.3.x (2.3.1 or later
+    admits TypeDB 3.14). If necessary, move the managed database and its
+    journal (`<database>__tb_journal`) together to TypeDB 3.14 first. Finish
+    any legacy history adoption there.
+2. **Bridge a retired profile on 2.3.x.** If the history uses
+    `typedb-3.12.1/v1`, set the workspace profile as shown below. Run
+    `migration upgrade-profile --environment <env> --to typedb-3.13.6/v1`
+    in each environment and commit the bridge manifest. Skip this bridge
+    for a history already on `typedb-3.13.6/v1`. The identifier names
+    frozen schema semantics, independent of the server version.
 
-```yaml
-compatibility:
-  semantic-profile: typedb-3.12.1/v1
-```
+    ```yaml
+    compatibility:
+      semantic-profile: typedb-3.13.6/v1
+    ```
 
-After (3.0, TypeDB 3.14 up to 3.16; 3.16 recommended):
+3. **Move both databases to TypeDB 3.16.** Stop writers, take a backup and
+    keep the managed database and journal at the same point in time. Choose
+    one of the two routes below.
+4. **Install TypeBridge 3.0.** Regenerate all packages, rebuild the
+    application and run `migration verify --environment <env>` before
+    resuming writes.
 
-```yaml
-compatibility:
-  semantic-profile: typedb-3.13.6/v1
-```
+### Two ways to move the databases
 
-Move in this order, still on the latest 2.3.x (2.3.1 or newer admits TypeDB
-3.14; 2.3.0 stops at 3.13):
+- **Export and import.** Use TypeDB's documented transfer procedure. Run
+  `database export` for each database in the 3.14 console and
+  `database import` in the 3.16 console. In a test on a throwaway copy,
+  TypeDB 3.16.0-rc0 imported a 3.14.0 export successfully. Schema and data
+  reads returned the same results as on 3.14.0.
+- **Open the data directory in place.** Stop TypeDB 3.14 before opening
+  the directory with TypeDB 3.16. In a separate test, 3.16.0-rc0 opened a
+  copy of a 3.14.0 data directory without a migration message. The schema
+  (all nine scalar value types, `@key`, `@card` and a function) and data
+  read back identically. A data write and a schema `define` both committed.
 
-1. Move the managed database and its migration journal to TypeDB 3.14.
-2. Set the workspace profile as above.
-3. Run 2.3.x `migration upgrade-profile --environment <env> --to
-   typedb-3.13.6/v1` against each moved environment and commit the bridge
-   manifest it writes.
-4. Install 3.0 and regenerate every package.
+The test database had no migration journal. The journal stores ordinary
+data in a separate database, so use the same transfer method for it.
+
+### Histories on the retired profile { #drop-typedb-312 }
 
 3.0 still verifies and replays migration histories recorded on
 `typedb-3.12.1/v1` once they carry that bridge; the retired profile is kept
@@ -86,6 +99,15 @@ Rust: `TYPEDB_3_12_SEMANTIC_PROFILE_ID` is removed; use
 `.fingerprint()` and `.binding()`. `SemanticProfileBinding::typedb_3_12_1` and
 `SchemaLoweringProfileId::typedb_3_12_1` are removed; use
 `SemanticProfileBinding::resolve` and `SchemaLoweringProfileId::typedb_3_13_6`.
+
+### Version checks in application code
+
+Remove calls to `Database.check_schema_annotation_support` in Python and
+`Database::check_schema_annotation_support` in Rust. TypeDB 3.16 supports
+`@doc`, `@meta`, `isset` and `given`. The Rust `Feature` enum and
+`check_feature_supported` function are gone. For a custom backend, use
+`supports_given_stage` to check whether the connection can transport input
+rows.
 
 ## Python generated model steps
 
@@ -809,8 +831,7 @@ prevents an automatic commit. `commit_on_exit=False` leaves completion explicit.
 A caught direct query error allows continuation while the provider transaction
 remains open. When the provider has closed it, later queries raise
 `raw_transaction_failed` and commit raises it as `CommitRejected`; earlier
-writes cannot commit. Failed matches remain usable, while failed inserts and
-defines close their transactions on TypeDB 3.13.6 and 3.14.0.
+writes cannot commit.
 Proxy raw contexts accept one query and cannot roll back a committed write.
 
 Node raw TypeQL uses `await db.executeQuery(text, kind)` or
@@ -1478,8 +1499,7 @@ Python and TypeScript check the domain of field-to-field comparisons.
 
 Use equality for durations or compare a derived numeric value. SDK types now reject duration ranges.
 The core already rejected them at plan build with `query_plan_duration_range`,
-so runtime behavior is unchanged. TypeDB 3.14.0 accepts
-`true > false`; the SDKs keep boolean ordering unavailable. Python
+so runtime behavior is unchanged. The SDKs also reject boolean ordering. Python
 integer predicates reject boolean literals. Double fields also accept an
 exactly representable integer literal. Recording values retain their
 scalar domain when compared with another field.

@@ -6,25 +6,15 @@ semantic engine.
 
 ## TypeDB versions
 
-Run TypeDB 3.16, the tested server. TypeBridge supports 3.16 from
-`3.16.0-rc0`: its embedded driver speaks a protocol that 3.14 and 3.15 refuse.
-Servers older than 3.16.0-rc0 are refused at connect. Newer servers are admitted with one warning per connection:
-"not tested or supported by this TypeBridge release", without a compatibility
-guarantee. The tested tag and protocol band are in
-[TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
+TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
+The embedded driver refuses older servers at connect. Newer lines are
+untested and unsupported. TypeBridge admits them with one warning per
+connection. See [TypeDB integration](../development/typedb.md#server-and-driver-compatibility)
+for the tested image and driver.
 
-| TypeBridge | TypeDB servers | Protocol bands |
-| --- | --- | --- |
-| 3.0.0 | 3.16 (from 3.16.0-rc0); newer lines warn | 10 |
-| 2.3.3 | Admits >=3.11.0; supported lines 3.11–3.14; newer lines warn | 8, 9 (newer lines reuse measured assumptions) |
-| 2.3.2 | Admits >=3.11.0; supported lines 3.11–3.14; newer lines warn | 8, 9 (newer lines reuse measured assumptions) |
-| 2.3.1 | 3.11–3.14 | 8, 9 (3.14 shares profile `typedb-3.13.6/v1`) |
-| 2.3.0 | 3.11–3.13 | 8, 9 |
-| 2.1.0–2.2.6 | 3.11–3.12 | 8, 9 (3.8 and 3.10 removed in 2.1.0) |
-| 2.0.0–2.0.2 | 3.8–3.12 | 7, 8, 9 (3.8 and 3.10 with a deprecation notice) |
-| 1.5.8–1.5.11 | 3.8–3.12 | 7, 8, 9 |
-| 1.5.0–1.5.6 | 3.8.0–3.11 | 7, 8 |
-| Older releases | See the [changelog](../changelog.md) | |
+Upgrading from 2.3.x? Finish the [migration steps](../guide/upgrade-3.0.md#move-to-typedb-316)
+before installing 3.0. For earlier releases see the
+[2.3 guide](../guide/upgrade-2.3.md) and [changelog](../changelog.md).
 
 ## Python
 

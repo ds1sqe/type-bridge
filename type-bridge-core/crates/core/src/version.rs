@@ -5,6 +5,10 @@
 //! `type-bridge-server`, and the `type_bridge_core` PyO3 extension — reads
 //! from here.  Nothing else re-declares the window or band constants.
 //!
+//! TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+//! Connections refuse older servers. A newer line is untested and unsupported.
+//! The runtime admits it with one warning per connection.
+//!
 //! ## Key items
 //!
 //! | Item | Role |
@@ -25,17 +29,13 @@
 //! | [`server_version_custom_root_ca`](crate::version::server_version_custom_root_ca) | HTTPS version probe using one custom CA bundle |
 //! | [`VersionError`](crate::version::VersionError) | Typed error for all failure modes |
 //!
-//! ## Two gates, two questions
+//! ## Installed and embedded drivers
 //!
-//! [`check_supported`](crate::version::check_supported) answers *"is the
-//! **installed** single-band Python driver
-//! protocol-compatible with this server?"* — it tests whether the server accepts
-//! the one driver band the user has installed
-//! ([`server_accepted_bands`](crate::version::server_accepted_bands)).
-//!
-//! [`check_server_supported`](crate::version::check_server_supported) answers
-//! *"does **this build** of type-bridge embed a driver that can serve this
-//! server?"* The default build embeds the TypeDB 3.16 driver.
+//! [`check_supported`](crate::version::check_supported) checks an independently
+//! installed Python driver for direct `typedb.driver` access.
+//! [`check_server_supported`](crate::version::check_server_supported) checks
+//! the server against TypeBridge's embedded Rust driver. Installing a Python
+//! driver does not change which driver TypeBridge embeds.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -65,8 +65,8 @@ use serde::Serialize;
 /// A TypeDB version number (`major.minor.patch`, with an optional
 /// pre-release suffix such as `-rc0`).
 ///
-/// Supports the two-component shorthand (`"3.13"` → `patch = 0`), the
-/// three-component form (`"3.13.6"`) and a three-component form with a
+/// Supports the two-component shorthand (`"3.16"` → `patch = 0`), the
+/// three-component form (`"3.16.0"`) and a three-component form with a
 /// SemVer pre-release suffix (`"3.16.0-rc0"`).  The suffix is kept so the
 /// version prints as the server reported it. The window check uses the
 /// SemVer order, so `3.16.0-alpha` falls below the 3.16.0-rc0 floor; the profile
@@ -225,10 +225,8 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Floor of the TypeDB support window (`3.16.0-rc0`, inclusive).
 ///
-/// The window is what the embedded driver reaches. The pinned driver
-/// (typedb-driver 3.16.0-rc0) speaks protocol 8.3, which only 3.16 servers
-/// accept, so the floor is the first 3.16 release. Anything below it is
-/// unsupported and must fail fast at connect.
+/// The embedded driver (`typedb-driver` 3.16.0-rc0) speaks protocol 8.3.
+/// Earlier server versions are unsupported and refused at connect.
 pub const MIN_SUPPORTED: Version = Version {
     major: 3,
     minor: 16,
@@ -331,17 +329,13 @@ pub fn negotiate_server_band(server: &Version, embedded_bands: &[u8]) -> Option<
 
 /// Check driver/server admission and measured protocol assumptions.
 ///
-/// Both conditions must hold simultaneously:
-///
-/// 1. Each endpoint is within the support window (`window_contains`).
-/// 2. The server accepts the driver's native protocol band
-///    (`band(driver) ∈ server_accepted_bands(server)`).
+/// Both endpoints must meet the admission floor, and the server must
+/// accept the driver's protocol band.
 ///
 /// # Errors
 ///
-/// Returns [`VersionError::Unsupported`] when either endpoint lies outside the
-/// window, or [`VersionError::BandMismatch`] when the endpoints are in-window
-/// but the server does not accept the driver's band.
+/// Returns [`VersionError::Unsupported`] for an endpoint below the floor
+/// and [`VersionError::BandMismatch`] for incompatible protocol bands.
 pub fn check_supported(driver: &Version, server: &Version) -> Result<(), VersionError> {
     // Window check — each endpoint independently.
     if !window_contains(driver) {
@@ -374,23 +368,14 @@ pub fn check_supported(driver: &Version, server: &Version) -> Result<(), Version
 
 /// Check admission using this build's embedded protocol assumptions.
 ///
-/// This is the gate the embedded driver (the wheel / server binary / Node
-/// binding) uses, as opposed to [`check_supported`], which gates an externally
-/// **installed** single-band Python driver. The server is served when its
-/// supported protocol band is present in `embedded_bands`.
-///
-/// The caller supplies `embedded_bands` from its compiled driver features;
-/// core declares no band features and never hardcodes the embedded set.
+/// The runtime supplies `embedded_bands`. TypeBridge 3.0 embeds band 10.
+/// Newer server lines reuse this band and remain unsupported.
 ///
 /// # Errors
 ///
 /// - [`VersionError::Unsupported`] when `server` is below the admission floor.
-///   Newer lines reuse the newest measured protocol assumptions; they are
-///   not tested or supported by this TypeBridge release.
-/// - [`VersionError::EmbeddedUnavailable`] when `server` is in-window with
-///   accepted bands, none of which this build compiled in.  Reachable only in
-///   a non-default single-band build; the default build embeds every band an
-///   in-window server accepts, so such a server is always served.
+/// - [`VersionError::EmbeddedUnavailable`] when `embedded_bands` lacks the
+///   server's protocol band.
 pub fn check_server_supported(server: &Version, embedded_bands: &[u8]) -> Result<(), VersionError> {
     let Some(required) = band(server) else {
         return Err(VersionError::Unsupported {
@@ -1726,11 +1711,7 @@ pub enum VersionError {
         /// Band of the server.
         server_band: u8,
     },
-    /// An in-window server whose protocol band is mapped, but this build of
-    /// type-bridge did not embed a driver for that band.
-    ///
-    /// Only reachable in a non-default single-band build — the default build
-    /// embeds every band, so any in-window server is served.
+    /// The supplied list of embedded drivers lacks the server's protocol band.
     EmbeddedUnavailable {
         /// The server version that has no embedded driver in this build.
         server: Version,

@@ -21,12 +21,14 @@ execute generated projections rather than handwritten descriptors.
 
 | Feature | Default | Effect |
 | --- | --- | --- |
-| `typedb` | via bands | Enables the TypeDB runtime |
+| `typedb` | via `band10` | Enables the TypeDB runtime |
 | `band10` | yes | Enables TypeDB 3.16 provider support |
 | `integration-tests` | no | Exposes the repository's live parity test seam |
 
-The crate is released in lockstep with TypeBridge 3.0.0, requires Rust 1.88+,
-and supports TypeDB 3.16.
+The crate is released in lockstep with TypeBridge 3.0.0 and requires Rust 1.88+.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-orm/3.0.0) ·

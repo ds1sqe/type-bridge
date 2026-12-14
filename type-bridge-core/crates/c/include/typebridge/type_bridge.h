@@ -1879,7 +1879,8 @@ type_bridge_projected_thing_close(type_bridge_projected_thing_t **thing);
  * or [IPv6]:port endpoint; comma-delimited endpoint lists are rejected.
  * http_port is the authoritative TypeDB HTTP version-probe port. The runtime
  * detects the server version itself, never trusting a caller-claimed version,
- * and admits TypeDB 3.14 up to 3.16; older servers are refused at connect.
+ * and supports only TypeDB 3.16 starting with 3.16.0-rc0. Older servers
+ * are unsupported and refused at connect.
  * Newer lines are not tested or supported by this release and emit a
  * connection warning. Packages on a profile other than typedb-3.13.6/v1
  * return UNSUPPORTED before provider I/O. TLS mode retains values

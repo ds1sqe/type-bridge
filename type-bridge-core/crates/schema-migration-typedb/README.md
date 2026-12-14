@@ -47,9 +47,9 @@ let provider = TypeDbMigrationProvider::new(&binding, plan.schema_authorities())
 ```
 
 `TypeDbExecutionBinding` validates the exact managed/journal pair, that both
-report a negotiated TypeDB server version, and `ManagedDeltaContext`. The
-connection is the one version check: it refuses servers older than 3.16.0-rc0 with
-`provider_version_unsupported`, and migrations run on whatever it admits. The store binds each lease
+report a negotiated TypeDB server version, and `ManagedDeltaContext`. TypeBridge
+supports only TypeDB 3.16 from `3.16.0-rc0`. The connection refuses older
+servers with `provider_version_unsupported`. The store binds each lease
 it issues to this process-local identity; the store and provider reject an
 unbound lease or a lease from any independently constructed binding before
 opening a transaction. Constructing a second binding from otherwise identical

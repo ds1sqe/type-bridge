@@ -81,7 +81,8 @@ release notes; `3.0`, `3`, and `latest` alias that accepted manifest.
 Candidate workflow downloads are not public-registry evidence. The
 `accept-live-artifact-parity` job in `release.yml` supplies the Python/Node
 consumer tests on candidate bytes. The commands below reuse those tests with
-public PyPI/npm bytes on the tested server, TypeDB 3.16.
+public PyPI/npm bytes on TypeDB `3.16.0-rc0`. TypeBridge 3.0 supports
+only the 3.16 line from this version and refuses older servers at connect.
 They require the tagged checkout, its documented developer tools, an
 already-running server, and assigned database names and proxy ports.
 

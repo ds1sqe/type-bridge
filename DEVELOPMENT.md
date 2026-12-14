@@ -75,9 +75,8 @@ duplicated directory snapshot here.
   in-tree behind the `legacy-v2` cargo feature (on by default) and
   `type_bridge_legacy.h` for the producers that still use them; shipped
   runtimes build with `--no-default-features` and export only
-  `type_bridge.h`. TypeDB list DML is not implemented on 3.13.6 or 3.14.0
-  (measured); TypeBridge refuses non-empty ordered writes; populated
-  ordered roles written by other clients are refused at hydration. Public C
+  `type_bridge.h`. TypeBridge refuses non-empty ordered writes and rejects
+  populated ordered roles written by other clients at hydration. Public C
   support is limited to the verified Ubuntu 24.04 x86_64 shared-runtime matrix;
   extending that matrix requires complete artifact and public-consumer checks.
 - Generated files are projections of canonical schema authority and must not be

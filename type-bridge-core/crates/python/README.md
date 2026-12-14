@@ -2,6 +2,9 @@
 
 PyO3 bindings that expose the **type-bridge** Rust core to Python.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Overview
 
 This crate wraps [`type-bridge-core-lib`](../core/) and exposes it as a native

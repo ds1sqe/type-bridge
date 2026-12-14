@@ -16,6 +16,11 @@ A versioned Split-YAML workspace is the schema authority. TypeBridge validates
 that workspace and generates Python, TypeScript/Node, Rust, and C bindings that
 share one Rust-owned schema, query, migration, validation, and ORM engine.
 
+TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect. Follow the
+[upgrade guide](https://ds1sqe.github.io/type-bridge/guide/upgrade-3.0/)
+before switching an existing application from 2.3.x.
+
 ## One system, four generated SDKs
 
 | Surface | Generated application API | Distribution |

@@ -85,7 +85,9 @@ uv run --extra docs mkdocs build --strict
 
 `./test.sh` creates an isolated TypeDB by default. Select a container engine
 with `CONTAINER_TOOL=podman` or `CONTAINER_TOOL=docker`. Use `--no-isolated`
-only when intentionally targeting an existing server.
+only when intentionally targeting an existing server. TypeBridge 3.0
+supports only TypeDB 3.16 from `3.16.0-rc0` and refuses older servers at
+connect.
 
 ## Source boundaries
 

@@ -22,8 +22,10 @@ The default feature set is empty. `serde-backend-conformance` enables strict
 Serde JSON backend checks and is not required by normal consumers.
 
 All first-party TypeBridge Rust crates are released in version lockstep and
-require Rust 1.88+. Database-facing TypeBridge components support TypeDB
-3.16.
+require Rust 1.88+.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
 [API documentation](https://docs.rs/type-bridge-contract/3.0.0) ·

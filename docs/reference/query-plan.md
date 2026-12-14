@@ -6,6 +6,10 @@ and validation to Rust. This document specifies the format, its TypeQL
 lowering, the shared builder and batch-split rules, and the staged remote
 envelope that carries ordered stacks of plans.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+The connection refuses older servers. The [TypeDB integration guide](../development/typedb.md#optional-write-blocks)
+describes the guards used in optional reads and writes.
+
 ## Root object
 
 Required members are `format`, `bindings`, `inputs`, `functions`, `pipeline`,
@@ -117,7 +121,6 @@ Expressions use adjacent `kind` / `value` tags:
 Arithmetic operators are `add`, `sub`, `mul`, `div`, `mod`, `pow`. Both arguments
 must be numeric. Add/sub/mul promote double over decimal over long. Div/pow
 always return double. Mod returns long for two longs and double otherwise.
-These rules match TypeDB 3.13.6.
 
 | Builtin | Arguments | Result |
 | --- | --- | --- |
@@ -261,8 +264,8 @@ These refusals hold in every order, each for TypeDB's reason:
 | Code | Reason |
 | --- | --- |
 | `query_plan_empty_stage_set` | an empty `select` is a TypeQL syntax error |
-| `query_plan_require_optional_reserved` | `require` of a `try` binding gets no answer from TypeDB 3.12 to 3.16 |
-| `query_plan_write_unbound_target`, `query_plan_write_optional_operand` | a write reads an optional binding outside an optional item (below): TypeDB `REP252` (`WCP14` on 3.14) |
+| `query_plan_require_optional_reserved` | `require` of a `try` binding gets no answer from TypeDB 3.16 |
+| `query_plan_write_unbound_target`, `query_plan_write_optional_operand` | a write reads an optional binding outside an optional item (below): TypeDB `REP252` |
 | `query_plan_write_binding_not_fresh` | insert or put names a bound binding (`WCP1`) |
 | `query_plan_fetch_not_last` | `fetch` ends a TypeQL pipeline; a deletion snapshot (below) is the one exception |
 
@@ -276,9 +279,8 @@ tie-break step).
 and its column is optional. With nothing to return, TypeDB answers a
 `max`-style function (`return max($s);`) as one row with the cell
 absent, so its count is 1, and a `first`-style one (`return first $s;`)
-as no row, so its count is 0 and its exists false; both servers, 3.14.0
-and 3.16, answer alike. Any top-level function result in an answer is an
-optional column for that reason.
+as no row, so its count is 0 and its exists false. For that reason,
+any top-level function result in an answer is an optional column.
 
 A match after the first stage requires `query.pipeline.rematch`. A `select`,
 `require`, `distinct`, `sort`, `offset` or `limit` directly before a write
@@ -356,26 +358,19 @@ stage's capability. Insert has no optional field: insert the thing, then
 attach the field in an optional item. Optional `given` columns retain their
 `?` in the provider header.
 
-The write block is spelled for the server's line. TypeDB 3.15 and newer get
-`if { isset $a; isset $b; } then { ... }`, whose `isset` list is every
-optional binding the item reads (an optional binding or input column, a
-reduce's value that may be absent, and the value a clear or players
-deletion matched in a `try`); an item that reads none is written as the
-plain statement, which TypeDB runs in every row. TypeDB 3.14 has no `if`
-and gets `try { ... }`; 3.15 deprecates `try` in write stages, and
-3.16.0-rc0 crashes on a write `try` that reads two optional things, the
-first present and the second absent. Lowering without a server (`lower`,
-`explain`) prints the `if` form. So does `explain` over a remote proxy, whose
-advertisement names no TypeDB version, even when the proxy's server is 3.14
-and runs the `try` form. The plan is the same for both.
-Reads of an optional binding or input column follow the same line: on
-TypeDB 3.15 and newer each match block that reads one starts with `isset
-$a, $b;`, a presence check is `isset $in;`, and a fetch reads it as `$a?`.
-Its `iid` and `label` are computed by a `let`: in the `try` that binds an
-optional role player, and for a binding of an earlier stage in the fetch
-entry's own `( match isset $x; let $v = iid($x); return first $v; )`, which
-answers null where `$x` is absent. 3.14 gets `$in == $in;` and the bare
-variable.
+On TypeDB 3.16, `if { isset $a; isset $b; } then { ... }` guards each
+write item that reads optional inputs. The guard names every optional
+binding or input column the item reads, including a reduction result or a
+value matched in a `try` before deletion. A plain statement runs in every
+row when the item reads no optional inputs. Offline `lower`, `explain`,
+direct execution and proxy execution use the same form.
+
+Each match block that reads optional bindings starts with `isset $a, $b;`.
+A presence check is `isset $in;` and a fetch reads an optional value as
+`$a?`. For an optional role player, a `let` in its `try` computes the IID
+or label. For a binding from an earlier stage, the fetch entry uses
+`( match isset $x; let $v = iid($x); return first $v; )`, which answers
+null where `$x` is absent.
 
 For example, B-bay restocks each listing to its item's price where the item
 has one (the price is bound in a `try`, so the reduce's `min` may be absent;
@@ -395,9 +390,6 @@ reduce $min_item_price = min($item_price) groupby $listing;
 update if { isset $min_item_price; } then { $listing has stock == $min_item_price; };
 reduce $PlanCount = count;
 ```
-
-On TypeDB 3.14 the update is `update try { $listing has stock ==
-$min_item_price; };`.
 
 Coke's listing gets its price; the gift card's listing has no price and keeps
 its stock. Without `optional` the plan fails with
@@ -504,8 +496,7 @@ an optional item. A sort term on a duration binding fails
 (`query_plan_sort_unordered_value`), and a `value` pattern that orders a
 duration operand with `less`, `less_or_equal`, `greater` or
 `greater_or_equal` fails with `query_plan_duration_range` before execution on every profile.
-TypeDB 3.14.0 accepted a raw duration range but returned no match for
-`P2D > P1D`. Compare a derived numeric value or use duration equality.
+Compare a derived numeric value or use duration equality.
 
 A vector (TypeDB 3.16) has no order. A sort term on one fails with
 `query_plan_sort_unordered_value` (TypeDB `QUA20`). A `let` rejects vector
@@ -1494,21 +1485,20 @@ plan like any other:
 A reduce's `min`, `max`, `mean`, `median` and `std` outputs are absent
 for a group with no input value, as in TypeDB; `count` and `sum` are
 always set. A later step reads an absent output as any optional value: a
-comparison drops its row, a sort puts it first ascending. Written as it
-is, it is refused when the plan is built
-(`query_plan_write_optional_operand`), as TypeDB refuses it (`REP252`;
-`WCP14` before 3.15). Arithmetic over it builds, as TypeDB runs it: the
-`let` of the result drops the rows where the output is absent, so
-`smallest + 1` written to each account writes Danial 31 and Jack 13 and
-skips Mina, on 3.16 and 3.14.0 alike, and `required()` adds nothing
-there. Two spellings write the output itself. `value.required()` is the
-value where it is set: `let $v = $value;` at the top level of a match
-after the reduce, which keeps only those rows, so a plain write takes it
-(from 3.15 that match starts with `isset $value;`, the guard TypeDB adds
-itself; read in the match that binds the value in a `try`, TypeDB
-refuses it, `REP44`, and so does the plan, with
-`query_plan_expression_binding`). `optional(write)` makes every write item of the step
-optional: each runs only in the rows where the values and things it
+comparison drops its row and an ascending sort puts it first. An unguarded
+write of that output fails at plan build (`query_plan_write_optional_operand`)
+or in TypeDB (`REP252`). Arithmetic is allowed. The `let` that computes
+`smallest + 1` drops rows with an absent input, so the write stores
+Danial 31 and Jack 13 and skips Mina. Calling `required()` adds nothing here.
+
+There are two ways to write the output itself. `value.required()` keeps
+only rows with a value. After the reduce, `match isset $value; let $v = $value;`
+binds it for a plain write. Reading it in
+the match that binds it in a `try` fails with TypeDB `REP44` or
+`query_plan_expression_binding` at plan build.
+
+`optional(write)` makes each write item optional. It runs only in rows
+where the values and things it
 reads are set, and the other rows go on unwritten. A `set` is an
 optional update, an `unset` and an unlink optional deletions, a `link` an
 optional attach, an `insert` attaches its fields after it, each in
@@ -1535,8 +1525,8 @@ as TypeDB does). A delete's rows answer is refused too,
 since a deletion snapshot needs a present thing: count it. A `put` has
 no optional form: one with an optional column's thing as a player is
 refused, plainly and under `optional(..)`, as TypeDB refuses `put $l isa
-line, links (order: $o);` of an optional `$o` (`REP252`). The ORM spells the item for the server: `if { isset $m; }
-then { .. }` on TypeDB 3.15 and newer, `try { .. }` before. On the shop,
+line, links (order: $o);` of an optional `$o` (`REP252`). The ORM guards the item
+with `if { isset $m; } then { .. }`. On the shop,
 each account's smallest order total (Danial 30, Jack 12; Mina's order
 has no total, so her `min` is absent), kept as its `smallest-total`, with
 `per_account = order.step().reduce(vec![Value::thing(&account)],
@@ -1573,8 +1563,8 @@ update $account has smallest-total == $min_order_total_required;
 reduce $PlanCount = count;
 ```
 
-writes the same two and counts two rows. Both store the same on 3.16
-and on 3.14.0 (`an_absent_output_is_written_only_where_it_is_set`).
+writes the same two and counts two rows. Both store the same on
+TypeDB 3.16 (`an_absent_output_is_written_only_where_it_is_set`).
 
 The steps fix the rows. Their model columns (including optional models),
 stage targets and players, conditions, and the owners of value reads
@@ -1871,7 +1861,7 @@ collected column adds a `distinct`.
 | `.count()` | `reduce $n = count;`; a writing statement answers the rows its pipeline produced; before another step the same `reduce` is a stage, its output `$n` read through `outputs()` |
 | `.exists()` | a read's exists; a writing statement's count above zero |
 | `value.required()` | `let $v = $value;` at the top level of a match after the stage that may leave the value absent, keeping the rows where it is set |
-| `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };` from TypeDB 3.15 and `update try { .. };` before; an insert's fields, and a player that may be absent, attached after it, one block each |
+| `optional(write)` | each write item in TypeQL's write block, `update if { isset $m; } then { .. };`; an insert's fields, and a player that may be absent, attached after it, one block each |
 | a delete that answers its models | the capture of the deleted things (`fetch`) over a read-only prefix, then the delete, in one transaction |
 | a constant value | `let $value = 1;` where it is first read; constants alone are bound in the leading match, so a count, exists or window runs on the one row they make (`match let $value = 1; select $value; limit 1;`) |
 | `insert_many`, `put_many` | one `insert` or `put` per row of literals, one statement per run of consecutive rows of one field shape and chunk; a relation's rows, players and all, one statement per run of consecutive plans that differ only in their given rows |
@@ -2006,11 +1996,11 @@ values. The forms below describe the shared Rust lowering.
 | attach | `insert $x has tag == $value;` / `insert $r links (member: $p);` over bound variables |
 | delete thing / ownership / link | `delete $x;` / `delete has $old_score of $x;` / `delete links (member: $old) of $r;` |
 | fetch then delete | Execute `<prefix>; <fetch>;` followed by `<prefix>; delete $x;`, retaining the validated capture as the answer. |
-| delete players | `try { $r links (member: $p); };` then `delete if { isset $p; } then { links (member: $p) of $r; };` (`delete try { links (member: $p) of $r; };` on TypeDB 3.14) |
-| optional write item | `if { isset $a; ... } then { ... };` over the optional bindings it reads, the plain statement when it reads none; `try { ... };` on TypeDB 3.14 |
+| delete players | `try { $r links (member: $p); };` then `delete if { isset $p; } then { links (member: $p) of $r; };` |
+| optional write item | `if { isset $a; ... } then { ... };` over the optional bindings it reads, the plain statement when it reads none |
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
-| fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };`; an optional role adds `let $P0Iid = iid($P0); let $P0Label = label($P0T);` to its `try` and is read as `"_role_0_iid": $P0Iid?, "_role_0_type": $P0Label?, "_role_0_attributes": { $P0?.* }` (the required form on TypeDB 3.14) |
-| optional read | A match block that reads an optional binding or input column starts with `isset $a, $b;`, and a presence check is `isset $in;`; on TypeDB 3.14 the block as is and `$in == $in;` |
+| fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };`; an optional role adds `let $P0Iid = iid($P0); let $P0Label = label($P0T);` to its `try` and is read as `"_role_0_iid": $P0Iid?, "_role_0_type": $P0Label?, "_role_0_attributes": { $P0?.* }` |
+| optional read | A match block that reads an optional binding or input column starts with `isset $a, $b;`, and a presence check is `isset $in;` |
 | reduce | `reduce $n = count($x) groupby $group;` |
 | sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a step sort ends in IID terms only where the tie-break step is written. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
 | output / operation | Resolve the declared rows, documents, count, presence or write result from that pipeline |
@@ -2195,11 +2185,10 @@ Typed model reads fetch only selected bindings. Concrete types with identical
 owned-attribute and role shapes share one Fetch under an exact concrete
 allow-set; subtypes that add roles or attributes get separate partitions.
 Non-baseline partitions group by the target IID with a discarded Count after
-that exact server window, before Fetch. On TypeDB 3.13.6 and 3.14.0,
-a second Select/Distinct after a bounded given-row window can still repeat
-fetched documents; grouping avoids that extra wire and item cost without
-another query. The provider-quirk regression pins when this workaround can
-be removed. Mapping keeps the complete correlated IID/scalar-witness tuple.
+that exact server window, before Fetch. On TypeDB 3.16.0-rc0, a second
+Select/Distinct after a bounded given-row window returned four documents
+for two IIDs. Grouping returned two documents without another query.
+Mapping keeps the complete correlated IID/scalar-witness tuple.
 Hidden bindings carry IID/type and same-row tuple correlation. Hidden field
 predicates add only the required scalar operand columns to the mapping plan,
 including explicit absence, and the client re-evaluates them. Missing operand
@@ -2759,12 +2748,9 @@ that order. So a swap's outcome can depend on row order. The caller chooses
 the batch.
 
 Nonliteral IID predicates nested under negation additionally require
-`query.pattern.negated-given-iid`. TypeDB 3.12.3 can close the provider
-connection for this shape, including a scalar `let` comparison inside a
-negated role-player disjunction. Its executor advertisement omits this
-capability and local admission refuses it as
-`query_plan_negated_given_iid_unsupported` before dispatch. The frozen
-`typedb-3.13.6/v1` profile admits it. Positive and optional IID predicates,
+`query.pattern.negated-given-iid`. The frozen `typedb-3.13.6/v1` profile
+admits this capability. Providers without it refuse the plan with
+`query_plan_negated_given_iid_unsupported` before dispatch. Positive and optional IID predicates,
 and canonical literal IID filters used by managers, retain their lowering.
 
 The shared `PlanBuilder::by_iid_input` matches a thing using a declared IID
