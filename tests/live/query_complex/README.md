@@ -108,15 +108,12 @@ refer to the canonical filter unless the compatibility lookup is named.
 | SDK and surface | Equality/range | String match | Finite membership | NOT / OR | Optional branch | Cross-field comparison | Order / offset / page / group |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Python typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
-| Node typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
 | Rust typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
 | C typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
 | Python manager filter | Yes | No; compatibility string lookups only | Compatibility `__in` lookup | No / No | No | No | No |
-| Node manager filter | Yes | No; compatibility string lookups only | Compatibility `__in` lookup | No / No | No | No | No |
 | Rust manager filter | Yes | No | No | No / No | No | No | No |
 | C manager filter | Yes | No | No | No / No | No | No | No |
 | Python generic Plan | Yes | Yes in context DSL | No | No / No | No | Yes | No |
-| Node generic Plan | Yes | Yes in context DSL | No | No / No | No | Yes | No |
 | Rust generic Plan | Yes | Yes | No | No / No | No | Yes | No |
 | C generic Plan | Yes | No | No | No / No | No | Yes | No |
 | Python raw TypeQL | Yes | Yes | Server capability | Yes / Yes | Yes | Yes | Yes |
@@ -171,12 +168,17 @@ The correctness programs read through step values: `step_queries.ts`,
 same join, and the scaling runner reads `step_queries.ts` too. A joined plan writes in Rust, so the Rust
 program reads the join in a write transaction that writes nothing.
 `queries.py` and `queries.ts` keep the legacy session for perf scaling (and
-its 2.3.3 comparison); the legacy session also serves the reads with no step
-spelling yet, each named where the program uses it: sorted tuple rows in
-Python and Rust, counting the distinct models of one tuple column, grouping
-by a model, collecting the players of a row's relation, a statement limit (a
-step read is one statement) and the hydration trace (a step read has no
-deferred hydration). C keeps three such reads (counting the distinct models of
+its 2.3.3 comparison); in Python and Rust the legacy session also serves the
+reads with no step spelling yet, each named where the program uses it: sorted
+tuple rows, counting the distinct models of one tuple column, grouping by a
+model, collecting the players of a row's relation, a statement limit and the
+hydration trace. The Node program reads everything through steps: it collects
+players with `collect`, counts the join's root rows, shows a statement limit
+of one refusing a tuple read of two models (`statement_count_limit`), and
+traces that read: the bound selection, then one hydration per model column,
+sent only when rows came back. Grouping by
+a model is its one gap: `groupBy` takes fields only, a compile error the
+program checks. C keeps three such reads (counting the distinct models of
 one tuple column, grouping by a model, collecting the players of a row's
 relation) in `c_legacy.c`, compiled with the legacy layers beside `c.c`. The Python files require a staged generated package; the runner explicitly
 invokes Pyright on `python.py` in its staged project. The Node and Rust

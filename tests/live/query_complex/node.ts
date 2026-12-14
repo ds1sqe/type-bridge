@@ -1,12 +1,9 @@
-import { queries } from "./queries.js";
 import { stepJoin } from "./step_queries.js";
 import assert from "node:assert/strict";
-import { TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
+import { QueryExecutionResourceLimits, TypeBridgeError, debug, setDebugListener } from "@type-bridge/node";
 import {
-  Association, DirectConnectionPolicy, Friendship, Party, Relay, connect, count, plan, select,
+  Association, DirectConnectionPolicy, Friendship, Party, Relay, collect, connect, count, plan, select,
 } from "./index.js";
-// The reads below that have no step spelling yet use the legacy session.
-import * as legacy from "./legacy.js";
 
 // Debug records arrive asynchronously, in emission order; `debug.flush()`
 // waits until every earlier record has reached this listener.
@@ -29,11 +26,11 @@ function assertTupleReadTrace(explained: unknown, hasRows: boolean): void {
   const [selection, ...hydrations] = program.steps;
   assert.equal(selection!.kind, "bound");
   const statements: string[] = [...selection!.plan.statements];
-  assert.equal(hydrations.length, 2);
-  hydrations.forEach((step, column) => {
+  // Each of the two selected model columns is hydrated once.
+  assert.deepEqual(hydrations.map((step) => [step.template.source_plan, step.template.source_column]).sort(), [[0, 0], [0, 1]]);
+  hydrations.forEach((step) => {
     assert.equal(step.kind, "deferred_program");
     assert.equal(step.template.kind, "iid_hydration");
-    assert.deepEqual([step.template.source_plan, step.template.source_column], [0, column]);
     const statement: string = step.template.typeql;
     const chunks = providerStatements.filter((value) => value === statement).length;
     assert.equal(chunks > 0, hasRows);
@@ -58,7 +55,6 @@ async function main(): Promise<void> {
     const partyIds = process.env.TYPE_BRIDGE_COMPLEX_MODEL_IDS!.split(",");
     const modelCount = BigInt(process.env.TYPE_BRIDGE_COMPLEX_MODEL_COUNT!);
     const limit = Number(modelCount) + 1;
-    const s = legacy.query(db);
     if (!process.env.TYPE_BRIDGE_COMPLEX_WIDTH) {
       // An abstract entity and an abstract relation read their subtypes, as
       // roots, as role players and as group keys.
@@ -79,14 +75,16 @@ async function main(): Promise<void> {
         const nested = await db.read(edge.limit(limit));
         assert.equal(nested.length, Number(modelCount));
         assert(nested.every(x => expected.includes(x.participant.identifier.value)));
-        // No step spelling groups by a model, or collects the players of a
-        // row's relation, yet.
-        const legacyRoot = s.subtypes(legacy.Party), legacyEdge = s.exact(legacy.Friendship);
-        const link = legacyEdge.participant.links(legacyRoot);
-        assert.equal((await s.select(legacyEdge).match(legacyRoot).where(link).groupBy(legacyRoot).reduce(legacy.count(legacyEdge))).length, Number(modelCount));
-        const collected = await s.select(legacyEdge, legacyRoot.collect()).where(link).pageBy(legacyEdge, { limit: BigInt(limit), includeTotal: true });
-        assert.equal(collected.total, modelCount);
-        assert.deepEqual(collected.items.flatMap(([, items]) => items.map(x => x.identifier.value)).sort(), expected);
+        // Each relation with its players collected: TypeDB orders no
+        // collected list, so the players compare as a set.
+        const relations = Friendship.all(), player = Party.all();
+        const collected = select(relations, collect(player.where(relations.participant.eq(player))));
+        const [items, relationCount] = await db.read(tx => [tx.stage(collected.limit(limit)), tx.stage(collected.count())]);
+        assert.equal(relationCount, modelCount);
+        assert.deepEqual(items.flatMap(([, players]) => players.map(x => x.identifier.value)).sort(), expected);
+        // Gap (13.6): no step spelling groups by a model; `groupBy` takes fields.
+        // @ts-expect-error a binding is not a group field
+        edge.groupBy(root);
       }
       {
         const expected = Array.from({ length: Number(modelCount) }, (_, i) => `F${String(i + 1).padStart(4, "0")}`).sort();
@@ -105,50 +103,51 @@ async function main(): Promise<void> {
         const nested = await db.read(edge.limit(limit));
         assert.equal(nested.length, Number(modelCount));
         assert(nested.every(x => expected.includes(x.edge.identifier.value)));
-        // No step spelling groups by a model, or collects the players of a
-        // row's relation, yet.
-        const legacyRoot = s.subtypes(legacy.Association), legacyEdge = s.exact(legacy.Relay);
-        const link = legacyEdge.edge.links(legacyRoot);
-        assert.equal((await s.select(legacyEdge).match(legacyRoot).where(link).groupBy(legacyRoot).reduce(legacy.count(legacyEdge))).length, Number(modelCount));
-        const collected = await s.select(legacyEdge, legacyRoot.collect()).where(link).pageBy(legacyEdge, { limit: BigInt(limit), includeTotal: true });
-        assert.equal(collected.total, modelCount);
-        assert.deepEqual(collected.items.flatMap(([, items]) => items.map(x => x.identifier.value)).sort(), expected);
+        // Each relation with its players collected: TypeDB orders no
+        // collected list, so the players compare as a set.
+        const relations = Relay.all(), player = Association.all();
+        const collected = select(relations, collect(player.where(relations.edge.eq(player))));
+        const [items, relationCount] = await db.read(tx => [tx.stage(collected.limit(limit)), tx.stage(collected.count())]);
+        assert.equal(relationCount, modelCount);
+        assert.deepEqual(items.flatMap(([, players]) => players.map(x => x.identifier.value)).sort(), expected);
+        // Gap (13.6): no step spelling groups by a model; `groupBy` takes fields.
+        // @ts-expect-error a binding is not a group field
+        edge.groupBy(root);
       }
     }
     const width = Number(process.env.TYPE_BRIDGE_COMPLEX_WIDTH ?? "12");
-    if (width === 2 && size === 16n) {
-      // A step read is one statement, so a statement limit of one cannot
-      // refuse it; the legacy session's tuple read needs more.
-      const limited = legacy.query(db, { resources: new legacy.QueryExecutionResourceLimits({ statements: 1n }) });
-      try {
-        const { p, query } = queries(limited, width);
-        await assert.rejects(query.sort(p.identifier.asc()).rows({ limit: 2n }),
-          (error: unknown) => error instanceof TypeBridgeError && error.code === "statement_count_limit");
-      } finally { limited.close(); }
-    }
-    const { p, e, query } = queries(s, width);
-    const legacySort = [p.identifier.asc(), e.note.asc()] as const;
-    if (width === 2 || width === 10) {
-      // A step read has no deferred hydration to trace: the legacy session's
-      // bound selection and its hydration statements.
-      await debug.flush();
-      programs.length = 0; providerStatements.length = 0;
-      const explained = query.sort(...legacySort).explain.rows({ limit: BigInt(limit) });
-      const traced = await query.sort(...legacySort).rows({ limit: BigInt(limit) });
-      await debug.flush();
-      assertTupleReadTrace(explained, traced.length > 0);
-      const empty = query.where(p.identifier.eq(legacy.Identifier.create("absent-from-fixture")));
-      const emptyExplained = empty.sort(...legacySort).explain.rows({ limit: BigInt(limit) });
-      assert.deepEqual(await empty.sort(...legacySort).rows({ limit: BigInt(limit) }), []);
-      await debug.flush();
-      assertTupleReadTrace(emptyExplained, false);
-    }
     const { person, employment, joined } = stepJoin(width);
     const tuples = plan(employment, ...joined, select(person, employment).sort(person.identifier, employment.note));
     const roots = plan(employment, ...joined, person);
     const rows = await db.read(tuples.limit(limit));
     const first = await db.read(tuples.first());
     const encode = ([who, job]: (typeof rows)[number]) => [who.identifier.value, job.note!.value];
+    if (width === 2 && size === 16n) {
+      // A tuple read of two models sends more than one statement, so a
+      // statement limit of one refuses it.
+      const limited = db.withLimits(new QueryExecutionResourceLimits({ statements: 1n }));
+      try {
+        await assert.rejects(limited.read(tuples.limit(2)),
+          (error: unknown) => error instanceof TypeBridgeError && error.code === "statement_count_limit");
+      } finally { limited.close(); }
+    }
+    if (width === 2 || width === 10) {
+      // The executed program equals the explanation: the bound selection,
+      // then each model column's hydration, sent only when rows came back.
+      await debug.flush();
+      programs.length = 0; providerStatements.length = 0;
+      const explained = tuples.limit(limit).explain();
+      const traced = await db.read(tuples.limit(limit));
+      await debug.flush();
+      assertTupleReadTrace(explained, traced.length > 0);
+      const absent = stepJoin(width, "absent-from-fixture");
+      const empty = plan(absent.employment, ...absent.joined,
+        select(absent.person, absent.employment).sort(absent.person.identifier, absent.employment.note)).limit(limit);
+      const emptyExplained = empty.explain();
+      assert.deepEqual(await db.read(empty), []);
+      await debug.flush();
+      assertTupleReadTrace(emptyExplained, false);
+    }
     const [page, total] = await db.read(tx => [
       tx.stage(plan(employment, ...joined, person.sort(person.identifier).offset(1).limit(1))),
       tx.stage(roots.count()),
@@ -171,8 +170,9 @@ async function main(): Promise<void> {
       page_id: page[0]?.identifier.value ?? null,
       groups,
       rows: rows.map(encode), first: first ? encode(first) : null,
-      // No step spelling counts the distinct models of one column of a tuple read yet.
-      count: Number(await query.countBy(p)), exists: await query.existsBy(p),
+      // Each person answers one tuple row, so the root read counts the
+      // distinct persons of the tuple read's first column.
+      count: Number(await db.read(roots.count())), exists: await db.read(roots.exists()),
       abstract_count: abstract.length, tagged_count: Number(taggedCount),
     }));
   } finally { db.close(); }

@@ -98,9 +98,8 @@ def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE)
             NODE / "node_modules/@types", target_is_directory=True
         )
         shutil.copy2(source / "node.ts", generated / "src/program.ts")
-        for helper in ("queries.ts", "step_queries.ts"):
-            if (source / helper).exists():
-                shutil.copy2(source / helper, generated / f"src/{helper}")
+        # `queries.ts` stays out: it is the scaling runner's legacy session.
+        shutil.copy2(source / "step_queries.ts", generated / "src/step_queries.ts")
         run(
             [str(NODE / "node_modules/.bin/tsc"), "-p", str(generated / "tsconfig.json")],
             ROOT,

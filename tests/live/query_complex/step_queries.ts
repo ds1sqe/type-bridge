@@ -5,11 +5,13 @@ import {
 
 // The read of `queries.ts` written as step values: the same persons and
 // employments, joined through the same relations at each width.
-export function stepJoin(width: number) {
+// `identifier`, when given, narrows the persons to that one.
+export function stepJoin(width: number, identifier?: string) {
   let person = Person.where(
     Person.tag.eq("a"), Person.tag.eq("z"), Person.score.ge(20n),
     Person.identifier.startsWith("P").or(Person.identifier.startsWith("W")),
   );
+  if (identifier !== undefined) person = person.where(Person.identifier.eq(identifier));
   let employment = Employment.where(
     Employment.worker.eq(person), Employment.note.isPresent(), Employment.note.startsWith("cross-").not(),
   );
