@@ -382,7 +382,7 @@ Moving a `typedb-3.13.6/v1` history to TypeDB 3.16 needs no profile bridge.
 
 1. **Finish all 2.3.x work on TypeDB 3.14.** Use the latest TypeBridge
     2.3.x (2.3.1 or later admits 3.14). If necessary, move the managed
-    database and its journal (`<database>__tb_journal`) to 3.14 together.
+    database and its journal (`<database>__tbv2_journal`) to 3.14 together.
     Complete any archive adoption before upgrading.
 2. For a `typedb-3.12.1/v1` history, set
     `compatibility.semantic-profile: typedb-3.13.6/v1` in `typebridge.yaml`.
@@ -406,9 +406,12 @@ On a throwaway copy, TypeDB 3.16.0-rc0 imported a 3.14.0 export and also
 opened a 3.14.0 data directory in place without a migration message.
 Both routes returned identical schema and data reads for all nine scalar
 value types, `@key`, `@card` and a function. The in-place test also
-committed a data write and a schema `define`. The test had no journal.
-The journal is a separate database of ordinary data, so move it the same
-way. See [the two transfer routes](upgrade-3.0.md#two-ways-to-move-the-databases).
+committed a data write and a schema `define`. A second test exported a
+database migrated by TypeBridge 2.3.4 and its `<database>__tbv2_journal`
+from 3.14.0 and imported both into 3.16.0-rc0 with identical reads; the
+first 3.0 `migration apply` then imported the journal and `migration
+verify` reported a coherent state. See
+[the two transfer routes](upgrade-3.0.md#two-ways-to-move-the-databases).
 
 3.0 refuses an unbridged 3.12.1 history in `make`, `plan`, `apply`, and
 `verify` with `migration_history_profile_upgrade_required` and the hint

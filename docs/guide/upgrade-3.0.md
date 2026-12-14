@@ -42,7 +42,7 @@ The optional Python `typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
 
 1. **Finish on 2.3.x.** Use the latest TypeBridge 2.3.x (2.3.1 or later
     admits TypeDB 3.14). If necessary, move the managed database and its
-    journal (`<database>__tb_journal`) together to TypeDB 3.14 first. Finish
+    journal (`<database>__tbv2_journal`) together to TypeDB 3.14 first. Finish
     any legacy history adoption there.
 2. **Bridge a retired profile on 2.3.x.** If the history uses
     `typedb-3.12.1/v1`, set the workspace profile as shown below. Run
