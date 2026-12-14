@@ -2870,7 +2870,8 @@ test(
     const ownsStage = suppliedStage === undefined;
     const generatedDirectory = resolve(stage, "generated_ordered");
     let database: ReturnType<typeof connectIntegration> | undefined;
-    let server: ChildProcess | undefined;
+    const trace = join(stage, `serialization-${randomUUID()}.jsonl`);
+    let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
     let failure: unknown;
 
     try {
@@ -2892,12 +2893,9 @@ test(
           generatedDirectory,
         );
       }
-      const generated = await import(
-        pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
+      const { Employment, Person, connectProxy, plan, select } = await import(
+        pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href
       );
-      const {
-        Employment, ExchangeConnection, Identifier, Person, QueryExecutionResourceLimits, QuerySession,
-      } = generated;
 
       database = connectIntegration();
       database.resetDatabase();
@@ -2908,90 +2906,28 @@ test(
         await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
       );
       await defineSchema(database, await readFile(SDK_MODELS_PROVIDER_SCHEMA, "utf8"));
-      const steps = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
-      await (database as any).write(steps.plan(
-        steps.Person.insert({
+      const employee = Person.get("v5-live-person");
+      await database.write(plan(
+        Person.insert({
           identifier: "v5-live-person", score: 70n, valBool: true, valConstrained: 55n,
           valDate: new Date("2026-08-03T00:00:00.000Z"), valDatetime: new Date("2026-08-03T03:55:00.000Z"),
           valDatetimeTz: new Date("2026-08-03T03:55:00.000Z"), valDecimal: "128.45", valDouble: 8.14,
           valDuration: "P6D",
         }),
-        steps.Employment.insert({ employee: steps.Person.get("v5-live-person") }),
+        Employment.insert({ employee }),
       ));
-      // One employment query, run on the direct and the exchange connection.
-      const employmentPair = async (session: any): Promise<[any, any]> => {
-        const employmentVar = session.var(Employment);
-        const personVar = session.var(Person);
-        try {
-          return await session
-            .select(employmentVar, personVar)
-            .where(
-              employmentVar.role(Employment.employee).links(personVar),
-              personVar.field(Person.identifier).eq(Identifier.create("v5-live-person")),
-            )
-            .one();
-        } finally {
-          session.close();
-        }
-      };
-      const [directEmployment, directPerson] = await employmentPair(new QuerySession(database));
+
+      const pair = select(Employment.where(Employment.employee.eq(employee)), employee).one();
+      const [directEmployment, directPerson] = await database.read<[unknown, unknown]>(pair);
       const entitySnapshot = Person.encodeSnapshot(directPerson);
       const relationSnapshot = Employment.encodeSnapshot(directEmployment);
 
-      const port = await freePort();
-      const authority = await readFile(resolve(stage, "schema-authority-ordered.json"));
-      const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
-      server = spawn(
-        suppliedServer ?? "cargo",
-        suppliedServer === undefined
-          ? ["run", "--quiet", "-p", "type-bridge-server", "--example", "staged_smoke_server"]
-          : [],
-        {
-          cwd: CORE,
-          env: {
-            ...process.env,
-            SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS,
-            SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME,
-            SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
-            SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
-            SMOKE_DATABASE: INTG_DATABASE,
-            SMOKE_AUTHORITY_B64: authority.toString("base64"),
-            SMOKE_PORT: String(port),
-          SMOKE_ALLOW_STAGED_WRITES: "true",
-          },
-          stdio: "ignore",
-        },
-      );
-      await waitForPort(port, server, 300_000);
-      const advertisementResponse = await fetch(`http://127.0.0.1:${port}/v3/capabilities`);
-      assert.equal(advertisementResponse.status, 200);
-      const advertisement = Buffer.from(await advertisementResponse.arrayBuffer());
-      const requests: Buffer[] = [];
-      const exchange = new ExchangeConnection(
-        advertisement,
-        async (request: Uint8Array): Promise<Buffer> => {
-          requests.push(Buffer.from(request));
-          const response = await fetch(`http://127.0.0.1:${port}/v3/staged`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: new Uint8Array(request),
-          });
-          assert.equal(response.status, 200);
-          return Buffer.from(await response.arrayBuffer());
-        },
-      );
-      const [remoteEmployment, remotePerson] = await employmentPair(new QuerySession(exchange, {
-        resources: new QueryExecutionResourceLimits({
-          timeoutMilliseconds: 30_000n,
-          items: 10n,
-          bytes: 1n << 20n,
-          collectionMembers: 100n,
-          graphNodes: 30n,
-          attributeValues: 1_000n,
-          rolePlayers: 30n,
-        }),
-      }));
-      assert.equal(requests.length, 1);
+      server = await smokeServer(await readFile(resolve(stage, "schema-authority-ordered.json"), "utf8"), trace);
+      const proxy = await connectProxy(`http://127.0.0.1:${server.port}`);
+      const [remoteEmployment, remotePerson] = await proxy.read(pair);
+      const remoteExchangeCount = (await readFile(trace, "utf8")).split("\n")
+        .filter((line) => line !== "" && JSON.parse(line).event === "request").length;
+      assert.equal(remoteExchangeCount, 1);
       assert.deepEqual(Person.encodeSnapshot(remotePerson), entitySnapshot);
       assert.deepEqual(Employment.encodeSnapshot(remoteEmployment), relationSnapshot);
 
@@ -3001,13 +2937,13 @@ test(
         entity_snapshot_b64: Buffer.from(entitySnapshot).toString("base64"),
         format: "typebridge.sdk-serialization-live-codec-evidence/v1",
         relation_snapshot_b64: Buffer.from(relationSnapshot).toString("base64"),
-        remote_exchange_count: requests.length,
+        remote_exchange_count: remoteExchangeCount,
       });
     } catch (error) {
       failure ??= error;
     }
     try {
-      if (server !== undefined && server.exitCode === null) server.kill("SIGTERM");
+      await server?.stop();
     } catch (error) {
       failure ??= error;
     }
@@ -3022,6 +2958,7 @@ test(
       failure ??= error;
     }
     try {
+      if (!ownsStage) await rm(trace, { force: true });
       await rm(
         ownsStage ? stage : resolve(stage, "node_modules", "@type-bridge", "node"),
         { recursive: true, force: true },
