@@ -41,7 +41,7 @@ JOURNEY_CONTRACT = ROOT / "tests/contracts/c-artifact-journey-v1.json"
 PREDECESSOR_CATALOGS = tuple(
     ROOT / profile_matrix.catalog_relative(version) for version in tuple(profile_matrix.SUITES)[:-1]
 )
-FULL_MARKER_COUNT = 62
+FULL_MARKER_COUNT = 42
 QUERY_MARKER_COUNT = 8
 CODEC_MARKER = "Serialization C live codec direct/remote parity: passed"
 # Until 12.7 rewrites them on steps, the canonical live sources (FULL_CONSUMER,
@@ -126,9 +126,6 @@ def adapted_fixture(path: Path) -> bytes:
         if source.count(old_check) != 1:
             raise JourneyError("full consumer nickname-check seam drifted")
         source = source.replace(old_check, new_check, 1)
-        if source.count('view_of("query route")') != 1:
-            raise JourneyError("full consumer relation nickname seam drifted")
-        source = source.replace('view_of("query route")', 'view_of("Ada")', 1)
         old_alias_input = (
             "args.field_aliases_chunks = is_serialization_live ? NULL : &aliases_chunk;"
         )
@@ -174,14 +171,9 @@ def adapted_fixture(path: Path) -> bytes:
             raise JourneyError("full consumer ordered-alias observation seam drifted")
         source = source.replace(old_alias_observation, new_alias_observation, 1)
         # Models freezes network-link participant as an ordered role, and
-        # non-empty ordered writes are refused. Omit the participant chunk as
-        # aliases are omitted and expect no collected participants.
+        # non-empty ordered writes are refused. The step setup omits the
+        # participants as it omits aliases; expect no collected participants.
         for old, new, seam in (
-            (
-                "args.role_participant_chunks = &participants_chunk;",
-                "args.role_participant_chunks = NULL;\n  (void)participants_chunk;",
-                "participant input",
-            ),
             (
                 """if (observation == NULL || observation->positional_participant_count != 2u ||""",
                 """if (observation == NULL || observation->positional_participant_count != 0u ||""",
@@ -213,6 +205,13 @@ def adapted_fixture(path: Path) -> bytes:
             + region.replace("CHECK(row_count == 1u);", "CHECK(row_count == 0u);")
             + source[end:]
         )
+    if path == FULL_STEPS:
+        # Models orders aliases and network-link participants; the step
+        # setup writes neither list there.
+        old_lists = "#define STEP_UNORDERED_LISTS 1"
+        if source.count(old_lists) != 1:
+            raise JourneyError("full step consumer ordered-list seam drifted")
+        source = source.replace(old_lists, "#define STEP_UNORDERED_LISTS 0", 1)
     return source.encode()
 
 
@@ -440,8 +439,13 @@ def connected(
     runtime_files = packages.safe_archive_files(runtime_archive, packages.RUNTIME_MEMBERS)
     generated_files = packages.safe_archive_files(generated_archive, packages.PACKAGE_MEMBERS)
     full_markers = passed_markers(FULL_CONSUMER, exclude_codec=True)
+    full_markers += passed_markers(FULL_STEPS)
     query_markers = passed_markers(QUERY_CONSUMER)
-    if len(full_markers) != FULL_MARKER_COUNT or len(query_markers) != QUERY_MARKER_COUNT:
+    if (
+        len(set(full_markers)) != len(full_markers)
+        or len(full_markers) != FULL_MARKER_COUNT
+        or len(query_markers) != QUERY_MARKER_COUNT
+    ):
         raise JourneyError("connected marker inventory drifted")
     environment = {
         **os.environ,

@@ -1770,8 +1770,9 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         stdout,
         String::from_utf8_lossy(&output.stderr),
     );
-    let markers = include_str!("c_projection_live/consumer.c")
+    let markers = CONSUMER
         .lines()
+        .chain(CONSUMER_STEPS.lines())
         .filter_map(|line| {
             line.trim()
                 .strip_prefix("puts(\"")
@@ -1791,7 +1792,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         if sdk_serialization_evidence.is_some() {
             1
         } else {
-            62
+            42
         },
         "live C marker inventory drifted"
     );

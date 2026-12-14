@@ -67,7 +67,7 @@ def _live_report() -> dict[str, Any]:
                 "runtime": "runtime-id",
             },
             "format": "typebridge.c-artifact-connected-observation/v1",
-            "full-c17-marker-count": 62,
+            "full-c17-marker-count": 42,
             "legacy-v2-canonical-sources": {
                 **JOURNEY.legacy_evidence(),
                 "runtime-sha256": "d" * 64,
@@ -151,6 +151,7 @@ def test_canonical_consumers_adapt_only_package_identity() -> None:
             assert "args.field_aliases_chunks = NULL;" in source
     steps = JOURNEY.adapted_fixture(JOURNEY.FULL_STEPS).decode()
     assert "fixture_" not in steps
+    assert "#define STEP_UNORDERED_LISTS 0" in steps
     assert "#include <tb_sdk/tb_sdk.h>" in steps
     flat = JOURNEY.adapted_flat_package().decode()
     assert '#include "src/tb_sdk.c"' in flat
@@ -170,8 +171,9 @@ def test_tls_consumer_captures_custom_root_without_template_markers() -> None:
 
 def test_connected_marker_authority_is_exact_and_duplicate_free() -> None:
     full = JOURNEY.passed_markers(JOURNEY.FULL_CONSUMER, exclude_codec=True)
+    full += JOURNEY.passed_markers(JOURNEY.FULL_STEPS)
     query = JOURNEY.passed_markers(JOURNEY.QUERY_CONSUMER)
-    assert len(full) == JOURNEY.FULL_MARKER_COUNT == 62
+    assert len(full) == len(set(full)) == JOURNEY.FULL_MARKER_COUNT == 42
     assert len(query) == JOURNEY.QUERY_MARKER_COUNT == 8
     JOURNEY.require_markers("\n".join([*full, *query]), [*full, *query], "test")
     with pytest.raises(JOURNEY.JourneyError, match="omitted connected markers"):
