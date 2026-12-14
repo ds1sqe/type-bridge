@@ -705,6 +705,50 @@ impl<Owner: Model, Players> RoleToken<Owner, Players> {
     }
 }
 
+/// `target` is reachable from `source` in `depth` hops of the relation
+/// that declares both roles, each hop from its `from` player to its `to`
+/// player: TypeQL's disjunction of hop chains, one branch per length.
+/// State it on `target`, as `target.where_(reachable(..))`. The core
+/// refuses a reversed range (`query_plan_reachable_bounds`) and a depth
+/// past its ceiling (`query_plan_reachable_depth`).
+#[must_use]
+pub fn reachable<A: Playing, B: Playing, R: Model, PA, PB>(
+    source: &Binding<A>,
+    target: &Binding<B>,
+    from: RoleToken<R, PA>,
+    to: RoleToken<R, PB>,
+    depth: std::ops::RangeInclusive<u8>,
+) -> Cond<Binding<B>>
+where
+    PA: RolePlayerBinding<A::Root, A::Mode>,
+    PB: RolePlayerBinding<B::Root, B::Mode>,
+    A::Schema: OfSchema<R::Schema>,
+    B::Schema: OfSchema<R::Schema>,
+{
+    let (relation, relation_fault) = type_of::<R>();
+    let (from, from_fault) = role_of(from);
+    let (to, to_fault) = role_of(to);
+    let (source_thing, target_thing) = (source.thing.clone(), target.thing.clone());
+    Cond::new(
+        move |_| match (&from, &to) {
+            (Some(from), Some(to)) => Condition::reachable(
+                &source_thing,
+                &target_thing,
+                relation.clone(),
+                from.clone(),
+                to.clone(),
+                depth.clone(),
+            ),
+            _ => target_thing.is(placeholder_type(), false),
+        },
+        relation_fault
+            .and(&from_fault)
+            .and(&to_fault)
+            .and(&source.fault)
+            .and(&target.fault),
+    )
+}
+
 /// One sort key on a binding's field.
 pub struct SortKey<M> {
     owns: (Option<OwnsFactId>, Fault),

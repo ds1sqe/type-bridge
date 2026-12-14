@@ -1187,6 +1187,7 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "median",
     "min",
     "optional",
+    "reachable",
     "select",
     "sum",
     "RoleToken",

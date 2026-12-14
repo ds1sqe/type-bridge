@@ -14,7 +14,8 @@ use std::marker::PhantomData;
 use step_models::*;
 
 use type_bridge::step::{
-    Decode, IntoPlan, RowStage, collect, count, cross, max, mean, optional, plan, select, sum,
+    Decode, IntoPlan, RowStage, collect, count, cross, max, mean, optional, plan, reachable,
+    select, sum,
 };
 
 /// The core's recorded result for `plan`, checked against its type.
@@ -101,6 +102,10 @@ fn every_result_type_fits_what_the_core_records() {
     check!(select((&buyer, optional(&lines))) => Vec<(Account, Option<Purchase>)>, "Rows");
     check!(select((&buyer, collect(&lines))) => Vec<(Account, Vec<Purchase>)>, "Rows");
     check!(cross((&Account::all(), &Item::all())).limit(10) => Vec<(Account, Item)>, "Rows");
+    // An item one purchase away from its buyer, TypeQL's hop chain.
+    let (buyers, bought) = (Account::all(), Item::all());
+    let hop = reachable(&buyers, &bought, Purchase::BUYER, Purchase::ITEM, 1..=1);
+    check!(select((&buyers, &bought.clone().where_(hop))) => Vec<(Account, Item)>, "Rows");
 
     // Every insert answers its rows, as TypeDB does: an insert of
     // literals one row, one that reads a binding a row per match. Only

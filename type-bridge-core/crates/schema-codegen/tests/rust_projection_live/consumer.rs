@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::__codegen::{EncodedScalar, IntoEncodedScalar};
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
-use type_bridge::step::{RowStage as _, collect, count, cross, max, mean, median, min, plan, select, std, sum};
+use type_bridge::step::{
+    RowStage as _, collect, count, cross, max, mean, median, min, plan, reachable, select, std, sum,
+};
 use type_bridge_generated_schema::*;
 use type_bridge::__legacy::ProjectedManagerComparison;
 use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
@@ -1122,8 +1124,28 @@ async fn sdk_queries_observe(
         }),
     );
 
-    // Rust steps have no reachability, and cross rows no sort: both are
-    // recorded as Rust gaps. The pairs themselves are what TypeDB answers.
+    // Dana is one network-link hop from Ada, origin to destination.
+    let (source, target) = (
+        Person::get(ada_key.as_str()),
+        Person::where_(Person::IDENTIFIER.eq(dana_key.as_str())),
+    );
+    let one_hop = reachable(&source, &target, NetworkLink::ORIGIN, NetworkLink::DESTINATION, 1..=1);
+    let [(start, end)]: [(Person, Person); 1] = sdk_queries_read(
+        db,
+        None,
+        select((&source, &target.clone().where_(one_hop))),
+    )
+    .await
+    .try_into()
+    .expect("queries reachable answers one pair");
+    let reachable_pairs = json!([{
+        "from": start.identifier().value(),
+        "to": end.identifier().value(),
+        "max_hops": 1,
+    }]);
+
+    // Cross rows have no sort in Rust steps, which the journey records as a
+    // Rust gap. The pairs themselves are what TypeDB answers.
     let (left, right) = (Person::where_(ada_or_dana()), Person::where_(ada_or_dana()));
     let mut pairs = sdk_queries_read(db, None, cross((&left, &right)))
         .await
@@ -1134,7 +1156,7 @@ async fn sdk_queries_observe(
     let every_pair = [(&ada_key, &ada_key), (&ada_key, &dana_key), (&dana_key, &ada_key), (&dana_key, &dana_key)]
         .map(|(a, b)| json!([a, b]));
     assert_eq!(pairs, every_pair, "queries cross answers every pair");
-    observed.insert("topology".to_owned(), json!({}));
+    observed.insert("topology".to_owned(), json!({"reachable": reachable_pairs}));
 
     // Rust cannot collect a relation's players: a role condition belongs to
     // the relation, so the collected participant is joined outside its own

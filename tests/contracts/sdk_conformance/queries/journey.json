@@ -311,8 +311,8 @@
     {
       "observation_ref": "topology",
       "path": "/reachable",
-      "bindings": ["node", "rust"],
-      "reason": "Node and Rust steps have no bounded reachability: neither step API has reachable, while TypeDB answers a bounded path match."
+      "bindings": ["node"],
+      "reason": "Node steps have no bounded reachability: the generated package exports no reachable, while TypeDB answers a bounded path match."
     },
     {
       "observation_ref": "topology",
