@@ -174,11 +174,6 @@
       "observation_ref": "complete_connection_policy"
     },
     {
-      "case_id": "sdk.runtime.explicit-close",
-      "proof_kind": "lifecycle",
-      "observation_ref": "data_resource_lifecycle"
-    },
-    {
       "case_id": "sdk.runtime.timeout-resource-limits",
       "proof_kind": "direct_runtime",
       "observation_ref": "data_operation_resource_limits"
@@ -418,7 +413,7 @@
     {
       "id": "sdk.runtime.explicit-close",
       "capability_id": "runtime.explicit-close",
-      "disposition": "shared_smoke"
+      "disposition": "retained_evidence"
     }
   ]
 }

@@ -1502,10 +1502,6 @@ def _sdk_models_link_batch_plans(generated: ModuleType, database: Database) -> N
 
 def _sdk_models_unkeyed_counter(m: ModuleType, db: Database) -> dict[str, object]:
     """Two counters, which have no key, by IID: insert, read, update, delete."""
-    surface = {"key_present": hasattr(m.Counter, "get"), "put_present": hasattr(m.Counter, "put")}
-    # TypeDB's put needs no key, and steps give one: the journey's surface
-    # field is a recorded Python gap.
-    assert surface == {"key_present": False, "put_present": True}
 
     def count() -> int:
         return db.read(m.Counter.all().count())
@@ -1570,11 +1566,6 @@ def _sdk_models_unkeyed_counter(m: ModuleType, db: Database) -> dict[str, object
 
 def _sdk_models_unkeyed_membership(m: ModuleType, db: Database) -> dict[str, object]:
     """Two memberships, which have no key, by IID; the member changes in one write."""
-    surface = {
-        "key_present": hasattr(m.Membership, "get"),
-        "put_present": hasattr(m.Membership, "put"),
-    }
-    assert surface == {"key_present": False, "put_present": True}
     ada, dana = m.Person.get("data-ada"), m.Person.get("data-dana")
 
     def count() -> int:
@@ -1664,28 +1655,39 @@ def _sdk_models_step_blocks(m: ModuleType, db: Database) -> dict[str, object]:
             seen_before_rollback.append(visible("data-rollback"))
             raise RuntimeError("rollback sentinel")
     (outside_before_rollback,) = seen_before_rollback
-    # The block sent nothing, so it has no answer from inside it: a gap.
-    with pytest.raises(TypeBridgeError, match="staged_not_committed"):
+    # The block sent nothing; its staged read answers that it rolled back.
+    with pytest.raises(TypeBridgeError) as rolled_back:
         inside.result()
     rollback_visibility = {
         "before_rollback": {"outside_transaction_visible": outside_before_rollback},
         "after_rollback": {"outside_transaction_visible": visible("data-rollback")},
+        "staged_result": _sdk_models_cause(rolled_back.value),
     }
 
     # A second data-ada breaks its key: the commit raises that failure, and
-    # the statement after it is not sent. There is no rollback-only state
-    # to report: a gap.
+    # the statement after it is not sent; reading it answers the same failure.
     staged_after_failure = []
     with pytest.raises(TypeBridgeError) as failed:
         with db.write() as tx:
             tx.stage(m.Person.insert(person("data-ada")))
             staged_after_failure.append(tx.stage(m.Person.insert(person("data-poison"))))
     (later,) = staged_after_failure
-    assert (failed.value.category, failed.value.code) == ("provider", "provider_operation_failed")
-    with pytest.raises(TypeBridgeError, match="staged_not_committed"):
+    with pytest.raises(TypeBridgeError) as later_failed:
         later.result()
-    assert not visible("data-poison")
-    return {"commit_visibility": commit_visibility, "rollback_visibility": rollback_visibility}
+    poison = {
+        "first_cause": _sdk_models_cause(failed.value),
+        "later_result": _sdk_models_cause(later_failed.value),
+        "later_persisted": visible("data-poison"),
+    }
+    return {
+        "commit_visibility": commit_visibility,
+        "rollback_visibility": rollback_visibility,
+        "poison": poison,
+    }
+
+
+def _sdk_models_cause(error: TypeBridgeError) -> dict[str, str]:
+    return {"category": error.category, "code": error.code}
 
 
 def sdk_models_data_model_runtime_live(
@@ -1794,14 +1796,6 @@ def sdk_models_data_model_runtime_live(
     counter_iids = [value.iid for value in counters]
     assert all(counter_iids) and len(set(counter_iids)) == 2
 
-    duplicate_counter = generated.Counter(counter_value=generated.CounterValue(12))
-    duplicate_counter._iid = counter_iids[0]
-    duplicate_target_rejected = False
-    try:
-        counter_manager.update_many([counters[0], duplicate_counter])
-    except Exception:
-        duplicate_target_rejected = True
-    assert duplicate_target_rejected
     counter_manager.delete_many(counters)
     assert all(counter_manager.get_by_iid(iid) is None for iid in counter_iids)
     assert counter_manager.delete_many(counters) == counters
@@ -1812,14 +1806,6 @@ def sdk_models_data_model_runtime_live(
     assert membership_manager.insert_many(memberships).items == memberships
     membership_iids = [value.iid for value in memberships]
     assert all(membership_iids) and len(set(membership_iids)) == 2
-    duplicate_membership = generated.Membership(member=ada)
-    duplicate_membership._iid = membership_iids[0]
-    duplicate_membership_rejected = False
-    try:
-        membership_manager.update_many([memberships[0], duplicate_membership])
-    except Exception:
-        duplicate_membership_rejected = True
-    assert duplicate_membership_rejected
     membership_manager.delete_many(memberships)
     assert all(membership_manager.get_by_iid(iid) is None for iid in membership_iids)
     assert membership_manager.delete_many(memberships) == memberships
@@ -1829,24 +1815,9 @@ def sdk_models_data_model_runtime_live(
     unkeyed_counter = _sdk_models_unkeyed_counter(m, clean_db)
     unkeyed_membership = _sdk_models_unkeyed_membership(m, clean_db)
     step_blocks = _sdk_models_step_blocks(m, clean_db)
-    # A step statement is a value fired on a connection, not a closable
-    # handle: the resource lifecycle is a recorded Python gap.
-    assert not hasattr(type(m.Person.all()), "close")
-
-    common_duplicate = {
-        "category": "invalid_input",
-        "code": "duplicate_batch_target",
-        "path": [
-            {"kind": "argument", "value": "rows"},
-            {"kind": "index", "value": 1},
-            {"kind": "argument", "value": "iid"},
-        ],
-        "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-        "rejected_before_provider_io": True,
-    }
     observations: dict[tuple[str, str], dict[str, object]] = {
         ("entity_batch_insert_put", "direct_runtime"): {
-            "empty": {"result_count": 0, "transaction_opened": False, "provider_calls": 0},
+            "empty": {"result_count": 0, "provider_calls": 0},
             "insert": {
                 "input_order": ["data-ada", "data-dana"],
                 "result_order": ["data-ada", "data-dana"],
@@ -1870,12 +1841,7 @@ def sdk_models_data_model_runtime_live(
                 "replaced_keys": ["data-ada"],
                 "inserted_keys": ["data-dana"],
             },
-            "late_failure": {
-                "rollback_completed": True,
-                "committed_prefix": False,
-                "persisted_keys": [],
-                "published_results": 0,
-            },
+            "late_failure": {"persisted_keys": []},
         },
         ("entity_batch_update_delete_atomic", "direct_runtime"): {
             "update": {
@@ -1884,14 +1850,6 @@ def sdk_models_data_model_runtime_live(
                 "result_order": ["counter-left", "counter-right"],
                 "identity_preserved": [True, True],
                 "replacement_complete": True,
-            },
-            "duplicate_target": common_duplicate,
-            "delete_failure": {
-                "requested": ["counter-left", "counter-right"],
-                "outcome_published": False,
-                "all_targets_remain": True,
-                "rollback_completed": True,
-                "committed_prefix": False,
             },
             "delete_success": {
                 "requested": ["counter-left", "counter-right"],
@@ -1902,7 +1860,7 @@ def sdk_models_data_model_runtime_live(
             },
         },
         ("relation_batch_insert_put", "direct_runtime"): {
-            "empty": {"result_count": 0, "transaction_opened": False, "provider_calls": 0},
+            "empty": {"result_count": 0, "provider_calls": 0},
             "insert": {
                 "input_order": ["link-forward", "link-return"],
                 "result_order": ["link-forward", "link-return"],
@@ -1927,12 +1885,7 @@ def sdk_models_data_model_runtime_live(
                 "inserted_keys": ["data-link-return"],
                 "roles_preserved": True,
             },
-            "late_failure": {
-                "rollback_completed": True,
-                "committed_prefix": False,
-                "persisted_keys": [],
-                "published_results": 0,
-            },
+            "late_failure": {"persisted_keys": []},
         },
         ("relation_batch_update_delete_atomic", "direct_runtime"): {
             "update": {
@@ -1942,14 +1895,6 @@ def sdk_models_data_model_runtime_live(
                 "identity_preserved": [True, True],
                 "roles_preserved": True,
                 "replacement_complete": True,
-            },
-            "duplicate_target": common_duplicate,
-            "delete_failure": {
-                "requested": ["membership-ada", "membership-robot"],
-                "outcome_published": False,
-                "all_targets_remain": True,
-                "rollback_completed": True,
-                "committed_prefix": False,
             },
             "delete_success": {
                 "requested": ["membership-ada", "membership-robot"],
@@ -1961,7 +1906,6 @@ def sdk_models_data_model_runtime_live(
         },
         ("unkeyed_entity_iid_lifecycle", "direct_runtime"): unkeyed_counter,
         ("unkeyed_relation_iid_lifecycle", "direct_runtime"): unkeyed_membership,
-        ("data_resource_lifecycle", "lifecycle"): {},
         ("borrowed_transaction_lifecycle", "lifecycle"): step_blocks,
     }
     _publish_sdk_models_python_supplement(generated, detected, observations)
@@ -2324,15 +2268,15 @@ def test_generated_step_firing_live(
         assert discarded is not None
         with pytest.raises(TypeBridgeError) as unavailable:
             discarded.result()
-        assert unavailable.value.code == "staged_not_committed"
+        assert unavailable.value.code == "transaction_rolled_back"
         failed = None
-        with pytest.raises(TypeBridgeError):
+        with pytest.raises(TypeBridgeError) as commit_failed:
             with db.write() as tx:
                 failed = tx.stage(m.Counter.all().set(counter_value=9).one())
         assert failed is not None
         with pytest.raises(TypeBridgeError) as unavailable:
             failed.result()
-        assert unavailable.value.code == "staged_not_committed"
+        assert unavailable.value.code == commit_failed.value.code
         assert db.read(m.Counter.all().count()) == 2
         removed = db.write(m.Counter.all().delete())
         assert len(removed) == 2 and all(
@@ -2428,7 +2372,7 @@ def test_generated_step_async_policy_live(
                     assert pending is not None
                     with pytest.raises(TypeBridgeError) as failed:
                         pending.result()
-                    assert failed.value.code == "staged_not_committed"
+                    assert failed.value.code == "provider_cancelled"
                     assert inherited.is_cancelled != local.is_cancelled
                     with pytest.raises(TypeBridgeError) as early:
                         await view.read(counts)

@@ -65,13 +65,13 @@ def _inputs(binding: str = "rust"):
     return (contracts, proof, live)
 
 
-def test_assembler_builds_one_comparator_valid_exact_20_row_report() -> None:
+def test_assembler_builds_one_comparator_valid_exact_19_row_report() -> None:
     contracts, proof, live = _inputs()
     report = assembler.assemble_report(
         live, binding="rust", contracts=contracts, proof_observations=proof
     )
-    assert len(live["results"]) == 13
-    assert len(report["results"]) == 20
+    assert len(live["results"]) == 12
+    assert len(report["results"]) == 19
     assert report["fixture"]["projection_target"] == "rust"
     assembler.conformance._validate_report(
         assembler.conformance.LoadedJson(
@@ -119,7 +119,7 @@ def test_report_publication_is_create_new_and_leaves_no_temporary_file(tmp_path:
     assert list(tmp_path.iterdir()) == [destination]
 
 
-def test_composition_reuses_five_lanes_and_requires_eight_supplement_lanes() -> None:
+def test_composition_reuses_five_lanes_and_requires_seven_supplement_lanes() -> None:
     contracts = assembler.conformance.load_contracts()
     binding = "rust"
     supplement_lanes = sorted(
@@ -177,8 +177,8 @@ def test_composition_reuses_five_lanes_and_requires_eight_supplement_lanes() -> 
         atomic_generation_observation=contracts.observations["atomic_multibinding_generation"],
         field_identity_observation=contracts.observations["field_name_identity"],
     )
-    assert len(supplement_lanes) == 8
-    assert len(bundle["results"]) == 13
+    assert len(supplement_lanes) == 7
+    assert len(bundle["results"]) == 12
     observations = assembler._live_observations(
         bundle, binding=binding, contracts=contracts, fragment_lanes=FRAGMENT_LANES
     )

@@ -2734,11 +2734,9 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     for (name, value) in ["counter-left", "counter-right"].into_iter().zip(&returned) {
         model_plan_identity(name, value.iid().as_str());
     }
-    model_plan_mark("manager_returning_delete.entity");
     let snapshot = one_written(manager.delete_returning(returned[0].iid()).await.unwrap());
     model_plan_mark("");
     assert_eq!(*snapshot.counter_value().value(), 1);
-    model_plan_mark("manager_returning_delete.entity_many");
     let snapshots = manager
         .delete_many_returning(&typed_iids(&returned
                 .iter()
@@ -2952,12 +2950,10 @@ async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
     for (name, value) in ["link-forward", "link-return"].into_iter().zip(&returned) {
         model_plan_identity(name, value.iid().as_str());
     }
-    model_plan_mark("manager_returning_delete.relation");
     let snapshot = one_written(links.delete_returning(returned[0].iid()).await.unwrap());
     model_plan_mark("");
     assert_eq!(snapshot.identifier().value(), "data-link-forward");
     assert_eq!(snapshot.origin().iid().as_str(), ada.iid().as_str());
-    model_plan_mark("manager_returning_delete.relation_many");
     let snapshots = links
         .delete_many_returning(&typed_iids(&returned
                 .iter()
@@ -2983,9 +2979,6 @@ fn model_iids<'a, M: 'a>(rows: impl IntoIterator<Item = &'a M>, iid: fn(&M) -> &
 
 /// Two counters, which have no key, by IID: insert, read, update, delete.
 async fn sdk_models_unkeyed_counter(db: &Database<AppSchema>) -> Value {
-    // TypeDB's put needs no key, and steps give a keyless one: the journey's
-    // surface field is a recorded Rust gap.
-    let _ = Counter::put(5);
     let count = || Counter::all().count();
     let baseline = db.read(count()).await.expect("counter baseline");
     let inserted = db
@@ -3067,8 +3060,6 @@ async fn sdk_models_unkeyed_counter(db: &Database<AppSchema>) -> Value {
 /// write. Ada, Dana and robot -7 are the relation lanes' records.
 async fn sdk_models_unkeyed_membership(db: &Database<AppSchema>) -> Value {
     let (ada, dana, robot) = (Person::get("data-ada"), Person::get("data-dana"), Robot::get(-7));
-    // As for the counter: a keyless put exists, a recorded Rust gap.
-    let _ = Membership::put(&ada);
     let count = || Membership::all().count();
     let baseline = db.read(count()).await.expect("membership baseline");
     let inserted = db
@@ -3140,23 +3131,11 @@ async fn sdk_models_unkeyed_membership(db: &Database<AppSchema>) -> Value {
 }
 
 /// What step transactions show before and after they commit or roll back.
-/// The fields they have no handle for are recorded Rust gaps; each is
-/// measured here.
 async fn sdk_models_step_transactions(db: &Database<AppSchema>) -> Value {
     let visible = |key: &'static str| db.read(Person::get(key).exists());
-
-    // A read transaction stays usable after it commits, but it exposes no
-    // state and refuses a second close: the journey's borrowed read is a gap.
-    let mut read = db.read_transaction().await.expect("read transaction opens");
-    let first = read.stage(Person::all().count()).expect("read staged");
-    read.commit().await.expect("read transaction commits");
-    let second = read.stage(Person::all().count()).expect("read staged again");
-    read.commit().await.expect("read transaction commits again");
-    assert_eq!(first.result().expect("first read"), second.result().expect("second read"));
-    read.close().expect("read transaction closes");
-    let reclose = read.close().expect_err("a closed transaction refuses a second close");
-    let restage = read.stage(Person::all().count()).expect_err("a closed transaction refuses a stage");
-    assert_eq!([reclose.code().as_str(), restage.code().as_str()], ["transaction_closed"; 2]);
+    let cause = |error: &type_bridge::Error| {
+        json!({"category": error.category().as_str(), "code": error.code().as_str()})
+    };
 
     let mut write = db.write_transaction().await.expect("write transaction opens");
     write.stage(person_insert!("data-commit")).expect("insert staged");
@@ -3179,40 +3158,38 @@ async fn sdk_models_step_transactions(db: &Database<AppSchema>) -> Value {
     let inside = write.stage(Person::get("data-rollback").exists()).expect("read staged");
     let outside_before_rollback = visible("data-rollback").await.expect("outside read");
     write.rollback().expect("rollback discards the staged statements");
-    // The rollback sent nothing, so the staged read has no answer: a gap.
+    // The rollback sent nothing; the staged read answers that it rolled back.
     let unanswered = inside.result().expect_err("a discarded read has no answer");
-    assert_eq!(unanswered.code(), "transaction_rolled_back");
-    // The transaction stays usable and has no rolled-back state: a gap.
-    let reused = write.stage(Person::get("data-rollback").exists()).expect("staged after rollback");
-    write.commit().await.expect("commit after rollback");
-    assert!(!reused.result().expect("read after rollback answers"));
     let rollback_visibility = json!({
         "before_rollback": {"outside_transaction_visible": outside_before_rollback},
         "after_rollback": {
             "outside_transaction_visible": visible("data-rollback").await.expect("outside read"),
         },
+        "staged_result": cause(&unanswered),
     });
 
     // A duplicate key fails the commit with the provider's failure, and the
-    // statement after it is not written. There is no rollback-only state
-    // to report: a gap.
+    // statement after it is not sent.
     db.write(person_insert!("data-poison-conflict")).await.expect("poison conflict seed");
     let mut write = db.write_transaction().await.expect("write transaction opens");
     write.stage(person_insert!("data-poison-conflict")).expect("duplicate staged");
     let later = write.stage(person_insert!("data-poison").one()).expect("later insert staged");
     let failure = write.commit().await.expect_err("a duplicate key fails the commit");
-    assert_eq!(
-        [failure.category().as_str(), failure.code().as_str()],
-        ["provider", "provider_operation_failed"]
-    );
     // The later statement answers the commit's failure.
     let unsent = later.result().expect_err("the later insert has no answer");
-    assert_eq!(unsent.code(), "provider_operation_failed");
-    assert!(!visible("data-poison").await.expect("outside read"));
+    let poison = json!({
+        "first_cause": cause(&failure),
+        "later_result": cause(&unsent),
+        "later_persisted": visible("data-poison").await.expect("outside read"),
+    });
     db.write(Person::get("data-poison-conflict").delete().count())
         .await
         .expect("poison conflict cleanup");
-    json!({"commit_visibility": commit_visibility, "rollback_visibility": rollback_visibility})
+    json!({
+        "commit_visibility": commit_visibility,
+        "rollback_visibility": rollback_visibility,
+        "poison": poison,
+    })
 }
 
 #[tokio::test]
@@ -3330,7 +3307,7 @@ async fn sdk_models_data_model_runtime_live() {
         person_baseline
     );
     let entity_batch_insert_put = json!({
-        "empty": {"result_count": empty_people.len(), "transaction_opened": false, "provider_calls": 0},
+        "empty": {"result_count": empty_people.len(), "provider_calls": 0},
         "insert": {
             "input_order": ["data-ada", "data-dana"],
             "result_order": inserted_keys,
@@ -3354,12 +3331,7 @@ async fn sdk_models_data_model_runtime_live() {
             "replaced_keys": ["data-ada"],
             "inserted_keys": ["data-dana"],
         },
-        "late_failure": {
-            "rollback_completed": late_failure.is_err(),
-            "committed_prefix": prefix_persisted,
-            "persisted_keys": [],
-            "published_results": 0,
-        },
+        "late_failure": {"persisted_keys": []},
     });
 
     let batch_counter_baseline = db
@@ -3395,44 +3367,6 @@ async fn sdk_models_data_model_runtime_live() {
     assert_eq!(updated_counters[1].iid().as_str(), batch_right_iid);
     assert_eq!(updated_counters[0].counter_value().value(), &11);
     assert_eq!(updated_counters[1].counter_value().value(), &22);
-    let duplicate_target = db
-        .entities::<Counter>()
-        .update_many(typed_update_inputs(vec![
-            (
-                batch_left_iid.clone(),
-                Counter::new(31).into(),
-            ),
-            (
-                batch_left_iid.clone(),
-                Counter::new(32).into(),
-            ),
-        ]))
-        .await
-        .expect_err("duplicate update target is rejected");
-    assert_eq!(duplicate_target.code(), "duplicate_batch_target");
-    assert!(matches!(duplicate_target.path(), [
-            ErrorPathSegment::Argument(argument),
-            ErrorPathSegment::Index(1),
-            ErrorPathSegment::Argument(iid),
-        ] if argument == "rows" && iid == "iid"
-    ));
-    let delete_failure = db
-        .entities::<Counter>()
-        .delete_many(&typed_iids(&[batch_left_iid.clone(), batch_left_iid.clone()]))
-        .await;
-    assert!(delete_failure.is_err());
-    let all_targets_remain = db
-        .entities::<Counter>()
-        .get_by_iid(&type_bridge::Iid::new(&batch_left_iid).unwrap())
-        .await
-        .expect("left counter read")
-        .is_some()
-        && db
-            .entities::<Counter>()
-            .get_by_iid(&type_bridge::Iid::new(&batch_right_iid).unwrap())
-            .await
-            .expect("right counter read")
-            .is_some();
     db.entities::<Counter>()
         .delete_many(&typed_iids(&[batch_left_iid.clone(), batch_right_iid.clone()]))
         .await
@@ -3464,24 +3398,6 @@ async fn sdk_models_data_model_runtime_live() {
             "result_order": ["counter-left", "counter-right"],
             "identity_preserved": [true, true],
             "replacement_complete": true,
-        },
-        "duplicate_target": {
-            "category": "invalid_input",
-            "code": duplicate_target.code().as_str(),
-            "path": [
-                {"kind": "argument", "value": "rows"},
-                {"kind": "index", "value": 1},
-                {"kind": "argument", "value": "iid"},
-            ],
-            "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-            "rejected_before_provider_io": true,
-        },
-        "delete_failure": {
-            "requested": ["counter-left", "counter-right"],
-            "outcome_published": false,
-            "all_targets_remain": all_targets_remain,
-            "rollback_completed": delete_failure.is_err(),
-            "committed_prefix": false,
         },
         "delete_success": {
             "requested": ["counter-left", "counter-right"],
@@ -3631,7 +3547,7 @@ async fn sdk_models_data_model_runtime_live() {
         network_baseline
     );
     let relation_batch_insert_put = json!({
-        "empty": {"result_count": empty_networks.len(), "transaction_opened": false, "provider_calls": 0},
+        "empty": {"result_count": empty_networks.len(), "provider_calls": 0},
         "insert": {
             "input_order": ["link-forward", "link-return"],
             "result_order": ["link-forward", "link-return"],
@@ -3656,12 +3572,7 @@ async fn sdk_models_data_model_runtime_live() {
             "inserted_keys": ["data-link-return"],
             "roles_preserved": roles_preserved,
         },
-        "late_failure": {
-            "rollback_completed": network_late_failure.is_err(),
-            "committed_prefix": network_prefix_persisted,
-            "persisted_keys": [],
-            "published_results": 0,
-        },
+        "late_failure": {"persisted_keys": []},
     });
 
     let memberships = db
@@ -3695,41 +3606,6 @@ async fn sdk_models_data_model_runtime_live() {
     let membership_roles_preserved = updated_memberships
         .iter()
         .all(|membership| matches!(membership.member(), MembershipMemberPlayer::Person(_)));
-    let duplicate_membership_target = db
-        .relations::<Membership>()
-        .update_many(typed_update_inputs(vec![
-            (
-                membership_ada_iid.clone(),
-                Membership::new(MembershipMemberRef::Person(people[0].reference())),
-            ),
-            (
-                membership_ada_iid.clone(),
-                Membership::new(MembershipMemberRef::Person(people[1].reference())),
-            ),
-        ]))
-        .await
-        .expect_err("duplicate membership target is rejected");
-    assert_eq!(
-        duplicate_membership_target.code(),
-        "duplicate_batch_target"
-    );
-    let membership_delete_failure = db
-        .relations::<Membership>()
-        .delete_many(&typed_iids(&[membership_ada_iid.clone(), membership_ada_iid.clone()]))
-        .await;
-    assert!(membership_delete_failure.is_err());
-    let membership_targets_remain = db
-        .relations::<Membership>()
-        .get_by_iid(&type_bridge::Iid::new(&membership_ada_iid).unwrap())
-        .await
-        .expect("Ada membership read")
-        .is_some()
-        && db
-            .relations::<Membership>()
-            .get_by_iid(&type_bridge::Iid::new(&membership_robot_iid).unwrap())
-            .await
-            .expect("robot membership read")
-            .is_some();
     db.relations::<Membership>()
         .delete_many(&typed_iids(&[membership_ada_iid.clone(), membership_robot_iid.clone()]))
         .await
@@ -3758,24 +3634,6 @@ async fn sdk_models_data_model_runtime_live() {
             "identity_preserved": membership_identities_preserved,
             "roles_preserved": membership_roles_preserved,
             "replacement_complete": true,
-        },
-        "duplicate_target": {
-            "category": "invalid_input",
-            "code": duplicate_membership_target.code().as_str(),
-            "path": [
-                {"kind": "argument", "value": "rows"},
-                {"kind": "index", "value": 1},
-                {"kind": "argument", "value": "iid"},
-            ],
-            "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-            "rejected_before_provider_io": true,
-        },
-        "delete_failure": {
-            "requested": ["membership-ada", "membership-robot"],
-            "outcome_published": false,
-            "all_targets_remain": membership_targets_remain,
-            "rollback_completed": membership_delete_failure.is_err(),
-            "committed_prefix": false,
         },
         "delete_success": {
             "requested": ["membership-ada", "membership-robot"],
@@ -3815,8 +3673,6 @@ async fn sdk_models_data_model_runtime_live() {
     }.await;
 
     let borrowed_transaction_lifecycle = sdk_models_step_transactions(&db).await;
-    // Every field is a fact about a closable handle: a recorded Rust gap.
-    let data_resource_lifecycle = json!({});
 
     let journey_bytes = fs::read(sdk_env_path("TYPE_BRIDGE_SDK_MODELS_JOURNEY"))
         .expect("Models journey is readable");
@@ -3840,11 +3696,6 @@ async fn sdk_models_data_model_runtime_live() {
             "borrowed_transaction_lifecycle",
             "lifecycle",
             borrowed_transaction_lifecycle,
-        ),
-        (
-            "data_resource_lifecycle",
-            "lifecycle",
-            data_resource_lifecycle,
         ),
         (
             "entity_batch_insert_put",

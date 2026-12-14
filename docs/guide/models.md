@@ -336,8 +336,10 @@ and return its typed result. To commit multiple statements together, use
 `with db.read() as tx` or `with db.write() as tx`. The transaction runs
 staged statements in order on clean exit. Read each handle with
 `result()` after the block succeeds. An exception in the block discards
-the staged work. Reading a handle before commit or after the block fails raises
-`staged_not_committed`. The exception from the block carries the failure cause.
+the staged work. Reading a handle before commit raises `staged_not_committed`.
+After the block, a handle the exception discarded raises
+`transaction_rolled_back`, and a handle whose commit failed raises that
+failure, the cause the block's exception carries.
 Models returned by a delete have `deleted == True` and
 retain their fields and IID from before deletion.
 

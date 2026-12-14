@@ -14,8 +14,8 @@
     "data-model": {
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
-        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "c3fb5eedb972ec2dafa1801a3aba1f07db82dd74e6ea859d4cd62e81746951be"},
-        {"path": "tests/contracts/sdk_conformance/models/journey.json", "sha256": "547c1219a2582ea6a03a1d77a6039fabe41c1e641b2e584fc51fcceee668c21e"}
+        {"path": "tests/contracts/sdk_conformance/models/catalog.json", "sha256": "41f68d5184648f3329d4589eac6f85c926c111858b9eb945c78dbff4afc6bd27"},
+        {"path": "tests/contracts/sdk_conformance/models/journey.json", "sha256": "f0062e3ca4e26cee1af19ccc0c7c959b898e735f74f1d2c3791d029dda35ba88"}
       ]
     },
     "admin-migration": {
@@ -64,7 +64,6 @@
     ],
     "G13": [
       {"slice": "query-remote", "evidence_refs": ["replayed_reply_refused", "after_reply"]},
-      {"slice": "data-model", "evidence_refs": ["data_resource_lifecycle", "transaction_parent_child_close"]},
       {"slice": "admin-migration", "evidence_refs": ["administration_migration_resource_lifecycle", "plan_report_close"]},
       {"slice": "codec-archive", "evidence_refs": ["serialization_resource_lifecycle", "codec_archive_close"]},
       {"slice": "artifact-cleanup", "evidence_refs": ["generated_package_teardown", "process_library_unload_no_leak"]}

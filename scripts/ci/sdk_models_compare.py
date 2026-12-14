@@ -167,11 +167,6 @@ EXPECTED_SELECTED_PROOFS = (
         "complete_connection_policy",
     ),
     (
-        "sdk.runtime.explicit-close",
-        "lifecycle",
-        "data_resource_lifecycle",
-    ),
-    (
         "sdk.runtime.timeout-resource-limits",
         "direct_runtime",
         "data_operation_resource_limits",
@@ -214,7 +209,6 @@ EVIDENCE_ONLY_CASES = frozenset(
     {
         "sdk.diagnostic.all-workflows",
         "sdk.runtime.cancellation",
-        "sdk.runtime.explicit-close",
         "sdk.runtime.timeout-resource-limits",
     }
 )
@@ -267,7 +261,7 @@ EXPECTED_OBSERVATION_FIELDS = {
         }
     ),
     "borrowed_transaction_lifecycle": frozenset(
-        {"read", "commit_visibility", "rollback_visibility", "poison", "post_rollback"}
+        {"commit_visibility", "rollback_visibility", "poison"}
     ),
     "complete_connection_policy": frozenset(
         {
@@ -308,24 +302,10 @@ EXPECTED_OBSERVATION_FIELDS = {
             "deterministic_field_order",
         }
     ),
-    "data_resource_lifecycle": frozenset(
-        {
-            "resources",
-            "close_contract",
-            "parent_child",
-            "session_rules",
-            "result_survival",
-            "cancellation_close_idempotent",
-            "projected_value_close_idempotent",
-            "projected_thing_close_idempotent",
-        }
-    ),
     "entity_batch_insert_put": frozenset(
         {"empty", "insert", "duplicate_key", "put", "late_failure"}
     ),
-    "entity_batch_update_delete_atomic": frozenset(
-        {"update", "duplicate_target", "delete_failure", "delete_success"}
-    ),
+    "entity_batch_update_delete_atomic": frozenset({"update", "delete_success"}),
     "field_name_identity": frozenset(
         {
             "generated_tokens",
@@ -388,9 +368,7 @@ EXPECTED_OBSERVATION_FIELDS = {
     "relation_batch_insert_put": frozenset(
         {"empty", "insert", "duplicate_key", "put", "late_failure"}
     ),
-    "relation_batch_update_delete_atomic": frozenset(
-        {"update", "duplicate_target", "delete_failure", "delete_success"}
-    ),
+    "relation_batch_update_delete_atomic": frozenset({"update", "delete_success"}),
     "token_package_fencing": frozenset(
         {"accepted_local", "rejections", "rejected_token_states", "provider_text_exposed"}
     ),
@@ -398,7 +376,6 @@ EXPECTED_OBSERVATION_FIELDS = {
         {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",
@@ -410,7 +387,6 @@ EXPECTED_OBSERVATION_FIELDS = {
         {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",

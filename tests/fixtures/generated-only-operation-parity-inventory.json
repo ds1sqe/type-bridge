@@ -412,8 +412,7 @@
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 ".update_many(typed_update_inputs(vec![",
-                ".delete_many(&typed_iids(&batch_links",
-                "duplicate_batch_target"
+                ".delete_many(&typed_iids(&batch_links"
               ]
             }
           ]

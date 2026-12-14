@@ -391,7 +391,6 @@ fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
         .expect("staged expected observations are an object");
     let lanes = [
         ("borrowed_transaction_lifecycle", "lifecycle"),
-        ("data_resource_lifecycle", "lifecycle"),
         ("entity_batch_insert_put", "direct_runtime"),
         ("entity_batch_update_delete_atomic", "direct_runtime"),
         ("relation_batch_insert_put", "direct_runtime"),

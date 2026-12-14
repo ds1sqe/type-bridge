@@ -20,6 +20,14 @@ SLICES = (
     "codec-archive",
     "artifact-cleanup",
 )
+# The slices each capability has evidence in. Steps hold no closable data
+# handles, so the data-model slice has no explicit-close (G13) evidence.
+CAPABILITY_SLICES = {
+    "G05": SLICES,
+    "G06": SLICES,
+    "G08": SLICES,
+    "G13": tuple(slice_id for slice_id in SLICES if slice_id != "data-model"),
+}
 
 
 class LedgerError(ValueError):
@@ -109,9 +117,10 @@ def validate(path: Path = DEFAULT_LEDGER, root: Path = ROOT) -> dict[str, Any]:
                 reject("stale_authority_digest", f"stale authority digest for {relative}")
 
     for capability, entries in rows.items():
-        if not isinstance(entries, list) or len(entries) != len(SLICES):
-            reject("incomplete_capability_ledger", f"{capability} does not cover all slices")
-        if tuple(entry.get("slice") for entry in entries if isinstance(entry, dict)) != SLICES:
+        slices = CAPABILITY_SLICES[capability]
+        if not isinstance(entries, list) or len(entries) != len(slices):
+            reject("incomplete_capability_ledger", f"{capability} does not cover its slices")
+        if tuple(entry.get("slice") for entry in entries if isinstance(entry, dict)) != slices:
             reject("slice_order_drift", f"{capability} slice order drifted")
         references: set[str] = set()
         for entry in entries:

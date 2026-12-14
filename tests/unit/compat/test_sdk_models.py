@@ -183,7 +183,7 @@ def test_finalized_contract_loads_exact_ledger_and_fingerprint_authority() -> No
     assert set(contracts.projection_fingerprints) == set(comparator.REPORT_BINDINGS)
     assert contracts.selected == comparator.EXPECTED_SELECTED_PROOFS
     assert contracts.manifest_transition_cases == comparator.EXPECTED_MANIFEST_TRANSITION_CASES
-    assert len(contracts.selected) == 20
+    assert len(contracts.selected) == 19
     assert len(contracts.manifest_transition_cases) == 16
     assert {case_id for case_id, _, _ in contracts.selected} - set(
         contracts.manifest_transition_cases
@@ -286,7 +286,7 @@ def test_finalized_fixture_derives_only_exact16_pending_after_successor_transiti
 
     summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
 
-    assert len(summary["passed_proofs"]) == 20
+    assert len(summary["passed_proofs"]) == 19
     assert [item["case_id"] for item in summary["pending_manifest_promotions"]] == list(
         comparator.EXPECTED_MANIFEST_TRANSITION_CASES
     )
@@ -323,16 +323,16 @@ def test_a_binding_gap_drops_the_field_for_its_bindings_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Python steps have no borrowed read handle; the other three still report it.
+    # Python here reads no staged result after a rollback; the other three do.
     _copy_authority(tmp_path)
     _finalize_catalog(tmp_path)
     journey_path = tmp_path / comparator.JOURNEY_RELATIVE
     journey = json.loads(journey_path.read_text(encoding="utf-8"))
     gap = {
         "observation_ref": "borrowed_transaction_lifecycle",
-        "path": "/read",
+        "path": "/rollback_visibility/staged_result",
         "bindings": ["python"],
-        "reason": "no borrowed read handle",
+        "reason": "no staged result",
     }
     journey["binding_gaps"] = [gap]
     _write_json(journey_path, journey)
@@ -348,8 +348,11 @@ def test_a_binding_gap_drops_the_field_for_its_bindings_only(
             if observation_ref == "borrowed_transaction_lifecycle"
         ]
 
-    assert all("read" not in row for row in lifecycle(_valid_report("python", contracts)))
-    assert all("read" in row for row in lifecycle(_valid_report("node", contracts)))
+    def staged(rows: list[dict[str, Any]]) -> list[bool]:
+        return ["staged_result" in row["rollback_visibility"] for row in rows]
+
+    assert not any(staged(lifecycle(_valid_report("python", contracts))))
+    assert all(staged(lifecycle(_valid_report("node", contracts))))
     assert lifecycle(_valid_report("node", contracts))
 
     # A gapped binding that reports the field anyway no longer matches.

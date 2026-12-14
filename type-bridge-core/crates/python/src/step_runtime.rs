@@ -27,6 +27,7 @@ use type_bridge_contract::query_steps::{
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::CanonicalValue;
 use type_bridge_orm::plan_scalar::plan_value_type;
+use type_bridge_orm::session::staged::PendingError;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepProgram};
 
 use crate::errors::contract_error;
@@ -737,8 +738,11 @@ impl PyStagedStep {
         layout: Option<crate::runtime_projection::StepLayout>,
     ) -> PyResult<Py<PyAny>> {
         let outcome = self.pending.outcome().map_err(|error| match error {
-            // The block exit reports the cause. Only a committed handle has a result.
-            StepError::Pending(_) => crate::errors::table_error(ErrorCode::STAGED_NOT_COMMITTED),
+            // Read inside the block, before its commit. After the block, the
+            // handle answers what happened: its rollback or the commit's failure.
+            StepError::Pending(PendingError::NotCommitted) => {
+                crate::errors::table_error(ErrorCode::STAGED_NOT_COMMITTED)
+            }
             other => step_error(other),
         })?;
         let projection = self.projection.as_ref().ok_or_else(missing_projection)?;

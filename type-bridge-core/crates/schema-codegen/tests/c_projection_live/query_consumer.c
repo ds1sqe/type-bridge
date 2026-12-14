@@ -508,7 +508,6 @@ static int run_counter_plan_lifecycle(
     CHECK(fixture_counter_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_counter_insert_batch_close(&insert_batch) == TYPE_BRIDGE_STATUS_OK);
     for (index = 0u; index < 2u; ++index) {
-      model_plan_mark(index == 0u ? "manager_returning_delete.entity" : "manager_returning_delete.entity_many");
       if (index == 0u) {
     CHECK(fixture_counter_manager_database_delete_returning(database, &manager, typed_iids[0], limits, NULL, &returned, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       } else {
@@ -727,7 +726,6 @@ static int run_manager_batch_lifecycle(
     CHECK(fixture_network_link_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_network_link_insert_batch_close(&insert_batch) == TYPE_BRIDGE_STATUS_OK);
     for (index = 0u; index < 2u; ++index) {
-      model_plan_mark(index == 0u ? "manager_returning_delete.relation" : "manager_returning_delete.relation_many");
       if (index == 0u) {
     CHECK(fixture_network_link_manager_database_delete_returning(database, &manager, typed_iids[0], limits, NULL, &returned, diagnostics) == TYPE_BRIDGE_STATUS_OK);
       } else {

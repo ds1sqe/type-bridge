@@ -2233,6 +2233,75 @@ entities:
         assert_eq!(fixture.state.query_count(), 0);
     }
 
+    /// A staged step's rows after its transaction rolled back, and after a
+    /// commit whose earlier statement failed: what happened, not a lifecycle
+    /// refusal.
+    #[test]
+    fn staged_rows_after_a_rollback_or_a_failed_commit_say_what_happened() {
+        use crate::entity_crud::tests::Response;
+        let fixture = fixture(vec![Response::Error], COMMIT_SUCCESS);
+        let (mut builder, rows) = people(&fixture.package);
+        let mut stage = |tx| {
+            let (mut staged, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: live handles and distinct writable slots.
+            let status = unsafe {
+                type_bridge_staged_transaction_stage_step(
+                    tx,
+                    &mut *builder,
+                    &rows,
+                    1,
+                    TYPE_BRIDGE_PLAN_STEP_COUNT,
+                    &mut staged,
+                    &mut diagnostics,
+                )
+            };
+            assert_eq!(status, TypeBridgeStatus::Ok);
+            staged
+        };
+        let rows_code = |staged| {
+            let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            // SAFETY: a live staged step and distinct writable slots.
+            let status =
+                unsafe { type_bridge_staged_step_rows(staged, &mut out, &mut diagnostics) };
+            assert_ne!(status, TypeBridgeStatus::Ok);
+            assert!(out.is_null());
+            code(diagnostics)
+        };
+        let mut tx = ptr::null_mut();
+        let mut diagnostics = ptr::null_mut();
+        // SAFETY: live handles; every owner is released here.
+        unsafe {
+            assert_eq!(
+                crate::staged::type_bridge_database_transaction(
+                    &*fixture.database,
+                    crate::staged::TYPE_BRIDGE_TRANSACTION_READ,
+                    &mut tx,
+                    &mut diagnostics,
+                ),
+                TypeBridgeStatus::Ok
+            );
+            let mut discarded = stage(tx);
+            assert_eq!(
+                crate::staged::type_bridge_staged_transaction_rollback(tx),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(rows_code(discarded), "transaction_rolled_back");
+            type_bridge_staged_step_free(&mut discarded);
+            let (mut failing, mut later) = (stage(tx), stage(tx));
+            assert_ne!(
+                crate::staged::type_bridge_staged_transaction_commit(tx, &mut diagnostics),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(code(diagnostics), "provider_operation_failed");
+            assert_eq!(rows_code(later), "provider_operation_failed");
+            type_bridge_staged_step_free(&mut failing);
+            type_bridge_staged_step_free(&mut later);
+            crate::staged::type_bridge_staged_transaction_close(&mut tx);
+        }
+        // The failing statement was sent; the later one was not.
+        assert_eq!(fixture.state.query_count(), 1);
+    }
+
     #[test]
     fn staged_rows_are_refused_before_commit_and_the_handle_frees_once() {
         let fixture = fixture(vec![], COMMIT_SUCCESS);

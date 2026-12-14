@@ -293,9 +293,10 @@ OK(type_bridge_staged_step_rows(staged[0], &counted, &diagnostics));
 
 Staging sends nothing. A staged statement sees the earlier ones. Reading a
 staged step's rows before commit returns `TYPE_BRIDGE_STATUS_IN_USE`
-(`staged_not_committed`); after a failed commit it returns that commit's
-failure. The handle is a reusable logical
-transaction, as in the other SDKs: commit and
+(`staged_not_committed`); after a rollback it returns
+`transaction_rolled_back`, and after a failed commit that commit's
+failure. The handle is a reusable logical transaction, as in the other
+SDKs: commit and
 `type_bridge_staged_transaction_rollback(tx)` keep it usable, and
 `type_bridge_staged_transaction_close(&tx)` is the only release. The open
 handle keeps its database busy until close. On a proxy connection the

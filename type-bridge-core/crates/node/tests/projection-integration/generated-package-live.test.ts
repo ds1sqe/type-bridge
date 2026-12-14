@@ -10,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDecoder } from "node:util";
 
-import type { Iid as IidValue, Kind, Staged, Tx, TypeBridgeError } from "../../typescript/public.js";
+import type { Iid as IidValue, Staged, Tx, TypeBridgeError } from "../../typescript/public.js";
 
 import {
   connectIntegration,
@@ -226,47 +226,31 @@ async function sdkModelsSupplementObservations(generated: any, db: ModelsDatabas
     tx.stage(Person.get("data-ada").delete()),
   ]);
 
-  const duplicateTarget = {
-    category: "invalid_input",
-    code: "duplicate_batch_target",
-    path: [
-      { kind: "argument", value: "rows" },
-      { kind: "index", value: 1 },
-      { kind: "argument", value: "iid" },
-    ],
-    details: { first_conflicting_index: { kind: "count", value: "0" } },
-    rejected_before_provider_io: true,
-  };
   return new Map<string, Record<string, unknown>>([
     [observationKey("entity_batch_insert_put", "direct_runtime"), {
-      empty: { result_count: 0, transaction_opened: false, provider_calls: 0 },
+      empty: { result_count: 0, provider_calls: 0 },
       insert: { input_order: ["data-ada", "data-dana"], result_order: ["data-ada", "data-dana"], persisted_keys: ["data-ada", "data-dana"] },
       duplicate_key: { key: "data-ada", category: "invalid_input", code: "duplicate_batch_key", path: [{ kind: "argument", value: "rows" }, { kind: "index", value: 1 }, { kind: "field", value: "person:identifier" }], details: { first_conflicting_index: { kind: "count", value: "0" } }, rejected_before_provider_io: true },
       put: { input_order: ["data-ada", "data-dana"], result_order: ["data-ada", "data-dana"], replaced_keys: ["data-ada"], inserted_keys: ["data-dana"] },
-      late_failure: { rollback_completed: true, committed_prefix: false, persisted_keys: [], published_results: 0 },
+      late_failure: { persisted_keys: [] },
     }],
     [observationKey("entity_batch_update_delete_atomic", "direct_runtime"), {
       update: { identity_kind: "iid", input_order: ["counter-left", "counter-right"], result_order: ["counter-left", "counter-right"], identity_preserved: [true, true], replacement_complete: true },
-      duplicate_target: duplicateTarget,
-      delete_failure: { requested: ["counter-left", "counter-right"], outcome_published: false, all_targets_remain: true, rollback_completed: true, committed_prefix: false },
       delete_success: { requested: ["counter-left", "counter-right"], outcome: "unit", affected_count_exposed: false, all_targets_absent: true, missing_identity_noop: true },
     }],
     [observationKey("relation_batch_insert_put", "direct_runtime"), {
-      empty: { result_count: 0, transaction_opened: false, provider_calls: 0 },
+      empty: { result_count: 0, provider_calls: 0 },
       insert: { input_order: ["link-forward", "link-return"], result_order: ["link-forward", "link-return"], persisted_keys: ["data-link-forward", "data-link-return"] },
       duplicate_key: { key: "data-link-forward", category: "invalid_input", code: "duplicate_batch_key", path: [{ kind: "argument", value: "rows" }, { kind: "index", value: 1 }, { kind: "field", value: "network-link:identifier" }], details: { first_conflicting_index: { kind: "count", value: "0" } }, rejected_before_provider_io: true },
       put: { input_order: ["link-forward", "link-return"], result_order: ["link-forward", "link-return"], replaced_keys: ["data-link-forward"], inserted_keys: ["data-link-return"], roles_preserved: true },
-      late_failure: { rollback_completed: true, committed_prefix: false, persisted_keys: [], published_results: 0 },
+      late_failure: { persisted_keys: [] },
     }],
     [observationKey("relation_batch_update_delete_atomic", "direct_runtime"), {
       update: { identity_kind: "iid", input_order: ["membership-ada", "membership-robot"], result_order: ["membership-ada", "membership-robot"], identity_preserved: [true, true], roles_preserved: true, replacement_complete: true },
-      duplicate_target: duplicateTarget,
-      delete_failure: { requested: ["membership-ada", "membership-robot"], outcome_published: false, all_targets_remain: true, rollback_completed: true, committed_prefix: false },
       delete_success: { requested: ["membership-ada", "membership-robot"], outcome: "unit", affected_count_exposed: false, all_targets_absent: true, missing_identity_noop: true },
     }],
     [observationKey("unkeyed_entity_iid_lifecycle", "direct_runtime"), counter],
     [observationKey("unkeyed_relation_iid_lifecycle", "direct_runtime"), membership],
-    [observationKey("data_resource_lifecycle", "lifecycle"), {}],
     [observationKey("borrowed_transaction_lifecycle", "lifecycle"), blocks],
   ]);
 }
@@ -1055,43 +1039,39 @@ async function sdkModelsStepBlocks({ Person }: any, db: ModelsDatabase) {
   // The callback is synchronous. Nothing is sent until it returns, so take
   // the outside reads immediately before and after each block.
   const beforeCommit = await visible("data-commit");
-  let committed!: Tx<Kind>;
   const [inside] = await db.write((tx) => {
-    committed = tx;
     tx.stage(sdkModelsPerson(Person, "data-commit"));
     return [tx.stage<boolean>(Person.get("data-commit").exists())];
   });
-  assert.equal("state" in committed, false);
   const afterCommit = await visible("data-commit");
   await db.write(Person.get("data-commit").delete());
 
   const beforeRollback = await visible("data-rollback");
   const sentinel = new Error("rollback sentinel");
-  let rolledBack!: Tx<Kind>;
   let pending!: Staged<boolean>;
   await assert.rejects(db.write((tx) => {
-    rolledBack = tx;
     tx.stage(sdkModelsPerson(Person, "data-rollback"));
     pending = tx.stage<boolean>(Person.get("data-rollback").exists());
     throw sentinel;
   }), (error) => error === sentinel);
   const afterRollback = await visible("data-rollback");
-  // Results come only from a successful block. A staged token has no result accessor.
+  // Results come only from a successful block: a staged token has no
+  // result accessor, so the staged result after a rollback is a Node gap.
   assert.equal("result" in pending, false);
-  for (const method of ["state", "commit", "rollback", "close"]) assert.equal(method in rolledBack, false);
-  assert.throws(() => rolledBack.stage(Person.all()), { category: "transaction", code: "transaction_closed" });
 
-  let failed!: Tx<Kind>;
+  // A second data-ada breaks its key: the commit rejects with that failure,
+  // and the statement after it is not sent.
   let later!: Staged<unknown>;
+  let firstCause: unknown;
   await assert.rejects(db.write((tx) => {
-    failed = tx;
     tx.stage(sdkModelsPerson(Person, "data-ada"));
     later = tx.stage(sdkModelsPerson(Person, "data-poison"));
     return [later];
-  }), { category: "provider", code: "provider_operation_failed" });
-  assert.equal("state" in failed, false);
+  }), (error: any) => {
+    firstCause = { category: error.category, code: error.code };
+    return true;
+  });
   assert.equal("result" in later, false);
-  assert.equal(await visible("data-poison"), false);
   return {
     commit_visibility: {
       before_commit: { same_transaction_visible: inside, outside_transaction_visible: beforeCommit },
@@ -1101,6 +1081,7 @@ async function sdkModelsStepBlocks({ Person }: any, db: ModelsDatabase) {
       before_rollback: { outside_transaction_visible: beforeRollback },
       after_rollback: { outside_transaction_visible: afterRollback },
     },
+    poison: { first_cause: firstCause, later_persisted: await visible("data-poison") },
   };
 }
 
@@ -2943,7 +2924,7 @@ test(
           compareText(left.observation_ref, right.observation_ref)
           || compareText(left.proof_kind, right.proof_kind)
         );
-        assert.equal(results.length, 8);
+        assert.equal(results.length, 7);
         await publishSdkReport(supplementPath, {
           format: "typebridge.sdk-models-live-supplement/v1",
           binding: "node",

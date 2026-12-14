@@ -456,6 +456,10 @@ impl PyStagedTransaction {
         } else {
             Ok(())
         };
+        if exc_type.is_some() {
+            // The exception rolled the block back: its staged answers say so.
+            drop(self.rollback());
+        }
         let closed = self.close();
         committed?;
         // Closing an already-closed transaction is not an error on exit.

@@ -344,6 +344,10 @@ pub(crate) fn pending_diagnostic(error: &PendingError) -> SdkExecutionDiagnostic
             ErrorCode::STAGED_NOT_COMMITTED,
             "the staged answer is read after commit",
         ),
+        // What happened to the statement, as every binding reports it.
+        PendingError::RolledBack => error
+            .sdk_diagnostic()
+            .unwrap_or_else(SdkExecutionDiagnostic::internal_failure),
         _ => invalid(
             ErrorCode::STAGED_TRANSACTION_LIFECYCLE,
             "the staged transaction is no longer usable",

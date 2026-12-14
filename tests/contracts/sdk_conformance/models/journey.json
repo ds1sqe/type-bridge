@@ -456,65 +456,37 @@
       }
     },
     "borrowed_transaction_lifecycle": {
-      "read": {
-        "reusable_after_success": true,
-        "sibling_filter_usable": true,
-        "terminal_sequence": [
-          "all",
-          "count",
-          "exists",
-          "first"
-        ],
-        "state_after_terminals": "active",
-        "close_idempotent": true
-      },
       "commit_visibility": {
         "before_commit": {
           "same_transaction_visible": true,
           "outside_transaction_visible": false
         },
         "after_commit": {
-          "outside_transaction_visible": true,
-          "state": "committed"
+          "outside_transaction_visible": true
         }
       },
       "rollback_visibility": {
         "before_rollback": {
-          "same_transaction_visible": true,
           "outside_transaction_visible": false
         },
         "after_rollback": {
-          "outside_transaction_visible": false,
-          "state": "rolled_back"
+          "outside_transaction_visible": false
+        },
+        "staged_result": {
+          "category": "transaction",
+          "code": "transaction_rolled_back"
         }
       },
       "poison": {
-        "state": "rollback_only",
         "first_cause": {
           "category": "provider",
           "code": "provider_operation_failed"
         },
-        "later_cause": {
-          "category": "resource_limit",
-          "code": "batch_item_limit"
-        },
-        "retained_cause": {
+        "later_result": {
           "category": "provider",
           "code": "provider_operation_failed"
         },
-        "commit_rejection": {
-          "category": "transaction",
-          "code": "transaction_rollback_only",
-          "provider_commit_calls": 0
-        }
-      },
-      "post_rollback": {
-        "state": "rolled_back",
-        "rollback_idempotent": true,
-        "commit_rejected": false,
-        "mutation_rejected": false,
-        "close_state": "committed",
-        "close_idempotent": true
+        "later_persisted": false
       }
     },
     "complete_connection_policy": {
@@ -800,50 +772,9 @@
       "secrets_exposed": false,
       "deterministic_field_order": true
     },
-    "data_resource_lifecycle": {
-      "resources": [
-        "database",
-        "read_transaction",
-        "write_transaction",
-        "cancellation",
-        "batch_builder",
-        "batch_input",
-        "filter",
-        "result",
-        "projected_value",
-        "projected_thing",
-        "diagnostic"
-      ],
-      "close_contract": {
-        "idempotent": true,
-        "post_close_rejected": true,
-        "post_close_provider_calls": 0
-      },
-      "parent_child": {
-        "runtime_close_with_database": "in_use",
-        "database_close_with_transaction": "in_use",
-        "parent_handle_retained_on_rejection": true,
-        "child_remains_usable": true,
-        "parent_closes_after_children": true
-      },
-      "session_rules": {
-        "borrowed_read_not_consumed": true,
-        "sibling_filter_usable": true,
-        "write_recovery_after_cancellation": true
-      },
-      "result_survival": {
-        "result_survives_filter_close": true,
-        "result_survives_transaction_close": true,
-        "owned_thing_survives_result_close": true
-      },
-      "cancellation_close_idempotent": true,
-      "projected_value_close_idempotent": true,
-      "projected_thing_close_idempotent": true
-    },
     "entity_batch_insert_put": {
       "empty": {
         "result_count": 0,
-        "transaction_opened": false,
         "provider_calls": 0
       },
       "insert": {
@@ -903,10 +834,7 @@
         ]
       },
       "late_failure": {
-        "rollback_completed": true,
-        "committed_prefix": false,
-        "persisted_keys": [],
-        "published_results": 0
+        "persisted_keys": []
       }
     },
     "entity_batch_update_delete_atomic": {
@@ -925,41 +853,6 @@
           true
         ],
         "replacement_complete": true
-      },
-      "duplicate_target": {
-        "category": "invalid_input",
-        "code": "duplicate_batch_target",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "argument",
-            "value": "iid"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
-      },
-      "delete_failure": {
-        "requested": [
-          "counter-left",
-          "counter-right"
-        ],
-        "outcome_published": false,
-        "all_targets_remain": true,
-        "rollback_completed": true,
-        "committed_prefix": false
       },
       "delete_success": {
         "requested": [
@@ -1317,7 +1210,6 @@
     "relation_batch_insert_put": {
       "empty": {
         "result_count": 0,
-        "transaction_opened": false,
         "provider_calls": 0
       },
       "insert": {
@@ -1378,10 +1270,7 @@
         "roles_preserved": true
       },
       "late_failure": {
-        "rollback_completed": true,
-        "committed_prefix": false,
-        "persisted_keys": [],
-        "published_results": 0
+        "persisted_keys": []
       }
     },
     "relation_batch_update_delete_atomic": {
@@ -1401,41 +1290,6 @@
         ],
         "roles_preserved": true,
         "replacement_complete": true
-      },
-      "duplicate_target": {
-        "category": "invalid_input",
-        "code": "duplicate_batch_target",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "argument",
-            "value": "iid"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
-      },
-      "delete_failure": {
-        "requested": [
-          "membership-ada",
-          "membership-robot"
-        ],
-        "outcome_published": false,
-        "all_targets_remain": true,
-        "rollback_completed": true,
-        "committed_prefix": false
       },
       "delete_success": {
         "requested": [
@@ -1488,10 +1342,6 @@
     "unkeyed_entity_iid_lifecycle": {
       "model": "counter",
       "identity_kind": "iid",
-      "surface": {
-        "key_present": false,
-        "put_present": false
-      },
       "insert": {
         "refs": [
           "counter-left",
@@ -1524,10 +1374,6 @@
     "unkeyed_relation_iid_lifecycle": {
       "model": "membership",
       "identity_kind": "iid",
-      "surface": {
-        "key_present": false,
-        "put_present": false
-      },
       "insert": {
         "refs": [
           "membership-ada",
@@ -1573,93 +1419,19 @@
   "binding_gaps": [
     {
       "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/read",
+      "path": "/rollback_visibility/staged_result",
       "bindings": [
-        "python",
-        "node",
-        "rust"
+        "node"
       ],
-      "reason": "Python, Node and Rust step reads expose no borrowed handle with a state, sibling filters or an idempotent close. Node rejects staging after the read block with transaction_closed. Rust's read transaction stays usable after it commits but refuses a second close with transaction_closed."
+      "reason": "Node stages inside a synchronous block and resolves the block's results only after its commit. A block that throws, or whose commit fails, rejects with that cause, so no staged result exists to read."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/commit_visibility/after_commit/state",
+      "path": "/poison/later_result",
       "bindings": [
-        "python",
-        "node",
-        "rust"
+        "node"
       ],
-      "reason": "Python and Node step write blocks commit on normal exit, and Rust's step transaction commits on request. None exposes a transaction state."
-    },
-    {
-      "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/rollback_visibility/before_rollback/same_transaction_visible",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "A discarded step block or a rolled-back Rust transaction sends nothing. Python raises staged_not_committed and Rust transaction_rolled_back on the staged read. Node returns no results and the staged token has no result accessor."
-    },
-    {
-      "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/rollback_visibility/after_rollback/state",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "An exception discards a Python or Node step block, and Rust's rollback discards the staged statements. None exposes a rolled-back transaction state."
-    },
-    {
-      "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/poison",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "Python, Node and Rust reject the write with provider_operation_failed and persist no later insert. Python raises staged_not_committed on the later result and Rust the commit's provider_operation_failed. Node exposes no result accessor. None exposes a rollback-only state or a separate commit rejection."
-    },
-    {
-      "observation_ref": "borrowed_transaction_lifecycle",
-      "path": "/post_rollback",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "Python and Node expose no rolled-back handle to commit, roll back again or close. Node rejects further staging with transaction_closed. Rust's rollback keeps the transaction usable, so a later statement commits, and it exposes no rolled-back state."
-    },
-    {
-      "observation_ref": "data_resource_lifecycle",
-      "path": "",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "The resource lifecycle describes closable handles. Python, Node and Rust step statements expose no close operation. Rust's step transaction refuses a second close with transaction_closed."
-    },
-    {
-      "observation_ref": "unkeyed_entity_iid_lifecycle",
-      "path": "/surface",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "Python, Node and Rust expose Counter.put without a key, as TypeDB allows, so put_present is true."
-    },
-    {
-      "observation_ref": "unkeyed_relation_iid_lifecycle",
-      "path": "/surface",
-      "bindings": [
-        "python",
-        "node",
-        "rust"
-      ],
-      "reason": "Python, Node and Rust expose Membership.put without a key, as TypeDB allows, so put_present is true."
+      "reason": "Node stages inside a synchronous block and resolves the block's results only after its commit. A block that throws, or whose commit fails, rejects with that cause, so no staged result exists to read."
     }
   ]
 }
