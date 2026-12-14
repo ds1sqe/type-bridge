@@ -43,6 +43,7 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "parse_obj",
     "parse_raw",
     "put",
+    "reachable",
     "reduce",
     "replace_player",
     "runtime_values",

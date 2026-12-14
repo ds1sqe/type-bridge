@@ -444,7 +444,7 @@ fn reserved_model_member_names_are_escaped_and_reported() {
     // projected field name to exercise that Python collision.
     let emitter = PythonEmitter::new();
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
-    for field in ["iid", "where"] {
+    for field in ["iid", "where", "reachable"] {
         let projection = compound_projection(
             field,
             &emitter.code_resources().unwrap(),
