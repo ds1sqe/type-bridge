@@ -307,12 +307,5 @@
       "replayed_reply_refused": true
     }
   },
-  "binding_gaps": [
-    {
-      "observation_ref": "schema_function",
-      "path": "",
-      "bindings": ["c"],
-      "reason": "C steps have no schema-function call: the C step API and the generated C step layer export none, while TypeDB answers a query that calls a schema function."
-    }
-  ]
+  "binding_gaps": []
 }

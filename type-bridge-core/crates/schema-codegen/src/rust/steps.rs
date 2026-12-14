@@ -6,9 +6,10 @@
 //! methods on them are traits (`{Model}Fields`, `{Model}Insert`) that
 //! `use <package>::*` brings into scope.
 use super::render::{
-    concrete_descendants, facet_error, header, model, render_rustdoc, required_scalar_result,
-    role_owner_and_union, rust_literal, scalar_type,
+    concrete_descendants, facet_error, header, model, render_rustdoc, role_owner_and_union,
+    rust_literal, scalar_type,
 };
+use crate::required_scalar_result;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use type_bridge_contract::diagnostic::Diagnostic;

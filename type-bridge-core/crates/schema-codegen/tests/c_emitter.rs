@@ -4066,6 +4066,105 @@ done:
     assert!(invocations > 0, "one strict C compiler is required");
 }
 
+/// A scalar schema function is `<function>_plan` on the step layer: a
+/// thing argument is its model's handle, a scalar one a carrier, and the
+/// result a carrier, nested in its own argument too. It is strict C17 and
+/// C++17; another model's handle does not compile.
+#[cfg(unix)]
+#[test]
+fn generated_step_function_takes_handles_and_carriers() {
+    let source = format!(
+        "{STEP_SHOP_SOURCE}functions:
+  stock-at-least:
+    parameters:
+      - {{ name: item, type: item }}
+      - {{ name: minimum, type: integer }}
+    returns: {{ scalar: integer }}
+    body:
+      typeql: |-
+        match
+          $item has stock $stock-attribute;
+          let $stock = $stock-attribute;
+          $stock >= $minimum;
+        return first $stock;
+"
+    );
+    let emitter = CEmitter::new();
+    let (projection, authority) = projected_source(
+        &source,
+        &emitter.code_resources().expect("C resources hash"),
+    );
+    let package = emitter
+        .emit(&projection, &authority)
+        .expect("C package emits");
+    let stage = TempDirectory::new();
+    write_package(&package, stage.path());
+    let header = header_text(&package, "acme");
+    assert!(
+        header.contains(
+            "static inline tb_integer_64_t acme_stock_at_least_plan(type_bridge_plan_builder_t *p, acme_item_handle_t argument_item, tb_integer_64_t argument_minimum)"
+        ),
+        "{header}"
+    );
+    let probe = r#"#include <acme/models.h>
+int probe(type_bridge_plan_builder_t *p);
+int probe(type_bridge_plan_builder_t *p) {
+  acme_item_handle_t item; acme_account_handle_t account;
+  tb_integer_64_t admitted;
+  if (acme_item_all(p, &item) != TYPE_BRIDGE_STATUS_OK || acme_account_all(p, &account) != TYPE_BRIDGE_STATUS_OK) return 1;
+  admitted = acme_stock_at_least_plan(p, item, acme_stock_at_least_plan(p, item, tb_integer_64(3)));
+#if defined(WRONG_MODEL)
+  admitted = acme_stock_at_least_plan(p, account, tb_integer_64(3));
+#endif
+  return acme_item_where(p, &item, tb_integer_64_le(acme_item_plan_stock(p, item), admitted)) != TYPE_BRIDGE_STATUS_OK;
+}
+"#;
+    let c_source = stage.path().join("function.c");
+    let cpp_source = stage.path().join("function.cpp");
+    fs::write(&c_source, probe).expect("C probe writes");
+    fs::write(&cpp_source, probe).expect("C++ probe writes");
+    let mut invocations = 0;
+    for (compiler, standard, source) in [
+        ("gcc", "c17", &c_source),
+        ("clang", "c17", &c_source),
+        ("g++", "c++17", &cpp_source),
+        ("clang++", "c++17", &cpp_source),
+    ] {
+        if !command_exists(compiler) {
+            continue;
+        }
+        for negative in [false, true] {
+            invocations += 1;
+            let mut command = Command::new(compiler);
+            command.arg(format!("-std={standard}")).args([
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic-errors",
+                "-fsyntax-only",
+            ]);
+            if negative {
+                command.arg("-DWRONG_MODEL");
+            }
+            let output = command
+                .arg("-I")
+                .arg(runtime_include())
+                .arg("-I")
+                .arg(stage.path().join("include"))
+                .arg(source)
+                .output()
+                .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
+            assert_eq!(
+                output.status.success(),
+                !negative,
+                "{compiler} {standard} negative={negative}:\n{}",
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+    }
+    assert!(invocations > 0, "one strict C compiler is required");
+}
+
 #[cfg(unix)]
 #[test]
 fn generated_step_subtype_constructors_and_readers_match_the_schema() {

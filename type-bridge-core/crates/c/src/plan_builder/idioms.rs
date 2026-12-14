@@ -121,7 +121,10 @@ const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
     "tb_string_like",
     "tb_vector_eq",
     "tb_vector_ne",
+    "typed function",
 ];
+/// The constructor id of a `*_step_function` carrier.
+const FUNCTION_CONSTRUCTOR: u32 = 70;
 fn constructor_error(id: u32) -> SdkExecutionDiagnostic {
     invalid(
         ErrorCode::C_PLAN_CONSTRUCTOR_MISSING_BUILDER,
@@ -868,8 +871,66 @@ fn step_field(builder: *mut TypeBridgePlanBuilder, thing: u32, field: u32) -> Va
     .unwrap_or_else(|_| ValueBase::poison(9))
 }
 
+/// A scalar schema function's result over step values, as a step carrier.
+/// The function is named by its generated token, checked against the
+/// plan's package; each argument is a step value id.
+///
+/// # Safety
+/// `builder` is null or live and exclusively borrowed; a non-null `function`
+/// names one readable token; `arguments` names `count` readable ids.
+unsafe fn step_function(
+    builder: *mut TypeBridgePlanBuilder,
+    function: *const crate::projected_token::TypeBridgeProjectedTokenV1,
+    arguments: *const u32,
+    count: usize,
+) -> ValueBase {
+    let poison = ValueBase::poison(FUNCTION_CONSTRUCTOR);
+    let Ok(listed) = array_range(arguments, count) else {
+        return poison;
+    };
+    // A null token is read by the token check, which names it.
+    let token = (
+        function.cast(),
+        if function.is_null() {
+            0
+        } else {
+            size_of::<crate::projected_token::TypeBridgeProjectedTokenV1>()
+        },
+    );
+    // SAFETY: forwarded pointer contract; no output slot.
+    if unsafe { enter(builder, &[], &[listed, token]) }.is_err() {
+        return poison;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: a live handle, exclusively borrowed by contract.
+        let recorder = unsafe { &mut *builder };
+        if recorder.require_open().is_err() {
+            return poison;
+        }
+        // SAFETY: the token is readable or null; the ids are readable.
+        let function = unsafe { recorder.function_token(function) };
+        let values = unsafe { ids(arguments, count) }
+            .into_iter()
+            .map(|id| recorder.step_value(id))
+            .collect::<Option<Vec<_>>>();
+        let (Some(function), Some(values)) = (function, values) else {
+            return poison;
+        };
+        ValueBase {
+            builder: builder.cast(),
+            kind: STEP,
+            id: recorder.push_value(Some(Value::function(function, values))),
+            owner: 0,
+            field: 0,
+        }
+    }))
+    .unwrap_or(poison)
+}
+
+/// The step carriers of one domain: a field of a step thing, and a scalar
+/// schema function's result.
 macro_rules! step_field {
-    ($ty:ident, $function:ident, $empty:expr) => {
+    ($ty:ident, $function:ident, $call:ident, $empty:expr) => {
         /// The value of a step thing's registered field, typed; an unknown
         /// thing or field is kept on the plan and gives a poisoned value.
         ///
@@ -883,6 +944,29 @@ macro_rules! step_field {
         ) -> $ty {
             $ty {
                 base: step_field(builder, thing, field),
+                literal: $empty,
+            }
+        }
+
+        /// A scalar schema function's result, typed: `function` is its
+        /// generated token, `arguments` its `count` step value ids in
+        /// parameter order. A bad token or id is kept on the plan and
+        /// gives a poisoned value.
+        ///
+        /// # Safety
+        /// `builder` is null or live and exclusively borrowed; a non-null
+        /// `function` names one readable token; `arguments` names `count`
+        /// readable ids.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $call(
+            builder: *mut TypeBridgePlanBuilder,
+            function: *const crate::projected_token::TypeBridgeProjectedTokenV1,
+            arguments: *const u32,
+            count: usize,
+        ) -> $ty {
+            $ty {
+                // SAFETY: forwarded pointer contract.
+                base: unsafe { step_function(builder, function, arguments, count) },
                 literal: $empty,
             }
         }
@@ -1523,6 +1607,7 @@ step_value!(TypeBridgePlanVector, type_bridge_plan_vector_step_value);
 step_field!(
     TypeBridgePlanVector,
     type_bridge_plan_vector_step_field,
+    type_bridge_plan_vector_step_function,
     crate::abi::TypeBridgeFloatView::EMPTY
 );
 
@@ -1730,17 +1815,25 @@ step_value!(TypeBridgePlanDuration, type_bridge_plan_duration_step_value);
 step_field!(
     TypeBridgePlanInteger64,
     type_bridge_plan_integer_64_step_field,
+    type_bridge_plan_integer_64_step_function,
     0
 );
 step_field!(
     TypeBridgePlanDouble64,
     type_bridge_plan_double_64_step_field,
+    type_bridge_plan_double_64_step_function,
     0.0
 );
-step_field!(TypeBridgePlanBoolean, type_bridge_plan_bool_step_field, 0);
+step_field!(
+    TypeBridgePlanBoolean,
+    type_bridge_plan_bool_step_field,
+    type_bridge_plan_bool_step_function,
+    0
+);
 step_field!(
     TypeBridgePlanString,
     type_bridge_plan_string_step_field,
+    type_bridge_plan_string_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0
@@ -1749,6 +1842,7 @@ step_field!(
 step_field!(
     TypeBridgePlanDate,
     type_bridge_plan_date_step_field,
+    type_bridge_plan_date_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0
@@ -1757,6 +1851,7 @@ step_field!(
 step_field!(
     TypeBridgePlanDateTime,
     type_bridge_plan_datetime_step_field,
+    type_bridge_plan_datetime_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0
@@ -1765,6 +1860,7 @@ step_field!(
 step_field!(
     TypeBridgePlanDateTimeTz,
     type_bridge_plan_datetime_tz_step_field,
+    type_bridge_plan_datetime_tz_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0
@@ -1773,6 +1869,7 @@ step_field!(
 step_field!(
     TypeBridgePlanDecimal,
     type_bridge_plan_decimal_step_field,
+    type_bridge_plan_decimal_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0
@@ -1781,6 +1878,7 @@ step_field!(
 step_field!(
     TypeBridgePlanDuration,
     type_bridge_plan_duration_step_field,
+    type_bridge_plan_duration_step_function,
     TypeBridgeByteView {
         data: ptr::null(),
         length: 0

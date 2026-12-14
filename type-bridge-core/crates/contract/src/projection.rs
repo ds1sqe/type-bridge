@@ -370,6 +370,8 @@ pub fn c_function_suffixes() -> Vec<String> {
         "query_call_open",
         "query_call_ref",
         "query_call_close",
+        // The step layer's call (`<function>_plan`).
+        "plan",
     ]
     .map(str::to_owned)
     .to_vec();

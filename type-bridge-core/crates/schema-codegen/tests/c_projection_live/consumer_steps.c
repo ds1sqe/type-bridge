@@ -695,8 +695,7 @@ int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **ou
 
 /* The typed query lanes on the direct connection. Each fact is what step
  * statements answer over the setup's data; the harness compares it with
- * the journey less C's recorded gaps (a schema-function call has no C step
- * spelling). */
+ * the journey. */
 
 #define PERSON_NICKNAME 3u
 #define PERSON_SCORE 4u
@@ -1436,6 +1435,45 @@ static int lane_grouped_reducer(step_live_t *live) {
   return 1;
 }
 
+/* G02: the people whose score qualifying_score admits from the minimum,
+ * then from its own result (a nested call), each read in identifier order
+ * as their scores. */
+static int lane_schema_function(step_live_t *live) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const int64_t minimum = 30;
+  const fixture_person_plan_view_t *person = NULL;
+  step_json_t json = {{0}, 0u, true};
+  int64_t scores[2][2];
+  size_t nested;
+  size_t count = 0u;
+  size_t row;
+  for (nested = 0u; nested < 2u; ++nested) {
+    fixture_person_handle_t h;
+    tb_integer_64_t qualifying;
+    tb_step_t step;
+    REQUIRE(people(live, &h));
+    qualifying = fixture_qualifying_score_plan(p, h, tb_integer_64(minimum));
+    if (nested == 1u) qualifying = fixture_qualifying_score_plan(p, h, qualifying);
+    REQUIRE(fixture_person_where(p, &h, tb_integer_64_ge(qualifying,
+                                                         fixture_person_plan_score(p, h))) ==
+            TYPE_BRIDGE_STATUS_OK);
+    REQUIRE(by_identifier(live, h, &step));
+    REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && answered_rows(live, &count) &&
+            count == 2u);
+    for (row = 0u; row < 2u; ++row) {
+      REQUIRE(fixture_person_at(live->rows, row, 0u, &person, &live->diagnostics) ==
+                  TYPE_BRIDGE_STATUS_OK &&
+              person != NULL);
+      scores[nested][row] = person->score;
+    }
+  }
+  json_put(&json,
+           "{\"minimum\":%" PRId64 ",\"nested_values\":[%" PRId64 ",%" PRId64
+           "],\"values\":[%" PRId64 ",%" PRId64 "]}",
+           minimum, scores[1][0], scores[1][1], scores[0][0], scores[0][1]);
+  return emit_json("schema_function", &json);
+}
+
 static int lane_scalar_domain(step_live_t *live) {
   step_keys_t keys;
   step_json_t json = {{0}, 0u, true};
@@ -1643,12 +1681,10 @@ int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity) {
   both[1] = crud.dana.typed;
   if (!sdk_queries_step_cardinality(live->database, both)) return 0;
   puts("C structured cardinality failure of a step one(): passed");
-  /* schema_function: C steps have no schema-function call (a C gap), so
-   * the lane reports nothing. */
   return lane_model_values(live) && lane_owner_iid_set(live) && lane_exact_subtypes(live) &&
          lane_scalar_boolean(live) && lane_roles(live) && lane_topology(live) &&
          lane_selection_shapes(live) && lane_terminals(live) && lane_grouped_reducer(live) &&
-         lane_scalar_domain(live) && emit_fact("schema_function", "{}") &&
+         lane_scalar_domain(live) && lane_schema_function(live) &&
          lane_resource_limits(live, out_resource_limits, capacity);
 }
 

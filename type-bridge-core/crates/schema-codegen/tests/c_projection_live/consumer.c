@@ -218,6 +218,22 @@ static int emit_scalar_domain_observation(
       observation->keys[0], operand);
 }
 
+static int emit_schema_function_observation(
+    const char *proof_kind, int64_t minimum,
+    const sdk_person_rows_observation_t *outer,
+    const sdk_person_rows_observation_t *nested) {
+  if (outer == NULL || outer->count != 2u || nested == NULL ||
+      nested->count != 2u) {
+    return 0;
+  }
+  return emit_observationf(
+      "schema_function", proof_kind,
+      "{\"minimum\":%" PRId64 ",\"nested_values\":[%" PRId64 ",%" PRId64
+      "],\"values\":[%" PRId64 ",%" PRId64 "]}",
+      minimum, nested->scores[0], nested->scores[1], outer->scores[0],
+      outer->scores[1]);
+}
+
 static int emit_grouped_reducer_observation(
     const char *proof_kind, const sdk_reducer_observation_t *value) {
   if (value == NULL) {
@@ -2648,8 +2664,9 @@ static int run_typed_query_function_and_remote(
                               out_diagnostics) == 0);
     CHECK(fixture_query_rows_result_close(&nested_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    /* C steps have no schema-function call: a C gap the fact reports. */
-    CHECK(emit_observation("schema_function", "remote_runtime", "{}"));
+    CHECK(emit_schema_function_observation(
+        "remote_runtime", minimum_number, &remote_function_rows,
+        &remote_nested_function_rows));
     puts("G02 nested schema-function call remote: passed");
 
     CHECK(fixture_query_rows_terminal_close(&nested_terminal) ==

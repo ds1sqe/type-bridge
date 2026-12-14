@@ -1,7 +1,9 @@
 //! Captured authority and limits for generated C recordings.
 use super::*;
 use crate::generated_preflight::GENERATED_INPUT_PLAN_OPTIONS;
-use crate::projected_token::{TypeBridgeProjectedTokenV1, resolve_model_token, validate_token};
+use crate::projected_token::{
+    TypeBridgeProjectedTokenV1, resolve_function_token, resolve_model_token, validate_token,
+};
 use crate::query::TypeBridgeQueryLimitOverrideV1;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::QueryLimits;
@@ -238,6 +240,35 @@ pub unsafe extern "C" fn type_bridge_plan_builder_type_token(
         unsafe { out_type.write_unaligned(id) };
         idioms::statement_status(builder)
     })
+}
+
+impl TypeBridgePlanBuilder {
+    /// The schema function a generated function token names, checked
+    /// against the recording's captured package; a raw builder or a bad
+    /// token is recorded on the plan.
+    ///
+    /// # Safety
+    /// A non-null `token` names one readable token.
+    pub(super) unsafe fn function_token(
+        &mut self,
+        token: *const TypeBridgeProjectedTokenV1,
+    ) -> Option<type_bridge_contract::id::FunctionId> {
+        let Some(package) = self.package.clone() else {
+            self.fail(invalid(
+                ErrorCode::PLAN_CONTEXT_MISSING,
+                "The raw builder is unbound; use the generated package_plan_open constructor",
+            ));
+            return None;
+        };
+        // SAFETY: forwarded token contract.
+        match unsafe { resolve_function_token(&package, token) } {
+            Ok(function) => Some(function),
+            Err(error) => {
+                self.fail(error);
+                None
+            }
+        }
+    }
 }
 
 macro_rules! model_identity {

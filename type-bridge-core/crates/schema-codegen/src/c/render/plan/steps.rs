@@ -9,6 +9,7 @@
 use super::*;
 use crate::RoleUse;
 use crate::c::render::CProjection;
+use type_bridge_contract::projection::FunctionProjection;
 
 /// A relation's create roles are named one player each. Until the values
 /// struct takes player arrays, a multi-player create role uses the generic
@@ -130,7 +131,105 @@ pub(super) fn symbols(
             }
         }
     }
+    for function in functions(projection) {
+        symbols.push(generated_symbol(
+            function.projection.target_name().as_str(),
+            "plan",
+        )?);
+    }
     Ok(symbols)
+}
+
+/// A schema function a step expression calls: as in the Rust SDK, one
+/// that returns a required scalar and takes things and scalars.
+struct StepFunction<'a> {
+    projection: &'a FunctionProjection,
+    result: ValueTypeTag,
+    parameters: Vec<(&'a TargetIdentifier, Parameter<'a>)>,
+}
+
+enum Parameter<'a> {
+    Thing(&'a ModelProjection),
+    Scalar(ValueTypeTag),
+}
+
+fn functions(projection: &RuntimeProjection) -> impl Iterator<Item = StepFunction<'_>> {
+    projection.functions().values().filter_map(|function| {
+        let result = crate::required_scalar_result(function.returns())?;
+        let parameters = function
+            .parameters()
+            .iter()
+            .map(|parameter| {
+                let kind = match parameter.type_ref() {
+                    ProjectedTypeRef::Model(model) => projection
+                        .models()
+                        .get(model.id())
+                        .filter(|model| {
+                            matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation)
+                        })
+                        .map(Parameter::Thing),
+                    ProjectedTypeRef::Scalar(domain) => Some(Parameter::Scalar(*domain)),
+                    _ => None,
+                }?;
+                Some((parameter.target_name(), kind))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(StepFunction {
+            projection: function,
+            result,
+            parameters,
+        })
+    })
+}
+
+/// `<function>_plan`: the function's result in a step expression, a
+/// carrier of its domain. A thing argument is a handle on this plan, a
+/// scalar one any carrier of its domain; a failed argument is reported
+/// when the statement fires.
+fn render_functions(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    prefix: &str,
+) -> Result<(), Diagnostic> {
+    for function in functions(projection) {
+        let mut parameters = String::new();
+        let mut lowered = String::new();
+        for (index, (target, parameter)) in function.parameters.iter().enumerate() {
+            let argument = format!("argument_{}", projected_member_suffix(prefix, target)?);
+            match parameter {
+                Parameter::Thing(model) => {
+                    let _ = write!(parameters, ", {} {argument}", name(model, "handle_t")?);
+                    let _ = writeln!(
+                        lowered,
+                        "(void)type_bridge_plan_step_thing_value(p, {argument}.recording == p ? {argument}.binding : UINT32_MAX, &ids[{index}]);"
+                    );
+                }
+                Parameter::Scalar(domain) => {
+                    let domain = domain_name(*domain);
+                    let _ = write!(parameters, ", tb_{domain}_t {argument}");
+                    let _ = writeln!(
+                        lowered,
+                        "(void)type_bridge_plan_{domain}_step_value(p, {argument}, &ids[{index}]);"
+                    );
+                }
+            }
+        }
+        let count = function.parameters.len();
+        let domain = domain_name(function.result);
+        let _ = writeln!(
+            output,
+            "/* The schema function {label} in a step expression; absent where it returns nothing. */
+static inline tb_{domain}_t {plan}(type_bridge_plan_builder_t *p{parameters}) {{
+uint32_t ids[{capacity}] = {{0u}};
+{lowered}return type_bridge_plan_{domain}_step_function(p, &{token}, ids, {count}u);
+}}",
+            label = function.projection.id().label().as_str(),
+            plan = generated_symbol(function.projection.target_name().as_str(), "plan")?,
+            capacity = count.max(1),
+            token = function_token_symbol(projection, function.projection.id())?,
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn render(
@@ -335,7 +434,7 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
         }
         render_links(output, projection, model, prefix, &handle_step)?;
     }
-    Ok(())
+    render_functions(output, projection, prefix)
 }
 
 /// `<m>_view_to_json`: a read model printed as TypeDB's `fetch { $x.* }`

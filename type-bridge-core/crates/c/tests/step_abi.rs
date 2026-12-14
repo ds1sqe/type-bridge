@@ -385,6 +385,12 @@ unsafe extern "C" {
         thing: u32,
         out: *mut u32,
     ) -> TypeBridgeStatus;
+    fn type_bridge_plan_integer_64_step_function(
+        b: *mut Builder,
+        function: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        arguments: *const u32,
+        count: usize,
+    ) -> TypeBridgePlanInteger64;
     fn type_bridge_plan_step_thing_key(
         b: *mut Builder,
         ty: u32,
@@ -903,6 +909,100 @@ fn c_step_reduce_groups_by_a_thing_and_sorts_by_none() {
         assert!(bytes.is_null());
         assert_eq!(take_code(diagnostics), "query_plan_step_thing_value");
     }
+}
+
+/// A scalar schema function over a thing and a scalar is TypeQL's call
+/// in the match, nested in its own argument too; a token of another kind
+/// is refused when the statement is built.
+#[test]
+fn c_step_function_calls_a_schema_function_by_its_token() {
+    let source = format!(
+        "{}functions:
+  stock-at-least:
+    parameters:
+      - {{ name: item, type: item }}
+      - {{ name: minimum, type: integer }}
+    returns: {{ scalar: integer }}
+    body:
+      typeql: |-
+        match
+          $item has stock $stock-attribute;
+          let $stock = $stock-attribute;
+          $stock >= $minimum;
+        return first $stock;
+",
+        purchase_package::keyed_source()
+    );
+    let fixture = purchase_package::package_from_source(&source, PREFIX);
+    let package = OpenPackage::new(&fixture);
+    let function = token(
+        &fixture.projection,
+        ProjectedTokenIdentity::Function(
+            type_bridge_contract::id::FunctionId::new("stock-at-least").unwrap(),
+        ),
+    );
+    // Items whose stock the function admits from `minimum`, called through
+    // `function`, once or nested in its own argument.
+    let explained = |function: &type_bridge_c::TypeBridgeProjectedTokenV1, nested: bool| {
+        let p = step_plan(&package);
+        // SAFETY (every call below): a live builder, a readable token and
+        // id arrays, and one writable output slot per id.
+        unsafe {
+            let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, p.ty("item"), out));
+            // Admit the model first: a recorded refusal fails later admissions.
+            let stock = type_bridge_plan_integer_64_step_field(p.0, item, p.owns("item", "stock"));
+            let call = |minimum: TypeBridgePlanInteger64| {
+                let thing = p.id(|b, out| type_bridge_plan_step_thing_value(b, item, out));
+                let minimum =
+                    p.id(|b, out| type_bridge_plan_integer_64_step_value(b, minimum, out));
+                type_bridge_plan_integer_64_step_function(
+                    p.0,
+                    function,
+                    [thing, minimum].as_ptr(),
+                    2,
+                )
+            };
+            let mut admitted = call(type_bridge_plan_integer_64_literal(3));
+            if nested {
+                admitted = call(admitted);
+            }
+            let chosen = p.id(|b, out| {
+                let condition = type_bridge_plan_integer_64_le(stock, admitted);
+                type_bridge_plan_step_thing_and(b, item, condition, out)
+            });
+            let rows = p.step(|b, out| type_bridge_plan_step_of(b, chosen, out));
+            let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+            match type_bridge_plan_step_explain(
+                p.0,
+                &rows,
+                1,
+                STEP_ROWS,
+                &mut bytes,
+                &mut diagnostics,
+            ) {
+                TypeBridgeStatus::Ok => Ok(take_bytes(bytes)),
+                _ => Err(take_code(diagnostics)),
+            }
+        }
+    };
+    let once = explained(&function, false).unwrap();
+    let statement = once.split("\n\n").next().unwrap();
+    assert_eq!(
+        statement.matches("stock-at-least($item, ").count(),
+        1,
+        "{statement}"
+    );
+    let nested = explained(&function, true).unwrap();
+    let statement = nested.split("\n\n").next().unwrap();
+    assert_eq!(
+        statement.matches("stock-at-least($item, ").count(),
+        2,
+        "{statement}"
+    );
+    assert_eq!(
+        explained(&item_model_token(&fixture), false),
+        Err("c_projected_token_layout_invalid".to_owned())
+    );
 }
 
 #[test]

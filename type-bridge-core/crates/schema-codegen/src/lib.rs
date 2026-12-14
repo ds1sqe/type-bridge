@@ -31,6 +31,18 @@ use type_bridge_schema::{
     ResolvedSchema, VerifiedSchemaAuthority, encode_schema_authority, project,
 };
 
+/// The domain of a function that returns one required scalar: the
+/// functions a step expression calls, in the Rust and C step layers.
+pub(crate) fn required_scalar_result(returns: &FunctionReturnProjection) -> Option<ValueTypeTag> {
+    let FunctionReturnProjection::Scalar(element) = returns else {
+        return None;
+    };
+    match element.type_ref() {
+        ProjectedTypeRef::Scalar(domain) if !element.optional() => Some(*domain),
+        _ => None,
+    }
+}
+
 /// Verify that a runtime projection carries the exact feature-selected
 /// handler and fixed-resource evidence emitted for its binding target.
 ///

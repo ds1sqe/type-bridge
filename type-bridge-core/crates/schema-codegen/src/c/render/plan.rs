@@ -35,7 +35,11 @@ fn domain(
     projection: &RuntimeProjection,
     field: &FieldTokenProjection,
 ) -> Result<&'static str, Diagnostic> {
-    Ok(match query::field_domain(projection, field)? {
+    Ok(domain_name(query::field_domain(projection, field)?))
+}
+/// The runtime's name of a domain: `tb_<name>_t`, `type_bridge_plan_<name>_*`.
+fn domain_name(domain: ValueTypeTag) -> &'static str {
+    match domain {
         ValueTypeTag::Boolean => "bool",
         ValueTypeTag::Long => "integer_64",
         ValueTypeTag::Double => "double_64",
@@ -46,7 +50,7 @@ fn domain(
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
         ValueTypeTag::Vector { .. } => "vector",
-    })
+    }
 }
 fn vector(
     projection: &RuntimeProjection,

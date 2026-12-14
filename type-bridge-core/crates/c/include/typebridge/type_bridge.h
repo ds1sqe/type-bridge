@@ -2741,6 +2741,52 @@ type_bridge_plan_duration_step_value(type_bridge_plan_builder_t *builder,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_vector_step_value(type_bridge_plan_builder_t *builder, tb_vector_t value,
                                    uint32_t *out_value);
+/* A *_step_function call gives a scalar schema function's result as a
+ * typed carrier, as TypeQL's `let $v = f(...)`: `function` is the function's
+ * generated token, `arguments` its `count` step value ids in parameter
+ * order (a thing's from type_bridge_plan_step_thing_value, a scalar's from
+ * *_step_value). The generated <function>_plan wrappers spell it. A null
+ * plan poisons; a bad token or id is kept on the plan. */
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_function(type_bridge_plan_builder_t *builder,
+                                          const type_bridge_projected_token_v1_t *function,
+                                          const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_function(type_bridge_plan_builder_t *builder,
+                                         const type_bridge_projected_token_v1_t *function,
+                                         const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_function(type_bridge_plan_builder_t *builder,
+                                    const type_bridge_projected_token_v1_t *function,
+                                    const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_function(type_bridge_plan_builder_t *builder,
+                                      const type_bridge_projected_token_v1_t *function,
+                                      const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_function(type_bridge_plan_builder_t *builder,
+                                    const type_bridge_projected_token_v1_t *function,
+                                    const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_function(type_bridge_plan_builder_t *builder,
+                                        const type_bridge_projected_token_v1_t *function,
+                                        const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_function(type_bridge_plan_builder_t *builder,
+                                           const type_bridge_projected_token_v1_t *function,
+                                           const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_function(type_bridge_plan_builder_t *builder,
+                                       const type_bridge_projected_token_v1_t *function,
+                                       const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_function(type_bridge_plan_builder_t *builder,
+                                        const type_bridge_projected_token_v1_t *function,
+                                        const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_function(type_bridge_plan_builder_t *builder,
+                                      const type_bridge_projected_token_v1_t *function,
+                                      const uint32_t *arguments, size_t count);
 
 /* Conditions, as typed conditions over step values (a null plan or an
  * invalid argument poisons; content failures stay on the plan). has takes

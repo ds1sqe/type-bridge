@@ -17,6 +17,7 @@ use type_bridge_contract::value::{Cardinality, ValueTypeTag};
 use crate::{
     EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
     documentation_annotation, model_documentation, projection_uses_ordered_collections,
+    required_scalar_result,
 };
 
 macro_rules! canonical_text {
@@ -1764,16 +1765,6 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
         );
     }
     Ok(output)
-}
-
-pub(super) fn required_scalar_result(returns: &FunctionReturnProjection) -> Option<ValueTypeTag> {
-    let FunctionReturnProjection::Scalar(element) = returns else {
-        return None;
-    };
-    match element.type_ref() {
-        ProjectedTypeRef::Scalar(domain) if !element.optional() => Some(*domain),
-        _ => None,
-    }
 }
 
 fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
