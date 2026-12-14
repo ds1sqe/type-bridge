@@ -301,14 +301,10 @@ fn hydrated_observations(
 ) -> Result<Hydrated, Box<dyn std::error::Error>> {
     // A missing required member is refused when the value is encoded.
     let missing = SCHEMA.encode_create(Robot::new().robot_id(7)).unwrap_err();
-    assert_eq!(missing.code(), "missing_required_member");
-    assert!(
-        matches!(
-            missing.path().last(),
-            Some(type_bridge::ErrorPathSegment::Field(name)
-                | type_bridge::ErrorPathSegment::Identifier(name)) if name.ends_with("val_constrained")
-        ),
-        "{missing:?}"
+    assert_eq!(missing.code(), "missing_required_field");
+    assert_eq!(
+        format!("{:?}", missing.path()),
+        r#"[Identifier("entity:robot"), Identifier("robot:val_constrained")]"#
     );
 
     let mut store = Store::default();
@@ -471,7 +467,7 @@ fn constraint_observation(
         &mut families,
         "allowed_values",
         Nickname::new("Grace"),
-        &["values_violation"],
+        &["values_constraint_violation"],
     );
     rejected(
         &mut families,
@@ -659,8 +655,8 @@ fn constraint_observation(
     assert_eq!(range_error.code(), "range_constraint_violation");
     assert_eq!(
         range_error.field(),
-        "type",
-        "generated validation retains the typed diagnostic root"
+        "attribute:val_constrained",
+        "generated validation answers the core's typed path"
     );
     assert!(
         scalar_duplicate.field().contains("aliases[1]"),

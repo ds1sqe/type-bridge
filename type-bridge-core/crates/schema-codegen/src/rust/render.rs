@@ -461,6 +461,11 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
             let mtype = &member.value;
             let token = member.token.as_deref().unwrap_or(mname);
             let source = if member.is_role { "roles" } else { "fields" };
+            let missing = if member.is_role {
+                "MISSING_REQUIRED_ROLE"
+            } else {
+                "MISSING_REQUIRED_FIELD"
+            };
             let duplicate = if member.is_role {
                 "type_bridge::ErrorCode::DUPLICATE_ROLE_EVIDENCE"
             } else {
@@ -480,7 +485,7 @@ fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String
                 (ProjectedContainer::Scalar, true) => {
                     let _ = writeln!(
                         decode_members,
-                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::MISSING_REQUIRED_MEMBER))?; if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate})); }} let __tb_item = &__tb_values[0]; {materialize} }};"
+                        "    let {mname} = {{ let __tb_values = __tb_value.{source}().iter().find(|(__tb_token, _)| __tb_token.as_str() == {token:?}).map(|(_, __tb_values)| __tb_values.as_slice()).ok_or_else(|| ValidationError::new(__tb_path.join({mname:?}).path(), type_bridge::ErrorCode::{missing}))?; if __tb_values.len() != 1 {{ return Err(ValidationError::new(__tb_path.join({mname:?}).path(), {duplicate})); }} let __tb_item = &__tb_values[0]; {materialize} }};"
                     );
                 }
                 (ProjectedContainer::Scalar, false) => {
@@ -642,16 +647,15 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 .value_type()
                 .ok_or_else(|| facet_error("attribute has no value type"))?;
             let scalar_t = scalar_type(value_type);
+            // A wrapper's refusal names its attribute, as the core does.
+            let path = format!("&ValidationPath::root().join({:?})", type_path(id));
             let canonical_check = if value_type == ValueTypeTag::String {
-                "    validate_canonical_string(&value, &ValidationPath::root().join(\"value\"))?;\n"
+                format!("    validate_canonical_string(&value, {path})?;\n")
             } else {
-                ""
+                String::new()
             };
-            let checks = render_annotation_checks(
-                "value",
-                "&ValidationPath::root().join(\"value\")",
-                model.declaration().value_annotations(),
-            );
+            let checks =
+                render_annotation_checks("value", &path, model.declaration().value_annotations());
             let _ = writeln!(
                 output,
                 "#[derive(Clone, Debug, PartialEq)]\npub struct {name} {{\n  value: {scalar_t},\n}}\n\nimpl {name} {{\n  pub fn new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    let value = value.into();\n{canonical_check}{checks}    Ok(Self {{ value }})\n  }}\n\n  pub fn try_new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    Self::new(value)\n  }}\n\n  #[must_use]\n  pub fn value(&self) -> &{scalar_t} {{\n    &self.value\n  }}\n}}\n\nimpl IntoEncodedScalar for {name} {{\n  fn into_encoded_scalar(&self) -> EncodedScalar {{\n    self.value.clone().into_encoded_scalar()\n  }}\n}}\n"
@@ -2208,6 +2212,39 @@ fn render_record(
     output.push_str("}\n\n");
 }
 
+/// A type as the core's diagnostics name it: `entity:person`.
+pub(super) fn type_path(id: &TypeId) -> String {
+    let kind = match id.kind() {
+        TypeKind::Entity => "entity",
+        TypeKind::Relation => "relation",
+        TypeKind::Attribute => "attribute",
+        TypeKind::Struct => "struct",
+    };
+    format!("{kind}:{}", id.label().as_str())
+}
+
+/// A field of `model` as the core's diagnostics name it, with the
+/// instance's own type as owner: `entity:person.person:nickname`.
+pub(super) fn field_path(model: &TypeId, owns: &OwnsFactId) -> String {
+    format!(
+        "{}.{}:{}",
+        type_path(model),
+        model.label().as_str(),
+        owns.attribute().label().as_str()
+    )
+}
+
+/// A role of `model` as the core's diagnostics name it:
+/// `relation:employment.employment:employee`.
+pub(super) fn role_path(model: &TypeId, role: &RoleId) -> String {
+    format!(
+        "{}.{}:{}",
+        type_path(model),
+        role.declaring_relation().as_str(),
+        role.label().as_str()
+    )
+}
+
 fn render_create_validation_checks(model: &ModelProjection) -> Result<String, Diagnostic> {
     let mut output = String::new();
     for field in model.create().fields() {
@@ -2220,6 +2257,7 @@ fn render_create_validation_checks(model: &ModelProjection) -> Result<String, Di
             continue;
         }
         let name = token.target_name().as_str();
+        let path = field_path(model.id(), token.declaring_id());
         match (
             field.multiplicity().container(),
             field.multiplicity().required(),
@@ -2232,7 +2270,7 @@ fn render_create_validation_checks(model: &ModelProjection) -> Result<String, Di
                 );
                 let _ = writeln!(
                     output,
-                    "    {{\n      let __tb_member = &{name};\n      let __tb_path = ValidationPath::root().join({name:?});\n{checks}    }}"
+                    "    {{\n      let __tb_member = &{name};\n      let __tb_path = ValidationPath::root().join({path:?});\n{checks}    }}"
                 );
             }
             (ProjectedContainer::Scalar, false) => {
@@ -2243,7 +2281,7 @@ fn render_create_validation_checks(model: &ModelProjection) -> Result<String, Di
                 );
                 let _ = writeln!(
                     output,
-                    "    if let Some(__tb_member) = {name}.as_ref() {{\n      let __tb_path = ValidationPath::root().join({name:?});\n{checks}    }}"
+                    "    if let Some(__tb_member) = {name}.as_ref() {{\n      let __tb_path = ValidationPath::root().join({path:?});\n{checks}    }}"
                 );
             }
             (ProjectedContainer::Sequence, _) => {
@@ -2254,7 +2292,7 @@ fn render_create_validation_checks(model: &ModelProjection) -> Result<String, Di
                 );
                 let _ = writeln!(
                     output,
-                    "    for (__tb_index, __tb_member) in {name}.iter().enumerate() {{\n      let __tb_path = ValidationPath::root().join({name:?}).join_index(__tb_index);\n{checks}    }}"
+                    "    for (__tb_index, __tb_member) in {name}.iter().enumerate() {{\n      let __tb_path = ValidationPath::root().join({path:?}).join_index(__tb_index);\n{checks}    }}"
                 );
             }
         }

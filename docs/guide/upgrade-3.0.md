@@ -312,7 +312,7 @@ follow schema owns order, followed by required roles in ascending role ID
 order. When required scalar fields share a domain or required roles admit
 the same player, use the zero-argument constructor and named setters. Omitting
 a required setter is a compile error. Passing an empty list for a required
-field reports `missing_required_member` at that field before execution. Regenerate
+field reports `missing_required_field` at that field before execution. Regenerate
 old create-policy evidence on `rust_create_policy_requires_regeneration`.
 
 A setter takes a literal of its field's type, or a value read from a

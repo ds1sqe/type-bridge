@@ -1270,7 +1270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let error = Person::new().tag(vec![first.clone(), first.clone()]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.tag[1]");
+    assert_eq!(error.field(), "entity:person.person:tag[1]");
 
     let first_player = PersonRef::from_iid(type_bridge::Iid::new("0xa")?)?;
     let second_player = PersonRef::from_iid(type_bridge::Iid::new("0xb")?)?;
@@ -1285,7 +1285,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let error =
         Membership::new().participant(vec![first_player.clone(), first_player]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.participant[1].type");
+    assert_eq!(
+        error.field(),
+        "relation:membership.membership-base:participant[1].entity:person"
+    );
 
     // TypeDB has no ordered list write: a step write that sets an ordered
     // member is refused before IO, and one that leaves it unset is planned.
@@ -1311,7 +1314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let error = materialize_model_for_test::<Person>(&duplicate_field_row).unwrap_err();
     assert_eq!(error.code(), "stored_value_constraint_violation");
-    assert_eq!(error.field(), "type.tag[1]");
+    assert_eq!(error.field(), "entity:person.person:tag[1]");
 
     let duplicate_shape_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
@@ -1353,7 +1356,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let error = materialize_model_for_test::<Membership>(&duplicate_role_row).unwrap_err();
     assert_eq!(error.code(), "stored_value_constraint_violation");
-    assert_eq!(error.field(), "type.participant[1].type");
+    assert_eq!(
+        error.field(),
+        "relation:membership.membership-base:participant[1].entity:person"
+    );
 
     let accepted_role_row = HydratedRow::new(
         Membership::TYPE_ID_JSON,

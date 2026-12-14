@@ -171,8 +171,11 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
         .write(Person::insert("p3", Vec::<String>::new()))
         .await
         .expect_err("an empty required list is refused");
-    assert_eq!(refused.code().as_str(), "missing_required_member");
-    assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
+    assert_eq!(refused.code().as_str(), "missing_required_field");
+    assert_eq!(
+        format!("{:?}", refused.path()),
+        r#"[Identifier("entity:person"), Identifier("person:tag")]"#
+    );
     assert!(db.read(Person::get("p3")).await?.is_empty(), "nothing was sent");
 
     // A decimal's mean and median are decimals.
@@ -189,8 +192,11 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     // Calling every named setter completes the type even when a list is empty.
     let report = Report::insert().tag(Vec::<String>::new()).title("r1").subtitle("draft");
     let refused = report.explain().expect_err("a required list needs a value");
-    assert_eq!(refused.code().as_str(), "missing_required_member");
-    assert_eq!(format!("{:?}", refused.path()), r#"[Field("tag")]"#);
+    assert_eq!(refused.code().as_str(), "missing_required_field");
+    assert_eq!(
+        format!("{:?}", refused.path()),
+        r#"[Identifier("entity:report"), Identifier("report:tag")]"#
+    );
     let stored: Report = db.write(report.tag(["reviewed"]).one()).await?;
     assert_eq!(values(stored.tag(), |v| v.value()), ["reviewed"]);
 

@@ -156,8 +156,8 @@
               "anchors": [
                 "Attribute-value @regex, @range, and @values.",
                 "Owns-edge @range differs for the same attribute under two owners.",
-                "values_violation",
-                "regex_violation"
+                "values_constraint_violation",
+                "regex_constraint_violation"
               ]
             }
           ]

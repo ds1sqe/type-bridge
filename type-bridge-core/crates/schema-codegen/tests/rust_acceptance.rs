@@ -1858,7 +1858,7 @@ entities:
         .lines()
         .find(|line| {
             line.contains(
-                r#"Decimal::try_new("2").map_err(|__tb_error| prefix_validation_path(__tb_error, &ValidationPath::root().join("value")))?"#,
+                r#"Decimal::try_new("2").map_err(|__tb_error| prefix_validation_path(__tb_error, &ValidationPath::root().join("attribute:decimal_window")))?"#,
             )
         })
         .expect("attribute-value checked scalar literal uses its active value path");
@@ -1932,15 +1932,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Attribute-value @regex, @range, and @values.
     assert_eq!(AttributePattern::new("attr-good")?.value(), "attr-good");
     let err = AttributePattern::new("wrong").unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("regex_constraint_violation", "attribute:attribute_pattern")
+    );
 
     assert_eq!(DecimalWindow::new(Decimal::try_new("3")?)?.value().as_str(), "3");
     let err = DecimalWindow::new(Decimal::try_new("11")?).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "attribute:decimal_window")
+    );
 
     assert_eq!(*AttributeChoice::new(4i64)?.value(), 4);
     let err = AttributeChoice::new(3i64).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "attribute:attribute_choice")
+    );
 
     // Exact-bit signed zero identity is distinct, while generated @values uses semantic equality.
     let negative_zero = CanonicalDouble::try_new(-0.0)?;
@@ -1954,13 +1963,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "P1D"
     );
     let err = DurationChoice::new(Duration::try_new("P3D")?).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "attribute:duration_choice")
+    );
 
     // Owns-edge @range differs for the same attribute under two owners.
     let score_30 = SharedScore::new(30i64)?;
     assert!(AlphaOwner::new(score_30.clone()).build().is_ok());
     let err = BetaOwner::new(score_30.clone()).build().unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "shared_score"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "entity:beta_owner.beta_owner:shared_score")
+    );
     assert!(BetaOwner::new(SharedScore::new(75i64)?).build().is_ok());
     assert!(AlphaOwner::new(SharedScore::new(75i64)?).build().is_err());
 
@@ -1970,20 +1985,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let inherited = InheritedScore::new(25i64)?;
     let encoded = ChildOwner::new(inherited.clone()).into_encoded_create()?;
     assert!(encoded.fields()[0].0.contains("base_owner"));
+    // Its refusal names the instance's own type, as TypeDB does.
     let err = ChildOwner::new(InheritedScore::new(7i64)?).build().unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "inherited_score"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "entity:child_owner.child_owner:inherited_score")
+    );
 
     // Owns-edge @regex preserves a dynamic sequence index.
     let edge_ok = EdgeText::new("edge-good")?;
     let edge_bad = EdgeText::new("bad")?;
     assert!(EdgeRegexOwner::new(vec![edge_ok.clone()]).build().is_ok());
     let err = EdgeRegexOwner::new(vec![edge_ok.clone(), edge_bad.clone()]).build().unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("regex_constraint_violation", "entity:edge_regex_owner.edge_regex_owner:edge_text[1]")
+    );
 
     // Owns-edge @values.
     assert!(EdgeValuesOwner::new(EdgeChoice::new(7i64)?).build().is_ok());
     let err = EdgeValuesOwner::new(EdgeChoice::new(8i64)?).build().unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "edge_choice"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "entity:edge_values_owner.edge_values_owner:edge_choice")
+    );
 
     // UTC semantic ordering: spelling sorts below 04:00Z, instant is 05:30Z and in range.
     let timezone = TimezoneValue::new(DateTimeTz::try_new(
@@ -2019,7 +2044,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRegexOwner>(&attribute_regex_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "attribute_pattern"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_constraint_violation", "attribute_pattern"));
 
     let attribute_range_row = HydratedRow::new(
         AttributeRangeOwner::TYPE_ID_JSON,
@@ -2031,7 +2056,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRangeOwner>(&attribute_range_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "decimal_window"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_constraint_violation", "decimal_window"));
 
     let attribute_values_row = HydratedRow::new(
         AttributeValuesOwner::TYPE_ID_JSON,
@@ -2043,7 +2068,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AttributeValuesOwner>(&attribute_values_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "attribute_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_constraint_violation", "attribute_choice"));
 
     // Owns-edge materialization checks use the same descriptors and current field/index paths.
     let edge_regex_row = HydratedRow::new(
@@ -2059,7 +2084,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<EdgeRegexOwner>(&edge_regex_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_constraint_violation", "edge_text[1]"));
     let edge_regex_domain_row = HydratedRow::new(
         EdgeRegexOwner::TYPE_ID_JSON,
         "0xa104".to_owned(),
@@ -2085,7 +2110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<AlphaOwner>(&alpha_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("range_violation", "shared_score"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_constraint_violation", "shared_score"));
 
     let edge_values_row = HydratedRow::new(
         EdgeValuesOwner::TYPE_ID_JSON,
@@ -2097,7 +2122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<EdgeValuesOwner>(&edge_values_row).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("values_violation", "edge_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_constraint_violation", "edge_choice"));
 
     let child_row = HydratedRow::new(
         ChildOwner::TYPE_ID_JSON,
@@ -2122,7 +2147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let err = materialize_model_for_test::<ChildOwner>(&inherited_failure_row).unwrap_err();
     assert_eq!(
         (err.code().as_str(), err.field()),
-        ("range_violation", "inherited_score")
+        ("range_constraint_violation", "inherited_score")
     );
 
     let timezone_row = HydratedRow::new(
@@ -2143,7 +2168,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An unannotated generated string attribute still enforces canonical byte size.
     let oversized = "x".repeat(1024 * 1024 + 1);
     let err = PlainText::new(oversized.clone()).unwrap_err();
-    assert_eq!((err.code().as_str(), err.field()), ("string_limit_exceeded", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("string_limit_exceeded", "attribute:plain_text")
+    );
     let oversized_row = HydratedRow::new(
         TextOwner::TYPE_ID_JSON,
         "0xa10a".to_owned(),
@@ -2333,7 +2361,11 @@ plays:
     let read_rs = std::str::from_utf8(pkg.files().get("src/read.rs").unwrap()).unwrap();
     let reference_rs = std::str::from_utf8(pkg.files().get("src/reference.rs").unwrap()).unwrap();
     assert!(create_rs.contains("let __tb_member = &path;"));
-    assert!(create_rs.contains("let __tb_path = ValidationPath::root().join(\"path\");"));
+    assert!(
+        create_rs.contains(
+            "let __tb_path = ValidationPath::root().join(\"entity:person.person:path\");"
+        )
+    );
     assert!(read_rs.contains("fn materialize(__tb_row: &HydratedRow"));
     assert!(reference_rs.contains("fn __tb_from_player(__tb_player: &HydratedPlayer"));
     assert!(reference_rs.contains("let mut __tb_seen_keys"));
@@ -2373,7 +2405,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = Person::new(path).into_encoded_create()?;
     assert_eq!(encoded.fields().len(), 1);
     let error = Person::new(Path::new("not-x")?).build().unwrap_err();
-    assert_eq!((error.code().as_str(), error.field()), ("regex_violation", "path"));
+    assert_eq!(
+        (error.code().as_str(), error.field()),
+        ("regex_constraint_violation", "entity:person.person:path")
+    );
 
     let player = Player::new("player-key")?;
     let seen_keys = SeenKeys::new("seen-key")?;

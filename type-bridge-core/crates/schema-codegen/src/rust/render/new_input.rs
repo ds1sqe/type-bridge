@@ -5,8 +5,8 @@ struct Slot<'a> {
     member: &'a Member,
     domain: String,
     players: Option<String>,
-    /// A field's diagnostic path: its declaring owner, then the field, as a
-    /// step write names it (`entity:person.person:score`).
+    /// The member's diagnostic path: the model's own type, then the field
+    /// or role, as the core names it (`entity:person.person:score`).
     path: String,
 }
 
@@ -45,20 +45,11 @@ pub(super) fn render(
     for (member, field) in fields.iter().zip(model.create().fields()) {
         let domain = super::super::plan::scalar(projection, field.token())?;
         let declared = model.query_tokens().fields()[field.token()].declaring_id();
-        let owner = declared.owner();
-        let kind = match owner.kind() {
-            TypeKind::Relation => "relation",
-            _ => "entity",
-        };
         slots.push(Slot {
             member,
             domain: domain.to_owned(),
             players: None,
-            path: format!(
-                "{kind}:{0}.{0}:{1}",
-                owner.label().as_str(),
-                declared.attribute().label().as_str()
-            ),
+            path: super::field_path(model.id(), declared),
         });
     }
     for (member, id) in roles.iter().zip(model.create().roles().keys()) {
@@ -68,7 +59,7 @@ pub(super) fn render(
             member,
             domain: member.value.clone(),
             players: Some(players.to_owned()),
-            path: member.name.clone(),
+            path: super::role_path(model.id(), token.role()),
         });
     }
     let mut required_domains = BTreeSet::new();
@@ -221,36 +212,51 @@ pub(super) fn render(
         let field = &s.member.name;
         let wrapper = &s.member.value;
         let mut val = format!("self.{field}");
+        let path = &s.path;
         if s.member.required {
+            let code = if s.players.is_some() {
+                "MISSING_REQUIRED_ROLE"
+            } else {
+                "MISSING_REQUIRED_FIELD"
+            };
             val.push_str(&format!(
-                ".ok_or_else(|| ValidationError::new({field:?}, type_bridge::ErrorCode::MISSING_REQUIRED_MEMBER))?"
+                ".ok_or_else(|| ValidationError::new({path:?}, type_bridge::ErrorCode::{code}))?"
             ));
         }
         if !s.member.required && s.member.container == ProjectedContainer::Sequence {
             val.push_str(".unwrap_or_default()");
         }
         if s.players.is_none() {
-            // A non-finite double is refused at its field, named as a step
-            // write names it.
-            let path = &s.path;
-            let double = |v: &str| {
-                format!(
-                    "CanonicalDouble::try_new({v}).map_err(|e| prefix_validation_path(e, &ValidationPath::root().join({path:?})))"
-                )
-            };
+            // A refused value is named at its field, as the core names it.
+            let at_field =
+                format!("|e| prefix_validation_path(e, &ValidationPath::root().join({path:?}))");
             let make = if s.domain == "f64" {
-                format!("|v| {}.and_then({wrapper}::new)", double("v"))
+                format!(
+                    "|v| CanonicalDouble::try_new(v).and_then({wrapper}::new).map_err({at_field})"
+                )
             } else {
-                format!("{wrapper}::new")
+                format!("|v| {wrapper}::new(v).map_err({at_field})")
             };
             val = if s.member.container == ProjectedContainer::Sequence {
-                format!("{val}.into_iter().map({make}).collect::<Result<Vec<_>,_>>()?")
+                let at_item = "|e| prefix_validation_path(e, &ValidationPath::root().join(__tb_path).join_index(i))";
+                let item = if s.domain == "f64" {
+                    format!(
+                        "CanonicalDouble::try_new(v).and_then({wrapper}::new).map_err({at_item})"
+                    )
+                } else {
+                    format!("{wrapper}::new(v).map_err({at_item})")
+                };
+                format!(
+                    "{{ let __tb_path = {path:?}; {val}.into_iter().enumerate().map(|(i, v)| {item}).collect::<Result<Vec<_>,_>>()? }}"
+                )
             } else if !s.member.required {
                 format!("{val}.map({make}).transpose()?")
             } else if s.domain == "f64" {
-                format!("{wrapper}::new({}?)?", double(&val))
+                format!(
+                    "CanonicalDouble::try_new({val}).and_then({wrapper}::new).map_err({at_field})?"
+                )
             } else {
-                format!("{wrapper}::new({val})?")
+                format!("{wrapper}::new({val}).map_err({at_field})?")
             };
         }
         arguments.push(val);

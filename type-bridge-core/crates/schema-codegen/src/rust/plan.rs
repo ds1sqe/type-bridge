@@ -226,9 +226,13 @@ fn creates(
                         .target_name()
                         .as_str();
                     if field.multiplicity().required() {
+                        let path = super::render::field_path(
+                            model.id(),
+                            model.query_tokens().fields()[field.token()].declaring_id(),
+                        );
                         let _ = writeln!(
                             output,
-                            "values.{name}.map(recording::Scalar::into_plan_scalar).or_else(|| {{ p.missing_required_member({name:?}); None }}),"
+                            "values.{name}.map(recording::Scalar::into_plan_scalar).or_else(|| {{ p.missing_required(type_bridge::ErrorCode::MISSING_REQUIRED_FIELD, {path:?}); None }}),"
                         );
                     } else {
                         let _ = writeln!(
@@ -274,9 +278,13 @@ fn creates(
                 .as_str();
             if field.multiplicity().required() {
                 let token = field_name.to_ascii_uppercase();
+                let path = super::render::field_path(
+                    model.id(),
+                    model.query_tokens().fields()[field.token()].declaring_id(),
+                );
                 let _ = writeln!(
                     output,
-                    "if let Some(value) = values.{field_name} {{ created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), value); }} else {{ p.missing_required_member({field_name:?}); }}"
+                    "if let Some(value) = values.{field_name} {{ created.field::<{ty}>(p, {token_type}::{token}.owns_id_json(), value); }} else {{ p.missing_required(type_bridge::ErrorCode::MISSING_REQUIRED_FIELD, {path:?}); }}"
                 );
             } else {
                 let token = field_name.to_ascii_uppercase();
@@ -288,11 +296,15 @@ fn creates(
         }
         for (id, create) in model.create().roles() {
             let field = model.query_tokens().roles()[id].target_name().as_str();
+            let missing_role = format!(
+                "p.missing_required(type_bridge::ErrorCode::MISSING_REQUIRED_ROLE, {:?});",
+                super::render::role_path(model.id(), model.query_tokens().roles()[id].role())
+            );
             let token = field.to_ascii_uppercase();
             let statement = format!("created.player_reference(p, {token_type}::{token}, value);");
             if create.multiplicity().container() != ProjectedContainer::Scalar {
                 let missing = if create.multiplicity().required() {
-                    format!(" else {{ p.missing_required_member({field:?}); }}")
+                    format!(" else {{ {missing_role} }}")
                 } else {
                     String::new()
                 };
@@ -309,7 +321,7 @@ fn creates(
                 let token = field.to_ascii_uppercase();
                 let _ = writeln!(
                     output,
-                    "if let Some(value) = values.{field} {{ created.player_reference(p, {token_type}::{token}, value); }} else {{ p.missing_required_member({field:?}); }}"
+                    "if let Some(value) = values.{field} {{ created.player_reference(p, {token_type}::{token}, value); }} else {{ {missing_role} }}"
                 );
             }
         }

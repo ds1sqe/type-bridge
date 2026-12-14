@@ -905,13 +905,15 @@ pub fn validate_canonical_string(
     Ok(())
 }
 
-/// Prefix a nested validation failure with its generated parent path.
+/// Prefix a nested validation failure with its generated parent path. A
+/// wrapper's own refusal names its attribute; given for a field, it names
+/// the field instead.
 pub fn prefix_validation_path(
     err: ValidationError,
     parent_path: &ValidationPath,
 ) -> ValidationError {
     let sub_path = err.field();
-    let full_path = if sub_path.is_empty() || sub_path == "value" {
+    let full_path = if sub_path.is_empty() || sub_path.starts_with("attribute:") {
         parent_path.path()
     } else {
         format!("{}.{}", parent_path.path(), sub_path)
@@ -963,7 +965,7 @@ impl ConstraintDescriptor {
             if !re.is_match(s) {
                 return Err(ValidationError::new(
                     path.path(),
-                    crate::ErrorCode::REGEX_VIOLATION,
+                    crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
                 ));
             }
         }
@@ -993,7 +995,7 @@ impl ConstraintDescriptor {
             if !found {
                 return Err(ValidationError::new(
                     path.path(),
-                    crate::ErrorCode::VALUES_VIOLATION,
+                    crate::ErrorCode::VALUES_CONSTRAINT_VIOLATION,
                 ));
             }
         }
@@ -1007,7 +1009,7 @@ impl ConstraintDescriptor {
             if cmp == std::cmp::Ordering::Less {
                 return Err(ValidationError::new(
                     path.path(),
-                    crate::ErrorCode::RANGE_VIOLATION,
+                    crate::ErrorCode::RANGE_CONSTRAINT_VIOLATION,
                 ));
             }
         }
@@ -1021,7 +1023,7 @@ impl ConstraintDescriptor {
             if cmp == std::cmp::Ordering::Greater {
                 return Err(ValidationError::new(
                     path.path(),
-                    crate::ErrorCode::RANGE_VIOLATION,
+                    crate::ErrorCode::RANGE_CONSTRAINT_VIOLATION,
                 ));
             }
         }

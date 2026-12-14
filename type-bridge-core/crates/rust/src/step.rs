@@ -1402,17 +1402,20 @@ impl<M, C, V, R> Insert<M, C, V, R> {
     /// The value's fault, or the first required list with no values.
     fn fault(&self) -> Fault {
         match self.missing.first() {
-            Some((_, name)) => self.fault.clone().and(&Fault::of(
-                Diagnostic::new(
-                    ErrorCode::MISSING_REQUIRED_MEMBER,
-                    format!("the insert does not set its required member `{name}`"),
-                )
-                .at(
-                    type_bridge_contract::diagnostic::DiagnosticPathSegment::Field(
-                        (*name).to_owned(),
-                    ),
-                ),
-            )),
+            Some((_, path)) => {
+                let mut diagnostic = Diagnostic::new(
+                    ErrorCode::MISSING_REQUIRED_FIELD,
+                    format!("the insert does not set its required field `{path}`"),
+                );
+                for name in path.split('.') {
+                    diagnostic = diagnostic.at(
+                        type_bridge_contract::diagnostic::DiagnosticPathSegment::Identifier(
+                            name.to_owned(),
+                        ),
+                    );
+                }
+                self.fault.clone().and(&Fault::of(diagnostic))
+            }
             None => self.fault.clone(),
         }
     }
@@ -1448,7 +1451,8 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
         Self::build(fields, Vec::new(), fault, Vec::new())
     }
 
-    /// Register required list fields by identity JSON and generated name.
+    /// Register required list fields by identity JSON and path
+    /// (`entity:person.person:tag`).
     /// Explaining or staging the insert checks that each received a value.
     #[doc(hidden)]
     #[must_use]

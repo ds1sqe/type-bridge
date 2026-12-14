@@ -189,14 +189,12 @@ pub struct Recording<S: Schema> {
 }
 
 impl<S: Schema> Recording<S> {
+    /// A required field or role (`code`) left unset at `path`.
     #[doc(hidden)]
-    pub fn missing_required_member(&self, field: &'static str) {
+    pub fn missing_required(&self, code: crate::ErrorCode, path: &'static str) {
         self.inner.borrow_mut().error.get_or_insert_with(|| {
             crate::entity_codec::map_validation_error(
-                crate::__codegen::ValidationError::new(
-                    field,
-                    crate::ErrorCode::MISSING_REQUIRED_MEMBER,
-                ),
+                crate::__codegen::ValidationError::new(path, code),
                 ModelValidationPhase::Input,
             )
         });

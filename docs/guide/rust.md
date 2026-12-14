@@ -360,7 +360,7 @@ reduction, its steps in a plan and its plans on a database.
 
 Call every required setter on a named `insert` or `put` before using it as
 a step, column or plan. Omitting a required setter is a compile error.
-A required list given no values is refused with `missing_required_member`
+A required list given no values is refused with `missing_required_field`
 at that field before any I/O.
 
 For concrete entities with only scalar fields (including inherited fields),

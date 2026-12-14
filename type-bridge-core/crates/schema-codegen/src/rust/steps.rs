@@ -353,12 +353,22 @@ fn render_creates(
     };
     let unset = state_arg(&|_| "type_bridge::step::Unset".to_owned());
     // A required list can receive an empty iterator through either constructor.
-    let lists = members
+    let lists = model
+        .create()
+        .fields()
         .iter()
-        .filter(|member| {
-            member.required && member.sequence && matches!(member.kind, MemberKind::Field(_))
+        .filter(|field| {
+            field.multiplicity().required()
+                && field.multiplicity().container() != ProjectedContainer::Scalar
         })
-        .map(|member| format!("(Self::{}.owns_id_json(), {:?})", member.token, member.name))
+        .map(|field| {
+            let token = &tokens.fields()[field.token()];
+            format!(
+                "(Self::{}.owns_id_json(), {:?})",
+                token.target_name().as_str().to_ascii_uppercase(),
+                super::render::field_path(model.id(), token.declaring_id())
+            )
+        })
         .collect::<Vec<_>>();
     for (method, verb) in [("insert", "New"), ("put", "Put")] {
         let mut generics = Vec::new();

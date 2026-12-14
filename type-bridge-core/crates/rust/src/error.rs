@@ -279,26 +279,22 @@ impl Error {
         Self::coded(code, path, message, source)
     }
 
-    /// The generated validators' dotted field path: a core diagnostic's
-    /// path flattened as `type.tag[1]`, else this error's own names.
+    /// The generated validators' dotted path: this error's typed path,
+    /// spelled `entity:person.person:tag[1]`.
     pub(crate) fn generated_field_path(&self) -> String {
-        let flat: Vec<String> = match StdError::source(self)
+        let typed: Vec<ErrorPathSegment> = match StdError::source(self)
             .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
         {
-            Some(diagnostic) => diagnostic.path().iter().map(flatten_sdk_path).collect(),
-            None => self
-                .0
-                .path
-                .iter()
-                .filter_map(|segment| match segment {
-                    ErrorPathSegment::Index(index) => Some(format!("[{index}]")),
-                    ErrorPathSegment::Argument(name)
-                    | ErrorPathSegment::Field(name)
-                    | ErrorPathSegment::Identifier(name) => Some(name.clone()),
-                    _ => None,
-                })
-                .collect(),
+            Some(diagnostic) => diagnostic.path().iter().map(typed_sdk_path).collect(),
+            None => self.0.path.clone(),
         };
+        let flat = typed.into_iter().filter_map(|segment| match segment {
+            ErrorPathSegment::Index(index) => Some(format!("[{index}]")),
+            ErrorPathSegment::Argument(name)
+            | ErrorPathSegment::Field(name)
+            | ErrorPathSegment::Identifier(name) => Some(name),
+            _ => None,
+        });
         let mut path = String::new();
         for segment in flat {
             if !segment.starts_with('[') && !path.is_empty() {
@@ -614,30 +610,6 @@ impl StdError for Error {
     }
 }
 
-fn flatten_sdk_path(segment: &SdkDiagnosticPathSegment) -> String {
-    match segment {
-        SdkDiagnosticPathSegment::Argument(value) => value.as_str().to_owned(),
-        SdkDiagnosticPathSegment::Index(value) => format!("[{value}]"),
-        SdkDiagnosticPathSegment::Type(_) => "type".into(),
-        SdkDiagnosticPathSegment::Field(value) => value.attribute().label().as_str().to_owned(),
-        SdkDiagnosticPathSegment::Role(value) => value.label().as_str().to_owned(),
-        SdkDiagnosticPathSegment::Query(value) => value.as_str().to_owned(),
-        SdkDiagnosticPathSegment::QueryBinding(value) => format!("binding[{value}]"),
-        SdkDiagnosticPathSegment::QueryField { owner, name } => {
-            format!("{}.{}", owner.as_str(), name.as_str())
-        }
-        SdkDiagnosticPathSegment::QueryRole { owner, name } => {
-            format!("{}.{}", owner.as_str(), name.as_str())
-        }
-        SdkDiagnosticPathSegment::QueryRoleEdge(value) => format!("role_edge[{value}]"),
-        SdkDiagnosticPathSegment::QueryOutputSlot(value) => format!("output[{value}]"),
-        SdkDiagnosticPathSegment::QueryOutputName(value)
-        | SdkDiagnosticPathSegment::ContractField(value)
-        | SdkDiagnosticPathSegment::ContractIdentity(value) => value.as_str().to_owned(),
-        _ => "diagnostic".into(),
-    }
-}
-
 /// A type as a path names it: `entity:person`.
 fn type_identifier(type_id: &TypeId) -> String {
     let kind = match type_id.kind() {
@@ -715,12 +687,12 @@ fn typed_projected_batch_path(segment: &SdkDiagnosticPathSegment) -> ErrorPathSe
 
 fn append_generated_path_segment(path: &mut Vec<ErrorPathSegment>, segment: &str) {
     let Some(first_index) = segment.find('[') else {
-        path.push(ErrorPathSegment::Field(segment.to_owned()));
+        path.push(generated_name_segment(segment));
         return;
     };
     let mut parsed = Vec::new();
     if first_index > 0 {
-        parsed.push(ErrorPathSegment::Field(segment[..first_index].to_owned()));
+        parsed.push(generated_name_segment(&segment[..first_index]));
     }
     let mut remainder = &segment[first_index..];
     while remainder.starts_with('[') {
@@ -739,6 +711,16 @@ fn append_generated_path_segment(path: &mut Vec<ErrorPathSegment>, segment: &str
         path.push(ErrorPathSegment::Field(segment.to_owned()));
     } else {
         path.extend(parsed);
+    }
+}
+
+/// A schema identifier (`entity:person`, `person:tag`) is named as a core
+/// diagnostic names it; any other name is a generated member.
+fn generated_name_segment(name: &str) -> ErrorPathSegment {
+    if name.contains(':') {
+        ErrorPathSegment::Identifier(name.to_owned())
+    } else {
+        ErrorPathSegment::Field(name.to_owned())
     }
 }
 
