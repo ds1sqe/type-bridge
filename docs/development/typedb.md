@@ -29,10 +29,11 @@ share this check. To move an existing database, follow the
 | Node | 18+; primary lane 20 |
 | Public Rust SDK | Rust 1.88+ |
 
-CI and the local harness run on one server, 3.16. The one exception is the
-performance `released` comparison job, which runs on 3.14.0 until TypeDB
-3.16.0 is released: the released 2.3.x library it compares against cannot
-parse `3.16.0-rc0`. See [Performance](performance.md).
+CI, the local harness and the live SDK performance pipelines use TypeDB
+`3.16.0-rc0`. The separate [released-version comparison](performance.md#released-versions)
+still configures TypeDB 3.14.0, which head refuses at connect. Released
+2.3.x packages cannot parse `3.16.0-rc0`, so the comparison currently has
+no common server.
 
 `migration apply`, `migration verify`, `migration rollback --execute`, and
 `migration upgrade-profile` run on the workspace semantic profile

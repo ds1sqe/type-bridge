@@ -274,7 +274,7 @@
 
   // One bar chart per `release.<sdk>.<op>` metric: the newest point of each
   // series (a released version, or the head), every series of the SDK in
-  // every chart. A version without the op has no point and shows as a gap.
+  // every chart. A missing measurement shows as a gap.
   function comparisonSection(data) {
     const ids = Object.keys(data.metrics).filter((id) => data.metrics[id].family === "release");
     if (ids.length === 0) return { section: null, rows: [] };
@@ -298,7 +298,7 @@
         const track = el("span", { class: "perf-bar-track" });
         if (!point) {
           track.classList.add("perf-bar-gap");
-          return el("div", { class: "perf-bar-row", title: label + " has no call for this op" }, el("span", { class: "perf-bar-label", text: name }), track, el("span", { class: "perf-bar-value", text: "gap" }));
+          return el("div", { class: "perf-bar-row", title: label + " has no recorded timing for this operation" }, el("span", { class: "perf-bar-label", text: name }), track, el("span", { class: "perf-bar-value", text: "gap" }));
         }
         const fill = el("span", { class: "perf-bar-fill" });
         fill.style.width = (top > 0 ? (100 * point.value) / top : 0) + "%";
@@ -326,7 +326,7 @@
       el("h2", { text: "Released versions" }),
       el("p", {
         text:
-          "The same CRUD ops through each released package and the head, built from the commit, on one TypeDB 3.14.0. Each bar is the median call of the newest run of that version; shorter is faster. A gap means that version has no call for the op.",
+          "Each bar shows the median call time from the latest stored run for that version. Shorter is faster. The head bar may show an earlier commit. Current head requires TypeDB 3.16, and 2.3.x cannot parse 3.16.0-rc0. A gap means no timing was recorded for that operation.",
       }),
       sdkSelector(groups, "python"),
       ...groups.values(),

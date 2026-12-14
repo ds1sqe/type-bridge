@@ -64,16 +64,16 @@ subscriber at `INFO` sees them as ordinary spans.
 
 ## Live pipelines
 
-The `pipeline` job times the major pipelines through the Rust, Python, Node
-and C SDKs against a TypeDB 3.16 service container whose data lives on
-tmpfs, and the `binding` job times the offline binding ops of every SDK
-(see [Binding overhead](#binding-overhead)). Both build their drivers with
+The `pipeline` job measures the Rust, Python, Node and C SDKs against the
+same image as CI, `typedb/typedb:3.16.0-rc0`, with data on tmpfs. The
+`binding` job measures [binding overhead](#binding-overhead) offline.
+Both build their drivers with
 `python -m perf.drivers.build --out DIR` (Linux), which builds each binding
 with `perf-stages` and copies its artifact into `DIR` right after its build,
 so a later default build in the same target directory cannot replace what a
 driver loads. The /perf/ stage breakdown shows one SDK at a time, Rust
-first. Both jobs run
-on master pushes, schedule and dispatch; pull requests skip them, since a
+first. Both jobs run after successful master push CI runs, on published
+releases, nightly and on manual dispatch. Pull requests skip them because a
 base-versus-head run needs two release builds and wall times on shared
 runners sit above the comparison noise threshold.
 
@@ -255,21 +255,29 @@ than Rust's records 0 overhead; the converter prints the signed difference.
 
 ## Released versions
 
+**The comparison currently has no common TypeDB server.** The `released`
+job configures TypeDB 3.14.0 for every matrix entry. Head refuses that
+server at connect. Switching all entries to `3.16.0-rc0` would fail for
+released 2.3.x packages, which cannot parse the pre-release suffix.
+Sharing the `typedb-3.13.6/v1` semantic profile does not make their
+connection requirements compatible.
+
+`versions` and `released` run nightly, on manual dispatch and on published
+releases. A failed matrix entry prevents `store` from saving **any** results
+from that workflow run, including successful pipeline measurements.
+Runs triggered by successful master push CI skip both comparison jobs
+and can still update history.
+
 `python -m perf.harness.released` runs one Python release through the same
 six CRUD ops as every other compared version: `insert_one`, `fetch_by_key`
 (one of 1,000 seeded items), `fetch_filtered` (stock of at least 900, 100
-items), `update`, `delete` and `batch_insert_1k`. The compared versions are
-the newest patch of every line from 2.3 that PyPI and npm both serve (today
-2.3.3) and `head`, on one TypeDB 3.14.0 at semantic profile
-`typedb-3.13.6/v1`, which all of them accept. This comparison is the one
-job not on the tested server 3.16: the released 2.3.x library cannot parse
-`3.16.0-rc0`, so it moves to 3.16.0 once TypeDB releases it. Lines before 2.3
-need the
-TypeDB 3.12 server that `head` refuses, so they share no server with it; the
-harness still runs them on such a server when named explicitly.
-`python -m perf.harness.versions` prints that list. A release is installed from
-PyPI into its own venv under the run's temp directory; `head` installs this
-tree with a plain (no `perf-stages`) `type-bridge-core` wheel.
+items), `update`, `delete` and `batch_insert_1k`. The `versions` job runs
+`python -m perf.harness.versions` to select the newest stable patch of each
+line from 2.3 available on both PyPI and npm, plus `head`. On a release,
+`--require` waits for both registries to serve the tagged version. The
+Python harness installs each release from PyPI into its own temporary
+environment. For `head` it installs this tree with a plain
+`type-bridge-core` wheel built without `perf-stages`.
 
 The workload in `perf/released/python/workload.py` measures the same manager
 API across versions. On head it uses the private compatibility package: `Item.manager(db)` on a `type_bridge.Database`, with
@@ -292,17 +300,18 @@ the timed calls are the generated managers'; 2.0.2's are the hand-written
 managers' own paths. The comparison is of the API an application of each
 version calls, not of one internal code path.
 
+To run the Python release workload for head alone, use a running TypeDB
+`3.16.0-rc0` server on the default ports. The `--typedb` argument records
+the server version in the result. Set `TYPEDB_ADDRESS` and
+`TYPEDB_HTTP_PORT` to select a different endpoint.
+
 ```bash
-docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.14.0
 (cd type-bridge-core && uvx --from maturin==1.14.1 maturin build --release \
   -o ../tmp/perf/core-wheel)
-for version in 2.3.3 head; do
-  TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
-    --version $version --typedb 3.14.0 --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
-    --out tmp/perf/release-python-$version.json
-done
-docker rm -f -v perf-typedb
+TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
+  --version head --typedb 3.16.0-rc0 \
+  --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
+  --out tmp/perf/release-python-head.json
 ```
 
 Each op becomes `release.python.<op>` (family `release`, ns: the median
@@ -315,15 +324,10 @@ fetching the instance that `update` and `delete` take is not.
 `@type-bridge/node` (`release.node.<op>`, generated managers only); ops a
 version has no call for get no metric.
 
-The workflow's `versions` job picks the compared versions from the
-registries and the `released` job runs each with both SDKs, against a TypeDB
-3.14.0 service on tmpfs, nightly, on manual runs and when a GitHub release is
-published. A release run passes its tag to `--require`, which polls PyPI and
-npm until both serve that version, so the new release joins the comparison
-with no edit. The `store` job appends the results, and the docs site
-redeploys after the run. The perf page draws one bar chart per
-`release.<sdk>.<op>` metric, a bar per version beside the head, and a gap
-where a version has no call for the op.
+The perf page draws one bar chart per `release.<sdk>.<op>` metric. Each
+bar shows the newest stored median for its series. Check the commit and
+date on the bar before interpreting a `head` result. A gap means the
+series has no recorded measurement for that operation.
 
 ## Run the Python binding benchmarks locally
 
@@ -348,9 +352,10 @@ to one `perf.harness.micro` call, so they share one result file.
 
 ## Where history lives
 
-Results from master pushes, published releases, the nightly schedule and
-manual dispatch are appended to the orphan branch `perf-data` by the workflow's `store` job.
-Pull requests never write history.
+The `store` job appends results to the orphan branch `perf-data` only when
+no producer failed or was cancelled. See [Released versions](#released-versions)
+for the current limitation on release, nightly and manual runs. Pull
+requests never write history.
 
 ```text
 runs/<YYYY-MM-DD>/<sha>-<trigger>.json   one result per UTC day, commit and trigger
@@ -358,9 +363,9 @@ runs/<YYYY-MM-DD>/<sha>-release-matrix-<sdk>-<series>.json
 index.json                               per-metric series, rebuilt on store
 ```
 
-A `release-matrix` result measures one package, and one workflow run
-measures eight, so its identity adds the SDK of its `release.<sdk>.` ids
-and the series: `head` when `run.source` is `tree`, otherwise
+A `release-matrix` result measures one package. Its identity includes
+the SDK from its `release.<sdk>.` ids and the series, which is
+`head` when `run.source` is `tree`, otherwise
 `run.version`. The head keeps the project version as `run.version`, so it
 never merges with a release of the same number. Its index points carry
 that `series`, and release runs never become the page's latest run or add
@@ -369,8 +374,8 @@ to its version list.
 Results with the same day, commit and trigger are merged into one file: an
 incoming metric replaces the stored one with its id and other metrics are
 kept, so every producer of a workflow run lands in one file and a same-day
-re-run replaces only its own metrics. Nightly runs of an unchanged master
-therefore add one point per day. Only pull request runs cancel each other;
+re-run replaces only its own metrics. Successful nightly runs of an unchanged
+master therefore add one point per day. Only pull request runs cancel each other;
 every master push, nightly and dispatch run has its own concurrency group, so
 none is dropped while it waits. The `store` job has no concurrency group
 (GitHub cancels all but one pending job per group): concurrent stores retry
