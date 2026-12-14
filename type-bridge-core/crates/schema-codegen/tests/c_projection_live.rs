@@ -1630,8 +1630,6 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .parent()
         .expect("native C library has a parent directory");
     let mut compile_command = Command::new(compiler);
-    // consumer.c defines the legacy authoring layers for itself only;
-    // consumer_steps.c includes the step layer.
     compile_command.args([
         "-std=c17",
         "-O2",

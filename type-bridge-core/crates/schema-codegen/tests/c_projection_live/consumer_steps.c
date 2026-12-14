@@ -19,6 +19,10 @@ int sdk_steps_temporal_replacement(const type_bridge_database_t *database);
 int sdk_steps_crud_setup(const type_bridge_database_t *database);
 int sdk_steps_queries(const type_bridge_schema_package_t *package);
 int sdk_steps_crud_finish(void);
+#ifdef TYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC
+int sdk_steps_serialization(const type_bridge_schema_package_t *package,
+                            const type_bridge_database_t *database);
+#endif
 
 static void plan_mark(const char *name) {
   const char *path = getenv("TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL");
@@ -1826,23 +1830,14 @@ static int queries_on(step_live_t *live) {
          lane_scalar_domain(live) && lane_schema_function(live) && lane_resource_limits(live);
 }
 
-/* The typed query lanes on the setup's data: on the direct connection,
- * then through a proxy connection to the staged server at
- * TYPE_BRIDGE_C_REMOTE_PORT, whose answers must equal the direct ones.
- * 1 when every lane was measured on both. */
-int sdk_steps_queries(const type_bridge_schema_package_t *package) {
+/* A proxy connection to the staged server at TYPE_BRIDGE_C_REMOTE_PORT. */
+static int open_proxy(const type_bridge_schema_package_t *package,
+                      type_bridge_proxy_connection_t **out_proxy) {
   const char *port = getenv("TYPE_BRIDGE_C_REMOTE_PORT");
-  const type_bridge_iid_t *both[2];
   type_bridge_proxy_connection_options_v1_t options;
-  type_bridge_proxy_connection_t *proxy = NULL;
-  step_live_t remote;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   char endpoint[64];
-  int measured = 0;
-  both[0] = crud.ada.typed;
-  both[1] = crud.dana.typed;
-  if (!sdk_queries_step_cardinality(crud.live.database, both)) return 0;
-  puts("C structured cardinality failure of a step one(): passed");
-  if (!queries_on(&crud.live) || port == NULL || port[0] == '\0' ||
+  if (port == NULL || port[0] == '\0' ||
       snprintf(endpoint, sizeof(endpoint), "http://127.0.0.1:%s", port) >= (int)sizeof(endpoint)) {
     return 0;
   }
@@ -1851,13 +1846,28 @@ int sdk_steps_queries(const type_bridge_schema_package_t *package) {
   options.version = TYPE_BRIDGE_PROXY_CONNECTION_OPTIONS_VERSION;
   options.endpoint = step_view_of(endpoint);
   options.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
-  memset(&remote, 0, sizeof(remote));
-  if (type_bridge_proxy_connection_open_v1(package, &options, NULL, &proxy,
-                                           &remote.diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    step_report(remote.diagnostics);
-    type_bridge_execution_diagnostics_close(&remote.diagnostics);
+  if (type_bridge_proxy_connection_open_v1(package, &options, NULL, out_proxy, &diagnostics) !=
+      TYPE_BRIDGE_STATUS_OK) {
+    step_report(diagnostics);
+    type_bridge_execution_diagnostics_close(&diagnostics);
     return 0;
   }
+  return 1;
+}
+
+/* The typed query lanes on the setup's data: on the direct connection,
+ * then through a proxy connection to the staged server, whose answers
+ * must equal the direct ones. 1 when every lane was measured on both. */
+int sdk_steps_queries(const type_bridge_schema_package_t *package) {
+  const type_bridge_iid_t *both[2];
+  type_bridge_proxy_connection_t *proxy = NULL;
+  step_live_t remote;
+  int measured = 0;
+  both[0] = crud.ada.typed;
+  both[1] = crud.dana.typed;
+  if (!sdk_queries_step_cardinality(crud.live.database, both)) return 0;
+  puts("C structured cardinality failure of a step one(): passed");
+  if (!queries_on(&crud.live) || !open_proxy(package, &proxy)) return 0;
   if (open_live(NULL, &remote)) {
     remote.proxy = proxy;
     remote.proof = "remote_runtime";
@@ -1986,3 +1996,187 @@ int sdk_steps_crud_finish(void) {
   close_live(&crud.live);
   return measured;
 }
+
+#ifdef TYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC
+/* The Serialization codec lane: a person and the employment it plays in,
+ * read as one row of a step select on the direct connection and through
+ * the proxy. Each row's model view encodes as its canonical snapshot
+ * record; both connections must give the same bytes, which go to the
+ * evidence directory. */
+
+static const step_person_t serialized = {
+    "v5-live-person", NULL, NULL, 70, 0, 0, 1u, 55, "2026-08-03", "2026-08-03T03:55:00",
+    "2026-08-03T03:55:00Z", "128.45", UINT64_C(0x402047ae147ae148), "P6D"};
+
+/* Insert the person with no aliases, foo__bar, nickname or score floor. */
+static int write_serialized(step_live_t *live, step_iid_t *out_iid) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t ordinal = fixture_person_model.ordinal;
+  const fixture_person_plan_view_t *person = NULL;
+  uint32_t fields[10];
+  uint32_t values[10];
+  size_t n = 0u;
+  uint32_t type = 0u;
+  uint32_t created = 0u;
+  double double_value;
+  tb_step_t step;
+  int ok = 1;
+  memcpy(&double_value, &serialized.double_bits, sizeof(double_value));
+  REQUIRE(type_of(live, &fixture_person_model, &type));
+#define FIELD(index, call)                                                     \
+  do {                                                                         \
+    fields[n] = type_bridge_plan_builder_model_field(p, ordinal, (index));     \
+    ok = ok && (call) == TYPE_BRIDGE_STATUS_OK;                                \
+    ++n;                                                                       \
+  } while (0)
+  FIELD(2u, type_bridge_plan_string_step_value(
+                p, tb_string(step_view_of(serialized.identifier)), &values[n]));
+  FIELD(4u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(serialized.score),
+                                                   &values[n]));
+  FIELD(6u, type_bridge_plan_bool_step_value(p, tb_bool(serialized.boolean_value), &values[n]));
+  FIELD(7u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(serialized.constrained),
+                                                   &values[n]));
+  FIELD(8u, type_bridge_plan_date_step_value(p, tb_date(step_view_of(serialized.date)),
+                                             &values[n]));
+  FIELD(9u, type_bridge_plan_datetime_step_value(
+                p, tb_datetime(step_view_of(serialized.datetime)), &values[n]));
+  FIELD(10u, type_bridge_plan_datetime_tz_step_value(
+                 p, tb_datetime_tz(step_view_of(serialized.datetime_tz)), &values[n]));
+  FIELD(11u, type_bridge_plan_decimal_step_value(
+                 p, tb_decimal(step_view_of(serialized.decimal)), &values[n]));
+  FIELD(12u, type_bridge_plan_double_64_step_value(p, tb_double_64(double_value), &values[n]));
+  FIELD(13u, type_bridge_plan_duration_step_value(
+                 p, tb_duration(step_view_of(serialized.duration)), &values[n]));
+#undef FIELD
+  REQUIRE(ok);
+  REQUIRE(type_bridge_plan_step_insert(p, type, 0u, fields, values, n, NULL, NULL, 0u, &step,
+                                       &created) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(fixture_person_at(live->rows, 0u, 0u, &person, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          person != NULL && copy_step_iid(person->iid, out_iid));
+  return 1;
+}
+
+/* Insert an employment whose employee is the person at `person`. */
+static int write_employment(step_live_t *live, const step_iid_t *person) {
+  fixture_employment_values_t values;
+  tb_step_t step;
+  memset(&values, 0, sizeof(values));
+  REQUIRE(person_handle(live, person, &values.employee));
+  REQUIRE(fixture_employment_insert(live->plan, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+  return fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE);
+}
+
+/* The employment and its employee as one row of a step select, each
+ * encoded as its snapshot record. */
+static int snapshot_pair(step_live_t *live, type_bridge_canonical_bytes_t **out_entity,
+                         type_bridge_canonical_bytes_t **out_relation, step_iid_t *out_iid) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL};
+  const fixture_employment_plan_view_t *employment = NULL;
+  const fixture_person_plan_view_t *person = NULL;
+  fixture_employment_handle_t link;
+  fixture_person_handle_t employee;
+  fixture_employment_plan_employee_match_t match;
+  uint32_t columns[2];
+  tb_step_t step;
+  size_t count = 0u;
+  memset(&match, 0, sizeof(match));
+  REQUIRE(fixture_person_get(p, serialized.identifier, &employee) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_employment_all(p, &link) == TYPE_BRIDGE_STATUS_OK);
+  match.person = employee;
+  REQUIRE(fixture_employment_where(p, &link, fixture_employment_links_employee(p, link, match)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  columns[0] = link.binding;
+  columns[1] = employee.binding;
+  REQUIRE(type_bridge_plan_step_select(p, kinds, columns, 2u, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && answered_rows(live, &count) &&
+          count == 1u);
+  REQUIRE(fixture_employment_at(live->rows, 0u, 0u, &employment, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          fixture_person_at(live->rows, 0u, 1u, &person, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          employment != NULL && person != NULL);
+  REQUIRE(type_bridge_rows_result_view_snapshot(live->rows, &fixture_person_model, person,
+                                                out_entity, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_rows_result_view_snapshot(live->rows, &fixture_employment_model, employment,
+                                                out_relation, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+  if (out_iid != NULL) REQUIRE(copy_step_iid(employment->iid, out_iid));
+  return 1;
+}
+
+static int same_bytes(const type_bridge_canonical_bytes_t *left,
+                      const type_bridge_canonical_bytes_t *right) {
+  type_bridge_byte_view_t a = {NULL, 0u};
+  type_bridge_byte_view_t b = {NULL, 0u};
+  return type_bridge_canonical_bytes_view(left, &a) == TYPE_BRIDGE_STATUS_OK &&
+         type_bridge_canonical_bytes_view(right, &b) == TYPE_BRIDGE_STATUS_OK &&
+         a.length != 0u && a.length == b.length && memcmp(a.data, b.data, a.length) == 0;
+}
+
+static int write_evidence(const char *directory, const char *name,
+                          const type_bridge_canonical_bytes_t *bytes) {
+  type_bridge_byte_view_t view = {NULL, 0u};
+  char path[4096];
+  FILE *stream;
+  if (type_bridge_canonical_bytes_view(bytes, &view) != TYPE_BRIDGE_STATUS_OK ||
+      snprintf(path, sizeof(path), "%s/%s", directory, name) >= (int)sizeof(path)) {
+    return 0;
+  }
+  stream = fopen(path, "wbx");
+  if (stream == NULL) return 0;
+  if (fwrite(view.data, 1u, view.length, stream) != view.length) {
+    (void)fclose(stream);
+    return 0;
+  }
+  return fclose(stream) == 0;
+}
+
+/* 1 when the snapshots were equal on both connections and written to
+ * TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR. */
+int sdk_steps_serialization(const type_bridge_schema_package_t *package,
+                            const type_bridge_database_t *database) {
+  const char *directory = getenv("TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR");
+  type_bridge_canonical_bytes_t *direct[2] = {NULL, NULL};
+  type_bridge_canonical_bytes_t *remote[2] = {NULL, NULL};
+  type_bridge_proxy_connection_t *proxy = NULL;
+  step_live_t storage;
+  step_live_t *live = &storage;
+  step_live_t through;
+  step_iid_t person = {NULL, {0}};
+  step_iid_t employment = {NULL, {0}};
+  size_t index;
+  int measured = 0;
+  if (directory == NULL || !open_live(database, live)) return 0;
+  memset(&through, 0, sizeof(through));
+  if (write_serialized(live, &person) && write_employment(live, &person) &&
+      snapshot_pair(live, &direct[0], &direct[1], &employment) &&
+      open_proxy(package, &proxy) && open_live(NULL, &through)) {
+    long requests;
+    through.proxy = proxy;
+    requests = traced_requests(&through);
+    measured = snapshot_pair(&through, &remote[0], &remote[1], NULL) &&
+               (requests < 0 || traced_requests(&through) - requests == 1) &&
+               same_bytes(direct[0], remote[0]) && same_bytes(direct[1], remote[1]) &&
+               write_evidence(directory, "entity.bin", direct[0]) &&
+               write_evidence(directory, "relation.bin", direct[1]);
+  }
+  measured = delete_once(live, &fixture_employment_model, &employment) &&
+             delete_once(live, &fixture_person_model, &person) && measured;
+  close_live(&through);
+  (void)type_bridge_proxy_connection_close(&proxy);
+  for (index = 0u; index < 2u; ++index) {
+    (void)type_bridge_canonical_bytes_close(&direct[index]);
+    (void)type_bridge_canonical_bytes_close(&remote[index]);
+  }
+  type_bridge_iid_close(&person.typed);
+  type_bridge_iid_close(&employment.typed);
+  close_live(live);
+  if (!measured) return 0;
+  puts("Serialization C live codec direct/remote parity: passed");
+  return 1;
+}
+#endif

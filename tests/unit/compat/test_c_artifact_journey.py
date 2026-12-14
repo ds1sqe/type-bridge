@@ -146,8 +146,6 @@ def test_canonical_consumers_adapt_only_package_identity() -> None:
         assert "FIXTURE_" not in source
         assert "#include <tb_sdk/tb_sdk.h>" in source
         assert "tb_sdk_schema_package_open" in source
-        if fixture == JOURNEY.FULL_CONSUMER:
-            assert "args.field_aliases_chunks = NULL;" in source
     steps = JOURNEY.adapted_fixture(JOURNEY.FULL_STEPS).decode()
     assert "fixture_" not in steps
     assert "#define STEP_UNORDERED_LISTS 0" in steps
@@ -170,7 +168,7 @@ def test_tls_consumer_captures_custom_root_without_template_markers() -> None:
 
 def test_connected_marker_authority_is_exact_and_duplicate_free() -> None:
     full = JOURNEY.passed_markers(JOURNEY.FULL_CONSUMER, exclude_codec=True)
-    full += JOURNEY.passed_markers(JOURNEY.FULL_STEPS)
+    full += JOURNEY.passed_markers(JOURNEY.FULL_STEPS, exclude_codec=True)
     query = JOURNEY.passed_markers(JOURNEY.QUERY_CONSUMER)
     assert len(full) == len(set(full)) == JOURNEY.FULL_MARKER_COUNT == 33
     assert len(query) == JOURNEY.QUERY_MARKER_COUNT == 8

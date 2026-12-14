@@ -98,21 +98,6 @@ def adapted_fixture(path: Path) -> bytes:
     )
     source = source.replace("fixture_", "tb_sdk_")
     source = source.replace("FIXTURE_", "TB_SDK_")
-    if path == FULL_CONSUMER:
-        # The predecessor query fixture allowed arbitrary nickname strings.
-        # Models freezes the field to Ada/Dana. Preserve the one
-        # optional-field query row and omit the field from all other people;
-        # this changes fixture data only, never generated/runtime semantics.
-        old_open = "if (!is_query_dana && !is_serialization_live) {"
-        if source.count(old_open) != 1:
-            raise JourneyError("full consumer nickname-open seam drifted")
-        source = source.replace(old_open, "if (is_query_ada) {", 1)
-        old_alias_input = (
-            "args.field_aliases_chunks = is_serialization_live ? NULL : &aliases_chunk;"
-        )
-        if source.count(old_alias_input) != 1:
-            raise JourneyError("full consumer ordered-alias input seam drifted")
-        source = source.replace(old_alias_input, "args.field_aliases_chunks = NULL;", 1)
     if path == FULL_STEPS:
         # Models orders aliases and network-link participants; the step
         # setup writes neither list there.
@@ -347,7 +332,7 @@ def connected(
     runtime_files = packages.safe_archive_files(runtime_archive, packages.RUNTIME_MEMBERS)
     generated_files = packages.safe_archive_files(generated_archive, packages.PACKAGE_MEMBERS)
     full_markers = passed_markers(FULL_CONSUMER, exclude_codec=True)
-    full_markers += passed_markers(FULL_STEPS)
+    full_markers += passed_markers(FULL_STEPS, exclude_codec=True)
     query_markers = passed_markers(QUERY_CONSUMER)
     if (
         len(set(full_markers)) != len(full_markers)
