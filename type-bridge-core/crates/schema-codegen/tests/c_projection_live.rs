@@ -1723,6 +1723,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .map(|value| value.parse().expect("SMOKE_PORT is a valid port"))
         .unwrap_or_else(free_port);
     let server_log_path = stage.path().join("v2-smoke-server.log");
+    // The consumer counts the staged requests of its remote one() here.
+    let server_trace_path = stage.path().join("v2-smoke-server-requests.jsonl");
     let server_log = File::create(&server_log_path).expect("C V2 server log is created");
     let server_error_log = server_log
         .try_clone()
@@ -1762,6 +1764,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .env("SMOKE_TYPEDB_HTTP_PORT", &http_port)
         .env("SMOKE_DATABASE", &database)
         .env("SMOKE_ALLOW_STAGED_WRITES", "true")
+        .env("SMOKE_TRACE_FILE", &server_trace_path)
         .env("SMOKE_AUTHORITY_B64", base64(&authority_bytes))
         .env("SMOKE_PORT", remote_port.to_string())
         .stdout(Stdio::from(server_log))
@@ -1782,7 +1785,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE");
-    run.env("TYPE_BRIDGE_C_REMOTE_PORT", remote_port.to_string());
+    run.env("TYPE_BRIDGE_C_REMOTE_PORT", remote_port.to_string())
+        .env("TYPE_BRIDGE_C_REMOTE_TRACE", &server_trace_path);
     let serialization_evidence_directory = stage.path().join("serialization-live-evidence");
     if sdk_serialization_evidence.is_some() {
         fs::create_dir(&serialization_evidence_directory)
@@ -1827,7 +1831,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         if sdk_serialization_evidence.is_some() {
             1
         } else {
-            50
+            33
         },
         "live C marker inventory drifted"
     );

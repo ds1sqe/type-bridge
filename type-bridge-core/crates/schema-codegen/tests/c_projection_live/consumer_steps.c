@@ -16,10 +16,8 @@
 int sdk_queries_step_cardinality(const type_bridge_database_t *database,
                                  const type_bridge_iid_t *const *people);
 int sdk_steps_temporal_replacement(const type_bridge_database_t *database);
-int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **out_ada,
-                         const char **out_dana, const char **out_membership,
-                         const char **out_network_link);
-int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity);
+int sdk_steps_crud_setup(const type_bridge_database_t *database);
+int sdk_steps_queries(const type_bridge_schema_package_t *package);
 int sdk_steps_crud_finish(void);
 
 static void plan_mark(const char *name) {
@@ -135,10 +133,13 @@ cleanup:
     }                                                                          \
   } while (0)
 
-/* The connection, the one plan every statement of a lane is recorded on,
- * and the answer of the last fired statement. */
+/* The connection (a database, or a proxy when `proxy` is set), the one
+ * plan every statement of a lane is recorded on, the answer of the last
+ * fired statement, and the proof kind its facts are printed under. */
 typedef struct step_live {
   const type_bridge_database_t *database;
+  const type_bridge_proxy_connection_t *proxy;
+  const char *proof;
   type_bridge_plan_builder_t *plan;
   type_bridge_rows_result_t *rows;
   type_bridge_execution_diagnostics_t *diagnostics;
@@ -237,6 +238,7 @@ static int copy_step_iid(const char *text, step_iid_t *output) {
 static int open_live(const type_bridge_database_t *database, step_live_t *live) {
   memset(live, 0, sizeof(*live));
   live->database = database;
+  live->proof = "direct_runtime";
   REQUIRE(fixture_plan_open(NULL, &live->plan, &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
   return 1;
 }
@@ -254,10 +256,17 @@ static int fire_steps(step_live_t *live, bool write, const tb_step_t *steps, siz
   type_bridge_status_t status;
   type_bridge_rows_result_free(&live->rows);
   type_bridge_execution_diagnostics_close(&live->diagnostics);
-  status = write ? type_bridge_database_write(live->database, live->plan, steps, count,
-                                              result, &live->rows, &live->diagnostics)
-                 : type_bridge_database_read(live->database, live->plan, steps, count,
-                                             result, &live->rows, &live->diagnostics);
+  if (live->proxy != NULL) {
+    status = write ? type_bridge_proxy_connection_write(live->proxy, live->plan, steps, count,
+                                                        result, &live->rows, &live->diagnostics)
+                   : type_bridge_proxy_connection_read(live->proxy, live->plan, steps, count,
+                                                       result, &live->rows, &live->diagnostics);
+  } else {
+    status = write ? type_bridge_database_write(live->database, live->plan, steps, count,
+                                                result, &live->rows, &live->diagnostics)
+                   : type_bridge_database_read(live->database, live->plan, steps, count,
+                                               result, &live->rows, &live->diagnostics);
+  }
   REQUIRE(status == TYPE_BRIDGE_STATUS_OK && live->rows != NULL);
   return 1;
 }
@@ -543,8 +552,8 @@ static int write_membership(step_live_t *live, const step_iid_t *person, uint8_t
   return 1;
 }
 
-static int emit_fact(const char *observation_ref, const char *json) {
-  return printf("TYPE_BRIDGE_C_FACT\t%s\tdirect_runtime\t%s\n", observation_ref, json) > 0;
+static int emit_fact(const char *proof, const char *observation_ref, const char *json) {
+  return printf("TYPE_BRIDGE_C_FACT\t%s\t%s\t%s\n", observation_ref, proof, json) > 0;
 }
 
 /* P4 temporal replacement fidelity: a set of another field keeps the
@@ -679,31 +688,40 @@ static int crud_setup(step_live_t *live) {
   return 1;
 }
 
-/* Write the people, parties and relations the typed query lane reads; its
- * iids stay valid until sdk_steps_crud_finish. */
-int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **out_ada,
-                         const char **out_dana, const char **out_membership,
-                         const char **out_network_link) {
-  memset(&crud, 0, sizeof(crud));
-  if (!open_live(database, &crud.live) || !crud_setup(&crud.live)) return 0;
-  *out_ada = crud.ada.text;
-  *out_dana = crud.dana.text;
-  *out_membership = crud.membership.text;
-  *out_network_link = crud.network_link.text;
-  return 1;
+/* A capture build's plans name a journey record's IID as the record. */
+static int plan_record(const char *name, const step_iid_t *iid) {
+  const char *path = getenv("TYPE_BRIDGE_TEST_PLAN_CAPTURE_RECORDS");
+  FILE *file;
+  if (path == NULL) return 1;
+  file = fopen(path, "a");
+  return file != NULL && fprintf(file, "[\"%s\",\"%s\"]\n", name, iid->text) > 0 &&
+         fclose(file) == 0;
 }
 
-/* The typed query lanes on the direct connection. Each fact is what step
- * statements answer over the setup's data; the harness compares it with
- * the journey. */
+/* Write the people, parties and relations the typed query lanes read; their
+ * iids stay valid until sdk_steps_crud_finish. */
+int sdk_steps_crud_setup(const type_bridge_database_t *database) {
+  memset(&crud, 0, sizeof(crud));
+  return open_live(database, &crud.live) && crud_setup(&crud.live) &&
+         plan_record("query-ada", &crud.ada) && plan_record("query-dana", &crud.dana) &&
+         plan_record("query-employee", &crud.employee) &&
+         plan_record("query-manager", &crud.manager) &&
+         plan_record("query-membership", &crud.membership) &&
+         plan_record("query-link", &crud.network_link);
+}
+
+/* The typed query lanes. Each fact is what step statements answer over
+ * the setup's data; the harness compares it with the journey. */
 
 #define PERSON_NICKNAME 3u
 #define PERSON_SCORE 4u
 /* Ada's score floor: the journey's comparison operand. */
 #define SCORE_OPERAND 40
 
+#define STEP_JSON_TEXT 2048u
+
 typedef struct step_json {
-  char text[2048];
+  char text[STEP_JSON_TEXT];
   size_t length;
   bool ok;
 } step_json_t;
@@ -737,8 +755,34 @@ static void json_keys(step_json_t *json, const step_keys_t *keys) {
   json_put(json, "]");
 }
 
-static int emit_json(const char *observation_ref, const step_json_t *json) {
-  return json->ok && emit_fact(observation_ref, json->text);
+/* The direct connection's facts, which the proxy's must equal. */
+static struct {
+  const char *observation_ref;
+  char json[STEP_JSON_TEXT];
+} direct_facts[16];
+static size_t direct_fact_count;
+
+/* Print a lane's fact; on the proxy, only when the direct connection
+ * printed the same one. */
+static int emit_json(step_live_t *live, const char *observation_ref, const step_json_t *json) {
+  size_t index;
+  if (!json->ok) return 0;
+  if (live->proxy == NULL) {
+    REQUIRE(direct_fact_count < sizeof(direct_facts) / sizeof(direct_facts[0]));
+    direct_facts[direct_fact_count].observation_ref = observation_ref;
+    memcpy(direct_facts[direct_fact_count].json, json->text, json->length + 1u);
+    ++direct_fact_count;
+  } else {
+    for (index = 0u; index < direct_fact_count; ++index) {
+      if (strcmp(direct_facts[index].observation_ref, observation_ref) == 0) break;
+    }
+    if (index == direct_fact_count || strcmp(direct_facts[index].json, json->text) != 0) {
+      fprintf(stderr, "%s through the proxy: %s\ndirect: %s\n", observation_ref, json->text,
+              index == direct_fact_count ? "(none)" : direct_facts[index].json);
+      return 0;
+    }
+  }
+  return emit_fact(live->proof, observation_ref, json->text);
 }
 
 /* TypeDB orders no collected list: its members compare as a set. */
@@ -942,7 +986,7 @@ static int lane_model_values(step_live_t *live) {
     }
     json_put(&json, "]}");
   }
-  REQUIRE(emit_json("model_values_and_references", &json));
+  REQUIRE(emit_json(live, "model_values_and_references", &json));
   puts("C model values and references on steps: passed");
   return 1;
 }
@@ -970,7 +1014,7 @@ static int lane_owner_iid_set(step_live_t *live) {
   json_put(&json, ",\"owner_field\":\"score\",\"owner_keys\":");
   json_keys(&json, &owners);
   json_put(&json, "}");
-  REQUIRE(emit_json("owner_iid_set", &json));
+  REQUIRE(emit_json(live, "owner_iid_set", &json));
   puts("C13 owner/IID-set predicates on steps: passed");
   return 1;
 }
@@ -1029,7 +1073,7 @@ static int lane_exact_subtypes(step_live_t *live) {
   json_put(&json, ",\"subtypes\":");
   REQUIRE(json_staff(live, 0u, &json));
   json_put(&json, "}");
-  REQUIRE(emit_json("exact_subtypes", &json));
+  REQUIRE(emit_json(live, "exact_subtypes", &json));
   puts("C14 exact/subtype closed union on steps: passed");
   return 1;
 }
@@ -1050,7 +1094,7 @@ static int lane_scalar_boolean(step_live_t *live) {
   json_put(&json, ",\"or_keys\":");
   json_keys(&json, &either);
   json_put(&json, "}");
-  REQUIRE(emit_json("scalar_boolean", &json));
+  REQUIRE(emit_json(live, "scalar_boolean", &json));
   puts("C15 boolean and field-comparison predicates on steps: passed");
   return 1;
 }
@@ -1104,7 +1148,7 @@ static int lane_roles(step_live_t *live) {
            link->destination[0].identifier, link->origin[0].identifier);
   json_keys(&roles, &participants);
   json_put(&roles, ",\"relation\":\"network-link\"}}");
-  REQUIRE(emit_json("roles", &roles) && emit_json("hydrated_result", &hydrated));
+  REQUIRE(emit_json(live, "roles", &roles) && emit_json(live, "hydrated_result", &hydrated));
   puts("C16 role players and hydrated relation rows on steps: passed");
   return 1;
 }
@@ -1168,7 +1212,7 @@ static int lane_topology(step_live_t *live) {
              from.key[row], to.key[row]);
   }
   json_put(&json, "]}");
-  REQUIRE(emit_json("topology", &json));
+  REQUIRE(emit_json(live, "topology", &json));
   puts("C17 bounded reachability and sorted cross join on steps: passed");
   return 1;
 }
@@ -1240,9 +1284,26 @@ static int lane_selection_shapes(step_live_t *live) {
            distinct ? "true" : "false", origins.key[0]);
   json_keys(&json, &members);
   json_put(&json, "]}");
-  REQUIRE(emit_json("selection_shapes", &json));
+  REQUIRE(emit_json(live, "selection_shapes", &json));
   puts("C18 positional one+collect shape on steps: passed");
   return 1;
+}
+
+/* The staged requests the proxy server's trace holds (TypeDB's own
+ * request count is not visible to a client); -1 on the direct connection
+ * or without a trace. */
+static long traced_requests(const step_live_t *live) {
+  const char *path = getenv("TYPE_BRIDGE_C_REMOTE_TRACE");
+  char line[512];
+  long count = 0;
+  FILE *file;
+  if (live->proxy == NULL || path == NULL || path[0] == '\0') return -1;
+  file = fopen(path, "r");
+  if (file == NULL) return -1;
+  while (fgets(line, sizeof(line), file) != NULL) {
+    if (strstr(line, "\"event\":\"request\"") != NULL) ++count;
+  }
+  return fclose(file) == 0 ? count : -1;
 }
 
 static int lane_terminals(step_live_t *live) {
@@ -1254,13 +1315,24 @@ static int lane_terminals(step_live_t *live) {
   tb_step_t step;
   int64_t count = -1;
   bool exists = false;
+  long requests;
   REQUIRE(fixture_person_all(live->plan, &h) == TYPE_BRIDGE_STATUS_OK &&
           fixture_person_where(live->plan, &h,
                                tb_string_eq(fixture_person_plan_identifier(live->plan, h),
                                             tb_string(step_view_of(query_dana.identifier)))) ==
               TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK &&
-          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ONE, &one) && one.count == 1u);
+  REQUIRE(fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  requests = traced_requests(live);
+  REQUIRE(read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ONE, &one) && one.count == 1u);
+  if (requests >= 0) {
+    /* one() through the proxy is one request. */
+    const long exchanges = traced_requests(live) - requests;
+    char fact[64];
+    REQUIRE(exchanges == 1 &&
+            snprintf(fact, sizeof(fact), "{\"exchange_count\":%ld,\"terminal\":\"one\"}",
+                     exchanges) < (int)sizeof(fact) &&
+            emit_fact(live->proof, "remote_one_exchange", fact));
+  }
   REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
           read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_FIRST, &first) && first.count == 1u);
   REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
@@ -1283,7 +1355,7 @@ static int lane_terminals(step_live_t *live) {
   json_put(&json, ",\"limit\":%" PRIu64 ",\"offset\":%" PRIu64 "},\"rows\":", limit, offset);
   json_keys(&json, &rows);
   json_put(&json, "}");
-  REQUIRE(emit_json("terminals", &json));
+  REQUIRE(emit_json(live, "terminals", &json));
   puts("C19 one/first/rows/page/count/exists on steps: passed");
   return 1;
 }
@@ -1430,7 +1502,7 @@ static int lane_grouped_reducer(step_live_t *live) {
            "\",\"median_bits\":\"%016" PRIx64 "\",\"min\":%" PRId64 ",\"std_bits\":\"%016" PRIx64
            "\",\"sum\":%" PRId64 "}}",
            integers[0], integers[3], bits[0], bits[1], integers[2], bits[2], integers[1]);
-  REQUIRE(emit_json("grouped_reducer", &json));
+  REQUIRE(emit_json(live, "grouped_reducer", &json));
   puts("C20 reducers and binding and field groups on steps: passed");
   return 1;
 }
@@ -1471,7 +1543,7 @@ static int lane_schema_function(step_live_t *live) {
            "{\"minimum\":%" PRId64 ",\"nested_values\":[%" PRId64 ",%" PRId64
            "],\"values\":[%" PRId64 ",%" PRId64 "]}",
            minimum, scores[1][0], scores[1][1], scores[0][0], scores[0][1]);
-  return emit_json("schema_function", &json);
+  return emit_json(live, "schema_function", &json);
 }
 
 static int lane_scalar_domain(step_live_t *live) {
@@ -1481,19 +1553,64 @@ static int lane_scalar_domain(step_live_t *live) {
   json_put(&json, "{\"domain\":\"long\",\"keys\":");
   json_keys(&json, &keys);
   json_put(&json, ",\"operand\":%d,\"operator\":\"gte\"}", SCORE_OPERAND);
-  REQUIRE(emit_json("scalar_domain", &json));
+  REQUIRE(emit_json(live, "scalar_domain", &json));
   puts("C28 scalar-domain comparison on steps: passed");
   return 1;
 }
 
-/* Fire `step` as a read on `database`: the status, with live->rows and
+/* A handle over the lane's connection that is stopped by `cancellation`
+ * (when not NULL) or narrowed to `limits`; exactly one member is set. */
+typedef struct step_handle {
+  type_bridge_database_t *database;
+  type_bridge_proxy_connection_t *proxy;
+} step_handle_t;
+
+static type_bridge_status_t derive(step_live_t *live,
+                                   const type_bridge_query_execution_limits_v1_t *limits,
+                                   const type_bridge_cancellation_t *cancellation,
+                                   step_handle_t *out) {
+  memset(out, 0, sizeof(*out));
+  type_bridge_execution_diagnostics_close(&live->diagnostics);
+  if (live->proxy != NULL) {
+    return cancellation != NULL
+               ? type_bridge_proxy_connection_with_cancellation(live->proxy, cancellation,
+                                                                &out->proxy, &live->diagnostics)
+               : type_bridge_proxy_connection_with_limits(live->proxy, limits, &out->proxy,
+                                                          &live->diagnostics);
+  }
+  return cancellation != NULL
+             ? type_bridge_database_with_cancellation(live->database, cancellation,
+                                                      &out->database, &live->diagnostics)
+             : type_bridge_database_with_limits(live->database, limits, &out->database,
+                                                &live->diagnostics);
+}
+
+/* Close `handle`, keeping the last answer's diagnostics. */
+static int release(step_handle_t *handle) {
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_status_t status = TYPE_BRIDGE_STATUS_OK;
+  if (handle->database != NULL) {
+    status = type_bridge_database_close(&handle->database, &diagnostics);
+    step_report(diagnostics);
+    type_bridge_execution_diagnostics_close(&diagnostics);
+  }
+  if (handle->proxy != NULL) status = type_bridge_proxy_connection_close(&handle->proxy);
+  return status == TYPE_BRIDGE_STATUS_OK;
+}
+
+/* Fire `step` as a read on `handle`: the status, with live->rows and
  * live->diagnostics holding the answer or the refusal. */
-static type_bridge_status_t attempt(step_live_t *live, const type_bridge_database_t *database,
+static type_bridge_status_t attempt(step_live_t *live, const step_handle_t *handle,
                                     tb_step_t step) {
   type_bridge_rows_result_free(&live->rows);
   type_bridge_execution_diagnostics_close(&live->diagnostics);
-  return type_bridge_database_read(database, live->plan, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS,
-                                   &live->rows, &live->diagnostics);
+  return handle->proxy != NULL
+             ? type_bridge_proxy_connection_read(handle->proxy, live->plan, &step, 1u,
+                                                 TYPE_BRIDGE_PLAN_STEP_ROWS, &live->rows,
+                                                 &live->diagnostics)
+             : type_bridge_database_read(handle->database, live->plan, &step, 1u,
+                                         TYPE_BRIDGE_PLAN_STEP_ROWS, &live->rows,
+                                         &live->diagnostics);
 }
 
 /* Whether the last attempt was refused in `category`, without rows. */
@@ -1510,34 +1627,29 @@ static bool refused_as(step_live_t *live, type_bridge_status_t status,
 static type_bridge_status_t attempt_under(step_live_t *live,
                                           const type_bridge_query_execution_limits_v1_t *limits,
                                           tb_step_t step) {
-  type_bridge_database_t *limited = NULL;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  step_handle_t limited;
   type_bridge_status_t status;
-  if (type_bridge_database_with_limits(live->database, limits, &limited, &diagnostics) !=
-      TYPE_BRIDGE_STATUS_OK) {
-    step_report(diagnostics);
-    type_bridge_execution_diagnostics_close(&diagnostics);
+  if (derive(live, limits, NULL, &limited) != TYPE_BRIDGE_STATUS_OK) {
+    step_report(live->diagnostics);
     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   }
-  status = attempt(live, limited, step);
-  if (type_bridge_database_close(&limited, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
-  }
-  type_bridge_execution_diagnostics_close(&diagnostics);
+  status = attempt(live, &limited, step);
+  if (!release(&limited)) status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
   return status;
 }
 
 /* G05/G06: a requested cancellation stops a step read before it is sent;
  * a zero ceiling of each dimension refuses a read that needs it, an
  * unbounded timeout answers; a raised dimension answers; a statement
- * count past its maximum is refused. The JSON goes to `out` too. */
-static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
+ * count past its maximum is refused. Through the proxy, the cancelled read
+ * sends no request. */
+static int lane_resource_limits(step_live_t *live) {
   /* The frozen 30 s policy the journey replays; the current default is 60 s. */
   type_bridge_query_execution_limits_v1_t policy = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
   type_bridge_query_execution_limits_v1_t limits;
   type_bridge_execution_diagnostic_view_v1_t item;
   type_bridge_cancellation_t *cancellation = NULL;
-  type_bridge_database_t *derived = NULL;
+  step_handle_t derived;
   fixture_membership_handle_t membership;
   fixture_person_handle_t h;
   step_json_t json = {{0}, 0u, true};
@@ -1548,6 +1660,7 @@ static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
   bool past_maximum_refused;
   bool no_partial_result = false;
   bool cancelled;
+  long requests = traced_requests(live);
   tb_step_t people_rows;
   tb_step_t member_rows;
   type_bridge_status_t status;
@@ -1566,18 +1679,17 @@ static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
 
   REQUIRE(type_bridge_cancellation_open(&cancellation) == TYPE_BRIDGE_STATUS_OK &&
           type_bridge_cancellation_request(cancellation) == TYPE_BRIDGE_STATUS_OK &&
-          type_bridge_database_with_cancellation(live->database, cancellation, &derived,
-                                                 &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  status = attempt(live, derived, people_rows);
+          derive(live, NULL, cancellation, &derived) == TYPE_BRIDGE_STATUS_OK);
+  status = attempt(live, &derived, people_rows);
   cancelled = status == TYPE_BRIDGE_STATUS_CANCELLED &&
               refused_as(live, status, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CANCELLED) &&
               type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
                   TYPE_BRIDGE_STATUS_OK &&
               item.code.length == strlen("provider_cancelled") &&
               memcmp(item.code.data, "provider_cancelled", item.code.length) == 0;
-  REQUIRE(type_bridge_database_close(&derived, &live->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+  REQUIRE(release(&derived) &&
           type_bridge_cancellation_close(&cancellation) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(cancelled);
+  REQUIRE(cancelled && traced_requests(live) == requests);
   puts("G05 pre-dispatch cancellation of a step read: passed");
 
   /* Zero: dimension 0 is the timeout, which zero unbounds; 6, role
@@ -1641,17 +1753,15 @@ static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
   /* Past maximum: more than 4,096 statements is refused by name. */
   limits = policy;
   limits.statements = 4097u;
-  type_bridge_execution_diagnostics_close(&live->diagnostics);
-  status = type_bridge_database_with_limits(live->database, &limits, &derived, &live->diagnostics);
+  status = derive(live, &limits, NULL, &derived);
   past_maximum_refused =
-      status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && derived == NULL &&
+      status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && derived.database == NULL &&
+      derived.proxy == NULL &&
       type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
           TYPE_BRIDGE_STATUS_OK &&
       item.code.length == strlen("c_query_execution_limits_invalid") &&
       memcmp(item.code.data, "c_query_execution_limits_invalid", item.code.length) == 0;
-  if (derived != NULL) {
-    REQUIRE(type_bridge_database_close(&derived, &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  }
+  REQUIRE(release(&derived));
   type_bridge_execution_diagnostics_close(&live->diagnostics);
 
   json_put(&json,
@@ -1665,27 +1775,60 @@ static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
            policy.items, policy.role_players, policy.statements, policy.timeout_milliseconds,
            code, no_partial_result ? "true" : "false", past_maximum_refused ? "true" : "false",
            plus_one_kept_all ? "true" : "false", zero_tightening_all ? "true" : "false");
-  REQUIRE(emit_json("resource_limits", &json) && json.length < capacity);
-  memcpy(out, json.text, json.length + 1u);
+  REQUIRE(emit_json(live, "resource_limits", &json));
   puts("G06 step limits: zero ceilings, raised limits, past-maximum refusal: passed");
   return 1;
 }
 
-/* The direct halves of the typed query lanes, on the setup's data. The
- * resource-limit fact also goes to `out_resource_limits` (the remote lane
- * reports it until it moves to steps). 1 when every lane was measured. */
-int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity) {
-  step_live_t *live = &crud.live;
-  const type_bridge_iid_t *both[2];
-  both[0] = crud.ada.typed;
-  both[1] = crud.dana.typed;
-  if (!sdk_queries_step_cardinality(live->database, both)) return 0;
-  puts("C structured cardinality failure of a step one(): passed");
+/* Every typed query lane on `live`. */
+static int queries_on(step_live_t *live) {
   return lane_model_values(live) && lane_owner_iid_set(live) && lane_exact_subtypes(live) &&
          lane_scalar_boolean(live) && lane_roles(live) && lane_topology(live) &&
          lane_selection_shapes(live) && lane_terminals(live) && lane_grouped_reducer(live) &&
-         lane_scalar_domain(live) && lane_schema_function(live) &&
-         lane_resource_limits(live, out_resource_limits, capacity);
+         lane_scalar_domain(live) && lane_schema_function(live) && lane_resource_limits(live);
+}
+
+/* The typed query lanes on the setup's data: on the direct connection,
+ * then through a proxy connection to the staged server at
+ * TYPE_BRIDGE_C_REMOTE_PORT, whose answers must equal the direct ones.
+ * 1 when every lane was measured on both. */
+int sdk_steps_queries(const type_bridge_schema_package_t *package) {
+  const char *port = getenv("TYPE_BRIDGE_C_REMOTE_PORT");
+  const type_bridge_iid_t *both[2];
+  type_bridge_proxy_connection_options_v1_t options;
+  type_bridge_proxy_connection_t *proxy = NULL;
+  step_live_t remote;
+  char endpoint[64];
+  int measured = 0;
+  both[0] = crud.ada.typed;
+  both[1] = crud.dana.typed;
+  if (!sdk_queries_step_cardinality(crud.live.database, both)) return 0;
+  puts("C structured cardinality failure of a step one(): passed");
+  if (!queries_on(&crud.live) || port == NULL || port[0] == '\0' ||
+      snprintf(endpoint, sizeof(endpoint), "http://127.0.0.1:%s", port) >= (int)sizeof(endpoint)) {
+    return 0;
+  }
+  memset(&options, 0, sizeof(options));
+  options.struct_size = (uint32_t)sizeof(options);
+  options.version = TYPE_BRIDGE_PROXY_CONNECTION_OPTIONS_VERSION;
+  options.endpoint = step_view_of(endpoint);
+  options.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
+  memset(&remote, 0, sizeof(remote));
+  if (type_bridge_proxy_connection_open_v1(package, &options, NULL, &proxy,
+                                           &remote.diagnostics) != TYPE_BRIDGE_STATUS_OK) {
+    step_report(remote.diagnostics);
+    type_bridge_execution_diagnostics_close(&remote.diagnostics);
+    return 0;
+  }
+  if (open_live(NULL, &remote)) {
+    remote.proxy = proxy;
+    remote.proof = "remote_runtime";
+    measured = queries_on(&remote);
+  }
+  close_live(&remote);
+  if (type_bridge_proxy_connection_close(&proxy) != TYPE_BRIDGE_STATUS_OK || !measured) return 0;
+  puts("C typed query lanes through a proxy equal the direct ones: passed");
+  return 1;
 }
 
 /* P5: a membership's insert, read, count, member change (an unlink and a
@@ -1767,7 +1910,7 @@ static int crud_finish(step_live_t *live) {
                    "\"player_key\":\"%s\",\"role\":\"member\"}",
                    crud.relation_created ? "true" : "false",
                    crud.relation_player_key) < (int)sizeof(fact));
-  REQUIRE(emit_fact("relation_lifecycle", fact));
+  REQUIRE(emit_fact(live->proof, "relation_lifecycle", fact));
   REQUIRE(delete_once(live, &fixture_manager_model, &crud.manager));
   REQUIRE(delete_once(live, &fixture_employee_model, &crud.employee));
   puts("C14/C16/C17 query fixture cleanup: passed");
@@ -1785,7 +1928,7 @@ static int crud_finish(step_live_t *live) {
                    "\"model\":\"person\",\"read_after_create\":%s}",
                    crud.entity_created ? "true" : "false", crud.entity_key,
                    crud.entity_read_after_create ? "true" : "false") < (int)sizeof(fact));
-  REQUIRE(emit_fact("entity_lifecycle", fact));
+  REQUIRE(emit_fact(live->proof, "entity_lifecycle", fact));
   puts("P4 final database count zero: passed");
   puts("P4 generated C entity CRUD journey: passed");
   return 1;

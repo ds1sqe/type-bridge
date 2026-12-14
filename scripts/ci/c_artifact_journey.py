@@ -41,7 +41,7 @@ JOURNEY_CONTRACT = ROOT / "tests/contracts/c-artifact-journey-v1.json"
 PREDECESSOR_CATALOGS = tuple(
     ROOT / profile_matrix.catalog_relative(version) for version in tuple(profile_matrix.SUITES)[:-1]
 )
-FULL_MARKER_COUNT = 50
+FULL_MARKER_COUNT = 33
 QUERY_MARKER_COUNT = 8
 CODEC_MARKER = "Serialization C live codec direct/remote parity: passed"
 # Until 12.7 rewrites them on steps, the canonical live sources (FULL_CONSUMER,
@@ -107,94 +107,12 @@ def adapted_fixture(path: Path) -> bytes:
         if source.count(old_open) != 1:
             raise JourneyError("full consumer nickname-open seam drifted")
         source = source.replace(old_open, "if (is_query_ada) {", 1)
-        old_check = """if (is_query_dana) {
-    CHECK(nickname == NULL);
-  } else {
-    CHECK(tb_sdk_nickname_value(nickname, &text, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(same_text(text, is_query_ada ? "Ada" : expected_identifier));
-    CHECK(tb_sdk_nickname_close(&nickname) == TYPE_BRIDGE_STATUS_OK);
-  }"""
-        new_check = """if (!is_query_ada) {
-    CHECK(nickname == NULL);
-  } else {
-    CHECK(tb_sdk_nickname_value(nickname, &text, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(same_text(text, "Ada"));
-    CHECK(tb_sdk_nickname_close(&nickname) == TYPE_BRIDGE_STATUS_OK);
-  }"""
-        if source.count(old_check) != 1:
-            raise JourneyError("full consumer nickname-check seam drifted")
-        source = source.replace(old_check, new_check, 1)
         old_alias_input = (
             "args.field_aliases_chunks = is_serialization_live ? NULL : &aliases_chunk;"
         )
         if source.count(old_alias_input) != 1:
             raise JourneyError("full consumer ordered-alias input seam drifted")
         source = source.replace(old_alias_input, "args.field_aliases_chunks = NULL;", 1)
-        old_alias_check = """CHECK(tb_sdk_person_aliases_count(person, &aliases_count,
-                                     out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(aliases_count == 1u);
-  CHECK(tb_sdk_person_aliases_at(person, 0u, &alias, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(tb_sdk_aliases_value(alias, &text, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(same_text(text, expected_alias_value));
-  CHECK(tb_sdk_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);"""
-        new_alias_check = """CHECK(tb_sdk_person_aliases_count(person, &aliases_count,
-                                     out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(aliases_count == 0u);
-  CHECK(tb_sdk_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);
-  (void)expected_alias_value;"""
-        if source.count(old_alias_check) != 1:
-            raise JourneyError("full consumer ordered-alias check seam drifted")
-        source = source.replace(old_alias_check, new_alias_check, 1)
-        old_alias_observation = """CHECK(tb_sdk_person_aliases_count(person, &alias_count, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(alias_count != 0u);
-  CHECK(tb_sdk_person_aliases_at(person, 0u, &alias, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(tb_sdk_aliases_value(alias, &value, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(copy_stable_text(value, observation->first_alias,
-                         sizeof(observation->first_alias)));
-  CHECK(tb_sdk_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);"""
-        new_alias_observation = """CHECK(tb_sdk_person_aliases_count(person, &alias_count, out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(alias_count == 0u);
-  CHECK(snprintf(observation->first_alias, sizeof(observation->first_alias),
-                 "%s", "ordered-omitted") > 0);
-  CHECK(tb_sdk_aliases_close(&alias) == TYPE_BRIDGE_STATUS_OK);"""
-        if source.count(old_alias_observation) != 1:
-            raise JourneyError("full consumer ordered-alias observation seam drifted")
-        source = source.replace(old_alias_observation, new_alias_observation, 1)
-        # Models freezes network-link participant as an ordered role, and
-        # non-empty ordered writes are refused. The step setup omits the
-        # participants as it omits aliases; expect no collected participants.
-        for old, new, seam in (
-            (
-                """if (observation == NULL || observation->positional_participant_count != 2u ||""",
-                """if (observation == NULL || observation->positional_participant_count != 0u ||""",
-                "participant observation",
-            ),
-        ):
-            if source.count(old) != 1:
-                raise JourneyError(f"full consumer ordered-{seam} seam drifted")
-            source = source.replace(old, new, 1)
-        # The selection shape matches links that have participants, so it
-        # finds no row once participants are omitted.
-        shape = source.find("static int check_selection_shape_result(")
-        old_rows = "  CHECK(row_count == 1u);\n"
-        if shape < 0 or source.count(old_rows, shape, source.find("\n}\n", shape)) != 1:
-            raise JourneyError("full consumer ordered-participant shape seam drifted")
-        index = source.index(old_rows, shape)
-        source = (
-            source[:index]
-            + "  CHECK(row_count == 0u);\n  return 0;\n"
-            + source[index + len(old_rows) :]
-        )
     if path == FULL_STEPS:
         # Models orders aliases and network-link participants; the step
         # setup writes neither list there.

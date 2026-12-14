@@ -44,7 +44,7 @@ No source change is needed to restart verification.
 The five C distribution jobs build deterministic artifact archives, validate
 their dependency closure, notices, SBOMs and provenance, and exercise clean
 compiler-free installation plus compiled provider-free and live consumers.
-The live journey includes direct and caller-transport queries, custom-root
+The live journey includes queries on direct and proxy connections, custom-root
 TLS, migrations, serialization, cancellation, limits and cleanup.
 
 Dispatch `c-release.yml` with `mode=verify` and that run's `ci_run_id` on
