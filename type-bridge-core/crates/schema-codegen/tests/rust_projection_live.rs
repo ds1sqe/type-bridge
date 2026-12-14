@@ -618,6 +618,9 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
         .map(|port| port.parse::<u16>().expect("SMOKE_PORT is a u16"))
         .unwrap_or_else(|_| free_port());
     let server_log_path = stage.path().join("v2-smoke-server.log");
+    // The smoke server's request trace, which the serialization evidence
+    // counts its proxy exchanges from.
+    let server_trace_path = stage.path().join("v2-smoke-trace.jsonl");
     let server_log = File::create(&server_log_path).expect("V2 server log is created");
     let server_error_log = server_log
         .try_clone()
@@ -729,7 +732,8 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
             )
             .env("SMOKE_AUTHORITY_B64", base64(&authority_bytes))
             .env("SMOKE_PORT", server_port.to_string())
-            .env("SMOKE_ALLOW_STAGED_WRITES", "true");
+            .env("SMOKE_ALLOW_STAGED_WRITES", "true")
+            .env("SMOKE_TRACE_FILE", &server_trace_path);
         if env::var("TYPE_BRIDGE_RUST_PROJECTION_TLS").as_deref() == Ok("1") {
             command.env("SMOKE_TYPEDB_TLS", "true").env(
                 "SMOKE_TYPEDB_TLS_ROOT_CA",
@@ -763,6 +767,7 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
             format!("http://127.0.0.1:{server_port}"),
         )
         .env("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE", &profile_name)
+        .env_remove("TYPE_BRIDGE_REMOTE_TRACE")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE")
@@ -793,6 +798,9 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     }
     if let Some(evidence) = &sdk_serialization_evidence {
         consumer_command.env("TYPE_BRIDGE_SDK_SERIALIZATION_RUST_EVIDENCE", evidence);
+    }
+    if server.container_name.is_none() {
+        consumer_command.env("TYPE_BRIDGE_REMOTE_TRACE", &server_trace_path);
     }
     if let (Some(report), Some((manifest, catalog, journey, schema, provider_schema))) =
         (&sdk_queries_report, &sdk_queries_files)

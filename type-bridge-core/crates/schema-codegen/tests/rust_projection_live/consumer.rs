@@ -180,20 +180,6 @@ fn transport_error(error: reqwest::Error) -> type_bridge::Error {
     type_bridge::Error::remote("remote_transport", error.to_string(), Some(Box::new(error)))
 }
 
-/// The answer-limit ceiling of the remote journeys.
-fn remote_answer_limits() -> QueryExecutionResourceLimits {
-    QueryExecutionResourceLimits {
-        timeout_milliseconds: type_bridge::QueryTimeout::from_milliseconds(30_000),
-        items: 100,
-        bytes: 8 << 20,
-        collection_members: 1000,
-        graph_nodes: 1000,
-        attribute_values: 1000,
-        role_players: 1000,
-        ..QueryExecutionResourceLimits::default()
-    }
-}
-
 fn connection_options() -> ConnectionOptions {
     let address = env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1729".to_owned());
     let database = env::var("TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE")
@@ -2542,87 +2528,53 @@ async fn sdk_serialization_live() {
     };
     require_sdk_server_version(&sdk_matrix_entry("serialization")).await;
     let db = database().await;
-    let person = one_written(
-        db.entities::<Person>()
-            .insert(ownership_edge_person_input("v5-live-person", &[], None))
-            .await
-            .expect("Serialization live person insert"),
-    );
-    let employment = one_written(
-        db.relations::<Employment>()
-            .insert(
-                Employment::new(person.reference()),
-            )
-            .await
-            .expect("Serialization live employment insert"),
-    );
-
-    let (direct_employment, direct_person) = {
-        let mut session = db.query();
-        let relation = session
-            .exact::<Employment>();
-        let person_binding = session
-            .exact::<Person>();
-        session
-            .select((relation, person_binding))
-            .where_(
-                relation
-                    .role(Employment::EMPLOYEE)
-                    .links(person_binding)
-                    & person_binding
-                        .field(Person::IDENTIFIER)
-                        .eq(Identifier::new("v5-live-person").expect("Serialization direct key")),
-            )
-            .one()
-            .await
-            .expect("Serialization direct result")
+    let employee = Person::get("v5-live-person");
+    let employments = Employment::where_(Employment::EMPLOYEE.eq(&employee));
+    db.write(person_insert!("v5-live-person").one())
+        .await
+        .expect("Serialization live person insert");
+    db.write(Employment::insert(&employee).one())
+        .await
+        .expect("Serialization live employment insert");
+    // The employment and its employee, read as one row of a step select.
+    let pair = || select((&employments, &employee)).one();
+    let encode = |(employment, person): (Employment, Person)| {
+        (
+            SCHEMA
+                .encode_snapshot(employment)
+                .expect("Serialization employment snapshot encodes"),
+            SCHEMA
+                .encode_snapshot(person)
+                .expect("Serialization person snapshot encodes"),
+        )
     };
-    let direct_person_bytes = SCHEMA
-        .encode_snapshot(direct_person)
-        .expect("Serialization direct person snapshot encodes");
-    let direct_employment_bytes = SCHEMA
-        .encode_snapshot(direct_employment)
-        .expect("Serialization direct employment snapshot encodes");
+    let (direct_employment_bytes, direct_person_bytes) =
+        encode(db.read(pair()).await.expect("Serialization direct row"));
 
-    let exchange_count = Arc::new(AtomicUsize::new(0));
-    let remote: ProxyDatabase<AppSchema> = ProxyDatabase::connect(
-        ProxyConnectionPolicy::with_exchange(HttpTransport::recording(
+    // The same row over a proxy to the staged server encodes the same bytes,
+    // in one request the server's trace counts.
+    let trace = sdk_env_path("TYPE_BRIDGE_REMOTE_TRACE");
+    let requests = || {
+        fs::read_to_string(&trace)
+            .expect("Serialization smoke trace is readable")
+            .lines()
+            .filter(|line| {
+                serde_json::from_str::<Value>(line).expect("smoke trace line is JSON")["event"]
+                    == "request"
+            })
+            .count()
+    };
+    let remote = SCHEMA
+        .connect(ProxyConnectionPolicy::new(ProxyEndpoint::new(
             env::var("TYPE_BRIDGE_REMOTE_URL").expect("Serialization remote URL"),
-            Arc::clone(&exchange_count),
-        ))
-        .answer_limits(remote_answer_limits()),
-    )
-    .await
-    .expect("Serialization remote connects")
-    .with_schema(SCHEMA)
-    .expect("Serialization remote schema binds");
-    let (remote_employment, remote_person) = {
-        let mut session = remote.query();
-        let relation = session
-            .exact::<Employment>();
-        let person_binding = session
-            .exact::<Person>();
-        session
-            .select((relation, person_binding))
-            .where_(
-                relation
-                    .role(Employment::EMPLOYEE)
-                    .links(person_binding)
-                    & person_binding
-                        .field(Person::IDENTIFIER)
-                        .eq(Identifier::new("v5-live-person").expect("Serialization remote key")),
-            )
-            .one()
-            .await
-            .expect("Serialization remote result")
-    };
-    assert_eq!(exchange_count.load(Ordering::SeqCst), 1);
-    let remote_person_bytes = SCHEMA
-        .encode_snapshot(remote_person)
-        .expect("Serialization remote person snapshot encodes");
-    let remote_employment_bytes = SCHEMA
-        .encode_snapshot(remote_employment)
-        .expect("Serialization remote employment snapshot encodes");
+        )))
+        .await
+        .expect("Serialization proxy connects");
+    let before = requests();
+    let (remote_employment_bytes, remote_person_bytes) =
+        encode(remote.read(pair()).await.expect("Serialization remote row"));
+    let remote_exchange_count = requests() - before;
+    assert_eq!(remote_exchange_count, 1);
     assert_eq!(direct_person_bytes, remote_person_bytes);
     assert_eq!(direct_employment_bytes, remote_employment_bytes);
 
@@ -2632,18 +2584,16 @@ async fn sdk_serialization_live() {
         "entity_snapshot_b64": sdk_base64(&direct_person_bytes),
         "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
         "relation_snapshot_b64": sdk_base64(&direct_employment_bytes),
-        "remote_exchange_count": exchange_count.load(Ordering::SeqCst),
+        "remote_exchange_count": remote_exchange_count,
     });
     publish_sdk_report(
         &sdk_env_path("TYPE_BRIDGE_SDK_SERIALIZATION_RUST_EVIDENCE"),
         evidence,
     );
-    db.relations::<Employment>()
-        .delete(employment.iid())
+    db.write(employments.delete().count())
         .await
         .expect("Serialization employment cleanup");
-    db.entities::<Person>()
-        .delete(person.iid())
+    db.write(employee.delete().count())
         .await
         .expect("Serialization person cleanup");
     println!("generated Serialization Rust live evidence: passed");
