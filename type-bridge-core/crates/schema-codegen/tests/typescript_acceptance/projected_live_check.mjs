@@ -1062,6 +1062,23 @@ export async function runJourney(
         "inherited PlainActivity role drifted",
       );
     }
+    // BaseActivity has no instances of its own (its role is abstract);
+    // read through it, TypeDB answers the plain activity as itself.
+    const asBase = byIid(package_.BaseActivity, hydratedPlain.iid);
+    const readAsBase = [
+      await database.read(asBase.first()),
+      ...(await database.read(asBase)),
+    ];
+    if (
+      readAsBase.length !== 2 ||
+      !readAsBase.every(
+        (value) =>
+          value?.__typebridgeModel === EXPECTED_MODEL_TYPES.PlainActivity &&
+          value.iid.equals(hydratedPlain.iid),
+      )
+    ) {
+      throw new ProducerError("invalid_hydration", "BaseActivity read drifted");
+    }
 
     const hydratedEvent = await insert(
       "event-ada",

@@ -81,6 +81,8 @@ def test_c_projected_live_observation_ledger_is_exact_and_runtime_checked() -> N
     assert "count_of(live, models[index].model, &count)" in consumer
     assert "append_actor(live, created, " in consumer
     assert "thing_at(live, &projected_base_activity_model" in consumer
+    # Read through BaseActivity, the plain activity answers as itself.
+    assert "base->kind == projected_plain_activity_model.ordinal" in consumer
     assert "*read_after_delete = after != NULL" in consumer
     assert "container->item[0].kind == projected_event_model.ordinal" in consumer
     assert "strcmp(container->item[0].iid, created->event.text)" in consumer

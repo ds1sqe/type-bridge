@@ -664,6 +664,28 @@ async fn observe_live_records(
         "data-ada",
         "plain activity participant identity",
     )?;
+    // BaseActivity has no instances of its own (its role is abstract);
+    // read through it, TypeDB answers the plain activity as itself.
+    let as_base = || BaseActivity::all().where_iid(&created.plain_activity);
+    let mut read_as_base = live(
+        database.read(as_base()).await,
+        "read plain activity as base activities",
+    )?;
+    read_as_base.extend(live(
+        database.read(as_base().first()).await,
+        "read plain activity as first base activity",
+    )?);
+    if read_as_base.len() != 2
+        || !read_as_base.iter().all(|value| {
+            matches!(value, BaseActivityFamily::PlainActivity(plain)
+                if plain.iid() == &created.plain_activity)
+        })
+    {
+        return Err(ProducerError::new(
+            "unexpected_live_value",
+            "BaseActivity read drifted",
+        ));
+    }
     let plain_before_cleanup = json!({
         "created": true,
         "inherited_relation": "base-activity",

@@ -535,21 +535,33 @@ static int observe_interactions(live_t *live, const created_t *created, char *fa
   return 1;
 }
 
-/* inherited_plain_activity_role_lifecycle, before its delete: the plain
- * activity is a base activity and carries Ada as its participant. */
+/* inherited_plain_activity_role_lifecycle, before its delete: read as a
+ * base activity, first and as every row, the plain activity answers as
+ * itself (a base activity has no instances of its own: its role is
+ * abstract), and it carries Ada as its participant. */
 static int observe_plain_activity(live_t *live, const created_t *created,
                                   char *participant_key, size_t key_size, bool *identity,
                                   bool *inherited) {
+  static const uint32_t reads[2] = {TYPE_BRIDGE_PLAN_STEP_FIRST, TYPE_BRIDGE_PLAN_STEP_ROWS};
   const projected_plain_activity_plan_view_t *plain = NULL;
   uint32_t thing = 0u;
   tb_step_t step;
-  int64_t as_base = 0;
   REQUIRE(thing_at(live, &projected_base_activity_model, &created->plain_activity, &thing));
   REQUIRE(type_bridge_plan_step_of(live->plan, thing, &step) == TYPE_BRIDGE_STATUS_OK);
-  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_COUNT));
-  REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, 0u, &as_base,
-                                             &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  *inherited = as_base == 1;
+  *inherited = true;
+  for (size_t index = 0u; index < 2u; ++index) {
+    const projected_base_activity_plan_view_t *base = NULL;
+    size_t count = 0u;
+    REQUIRE(fire(live, false, step, reads[index]));
+    REQUIRE(type_bridge_rows_result_count(live->rows, &count, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            count == 1u);
+    REQUIRE(projected_base_activity_at(live->rows, 0u, 0u, &base, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            base != NULL);
+    *inherited = *inherited && base->kind == projected_plain_activity_model.ordinal &&
+                 strcmp(base->value.plain_activity.iid, created->plain_activity.text) == 0;
+  }
   REQUIRE(read_iid(live, &projected_plain_activity_model, &created->plain_activity,
                    (const void **)&plain) &&
           plain != NULL);

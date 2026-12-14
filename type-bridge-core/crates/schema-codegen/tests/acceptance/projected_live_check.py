@@ -699,6 +699,12 @@ def _run_journey(
         )
         if not plain_read_after_create or not plain_role_preserved:
             raise ProducerError("invalid_hydration", "inherited PlainActivity role drifted")
+        # BaseActivity has no instances of its own (its role is abstract);
+        # read through it, TypeDB answers the plain activity as itself.
+        as_base = _by_iid(package.BaseActivity, hydrated_plain.iid)
+        read_as_base = [database.read(as_base.first()), *database.read(as_base)]
+        if [(type(value), value) for value in read_as_base] != [(plain, hydrated_plain)] * 2:
+            raise ProducerError("invalid_hydration", "BaseActivity read drifted")
 
         event = package.Event
         hydrated_event = insert("event-ada", event, event.insert(subject=ada_player))
