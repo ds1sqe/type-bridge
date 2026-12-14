@@ -184,10 +184,9 @@ function compareText(left: string, right: string): number {
 
 function sdkResults(
   catalog: any,
-  journey: any,
+  expected: Record<string, unknown>,
   observed: ReadonlyMap<string, Record<string, unknown>>,
 ): Record<string, unknown>[] {
-  const expected = journey.expected_observations;
   const capabilityByCase = new Map<string, string>(
     catalog.cases.map((entry: any) => [entry.id, entry.capability_id]),
   );
@@ -587,100 +586,35 @@ function sdkQueriesKey(value: any): string {
   return value.identifier.value;
 }
 
-function sdkQueriesModel(generated: any, value: any): string {
-  for (const [model, name] of [
-    [generated.Person, "person"],
-    [generated.Employee, "employee"],
-    [generated.Manager, "manager"],
-    [generated.Membership, "membership"],
-    [generated.NetworkLink, "network-link"],
-  ] as const) {
-    if (value.__typebridgeModel === model.typeKey) return name;
-  }
-  throw new TypeError(`unexpected queries projected model ${value.__typebridgeModel}`);
+/** A step row's TypeDB type label: `person`, `employee`, `network-link`, ... */
+function sdkQueriesModel(value: any): string {
+  return JSON.parse(value.__typebridgeModel).label;
 }
 
-function sdkQueriesModelKey(
-  generated: any,
-  value: any,
-): Record<string, string> {
-  return { model: sdkQueriesModel(generated, value), key: sdkQueriesKey(value) };
+function sdkQueriesModelKey(value: any): Record<string, string> {
+  return { model: sdkQueriesModel(value), key: sdkQueriesKey(value) };
 }
 
 function sdkQueriesKeys(values: readonly any[]): string[] {
   return values.map(sdkQueriesKey);
 }
 
-function sdkQueriesPersonValues(
-  generated: any,
-  person: any,
-  membership: any,
-): Record<string, unknown> {
-  const scalarFields: readonly [string, any][] = [
-    ["boolean", person.valBool],
-    ["date", person.valDate],
-    ["datetime", person.valDatetime],
-    ["datetime_tz", person.valDatetimeTz],
-    ["decimal", person.valDecimal],
-    ["double", person.valDouble],
-    ["duration", person.valDuration],
-    ["long", person.score],
-    ["string", person.identifier],
-  ];
-  assert.ok(scalarFields.every(([, field]) => field.value !== undefined));
-  return {
-    aliases: person.aliases.map((alias: any) => alias.value),
-    key: sdkQueriesKey(person),
-    model: sdkQueriesModel(generated, person),
-    nickname: person.nickname.value,
-    reference: sdkQueriesModelKey(generated, membership.member),
-    scalar_domains: scalarFields.map(([domain]) => domain),
-  };
-}
-
-function sdkQueriesRoleObservation(
-  generated: any,
-  membership: any,
-  network: any,
-): Record<string, unknown> {
-  return {
-    membership: {
-      relation: sdkQueriesModel(generated, membership),
-      role: "member",
-      players: [sdkQueriesModelKey(generated, membership.member)],
-    },
-    network_link: {
-      relation: sdkQueriesModel(generated, network),
-      origin: sdkQueriesKey(network.origin),
-      destination: sdkQueriesKey(network.destination),
-      participants: sdkQueriesKeys(network.participant).sort(compareText),
-    },
-  };
-}
-
-function sdkQueriesHydratedResult(
-  generated: any,
-  membership: any,
-): Record<string, unknown> {
-  return {
-    rows: [{
-      model: sdkQueriesModel(generated, membership),
-      roles: { member: [sdkQueriesModelKey(generated, membership.member)] },
-    }],
-  };
-}
-
-/** The core's one enum parser refuses `operation` with `unknown_enum_value`. */
-function assertUnknownEnumValue(operation: () => unknown, kind: string): void {
-  assert.throws(operation, (error: unknown) => {
-    assert.ok(error instanceof Error);
-    assert.equal(error.name, "TypeBridgeError");
-    const diagnostic = error as TypeBridgeError;
-    assert.equal(diagnostic.category, "invalid_input");
-    assert.equal(diagnostic.code, "unknown_enum_value");
-    assert.deepEqual(diagnostic.details.kind, { kind: "query_identity", value: kind });
-    return true;
-  });
+/** The journey's observations less the fields `binding` records as gaps. */
+function sdkJourneyExpected(journey: any, binding: string): Record<string, any> {
+  const expected = structuredClone(journey.expected_observations);
+  for (const gap of journey.binding_gaps) {
+    if (!gap.bindings.includes(binding)) continue;
+    if (gap.path === "") {
+      expected[gap.observation_ref] = {};
+      continue;
+    }
+    const tokens = gap.path.split("/").slice(1);
+    const field = tokens.pop();
+    let owner = expected[gap.observation_ref];
+    for (const token of tokens) owner = owner[token];
+    delete owner[field];
+  }
+  return expected;
 }
 
 function sdkQueriesCardinalityDiagnostic(error: any): Record<string, unknown> {
@@ -709,194 +643,297 @@ function sdkQueriesCardinalityDiagnostic(error: any): Record<string, unknown> {
   };
 }
 
-// Historical-policy replay: 07.0 changed the default timeout from 30 s to 60 s.
-function historicalQueryResources(generated: any, overrides: Record<string, bigint> = {}): any {
-  return new generated.QueryExecutionResourceLimits({
-    timeoutMilliseconds: 30_000n, items: 65_536n, bytes: 33_554_432n,
-    graphNodes: 65_536n, attributeValues: 65_536n, collectionMembers: 65_536n,
-    // Omitted statement ceilings admit the complete static typed-read stack.
-    rolePlayers: 65_536n, ...overrides,
-  });
-}
-
 async function sdkQueriesResourceLimits(
   generated: any,
-  database: any,
-  advertisement: Uint8Array,
-  exchange: (request: Uint8Array, signal?: AbortSignal) => Promise<Uint8Array>,
-  membershipIid: IidValue,
+  db: any,
+  membership: IidValue,
 ): Promise<Record<string, unknown>> {
-  assert.equal(new generated.QueryExecutionResourceLimits().timeoutMilliseconds, 60_000n);
-  const historical = historicalQueryResources(generated, { statements: 3n });
-  const defaults = {
-    timeout_milliseconds: Number(historical.timeoutMilliseconds),
-    items: Number(historical.items),
-    bytes: Number(historical.bytes),
-    graph_nodes: Number(historical.graphNodes),
-    attribute_values: Number(historical.attributeValues),
-    collection_members: Number(historical.collectionMembers),
-    role_players: Number(historical.rolePlayers),
-    statements: Number(historical.statements),
-  };
+  const { Membership, QueryExecutionResourceLimits } = generated;
+  assert.equal(new QueryExecutionResourceLimits().timeoutMilliseconds, 60_000n);
+  // Historical-policy replay: 07.0 changed the default timeout from 30 s to 60 s.
+  const historical = new QueryExecutionResourceLimits({
+    timeoutMilliseconds: 30_000n, items: 65_536n, bytes: 33_554_432n,
+    graphNodes: 65_536n, attributeValues: 65_536n, collectionMembers: 65_536n,
+    rolePlayers: 65_536n, statements: 3n,
+  });
+  const dimensions = {
+    timeout_milliseconds: "timeoutMilliseconds", items: "items", bytes: "bytes",
+    graph_nodes: "graphNodes", attribute_values: "attributeValues",
+    collection_members: "collectionMembers", role_players: "rolePlayers", statements: "statements",
+  } as const;
+  const policy = (limits: any): Record<string, number> => Object.fromEntries(
+    Object.entries(dimensions).map(([name, property]) => [name, Number(limits[property])]),
+  );
+  const defaults = policy(historical);
   // Every dimension but the statement count may be raised past its default
   // and is kept as given.
-  const raised = (offset: number): Record<string, bigint> => ({
-    timeoutMilliseconds: BigInt(defaults.timeout_milliseconds + offset),
-    items: BigInt(defaults.items + offset),
-    bytes: BigInt(defaults.bytes + offset),
-    graphNodes: BigInt(defaults.graph_nodes + offset),
-    attributeValues: BigInt(defaults.attribute_values + offset),
-    collectionMembers: BigInt(defaults.collection_members + offset),
-    rolePlayers: BigInt(defaults.role_players + offset),
-    statements: BigInt(defaults.statements),
-  });
-  const plus = new generated.QueryExecutionResourceLimits(raised(1));
-  const aboveDay = new generated.QueryExecutionResourceLimits({ timeoutMilliseconds: 86_400_001n });
-  assert.equal(aboveDay.timeoutMilliseconds, 86_400_001n);
+  const raisable = Object.entries(dimensions).filter(([name]) => name !== "statements");
+  const plus = new QueryExecutionResourceLimits(Object.fromEntries(
+    raisable.map(([name, property]) => [property, BigInt(defaults[name] + 1)]),
+  ));
+  const zero = new QueryExecutionResourceLimits(Object.fromEntries(
+    Object.values(dimensions).map((property) => [property, 0n]),
+  ));
   // Past a supported maximum a value is refused by name, never clamped.
-  const refusedByName = (options: Record<string, bigint>, name: string): boolean => {
-    try {
-      new generated.QueryExecutionResourceLimits(options);
-      return false;
-    } catch (error) {
-      return String((error as Error).message).includes(name);
-    }
-  };
-  const pastMaximumRefused = refusedByName({ statements: 4097n }, "statements");
-  const zero = new generated.QueryExecutionResourceLimits({
-    timeoutMilliseconds: 0n,
-    items: 0n,
-    bytes: 0n,
-    graphNodes: 0n,
-    attributeValues: 0n,
-    collectionMembers: 0n,
-    rolePlayers: 0n,
-    statements: 0n,
-  });
-  const values = (limits: any): number[] => [
-    Number(limits.timeoutMilliseconds),
-    Number(limits.items),
-    Number(limits.bytes),
-    Number(limits.graphNodes),
-    Number(limits.attributeValues),
-    Number(limits.collectionMembers),
-    Number(limits.rolePlayers),
-    Number(limits.statements),
-  ];
-  const expectedPlus = Object.values(defaults).map((value, index) => (index === 7 ? value : value + 1));
-  const plusOneKeptAll = values(plus).every((value, index) => value === expectedPlus[index]);
-  const zeroTighteningAll = values(zero).every((value) => value === 0);
-  const errors: readonly [string, string][] = await Promise.all(
-    [false, true].map(async (remote) => {
-      const limits = historicalQueryResources(generated, { rolePlayers: 0n });
-      const connection = remote
-        ? new generated.ExchangeConnection(advertisement, exchange)
-        : database;
-      const session = new generated.QuerySession(connection, { resources: limits });
-      const relation = session.exact(generated.Membership);
-      const query = session.select(relation).where(relation.iid(membershipIid));
-      try {
-        await query.one();
-      } catch (error) {
-        const diagnostic = error as any;
-        return [diagnostic.category, diagnostic.code] as const;
-      } finally {
-        session.close();
-      }
-      throw new Error("zero role-player budget accepted a hydrated relation");
-    }),
-  );
-  assert.deepEqual(errors[1], errors[0]);
-  // A session asking for more than its connection's answer ceiling runs
-  // under the ceiling: the same zero role-player budget, set only on the
-  // connection, refuses the hydrated relation the same way.
-  const ceilinged = generated.connect(
-    new generated.DirectConnectionPolicy(TYPEDB_ADDRESS, INTG_DATABASE, {
-      username: TYPEDB_USERNAME,
-      password: TYPEDB_PASSWORD,
-      httpPort: TYPEDB_HTTP_PORT,
-      ...(process.env.TYPEDB_TLS_ROOT_CA === undefined
-        ? {}
-        : { tls: "custom_root", tlsRootCa: process.env.TYPEDB_TLS_ROOT_CA }),
-      answerLimits: new generated.QueryExecutionResourceLimits({ rolePlayers: 0n }),
-    }),
-  );
+  let pastMaximumRefused = false;
   try {
-    const ceilingedExchange = new generated.ExchangeConnection(advertisement, exchange, {
-      answerLimits: new generated.QueryExecutionResourceLimits({ rolePlayers: 0n }),
-    });
-    for (const connection of [ceilinged, ceilingedExchange]) {
-      const session = new generated.QuerySession(connection, { resources: plus });
-      const relation = session.exact(generated.Membership);
-      await assert.rejects(
-        session.select(relation).where(relation.iid(membershipIid)).one(),
-        (error: any) => error.category === errors[0][0] && error.code === errors[0][1],
-        "a session must not exceed its connection's answer ceiling",
-      );
-      session.close();
-    }
-  } finally {
-    ceilinged.close();
+    new QueryExecutionResourceLimits({ statements: 4097n });
+  } catch (error) {
+    pastMaximumRefused = String((error as Error).message).includes("statements");
   }
+  // A membership answers its member: a budget of no role players refuses it.
+  const noPlayers = db.withLimits(new QueryExecutionResourceLimits({ rolePlayers: 0n }));
+  let refused: any;
+  await assert.rejects(
+    noPlayers.read(Membership.where(Membership.iid.eq(membership)).one()),
+    (error) => { refused = error; return true; },
+  );
   return {
     defaults,
-    plus_one_kept_all: plusOneKeptAll,
+    plus_one_kept_all: raisable.every(([name, property]) => Number(plus[property]) === defaults[name] + 1)
+      && plus.statements === undefined,
     past_maximum_refused: pastMaximumRefused,
-    zero_tightening_all: zeroTighteningAll,
+    zero_tightening_all: Object.values(policy(zero)).every((value) => value === 0),
     enforced: {
       dimension: "role_players",
-      category: errors[0][0],
-      code: errors[0][1],
+      category: refused.category,
+      code: refused.code,
       no_partial_result: true,
     },
   };
 }
 
-function sdkQueriesReducers(
-    values: readonly unknown[],
-    binding: readonly any[],
-    field: readonly any[],
-    tuple: readonly any[],
-  ): Record<string, unknown> {
-    const bits = (value: unknown): string => {
-      assert.equal(typeof value, "number");
-      const bytes = Buffer.alloc(8);
-      bytes.writeDoubleBE(value as number);
-      return bytes.toString("hex");
-    };
-    return {
-      reducers: {
-        count: Number(values[0]),
-        sum: Number(values[1]),
-        min: Number(values[2]),
-        max: Number(values[3]),
-        mean_bits: bits(values[4]),
-        median_bits: bits(values[5]),
-        std_bits: bits(values[6]),
-      },
-      groups: {
-        binding: binding.map(([group, result]) => ({
-          model: "person",
-          key: group.identifier.value,
-          count: Number(result[0]),
-        })),
-        field: field.map(([group, result]) => ({
-          key: Number(group.value),
-          count: Number(result[0]),
-        })),
-        field_tuple: tuple.map(([[score, scoreGte], result]) => ({
-          key: [Number(score.value), Number(scoreGte.value)],
-          count: Number(result[0]),
-        })),
-      },
-    };
-}
-
 /**
- * The queries query program, run once per connection. Every lane observation
- * comes from this one program, so the direct and remote lanes differ only in
- * the connection the session was opened on.
+ * Every queries lane both connections answer, read with step statements on
+ * `db`. `requests` counts the proxy's exchanges; it is absent on the direct
+ * connection, where the capture build records each labelled read's plans as
+ * that twin call.
  */
+async function sdkQueriesObserve(
+  generated: any,
+  db: any,
+  iids: ReadonlyMap<string, IidValue>,
+  requests?: () => number,
+): Promise<Record<string, Record<string, unknown>>> {
+  const {
+    Employee, Membership, NetworkLink, Person,
+    collect, count, cross, max, mean, median, min, plan, qualifyingScore, select, std, sum,
+  } = generated;
+  const iid = (name: string): IidValue => iids.get(name)!;
+  const adaOrDana = Person.identifier.eq("query-ada").or(Person.identifier.eq("query-dana"));
+  const people = Person.where(adaOrDana);
+  const read = async (call: string | undefined, query: unknown): Promise<any> => {
+    const traced = call !== undefined && requests === undefined;
+    if (traced) modelPlanMark(call);
+    try {
+      return await db.read(query);
+    } finally {
+      if (traced) modelPlanMark();
+    }
+  };
+  const keys = async (call: string, query: any): Promise<string[]> =>
+    sdkQueriesKeys(await read(call, query.sort(Person.identifier)));
+  const observed: Record<string, Record<string, unknown>> = {};
+
+  const ada = await read("model_values_and_references.person", Person.get("query-ada").one());
+  const membership = await read(
+    "roles.membership",
+    Membership.where(Membership.iid.eq(iid("query-membership"))).one(),
+  );
+  const link = await read("roles.network", NetworkLink.get("query-link").one());
+  const scalars: Record<string, any> = {
+    boolean: ada.valBool,
+    date: ada.valDate,
+    datetime: ada.valDatetime,
+    datetime_tz: ada.valDatetimeTz,
+    decimal: ada.valDecimal,
+    double: ada.valDouble,
+    duration: ada.valDuration,
+    long: ada.score,
+    string: ada.identifier,
+  };
+  observed.model_values_and_references = {
+    aliases: ada.aliases.map((alias: any) => alias.value),
+    key: sdkQueriesKey(ada),
+    model: sdkQueriesModel(ada),
+    nickname: ada.nickname.value,
+    reference: sdkQueriesModelKey(membership.member),
+    scalar_domains: Object.keys(scalars).filter((domain) => scalars[domain]?.value != null),
+  };
+
+  observed.owner_iid_set = {
+    owner_field: "score",
+    owner_keys: await keys("owner_iid_set.owner_keys", people.where(Person.score.isPresent())),
+    optional_field: "nickname",
+    optional_present_keys: await keys(
+      "owner_iid_set.optional_present_keys",
+      people.where(Person.nickname.isPresent()),
+    ),
+    iid_set_keys: await keys(
+      "owner_iid_set.iid_set_keys",
+      Person.where(Person.iid.in([iid("query-ada"), iid("query-dana")])),
+    ),
+  };
+
+  const staff = Employee.identifier.eq("query-employee").or(Employee.identifier.eq("query-manager"));
+  observed.exact_subtypes = {
+    declared_model: "employee",
+    exact: (await read("exact_subtypes.exact", Employee.exact().where(staff).sort(Employee.identifier)))
+      .map(sdkQueriesModelKey),
+    subtypes: (await read("exact_subtypes.subtypes", Employee.where(staff).sort(Employee.identifier)))
+      .map(sdkQueriesModelKey),
+  };
+
+  observed.scalar_boolean = {
+    and_keys: await keys("scalar_boolean.and", people.where(Person.score.ge(40n).and(Person.valBool.eq(true)))),
+    or_keys: await keys("scalar_boolean.or", people),
+    not_keys: await keys("scalar_boolean.not", people.where(Person.valBool.eq(true).not())),
+    field_comparison_keys: await keys(
+      "scalar_boolean.field_comparison",
+      people.where(Person.score.ge(Person.scoreGte)),
+    ),
+  };
+
+  observed.roles = {
+    membership: {
+      relation: sdkQueriesModel(membership),
+      role: "member",
+      players: [sdkQueriesModelKey(membership.member)],
+    },
+    network_link: {
+      relation: sdkQueriesModel(link),
+      origin: sdkQueriesKey(link.origin),
+      destination: sdkQueriesKey(link.destination),
+      participants: sdkQueriesKeys(link.participant).sort(compareText),
+    },
+  };
+
+  // Node steps have no bounded reachability (TypeDB's path match): the
+  // generated package exports no `reachable`, which the journey records as
+  // a Node gap.
+  assert.equal(generated.reachable, undefined);
+  const [left, right] = [Person.where(adaOrDana), Person.where(adaOrDana)];
+  observed.topology = {
+    cross_join_pairs: (await read(
+      "topology.cross_join",
+      cross(left, right).sort(left.identifier, right.identifier),
+    )).map(([a, b]: readonly any[]) => [sdkQueriesKey(a), sdkQueriesKey(b)]),
+  };
+
+  // The link's origin with its participants collected: TypeDB orders no
+  // collected list, so the members compare as a set.
+  const [origin, participant] = [Person.all(), Person.all()];
+  const linked = NetworkLink.where(NetworkLink.iid.eq(iid("query-link")), NetworkLink.origin.eq(origin));
+  const [[firstOrigin, members]] = await read(
+    "selection_shapes.positional",
+    plan(linked, select(origin, collect(participant.where(linked.participant.eq(participant))))),
+  );
+  observed.selection_shapes = {
+    positional: [sdkQueriesKey(firstOrigin), sdkQueriesKeys(members).sort(compareText)],
+    collected_distinct: new Set(members.map((member: any) => member.iid.toString())).size === members.length,
+  };
+
+  const before = requests?.() ?? 0;
+  const one = sdkQueriesKey(await read("terminals.one", Person.where(Person.identifier.eq("query-dana")).one()));
+  if (requests !== undefined) {
+    observed.remote_one_exchange = { exchange_count: requests() - before, terminal: "one" };
+  }
+  const [offset, limit] = [0, 1];
+  observed.terminals = {
+    one,
+    first: sdkQueriesKey(await read("terminals.first", people.sort(Person.identifier).first())),
+    rows: sdkQueriesKeys(await read("terminals.rows", people.sort(Person.identifier).limit(2))),
+    page: {
+      items: sdkQueriesKeys(await read("terminals.page", people.sort(Person.identifier).offset(offset).limit(limit))),
+      offset,
+      limit,
+    },
+    count: Number(await read("terminals.count", people.count())),
+    exists: await read("terminals.exists", people.exists()),
+  };
+
+  const [counted, total, low, high, average, middle, spread] = await read(
+    "grouped_reducer.global",
+    people.reduce(
+      count(),
+      sum(people.score),
+      min(people.score),
+      max(people.score),
+      mean(people.score),
+      median(people.score),
+      std(people.score),
+    ),
+  );
+  // A step groups by fields, never by a model: TypeDB's `groupby $p` has no
+  // Node step spelling, which the journey records as a Node gap. The type
+  // admits no model, and one given at run time is not lowered.
+  await assert.rejects(db.read(people.groupBy(people).reduce(count())), TypeError);
+  const byScore = await read("grouped_reducer.field", people.groupBy(people.score).reduce(count()));
+  const byPair = await read(
+    "grouped_reducer.field_tuple",
+    people.groupBy(people.score, people.scoreGte).reduce(count()),
+  );
+  const bits = (value: number): string => {
+    const bytes = Buffer.alloc(8);
+    bytes.writeDoubleBE(value);
+    return bytes.toString("hex");
+  };
+  const byKey = (a: { key: number | number[] }, b: { key: number | number[] }): number => {
+    const [x, y] = [[a.key].flat(), [b.key].flat()];
+    const index = x.findIndex((value, at) => value !== y[at]);
+    return index < 0 ? 0 : x[index] - y[index];
+  };
+  observed.grouped_reducer = {
+    reducers: {
+      count: Number(counted),
+      sum: Number(total),
+      min: Number(low),
+      max: Number(high),
+      mean_bits: bits(average),
+      median_bits: bits(middle),
+      std_bits: bits(spread),
+    },
+    groups: {
+      field: byScore
+        .map(([score, [n]]: any) => ({ key: Number(score.value), count: Number(n) }))
+        .sort(byKey),
+      field_tuple: byPair
+        .map(([[score, floor], [n]]: any) => ({ key: [Number(score.value), Number(floor.value)], count: Number(n) }))
+        .sort(byKey),
+    },
+  };
+
+  observed.hydrated_result = {
+    rows: (await read(undefined, Membership.where(Membership.iid.eq(iid("query-membership")))))
+      .map((row: any) => ({ model: sdkQueriesModel(row), roles: { member: [sdkQueriesModelKey(row.member)] } })),
+  };
+
+  const operand = 40;
+  observed.scalar_domain = {
+    domain: "long",
+    operator: "gte",
+    operand,
+    keys: await keys("scalar_domain.rows", people.where(Person.score.ge(BigInt(operand)))),
+  };
+
+  const minimum = 30;
+  observed.schema_function = {
+    minimum,
+    values: (await read(
+      "schema_function.simple",
+      people.where(qualifyingScore(people, BigInt(minimum)).ge(people.score)).sort(Person.identifier),
+    )).map((row: any) => Number(row.score.value)),
+    nested_values: (await read(
+      "schema_function.nested",
+      people.where(qualifyingScore(people, qualifyingScore(people, BigInt(minimum))).ge(people.score))
+        .sort(Person.identifier),
+    )).map((row: any) => Number(row.score.value)),
+  };
+
+  observed.resource_limits = await sdkQueriesResourceLimits(generated, db, iid("query-membership"));
+  return observed;
+}
+/** Name the twin call whose plans the capture build records next; "" ends it. */
 function modelPlanMark(name = ""): void {
   const path = process.env.TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL;
   if (path !== undefined) writeFileSync(path, name.includes(".") ? name : name ? `unkeyed_entity_iid_lifecycle.${name}` : "");
@@ -1076,672 +1113,6 @@ function sdkModelsEmptyOrderedLifecycle(g: any, database: any): void {
   assert.equal(people.count(), 0n);
 }
 
-class FixturePlanWitness {
-  readonly value: any;
-  active: string | undefined;
-  constructor(readonly advertisement: Uint8Array, readonly caller: any, readonly defaults: any) {
-    this.value = {
-      format: "typebridge.sdk-plan-witness/v1", suite: "queries", binding: "node",
-      semantic_profile: REMOTE_PROFILE, records: {}, calls: {},
-    };
-  }
-  record(name: string, iid: IidValue): void {
-    assertIid(iid);
-    this.value.records[name] ??= [];
-    if (!this.value.records[name].includes(iid.toString())) this.value.records[name].push(iid.toString());
-  }
-  mark(name: string): void {
-    assert.equal(this.value.calls[name], undefined);
-    this.active = name;
-    this.value.calls[name] = { source: "exchange", requests: [] };
-  }
-  exchange(request: Uint8Array): void {
-    if (this.active === undefined) return;
-    const requests = this.value.calls[this.active].requests;
-    assert.equal(requests.length, 0, "a selected typed terminal sent an extra exchange");
-    requests.push({
-      request_hex: Buffer.from(request).toString("hex"),
-      advertisement_hex: Buffer.from(this.advertisement).toString("hex"),
-      caller: this.caller, session: this.defaults, proxy_defaults: this.defaults,
-      caller_deadline_ms: Math.min(this.caller.timeout_milliseconds, this.defaults.timeout_milliseconds),
-    });
-  }
-  stop(): void { this.active = undefined; }
-  finish(): void {
-    this.stop();
-    writeFileSync(process.env.TYPE_BRIDGE_SDK_PLAN_WITNESS as string, JSON.stringify(this.value), { flag: "wx" });
-  }
-}
-
-function witnessResourcePolicy(resources: any): Record<string, number | null> {
-  const dimensions = {
-    timeout_milliseconds: "timeoutMilliseconds", items: "items", bytes: "bytes",
-    graph_nodes: "graphNodes", attribute_values: "attributeValues",
-    collection_members: "collectionMembers", role_players: "rolePlayers", statements: "statements",
-  };
-  return Object.fromEntries(Object.entries(dimensions).map(([name, property]) =>
-    [name, resources[property] === undefined ? null : Number(resources[property])]));
-}
-
-async function sdkQueriesQueryLane(
-  generated: any,
-  session: any,
-  requests: readonly Uint8Array[],
-  personIids: readonly IidValue[],
-  membershipIid: IidValue,
-  networkIid: IidValue,
-  capture?: FixturePlanWitness,
-): Promise<{
-  observations: Record<string, Record<string, unknown>>;
-  oneExchange: number;
-}> {
-  const {
-    Employee,
-    Identifier,
-    Membership,
-    NetworkLink,
-    Person,
-    Score,
-    ValBool,
-    count,
-    integerInput,
-    max,
-    mean,
-    median,
-    min,
-    qualifyingScore,
-    std,
-    sum,
-  } = generated;
-  const person = session.exact(Person);
-  const identifier = person.field(Person.identifier);
-  const scope = identifier.eq(Identifier.create("query-ada"))
-    .or(identifier.eq(Identifier.create("query-dana")));
-  const query = session.select(person).where(scope);
-  assertUnknownEnumValue(() => session.var(Person, "subtype" as never), "match_mode");
-  // The core checks a create member's count at construction, with its code.
-  assert.throws(
-    () => Person.create({ identifier: Identifier.create("query-cardinality") }),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.name, "TypeBridgeError");
-      const diagnostic = error as TypeBridgeError;
-      assert.equal(diagnostic.category, "invalid_input");
-      assert.equal(diagnostic.code, "missing_required_field");
-      return true;
-    },
-  );
-  capture?.mark("terminals.rows");
-  const keys = (await query.sort(identifier.asc()).rows({
-    limit: 2n,
-  })).map((person: any) => person.identifier.value);
-  capture?.mark("model_values_and_references.person");
-  const ada = await session
-    .select(person)
-    .where(identifier.eq(Identifier.create("query-ada")))
-    .one();
-  const membershipVar = session.exact(Membership);
-  const member = session.exact(Person);
-  capture?.mark("roles.membership");
-  const membership = await session
-    .select(membershipVar)
-    .match(member)
-    .where(
-      membershipVar.iid(membershipIid),
-      membershipVar.role(Membership.member).links(member),
-      member.field(Person.identifier).eq(Identifier.create("query-ada")),
-    )
-    .one();
-  const networkVar = session.exact(NetworkLink);
-  const origin = session.exact(Person);
-  const destination = session.exact(Person);
-  capture?.mark("roles.network");
-  const network = await session
-    .select(networkVar)
-    .match(origin, destination)
-    .where(
-      networkVar.iid(networkIid),
-      networkVar.role(NetworkLink.origin).links(origin),
-      networkVar.role(NetworkLink.destination).links(destination),
-      origin.field(Person.identifier).eq(Identifier.create("query-ada")),
-      destination.field(Person.identifier).eq(Identifier.create("query-dana")),
-    )
-    .one();
-
-  capture?.mark("owner_iid_set.owner_keys");
-  const ownerKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(person.field(Person.score).isPresent(), scope)
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("owner_iid_set.optional_present_keys");
-  const optionalKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(person.field(Person.nickname).isPresent(), scope)
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("owner_iid_set.iid_set_keys");
-  const iidKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(person.iidIn(personIids))
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-
-  const employeeExact = session.exact(Employee);
-  const employeeExactId = employeeExact.field(Employee.identifier);
-  capture?.mark("exact_subtypes.exact");
-  const exactValues = await session
-    .select(employeeExact)
-    .where(
-      employeeExactId.eq(Identifier.create("query-employee"))
-        .or(employeeExactId.eq(Identifier.create("query-manager"))),
-    )
-    .sort(employeeExactId.asc())
-    .rows({ limit: 2n });
-  const employeeSubtypes = session.subtypes(Employee);
-  const employeeSubtypesId = employeeSubtypes.field(Employee.identifier);
-  capture?.mark("exact_subtypes.subtypes");
-  const subtypeValues = await session
-    .select(employeeSubtypes)
-    .where(
-      employeeSubtypesId.eq(Identifier.create("query-employee"))
-        .or(employeeSubtypesId.eq(Identifier.create("query-manager"))),
-    )
-    .sort(employeeSubtypesId.asc())
-    .rows({ limit: 2n });
-
-  const score = person.field(Person.score);
-  const scoreGte = person.field(Person.scoreGte);
-  const boolean = person.field(Person.valBool);
-  capture?.mark("scalar_boolean.and");
-  const andKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(
-        scope,
-        score.ge(Score.create(40n)).and(boolean.eq(ValBool.create(true))),
-      )
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("scalar_boolean.or");
-  const orKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(scope)
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("scalar_boolean.not");
-  const notKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(scope, boolean.eq(ValBool.create(true)).not())
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("scalar_boolean.field_comparison");
-  const fieldComparisonKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(scope, score.geField(scoreGte))
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-
-  const source = session.exact(Person);
-  const target = session.exact(Person);
-  const reachable = session.reachable(
-    source,
-    target,
-    NetworkLink,
-    NetworkLink.origin,
-    NetworkLink.destination,
-    { minDepth: 1, maxDepth: 1 },
-  );
-  capture?.mark("topology.reachable");
-  const reachablePair = await session
-    .select(source, target)
-    .where(
-      reachable,
-      source.field(Person.identifier).eq(Identifier.create("query-ada")),
-      target.field(Person.identifier).eq(Identifier.create("query-dana")),
-    )
-    .one();
-  const crossLeft = session.exact(Person);
-  const crossRight = session.exact(Person);
-  const crossLeftId = crossLeft.field(Person.identifier);
-  const crossRightId = crossRight.field(Person.identifier);
-  const crossScope = crossLeftId.eq(Identifier.create("query-ada"))
-    .or(crossLeftId.eq(Identifier.create("query-dana")))
-    .and(
-      crossRightId.eq(Identifier.create("query-ada"))
-        .or(crossRightId.eq(Identifier.create("query-dana"))),
-    );
-  capture?.mark("topology.cross_join");
-  const crossPairs = (await session
-    .select(crossLeft, crossRight)
-    .allowCrossJoin(crossLeft, crossRight)
-    .where(crossScope)
-    .sort(crossLeftId.asc(), crossRightId.asc())
-    .rows({
-      limit: 4n,
-    }))
-    .map(([left, right]: readonly any[]) => [sdkQueriesKey(left), sdkQueriesKey(right)]);
-
-  const selectionLink = session.exact(NetworkLink);
-  const selectionOrigin = session.exact(Person);
-  const selectionParticipant = session.exact(Person);
-  const selectionPredicates = [
-    selectionLink.iid(networkIid),
-    selectionLink.role(NetworkLink.origin).links(selectionOrigin),
-    selectionLink.role(NetworkLink.participant).links(selectionParticipant),
-  ] as const;
-  const selectionParticipants = selectionParticipant
-    .collect()
-    .distinct()
-    .sort(selectionParticipant.field(Person.identifier).asc());
-  capture?.mark("selection_shapes.positional");
-  const positionalPage = await session
-    .select(selectionOrigin, selectionParticipants)
-    .match(selectionLink)
-    .where(...selectionPredicates)
-    .sort(selectionOrigin.field(Person.identifier).asc())
-    .pageBy(selectionOrigin, {
-      limit: 1n,
-      includeTotal: true,
-    });
-  assert.equal(Number(positionalPage.total), 1);
-  assert.equal(positionalPage.items.length, 1);
-  const [positionalOrigin, positionalParticipants] =
-    positionalPage.items[0];
-  const selection = {
-    positional: [
-      sdkQueriesKey(positionalOrigin),
-      sdkQueriesKeys(positionalParticipants),
-    ],
-    collected_distinct:
-      new Set(positionalParticipants.map((value: any) => value.iid.toString())).size
-      === positionalParticipants.length,
-  };
-
-  const requestsBeforeOne = requests.length;
-  capture?.mark("terminals.one");
-  const dana = await session
-    .select(person)
-    .where(identifier.eq(Identifier.create("query-dana")))
-    .one();
-  const oneExchange = requests.length - requestsBeforeOne;
-  capture?.mark("terminals.first");
-  const first = await query.sort(identifier.asc()).first();
-  capture?.mark("terminals.page");
-  const page = await query.sort(identifier.asc()).pageBy(person, {
-    limit: 1n,
-    includeTotal: true,
-  });
-  capture?.mark("terminals.count");
-  const counted = Number(await query.countBy(person));
-  capture?.mark("terminals.exists");
-  const exists = await query.existsBy(person);
-  const terminals = {
-    one: sdkQueriesKey(dana),
-    first: sdkQueriesKey(first),
-    rows: keys,
-    page: {
-      items: sdkQueriesKeys(page.items),
-      offset: Number(page.offset),
-      limit: Number(page.limit),
-    },
-    count: counted,
-    exists,
-  };
-  capture?.mark("scalar_domain.rows");
-  const scalarDomainKeys = sdkQueriesKeys(
-    await session
-      .select(person)
-      .where(scope, score.ge(Score.create(40n)))
-      .sort(identifier.asc())
-      .rows({ limit: 2n }),
-  );
-  capture?.mark("grouped_reducer.global");
-  const values = await query.reduce(count(person), sum(score), min(score), max(score), mean(score), median(score), std(score));
-  const groupPerson = session.exact(Person);
-  const groupIdentifier = groupPerson.field(Person.identifier);
-  const grouped = query
-    .match(groupPerson)
-    .where(identifier.eqField(groupIdentifier))
-    .groupBy(groupPerson);
-  capture?.mark("grouped_reducer.binding");
-  const binding = await grouped.reduce(count(person));
-  capture?.mark("grouped_reducer.field");
-  const field = await query
-    .groupBy(score)
-    .reduce(count(person));
-  capture?.mark("grouped_reducer.field_tuple");
-  const tuple = await query
-    .groupBy(score, person.field(Person.scoreGte))
-    .reduce(count(person));
-  const reducers = sdkQueriesReducers(
-    values,
-    binding,
-    field,
-    tuple,
-  );
-
-  const minimum = integerInput(session, Score.create(30n));
-  const call = qualifyingScore(session, person, minimum);
-  capture?.mark("schema_function.simple");
-  const functionValues = (await query
-    .where(call.geField(score))
-    .sort(identifier.asc())
-    .rows({ limit: 2n }))
-    .map((person: any) => Number(person.score.value));
-  const nested = qualifyingScore(session, person, call);
-  capture?.mark("schema_function.nested");
-  const nestedFunctionValues = (await query
-    .where(nested.geField(score))
-    .sort(identifier.asc())
-    .rows({ limit: 2n }))
-    .map((person: any) => Number(person.score.value));
-  capture?.stop();
-  return {
-    oneExchange,
-    observations: {
-      model_values_and_references: sdkQueriesPersonValues(generated, ada, membership),
-      owner_iid_set: {
-        owner_field: "score",
-        owner_keys: ownerKeys,
-        optional_field: "nickname",
-        optional_present_keys: optionalKeys,
-        iid_set_keys: iidKeys,
-      },
-      exact_subtypes: {
-        declared_model: "employee",
-        exact: exactValues.map((value: any) => sdkQueriesModelKey(generated, value)),
-        subtypes: subtypeValues.map((value: any) => sdkQueriesModelKey(generated, value)),
-      },
-      scalar_boolean: {
-        and_keys: andKeys,
-        or_keys: orKeys,
-        not_keys: notKeys,
-        field_comparison_keys: fieldComparisonKeys,
-      },
-      roles: sdkQueriesRoleObservation(generated, membership, network),
-      topology: {
-        reachable: [{
-          from: sdkQueriesKey(reachablePair[0]),
-          to: sdkQueriesKey(reachablePair[1]),
-          max_hops: 1,
-        }],
-        cross_join_pairs: crossPairs,
-      },
-      selection_shapes: selection,
-      terminals,
-      grouped_reducer: reducers,
-      hydrated_result: sdkQueriesHydratedResult(generated, membership),
-      scalar_domain: {
-        domain: "long",
-        operator: "gte",
-        operand: 40,
-        keys: scalarDomainKeys,
-      },
-      schema_function: {
-        minimum: 30,
-        values: functionValues,
-        nested_values: nestedFunctionValues,
-      },
-    },
-  };
-}
-
-
-async function runSdkQueriesJourney(
-  generated: any,
-  steps: any,
-  database: any,
-  remoteSession: any,
-  requests: Buffer[],
-  advertisement: Uint8Array,
-  exchange: (request: Uint8Array, signal?: AbortSignal) => Promise<Uint8Array>,
-  catalog: any,
-  journey: any,
-  proofObservations: ReadonlyMap<string, Record<string, unknown>>,
-): Promise<Record<string, unknown>[]> {
-  const {
-    Aliases,
-    Employee,
-    Identifier,
-    Manager,
-    ManagerNote,
-    Membership,
-    NetworkLink,
-    Nickname,
-    PartyName,
-    Person,
-    Rank,
-    Score,
-    ScoreGte,
-    ValBool,
-    ValConstrained,
-    ValDate,
-    ValDatetime,
-    ValDatetimeTz,
-    ValDecimal,
-    ValDouble,
-    ValDuration,
-    integerInput,
-    qualifyingScore,
-  } = generated;
-  const expected = journey.expected_observations;
-  const personFromRecord = (record: any): any => {
-    const fields = record.fields;
-    const doubleBytes = Buffer.from(fields.val_double.bits, "hex");
-    assert.equal(doubleBytes.length, 8);
-    return Person.create({
-      aliases: fields.aliases.map((alias: any) => Aliases.create(alias.value)),
-      identifier: Identifier.create(fields.identifier.value),
-      ...(fields.nickname === undefined
-        ? {}
-        : { nickname: Nickname.create(fields.nickname.value) }),
-      score: Score.create(BigInt(fields.score.value)),
-      scoreGte: ScoreGte.create(BigInt(fields.score__gte.value)),
-      valBool: ValBool.create(fields.val_bool.value),
-      valConstrained: ValConstrained.create(BigInt(fields.val_constrained.value)),
-      valDate: ValDate.create(new Date(`${fields.val_date.value}T00:00:00Z`)),
-      valDatetime: ValDatetime.create(new Date(`${fields.val_datetime.value}Z`)),
-      valDatetimeTz: ValDatetimeTz.create(new Date(fields.val_datetime_tz.value)),
-      valDecimal: ValDecimal.create(fields.val_decimal.value),
-      valDouble: ValDouble.create(doubleBytes.readDoubleBE()),
-      valDuration: ValDuration.create(fields.val_duration.value),
-    });
-  };
-  const personInputs = journey.records.people.map(personFromRecord);
-  const employeeFields = journey.records.employee.fields;
-  const managerFields = journey.records.manager.fields;
-  const employeeInput = Employee.create({
-    identifier: Identifier.create(employeeFields.identifier.value),
-    partyName: PartyName.create(employeeFields.party_name.value),
-    rank: Rank.create(BigInt(employeeFields.rank.value)),
-  });
-  const managerInput = Manager.create({
-    identifier: Identifier.create(managerFields.identifier.value),
-    managerNote: ManagerNote.create(managerFields.manager_note.value),
-    partyName: PartyName.create(managerFields.party_name.value),
-    rank: Rank.create(BigInt(managerFields.rank.value)),
-  });
-  const networkFields = journey.records.network_link.fields;
-  const personManager = Person.manager(database);
-  const employeeManager = Employee.manager(database);
-  const managerManager = Manager.manager(database);
-  const membershipManager = Membership.manager(database);
-  const networkManager = NetworkLink.manager(database);
-  const inserted: [any, any][] = [];
-  let people: readonly any[] = [];
-  let employee: any;
-  let manager: any;
-  let membership: any;
-  let network: any;
-  let insertedCount = 0;
-  try {
-    people = personManager.insertMany(personInputs).items;
-    assert.equal(people.length, personInputs.length);
-    for (let index = 0; index < people.length; index += 1) {
-      assert.equal(sdkQueriesKey(people[index]), sdkQueriesKey(personInputs[index]));
-      inserted.push([personManager, people[index]]);
-    }
-    insertedCount = inserted.length;
-
-    employee = oneWritten(employeeManager.insert(employeeInput));
-    assert.equal(sdkQueriesKey(employee), sdkQueriesKey(employeeInput));
-    inserted.push([employeeManager, employee]);
-    insertedCount = inserted.length;
-
-    manager = oneWritten(managerManager.insert(managerInput));
-    assert.equal(sdkQueriesKey(manager), sdkQueriesKey(managerInput));
-    inserted.push([managerManager, manager]);
-    insertedCount = inserted.length;
-
-    membership = oneWritten(membershipManager.insert(Membership.create({ member: people[0] })));
-    inserted.push([membershipManager, membership]);
-    insertedCount = inserted.length;
-
-    network = oneWritten(networkManager.insert(NetworkLink.create({
-      destination: people[1],
-      identifier: Identifier.create(networkFields.identifier.value),
-      nickname: Nickname.create(networkFields.nickname.value),
-      origin: people[0],
-      participant: people,
-    })));
-    assert.equal(sdkQueriesKey(network), networkFields.identifier.value);
-    inserted.push([networkManager, network]);
-    insertedCount = inserted.length;
-
-    for (const [, value] of inserted) assertIid(value.iid);
-    const personIids = people.map((value: any) => value.iid as IidValue);
-    const membershipIid = membership.iid as IidValue;
-    const networkIid = network.iid as IidValue;
-    const entityReadAfterCreate = personManager.getByIid(personIids[0]) !== null;
-    const relationReadAfterCreate = membershipManager.getByIid(membershipIid) !== null;
-
-    const lane = (session: any) => sdkQueriesQueryLane(
-      generated,
-      session,
-      requests,
-      personIids,
-      membershipIid,
-      networkIid,
-    );
-    const directSession = new generated.QuerySession(database, {
-      resources: historicalQueryResources(generated),
-    });
-    const direct = await lane(directSession).finally(() => directSession.close());
-    const capture = (exchange as any).planWitness as FixturePlanWitness | undefined;
-    if (capture !== undefined) {
-      journey.create_order.forEach((name: string, index: number) => capture.record(name, inserted[index][1].iid));
-    }
-    const remote = await sdkQueriesQueryLane(generated, remoteSession, requests, personIids, membershipIid, networkIid, capture);
-    capture?.finish();
-    // One program, two connections: the lanes must agree observation for
-    // observation before either is reported.
-    assert.deepEqual(remote.observations, direct.observations);
-    assert.deepEqual(direct.observations.grouped_reducer, expected.grouped_reducer);
-    assert.deepEqual(
-      direct.observations.schema_function,
-      {
-        minimum: 30,
-        values: expected.schema_function.values,
-        nested_values: expected.schema_function.nested_values,
-      },
-    );
-    assert.equal(direct.oneExchange, 0);
-    assert.equal(remote.oneExchange, 1);
-    const resourceLimits = await sdkQueriesResourceLimits(
-      generated,
-      database,
-      advertisement,
-      exchange,
-      membershipIid,
-    );
-
-    const observed = new Map<string, Record<string, unknown>>();
-    // A step one() over Ada and Dana answers two rows; the capture build
-    // records its plan for the twin.
-    const twoPeople = steps.Person.where(steps.Person.iid.in(personIids));
-    let diagnostic: Record<string, unknown> | undefined;
-    modelPlanMark("structured_query_diagnostic.one");
-    try {
-      await database.read(twoPeople.one());
-    } catch (error) {
-      diagnostic = sdkQueriesCardinalityDiagnostic(error);
-    } finally {
-      modelPlanMark();
-    }
-    assert.notEqual(diagnostic, undefined, "a step one() over two rows must fail");
-    for (const [name, observation] of Object.entries(direct.observations)) {
-      observed.set(observationKey(name, "direct_runtime"), observation);
-      observed.set(
-        observationKey(name, "remote_runtime"),
-        remote.observations[name] as Record<string, unknown>,
-      );
-    }
-    observed.set(observationKey("remote_one_exchange", "remote_runtime"), {
-      exchange_count: remote.oneExchange,
-      terminal: "one",
-    });
-    observed.set(observationKey("structured_query_diagnostic", "diagnostic"), diagnostic!);
-    observed.set(observationKey("resource_limits", "direct_runtime"), resourceLimits);
-    observed.set(observationKey("resource_limits", "remote_runtime"), resourceLimits);
-    assert.equal(observed.size, 28, "queries must measure 28 pre-cleanup live lanes");
-    assert.equal(proofObservations.size, 3);
-    for (const [key, observation] of proofObservations) {
-      assert.equal(observed.has(key), false, `proof fragment duplicated live lane ${key}`);
-      observed.set(key, observation);
-    }
-    assert.equal(observed.size, 31);
-    let entityDeleted = false;
-    let relationDeleted = false;
-    for (const [owner, value] of [...inserted].slice(0, insertedCount).reverse()) {
-      owner.delete(value);
-      insertedCount -= 1;
-      if (value === people[0]) entityDeleted = owner.getByIid(value.iid) === null;
-      if (value === membership) relationDeleted = owner.getByIid(value.iid) === null;
-    }
-    observed.set(observationKey("entity_lifecycle", "direct_runtime"), {
-      created: true,
-      deleted: entityDeleted,
-      key: sdkQueriesKey(people[0]),
-      model: sdkQueriesModel(generated, people[0]),
-      read_after_create: entityReadAfterCreate,
-    });
-    observed.set(observationKey("relation_lifecycle", "direct_runtime"), {
-      created: true,
-      deleted: relationDeleted,
-      model: sdkQueriesModel(generated, membership),
-      player_key: sdkQueriesKey(people[0]),
-      role: "member",
-    });
-    assert.equal(observed.size, 33, "queries requires 30 live and 3 proof lanes");
-    assert.equal(relationReadAfterCreate, true);
-    return sdkResults(catalog, journey, observed);
-  } finally {
-    const cleanupFailures: unknown[] = [];
-    for (const [owner, value] of [...inserted].slice(0, insertedCount).reverse()) {
-      try {
-        owner.delete(value);
-      } catch (error) {
-        cleanupFailures.push(error);
-      }
-    }
-    if (cleanupFailures.length > 0) throw cleanupFailures[0];
-  }
-}
-
 function run(command: string, args: readonly string[], cwd: string): void {
   const result = spawnSync(command, args, {
     cwd,
@@ -1879,7 +1250,8 @@ test("generated profile server gate follows the package profile", () => {
 });
 
 /** A staged smoke server over the integration database; `stop` kills it. */
-async function smokeServer(authority: string): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
+/** The staged smoke server over `INTG_DATABASE`; with `trace`, it logs each request there as a JSON line. */
+async function smokeServer(authority: string, trace?: string): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
   const port = await freePort();
   const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
   let stderr = "";
@@ -1895,7 +1267,7 @@ async function smokeServer(authority: string): Promise<{ port: number; stop(): P
       ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : {
         SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
       }),
-      SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: undefined,
+      SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: trace,
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -2926,223 +2298,175 @@ test("the acceptance fixture's people, robots and relations round-trip on step s
   }
 });
 
-test(`generated package round-trips exact models on TypeDB ${TYPEDB_VERSION}`, { timeout: 360_000 }, async (t) => {
-  const sdkQueriesReportPath = process.env.TYPE_BRIDGE_SDK_QUERIES_REPORT;
-  if (sdkQueriesReportPath === undefined) {
-    t.skip("the queries journey runs when the queries conformance suite asks for its report");
-    return;
-  }
+/**
+ * The queries journey on step statements, direct and over the proxy. Each
+ * connection reads the journey's records with steps; both must answer what
+ * the journey expects, less the fields Node records as gaps. With
+ * `TYPE_BRIDGE_SDK_QUERIES_REPORT` set, the answers and the proof fragments
+ * become Node's conformance report.
+ */
+test("the queries journey reads its records with step statements, directly and over the proxy", { timeout: 360_000 }, async () => {
+  const reportPath = process.env.TYPE_BRIDGE_SDK_QUERIES_REPORT;
+  const identity = sdkReportIdentity("queries");
   let fixture: Awaited<ReturnType<typeof generatedFixture>> | undefined;
-  let database;
-  let failure: unknown;
-  let preparedSdkQueriesReport: Record<string, unknown> | undefined;
-  const sdkQueriesIdentity = sdkReportIdentity("queries");
-
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
+  let report: Record<string, unknown> | undefined;
   try {
-    fixture = await generatedFixture("type-bridge-node-projection-");
-    const { stage } = fixture;
-    const generated = await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/legacy.js")).href);
-    const {
-      ExchangeConnection,
-      Person,
-      PROJECTION_FINGERPRINT_JSON,
-      QueryExecutionResourceLimits,
-      QuerySession,
-      RUNTIME_PROJECTION_JSON,
-      SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-    } = generated;
-
-    const semanticFingerprint = JSON.parse(SEMANTIC_SCHEMA_FINGERPRINT_JSON);
-    const projectionFingerprint = JSON.parse(PROJECTION_FINGERPRINT_JSON);
-    const runtimeProjection = JSON.parse(RUNTIME_PROJECTION_JSON);
+    fixture = await generatedFixture("type-bridge-node-queries-");
+    const generated = await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/index.js")).href);
+    const { Employee, Manager, Membership, NetworkLink, Person, connectProxy } = generated;
+    const semanticFingerprint = JSON.parse(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON);
+    const projectionFingerprint = JSON.parse(generated.PROJECTION_FINGERPRINT_JSON);
     assert.equal(semanticFingerprint.semantic_profile, REMOTE_PROFILE);
-    assert.deepEqual(runtimeProjection.semantic_fingerprint, semanticFingerprint);
-    assert.deepEqual(runtimeProjection.projection_fingerprint, projectionFingerprint);
-    requireProfileServerVersion(
-      REMOTE_PROFILE,
-      await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
-    );
-    await validateSdkReportPath(sdkQueriesReportPath);
-    requireSdkServerVersion(
-      sdkQueriesIdentity,
-      await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT),
-    );
-    const sdkQueriesCatalogRaw = await readFile(SDK_QUERIES_CATALOG);
-    const sdkQueriesCatalog = JSON.parse(sdkQueriesCatalogRaw.toString("utf8"));
-    const sdkQueriesJourneyRaw = await readFile(SDK_QUERIES_JOURNEY);
-    const sdkQueriesJourney = JSON.parse(sdkQueriesJourneyRaw.toString("utf8"));
-    const sdkQueriesProofObservations = loadSdkQueriesProofObservations();
-    assert.equal(sdkQueriesJourney.format, "typebridge.sdk-queries-journey/v1");
-    assert.equal(sdkQueriesJourney.fixture_id, sdkQueriesCatalog.fixture.id);
-    assert.equal(sdkQueriesJourney.version, sdkQueriesCatalog.fixture.version);
+    const serverVersion = await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT);
+    requireProfileServerVersion(REMOTE_PROFILE, serverVersion);
+    if (reportPath !== undefined) {
+      await validateSdkReportPath(reportPath);
+      requireSdkServerVersion(identity, serverVersion);
+    }
+    const catalogRaw = await readFile(SDK_QUERIES_CATALOG);
+    const catalog = JSON.parse(catalogRaw.toString("utf8"));
+    const journeyRaw = await readFile(SDK_QUERIES_JOURNEY);
+    const journey = JSON.parse(journeyRaw.toString("utf8"));
+    assert.equal(journey.format, "typebridge.sdk-queries-journey/v1");
+    assert.equal(journey.fixture_id, catalog.fixture.id);
+    assert.equal(journey.version, catalog.fixture.version);
+    const expected = sdkJourneyExpected(journey, "node");
+
     database = connectIntegration();
     database.resetDatabase();
     await defineSchema(database, await readFile(PROVIDER_SCHEMA, "utf8"));
-
-    // A rejected terminal must settle only after its owned provider is gone.
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const probe = connectIntegration();
-      const session = new QuerySession(probe);
-      const person = session.exact(Person);
-      try {
-        await assert.rejects(session.select(person).one(), (error: any) => error.code === "no_result");
-      } finally {
-        probe.close();
-        session.close();
-      }
-    }
-
-    const authority = await readFile(resolve(stage, "schema-authority.json"));
-    const port = await freePort();
-    const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
-    const server = spawn(
-      suppliedServer ?? "cargo",
-      suppliedServer === undefined
-        ? [
-            "run",
-            "--quiet",
-            "-p",
-            "type-bridge-server",
-            "--example",
-            "staged_smoke_server",
-          ]
-        : [],
-      {
-        cwd: CORE,
-        env: {
-          ...process.env,
-          SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS,
-          SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME,
-          SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
-          SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
-          ...(process.env.TYPEDB_TLS_ROOT_CA === undefined
-            ? {}
-            : {
-                SMOKE_TYPEDB_TLS: "true",
-                SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
-              }),
-          // The remote query client below uses HTTP, independently of TypeDB TLS.
-          SMOKE_TLS_CERT: undefined,
-          SMOKE_TLS_KEY: undefined,
-          SMOKE_DATABASE: INTG_DATABASE,
-          SMOKE_AUTHORITY_B64: authority.toString("base64"),
-          SMOKE_PORT: String(port),
-          SMOKE_ALLOW_STAGED_WRITES: "true",
-        },
-        stdio: ["ignore", "ignore", "pipe"],
-      },
-    );
-    let serverStderr = "";
-    server.stderr?.on("data", (chunk: Buffer) => { serverStderr += chunk.toString(); });
+    const db = generated.connect(new generated.DirectConnectionPolicy(TYPEDB_ADDRESS, INTG_DATABASE, {
+      username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT,
+      ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : { tls: "custom_root", tlsRootCa: process.env.TYPEDB_TLS_ROOT_CA }),
+    }));
     try {
-      await waitForPort(port, server, 300_000);
-      const advertisementResponse = await fetch(`http://127.0.0.1:${port}/v3/capabilities`);
-      assert.equal(advertisementResponse.status, 200);
-      const advertisement = Buffer.from(await advertisementResponse.arrayBuffer());
-      const requests: Buffer[] = [];
-      async function exchange(request: Uint8Array): Promise<Buffer> {
-        requests.push(Buffer.from(request));
-        (exchange as any).planWitness?.exchange(request);
-        const response = await fetch(`http://127.0.0.1:${port}/v3/staged`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: new Uint8Array(request),
-        });
-        assert.equal(response.status, 200);
-        return Buffer.from(await response.arrayBuffer());
+      // The journey's records, written with step inserts; a relation names
+      // its players by key.
+      const models: Record<string, any> = {
+        person: Person, employee: Employee, manager: Manager, membership: Membership, "network-link": NetworkLink,
+      };
+      const value = (field: any): unknown => {
+        switch (field.kind) {
+          case "long": return BigInt(field.value);
+          case "double": return Buffer.from(field.bits, "hex").readDoubleBE();
+          case "date": return new Date(`${field.value}T00:00:00Z`);
+          case "datetime": return new Date(`${field.value}Z`);
+          case "datetime_tz": return new Date(field.value);
+          default: return field.value;
+        }
+      };
+      const records = journey.records;
+      const inserts = new Map<string, any>(journey.create_order.map((name: string, index: number) => [
+        name,
+        [...records.people, records.employee, records.manager, records.membership, records.network_link][index],
+      ]));
+      const iids = new Map<string, IidValue>();
+      for (const [name, record] of inserts) {
+        const row: Record<string, unknown> = {};
+        for (const [field, given] of Object.entries<any>(record.fields ?? {})) {
+          row[field.replace(/_+([a-z])/g, (_, letter: string) => letter.toUpperCase())] =
+            Array.isArray(given) ? given.map(value) : value(given);
+        }
+        // A step insert names one player per role; the link's second
+        // participant is linked in the same write.
+        const extra: [string, any][] = [];
+        for (const [role, players] of Object.entries<any>(record.roles ?? {})) {
+          const [first, ...rest] = players.map((player: any) => models[player.model].get(player.key));
+          row[role] = first;
+          for (const player of rest) extra.push([role, player]);
+        }
+        const model = models[record.model];
+        const [inserted] = await db.write((tx: any) => [
+          tx.stage(model.insert(row).one()),
+          ...extra.map(([role, player]) => tx.stage(model.get(record.fields.identifier.value).link({ [role]: player }))),
+        ]);
+        iids.set(name, inserted.iid);
+        modelPlanIdentity(name, inserted.iid);
       }
+      const ada = Person.where(Person.iid.eq(iids.get("query-ada")));
+      const membership = Membership.where(Membership.iid.eq(iids.get("query-membership")));
+      const readAfterCreate = [await db.read(ada.exists()), (await db.read(membership.one())).member] as const;
 
-      const remoteSession = new QuerySession(
-        new ExchangeConnection(advertisement, exchange),
-        {
-          resources: new QueryExecutionResourceLimits({
-            timeoutMilliseconds: 30_000n,
-            items: 100n,
-            bytes: 1n << 20n,
-            collectionMembers: 100n,
-            graphNodes: 1_000n,
-            attributeValues: 1_000n,
-            rolePlayers: 1_000n,
-          }),
-        },
-      );
-      if (process.env.TYPE_BRIDGE_SDK_PLAN_WITNESS !== undefined) {
-        (exchange as any).planWitness = new FixturePlanWitness(
-          advertisement,
-          witnessResourcePolicy(new QueryExecutionResourceLimits({
-            timeoutMilliseconds: 30_000n, items: 100n, bytes: 1n << 20n,
-            collectionMembers: 100n, graphNodes: 1_000n, attributeValues: 1_000n, rolePlayers: 1_000n,
-          })),
-          witnessResourcePolicy(new QueryExecutionResourceLimits()),
+      const direct = await sdkQueriesObserve(generated, db, iids);
+      const trace = join(fixture.stage, "requests.jsonl");
+      server = await smokeServer(await readFile(resolve(fixture.stage, "schema-authority.json"), "utf8"), trace);
+      const requests = () => readFileSync(trace, "utf8").split("\n")
+        .filter((line) => line !== "" && JSON.parse(line).event === "request").length;
+      const remote = await sdkQueriesObserve(generated, await connectProxy(`http://127.0.0.1:${server.port}`), iids, requests);
+      const exchange = remote.remote_one_exchange;
+      delete remote.remote_one_exchange;
+      // One program, two connections: they must agree before either is reported.
+      assert.deepEqual(remote, direct);
+
+      // A step one() over Ada and Dana answers two rows; the capture build
+      // records its plan for the twin.
+      let diagnostic: Record<string, unknown> | undefined;
+      modelPlanMark("structured_query_diagnostic.one");
+      try {
+        await db.read(Person.where(Person.iid.in([iids.get("query-ada"), iids.get("query-dana")])).one());
+      } catch (error) {
+        diagnostic = sdkQueriesCardinalityDiagnostic(error);
+      } finally {
+        modelPlanMark();
+      }
+      assert.notEqual(diagnostic, undefined, "a step one() over two rows must fail");
+
+      for (const name of journey.cleanup_order) {
+        const model = models[inserts.get(name).model];
+        assert.equal(await db.write(model.where(model.iid.eq(iids.get(name))).delete().count()), 1n);
+      }
+      const deleted = [await db.read(ada.exists()), await db.read(membership.exists())];
+
+      const observed = new Map<string, Record<string, unknown>>();
+      for (const [name, observation] of Object.entries(direct)) {
+        observed.set(observationKey(name, "direct_runtime"), observation);
+        observed.set(observationKey(name, "remote_runtime"), observation);
+      }
+      observed.set(observationKey("remote_one_exchange", "remote_runtime"), exchange);
+      observed.set(observationKey("structured_query_diagnostic", "diagnostic"), diagnostic!);
+      const adaRecord = inserts.get("query-ada");
+      observed.set(observationKey("entity_lifecycle", "direct_runtime"), {
+        created: iids.get("query-ada") instanceof Iid,
+        deleted: deleted[0] === false,
+        key: adaRecord.fields.identifier.value,
+        model: adaRecord.model,
+        read_after_create: readAfterCreate[0],
+      });
+      observed.set(observationKey("relation_lifecycle", "direct_runtime"), {
+        created: iids.get("query-membership") instanceof Iid,
+        deleted: deleted[1] === false,
+        model: inserts.get("query-membership").model,
+        player_key: sdkQueriesKey(readAfterCreate[1]),
+        role: "member",
+      });
+      for (const [key, observation] of observed) {
+        assert.deepEqual(observation, expected[key.split("\u0000")[0]], key);
+      }
+      assert.equal(observed.size, 30, "queries measures 30 live lanes");
+
+      if (reportPath !== undefined) {
+        for (const [key, observation] of loadSdkQueriesProofObservations()) {
+          assert.equal(observed.has(key), false, `proof fragment duplicated live lane ${key}`);
+          observed.set(key, observation);
+        }
+        assert.equal(observed.size, 33, "queries reports 30 live and 3 proof lanes");
+        report = await sdkQueriesReport(
+          identity, catalogRaw, catalog, journeyRaw, semanticFingerprint, projectionFingerprint,
+          sdkResults(catalog, expected, observed),
         );
       }
-      const results = await runSdkQueriesJourney(
-        generated,
-        await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/index.js")).href),
-        database,
-        remoteSession,
-        requests,
-        advertisement,
-        exchange,
-        sdkQueriesCatalog,
-        sdkQueriesJourney,
-        sdkQueriesProofObservations,
-      );
-      if (sdkQueriesIdentity === undefined) {
-        throw new Error("queries profile was not selected after report preflight");
-      }
-      preparedSdkQueriesReport = await sdkQueriesReport(
-        sdkQueriesIdentity,
-        sdkQueriesCatalogRaw,
-        sdkQueriesCatalog,
-        sdkQueriesJourneyRaw,
-        semanticFingerprint,
-        projectionFingerprint,
-        results,
-      );
-      preparedSdkQueriesReport = await sdkQueriesReport(
-        sdkQueriesIdentity,
-        sdkQueriesCatalogRaw,
-        sdkQueriesCatalog,
-        sdkQueriesJourneyRaw,
-        semanticFingerprint,
-        projectionFingerprint,
-        results,
-      );
-    } catch (error) {
-      process.stderr.write(serverStderr);
-      throw error;
     } finally {
-      if (server.exitCode === null) {
-        const exited = new Promise((resolveExit) => server.once("exit", resolveExit));
-        server.kill("SIGKILL");
-        await exited;
-      }
+      db.close();
     }
-  } catch (error) {
-    failure = error;
-  }
-
-  try {
+  } finally {
+    await server?.stop();
     database?.deleteDatabase();
-  } catch (error) {
-    failure ??= error;
-  }
-  try {
     await fixture?.remove();
-  } catch (error) {
-    failure ??= error;
   }
-  if (failure !== undefined) {
-    throw failure;
-  }
-  assert.equal(sdkQueriesIdentity.semanticProfile, REMOTE_PROFILE);
-  if (preparedSdkQueriesReport === undefined) {
-    throw new Error("queries report was not prepared after the successful journey");
-  }
-  await publishSdkReport(sdkQueriesReportPath, preparedSdkQueriesReport);
+  if (report !== undefined) await publishSdkReport(reportPath!, report);
 });
-
 test(
   "node.sdk_models_data_model_runtime_live",
   { skip: !Object.hasOwn(sdkProfileMatrix("models"), REMOTE_PROFILE), timeout: 360_000 },

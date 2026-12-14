@@ -128,7 +128,7 @@
         },
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "needles": ["new ExchangeConnection(advertisement, exchange)", "Person.manager(database)"]
+          "needles": ["const remote = await sdkQueriesObserve(", "assert.deepEqual(remote, direct);"]
         }
       ],
       "removed_paths": [

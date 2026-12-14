@@ -844,12 +844,15 @@
         },
         "node": {
           "surface": "generated_steps",
+          "status": "gap",
+          "reason": "Node steps have no bounded reachability; the cross and its sort run on steps.",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
                 "const pairs = await target.read(cross(Person.get(second), Interaction.where(",
+                "cross(left, right).sort(left.identifier, right.identifier)",
                 "Bounded reachability has no step spelling in Node"
               ]
             }
@@ -1021,7 +1024,8 @@
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
                 "mean(Person.score), median(Person.score), std(Person.score)",
-                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"
+                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))",
+                "people.groupBy(people.score, people.scoreGte).reduce(count())"
               ]
             }
           ]

@@ -2984,7 +2984,6 @@ mod tests {
 
     use super::*;
     use sha2::{Digest, Sha256};
-    use tokio::sync::Notify;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
     use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
@@ -2999,8 +2998,7 @@ mod tests {
         QueryResult, TransactionOps, TxType,
     };
     use type_bridge_orm::{
-        CapabilitySet, Database, MatchExecutionLimits, OrmError, ProjectedCreate,
-        ProjectedCrudExecutor,
+        CapabilitySet, Database, OrmError, ProjectedCreate, ProjectedCrudExecutor,
     };
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
     use type_bridge_schema_codegen::TypeScriptEmitter;
@@ -3122,9 +3120,9 @@ plays:
         }
     }
 
+    /// A provider whose transaction never opens; it counts the attempts.
     struct BlockingOpenBackend {
         opens: Arc<AtomicUsize>,
-        opened: Arc<Notify>,
     }
 
     impl DriverBackend for BlockingOpenBackend {
@@ -3138,7 +3136,6 @@ plays:
             _tx_type: TxType,
         ) -> BoxFuture<'_, std::result::Result<Box<dyn TransactionOps>, OrmError>> {
             self.opens.fetch_add(1, Ordering::SeqCst);
-            self.opened.notify_one();
             Box::pin(std::future::pending())
         }
 
@@ -3207,14 +3204,16 @@ plays:
             "producer": {
                 "id": "node.native_direct_cancellation",
                 "sources": [
+                    source_identity(root, "type-bridge-core/crates/node/src/lib.rs"),
                     source_identity(
                         root,
                         "type-bridge-core/crates/node/src/match_runtime.rs",
                     ),
                     source_identity(
                         root,
-                        "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
+                        "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
                     ),
+                    source_identity(root, "type-bridge-core/crates/node/typescript/index.ts"),
                 ],
             },
             "results": [{
@@ -4789,93 +4788,98 @@ plays:
         assert_eq!(payload["code"], "result_reduction_row_out_of_bounds");
     }
 
+    /// Read a COUNT of items as `database.withCancellation(token).read(...)`
+    /// does: the token goes to the staged transaction the read opens, and its
+    /// commit runs the read. Answers the refusal's category and code.
+    fn read_with_cancellation(
+        opens: &Arc<AtomicUsize>,
+        token: &NodeQueryCancellation,
+    ) -> (Value, Value) {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+
+        use crate::purchase_plan::{PROFILE, SCOPE, keyed_source};
+        let documents = SchemaDocumentSet::parse([(
+            DocumentId::new("purchase.yaml").unwrap(),
+            keyed_source().as_str(),
+        )])
+        .unwrap();
+        let declared = encode_declared_schema(&normalize_documents(&documents).unwrap()).unwrap();
+        let authority = QueryAuthority::from_declared_bytes(&declared, SCOPE, PROFILE).unwrap();
+        let items = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        let count = crate::step_runtime::NodeStepProgram::without_models(
+            type_bridge_orm::step_program::StepProgram::without_models(
+                &authority,
+                items.step().count().record().unwrap(),
+            )
+            .unwrap(),
+        );
+        let database = crate::NodeDatabase {
+            db: Arc::new(Database::with_backend(
+                Box::new(BlockingOpenBackend {
+                    opens: Arc::clone(opens),
+                }),
+                "test",
+            )),
+            runtime: Arc::new(ProviderRuntimeOwner::new().unwrap()),
+            managed_scope_id: None,
+        };
+        let transaction = database
+            .staged_transaction(Some("read".into()), None, None, Some(token))
+            .unwrap();
+        count.stage(&transaction).unwrap();
+        let refused = database
+            .runtime
+            .block_on(transaction.commit_work())
+            .unwrap_err();
+        let payload: Value = serde_json::from_str(&refused.reason).unwrap();
+        (payload["category"].clone(), payload["code"].clone())
+    }
+
     #[test]
     fn node_direct_cancellation_fragment_is_measured_from_owned_execution() {
-        let registry = registry().shared_registry();
-        let session = SessionHandle::new(Arc::clone(&registry));
-        let person = session.exact("person").unwrap();
-        let shape = session.positional([person.one()]).unwrap();
-        let validated = session
-            .query(shape)
-            .unwrap()
-            .validate_count_by(&person)
-            .unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-
+        // Cancelled before the read: its commit refuses to open, and the
+        // provider is never asked for a transaction.
         let pre_dispatch_opens = Arc::new(AtomicUsize::new(0));
-        let pre_dispatch_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&pre_dispatch_opens),
-                opened: Arc::new(Notify::new()),
-            }),
-            "test",
-        );
-        let pre_dispatch_cancellation = AnswerCancellation::default();
-        pre_dispatch_cancellation.cancel();
-        let pre_dispatch_error = runtime
-            .block_on(pre_dispatch_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                MatchExecutionLimits::tightened(
-                    u64::MAX,
-                    u64::MAX,
-                    Duration::from_secs(30),
-                    pre_dispatch_cancellation,
-                ),
-            ))
-            .unwrap_err();
-        assert_eq!(pre_dispatch_opens.load(Ordering::SeqCst), 0);
-        let pre_dispatch_payload: Value =
-            serde_json::from_str(&crate::napi_orm_error(pre_dispatch_error).reason).unwrap();
+        let pre_dispatch = NodeQueryCancellation::new();
+        pre_dispatch.cancel();
+        let (pre_dispatch_category, pre_dispatch_code) =
+            read_with_cancellation(&pre_dispatch_opens, &pre_dispatch);
 
+        // Cancelled while the provider is opening the transaction, which
+        // never finishes on its own: the cancellation wakes the read.
         let in_flight_opens = Arc::new(AtomicUsize::new(0));
-        let in_flight_opened = Arc::new(Notify::new());
-        let in_flight_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&in_flight_opens),
-                opened: Arc::clone(&in_flight_opened),
-            }),
-            "test",
-        );
-        let in_flight_cancellation = AnswerCancellation::default();
-        let in_flight_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            in_flight_cancellation.clone(),
-        );
-        let in_flight_error = runtime.block_on(async {
-            let opened = in_flight_opened.notified();
-            tokio::pin!(opened);
-            let execution = in_flight_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                in_flight_limits,
-            );
-            tokio::pin!(execution);
-            tokio::select! {
-                () = &mut opened => {}
-                result = &mut execution => panic!("blocked provider returned before cancellation: {result:?}"),
+        let in_flight = NodeQueryCancellation::new();
+        let canceller = std::thread::spawn({
+            let opens = Arc::clone(&in_flight_opens);
+            let token = in_flight.inner();
+            move || {
+                let start = Instant::now();
+                while opens.load(Ordering::SeqCst) == 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "the read never opened"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                token.cancel();
             }
-            assert_eq!(in_flight_opens.load(Ordering::SeqCst), 1);
-            in_flight_cancellation.cancel();
-            tokio::time::timeout(Duration::from_secs(1), execution)
-                .await
-                .expect("cancellation did not wake the in-flight provider await")
-                .unwrap_err()
         });
-        let in_flight_payload: Value =
-            serde_json::from_str(&crate::napi_orm_error(in_flight_error).reason).unwrap();
+        let (in_flight_category, in_flight_code) =
+            read_with_cancellation(&in_flight_opens, &in_flight);
+        canceller.join().unwrap();
+
         let observation = json!({
             "in_flight": {
-                "category": in_flight_payload["category"],
-                "code": in_flight_payload["code"],
+                "category": in_flight_category,
+                "code": in_flight_code,
                 "partial_result": false,
-                "provider_await_woken": true,
+                "provider_await_woken": in_flight_opens.load(Ordering::SeqCst) == 1
+                    && in_flight_code == "provider_cancelled",
             },
             "pre_dispatch": {
-                "category": pre_dispatch_payload["category"],
-                "code": pre_dispatch_payload["code"],
+                "category": pre_dispatch_category,
+                "code": pre_dispatch_code,
                 "partial_result": false,
                 "provider_calls": pre_dispatch_opens.load(Ordering::SeqCst),
             },

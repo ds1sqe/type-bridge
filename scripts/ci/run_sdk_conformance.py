@@ -313,7 +313,7 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
         "TYPE_BRIDGE_SDK_QUERIES_VALIDATOR_PYTHON": str(Path(sys.executable).resolve()),
         "TYPE_BRIDGE_NODE_INTG_DATABASE": database_name(environment, "queries", "node"),
     }
-    node_live("generated package round-trips exact models on TypeDB", node_env)
+    node_live("the queries journey reads its records with step statements", node_env)
     rust_env = query_environment(environment, directory, "rust", nonce) | {
         "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": database_name(environment, "queries", "rust"),
         "ACCEPTANCE_TARGET_DIR": environment.get(

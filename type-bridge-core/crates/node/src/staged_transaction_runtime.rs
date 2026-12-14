@@ -382,9 +382,10 @@ impl NodeStagedTransaction {
         })
     }
 
-    fn settle_commit(&self, env: &Env) -> napi::Result<Object<'static>> {
-        let entry = crate::perf_stages::entry();
-        let _entered = entry.enter();
+    /// The commit `commit()` settles on the provider runtime.
+    pub(crate) fn commit_work(
+        &self,
+    ) -> impl std::future::Future<Output = napi::Result<()>> + Send + 'static {
         let inner = Arc::clone(&self.inner);
         // A commit runs under the handle's answer policy, as its reads do; a
         // proxy request carries all of its limits.
@@ -392,16 +393,25 @@ impl NodeStagedTransaction {
             self.limits,
             self.cancellation.clone().unwrap_or_default(),
         );
-        let work = async move {
+        async move {
             let mut transaction = inner.lock().await;
             let deadline = type_bridge_orm::QueryExecutionDeadline::from_timeout(
                 type_bridge_orm::QueryTimeout::NONE,
             );
             let result = transaction.commit_with_policy(deadline, &policy).await;
             result.map_err(|error| crate::match_runtime::napi_sdk_diagnostic(error.diagnostic()))
-        };
+        }
+    }
+
+    fn settle_commit(&self, env: &Env) -> napi::Result<Object<'static>> {
+        let entry = crate::perf_stages::entry();
+        let _entered = entry.enter();
         // The span closes when the provider runtime finishes the commit.
-        settle(env, &self.runtime, work.instrument(entry.clone()))
+        settle(
+            env,
+            &self.runtime,
+            self.commit_work().instrument(entry.clone()),
+        )
     }
 }
 

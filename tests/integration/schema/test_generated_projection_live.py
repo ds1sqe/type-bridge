@@ -815,7 +815,9 @@ def _sdk_queries_observe(
         ],
         "cross_join_pairs": [
             [_sdk_queries_key(a), _sdk_queries_key(b)]
-            for a, b in db.read(m.cross(left, right).sort(left.identifier, right.identifier))
+            for a, b in read(
+                "topology.cross_join", m.cross(left, right).sort(left.identifier, right.identifier)
+            )
         ],
     }
 
@@ -825,11 +827,12 @@ def _sdk_queries_observe(
     linked = m.NetworkLink.where(
         m.NetworkLink.iid == iids["query-link"], m.NetworkLink.origin == origin
     )
-    ((first_origin, members),) = db.read(
+    ((first_origin, members),) = read(
+        "selection_shapes.positional",
         m.plan(
             linked,
             m.select(origin, m.collect(participant.where(linked.participant == participant))),
-        )
+        ),
     )
     observed["selection_shapes"] = {
         "positional": [_sdk_queries_key(first_origin), sorted(_sdk_queries_keys(members))],

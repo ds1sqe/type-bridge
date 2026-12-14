@@ -46,8 +46,10 @@
       {
         "id": "node.native_direct_cancellation",
         "sources": [
+          "type-bridge-core/crates/node/src/lib.rs",
           "type-bridge-core/crates/node/src/match_runtime.rs",
-          "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs"
+          "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
+          "type-bridge-core/crates/node/typescript/index.ts"
         ],
         "results": [
           {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "node.native_direct_cancellation"}

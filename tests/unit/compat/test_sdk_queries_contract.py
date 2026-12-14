@@ -140,8 +140,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             },
             "node.native_direct_cancellation": {
                 "sources": [
+                    "type-bridge-core/crates/node/src/lib.rs",
                     "type-bridge-core/crates/node/src/match_runtime.rs",
-                    "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
+                    "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
+                    "type-bridge-core/crates/node/typescript/index.ts",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): ("node.native_direct_cancellation")
@@ -313,13 +315,14 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    # Python and Rust steps group by values only; Rust steps have no
-    # reachability, no sorted cross rows and no collect of a relation's players.
+    # Python, Node and Rust steps group by values only; Node and Rust steps
+    # have no reachability; Rust steps have no sorted cross rows and no
+    # collect of a relation's players.
     assert [
         (gap["observation_ref"], gap["path"], gap["bindings"]) for gap in journey["binding_gaps"]
     ] == [
-        ("grouped_reducer", "/groups/binding", ["python", "rust"]),
-        ("topology", "/reachable", ["rust"]),
+        ("grouped_reducer", "/groups/binding", ["python", "node", "rust"]),
+        ("topology", "/reachable", ["node", "rust"]),
         ("topology", "/cross_join_pairs", ["rust"]),
         ("selection_shapes", "", ["rust"]),
     ]

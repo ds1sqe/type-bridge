@@ -778,6 +778,17 @@ impl NodeStepProgram {
     }
 }
 
+#[cfg(test)]
+impl NodeStepProgram {
+    /// A built program that answers no models, as `withAuthority` gives.
+    pub(crate) fn without_models(program: StepProgram) -> Self {
+        Self {
+            inner: Arc::new(program),
+            models: None,
+        }
+    }
+}
+
 #[napi]
 impl NodeStepProgram {
     /// Build `step`, which answers no models, under `authority`.

@@ -416,7 +416,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["new ExchangeConnection(advertisement, exchange)", "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {", "assert.deepEqual(refusals[1], refusals[0]);"]
+          "anchors": ["const remote = await sdkQueriesObserve(", "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {", "assert.deepEqual(refusals[1], refusals[0]);"]
         }
       ],
       "rust": [

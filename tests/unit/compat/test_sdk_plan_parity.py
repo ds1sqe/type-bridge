@@ -390,15 +390,15 @@ def test_a_traced_call_joins_the_producers_own_witness(tmp_path: Path) -> None:
 
 
 def test_a_legacy_witness_keeps_only_the_calls_its_binding_still_covers(tmp_path: Path) -> None:
-    # Node still witnesses `terminals.one` on the legacy managers, but the
-    # bindings that moved it to steps own its twin; `topology.reachable`
-    # stays Node's.
+    # C still witnesses `terminals.one` on its legacy consumer, but the
+    # bindings that moved it to steps own its twin; the cardinality
+    # diagnostic stays C's too.
     profile = "typedb-3.13.6/v1"
     coverage = json.loads(
         (ROOT / "tests/contracts/sdk_conformance/queries/plans/coverage.json").read_text()
     )["observations"]
-    assert "node" not in coverage["terminals"]["bindings"]
-    assert "node" in coverage["topology"]["bindings"]
+    assert "c" not in coverage["terminals"]["bindings"]
+    assert "bindings" not in coverage["structured_query_diagnostic"]
     plan = {
         "format": "typebridge.query-plan/v3",
         "managed_semantics": {"semantic_profile": profile},
@@ -406,27 +406,27 @@ def test_a_legacy_witness_keeps_only_the_calls_its_binding_still_covers(tmp_path
         "pipeline": [{"kind": "match", "patterns": [{"kind": "iid", "binding": 0, "iid": "0x01"}]}],
         "output": {"kind": "rows", "columns": [0]},
     }
-    produced = tmp_path / "node-exchange.json"
+    produced = tmp_path / "c-exchange.json"
     produced.write_text(
         json.dumps(
             {
                 "format": parity.FORMAT,
                 "suite": "queries",
-                "binding": "node",
+                "binding": "c",
                 "semantic_profile": profile,
                 "records": {"query-ada": ["0x01"]},
                 "calls": {
                     name: {"source": "trace", "plans": [plan]}
-                    for name in ("terminals.one", "topology.reachable")
+                    for name in ("terminals.one", "structured_query_diagnostic.one")
                 },
             }
         )
     )
-    output = tmp_path / "node.json"
+    output = tmp_path / "c.json"
     parity.native_witness(
-        "queries", profile, "node", tmp_path / "node-native.jsonl", output, exchange=produced
+        "queries", profile, "c", tmp_path / "c-native.jsonl", output, exchange=produced
     )
-    assert json.loads(output.read_text())["calls"].keys() == {"topology.reachable"}
+    assert json.loads(output.read_text())["calls"].keys() == {"structured_query_diagnostic.one"}
 
 
 def test_plan_comparator_requires_every_binding_and_the_exact_committed_bytes(
