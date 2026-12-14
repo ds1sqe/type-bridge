@@ -885,7 +885,10 @@ fn build_collected(
 
 /// The complete-model hydration of `slots` (sorted by binding), refused
 /// when a slot's matched types fall outside its descriptor's concrete
-/// types.
+/// types. A matched type that can have no instances of its own (abstract,
+/// or a relation that declares an abstract role) answers no rows of
+/// itself, so only its constructible subtypes need a descriptor; TypeDB
+/// answers the same read with those subtypes' instances.
 fn slot_hydration(
     registry: &DescriptorRegistry,
     plan: &QueryPlan,
@@ -943,7 +946,7 @@ fn slot_hydration(
                         .resolved_schema()
                         .types()
                         .get(id)
-                        .is_some_and(|model| model.is_abstract())
+                        .is_some_and(|model| !model.is_constructible())
             })
         }) {
             return Err(refusal());

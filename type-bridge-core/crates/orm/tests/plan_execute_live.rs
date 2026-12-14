@@ -4494,6 +4494,87 @@ fn a_write_through_an_abstract_relation_cannot_answer_models() {
     assert_eq!(error.code().as_str(), "plan_returning_models_after_write");
 }
 
+/// `base-activity` is not declared abstract, but its only role is, so it
+/// can have no instances of its own; TypeDB still answers
+/// `match $a isa base-activity;` with every plain activity.
+const ACTIVITY_SCHEMA_YAML: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+entities:
+  person:
+    owns:
+      name: { key: true }
+relations:
+  base-activity:
+    relates:
+      participant: { abstract: true, card: 1 }
+  plain-activity:
+    sub: base-activity
+plays:
+  person:
+    base-activity:
+      participant: {}
+"#;
+
+const ACTIVITY_SCHEMA_TYPEQL: &str = "define
+attribute name, value string;
+entity person, owns name @key, plays base-activity:participant;
+relation base-activity, relates participant @abstract @card(1..1);
+relation plain-activity sub base-activity;";
+
+/// Ada's plain activity, read through `base-activity` with `first()` and
+/// as all rows, answers one row each, as a `plain-activity`: the read
+/// follows TypeDB instead of refusing the uninstantiable type.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_through_an_uninstantiable_relation_answers_its_concrete_subtype() {
+    use std::sync::Arc;
+    use type_bridge_contract::query_steps::Thing;
+    use type_bridge_orm::step_program::StepProgram;
+    use type_bridge_orm::step_rows::{RowModels, step_rows};
+    let installed = party_projection_for_schema(ACTIVITY_SCHEMA_YAML);
+    let registry = installed.shared_match_registry().unwrap();
+    let base = Thing::subtypes(TypeId::new(TypeKind::Relation, "base-activity").unwrap());
+    let programs = [base.step().first(), base.step()].map(|step| {
+        StepProgram::new(Arc::clone(&registry), step.record().unwrap())
+            .expect("a read through base-activity is planned")
+    });
+    let Some(db) = live_database("uninstantiable").await else {
+        return;
+    };
+    db.execute_raw(ACTIVITY_SCHEMA_TYPEQL, TxType::Schema)
+        .await
+        .unwrap();
+    db.execute_raw(
+        "insert $ada isa person, has name \"ada\"; $walk isa plain-activity, links (participant: $ada);",
+        TxType::Write,
+    )
+    .await
+    .unwrap();
+    for program in &programs {
+        let outcome = db.read_step(program, Default::default()).await.unwrap();
+        let rows = step_rows(
+            program,
+            &outcome,
+            Some(RowModels {
+                installed: &installed,
+                registry: &registry,
+                origin: type_bridge_orm::ProjectedQueryOrigin::for_database(&db),
+            }),
+        )
+        .unwrap()["rows"]
+            .clone();
+        let labels: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[0][0].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(labels, ["plain-activity"]);
+    }
+    db.delete_database().await.unwrap();
+    db.close().unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abstract_managers_read_subtypes_and_exact_bindings_are_refused() {
     use std::sync::Arc;
