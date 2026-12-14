@@ -273,6 +273,9 @@ export async function steps(): Promise<void> {
   const hop = reachable(ada, dana, NetworkLink, NetworkLink.origin, NetworkLink.destination, { minimum: 1, maximum: 1 });
   const reached = await db.read(select(ada, dana.where(hop)));
   is<typeof reached, [Models.Person, Models.Person][]>(true);
+  // A role takes several players, linked in one insert.
+  const linked = await db.write(NetworkLink.insert({ identifier: "L1", origin: ada, destination: ada, participant: [ada, dana] }));
+  is<typeof linked, Models.NetworkLink[]>(true);
   // @ts-expect-error a role of Membership is not a role of NetworkLink
   reachable(ada, dana, NetworkLink, Membership.member, NetworkLink.destination, { minimum: 1, maximum: 1 });
   // A binding key groups by its things, TypeQL's `groupby $p`: the key is the model.

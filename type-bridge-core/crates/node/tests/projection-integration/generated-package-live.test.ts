@@ -2467,19 +2467,14 @@ test("the queries journey reads its records with step statements, directly and o
           row[field.replace(/_+([a-z])/g, (_, letter: string) => letter.toUpperCase())] =
             Array.isArray(given) ? given.map(value) : value(given);
         }
-        // A step insert names one player per role; the link's second
-        // participant is linked in the same write.
-        const extra: [string, any][] = [];
+        // A role given several players links each in one insert, as
+        // TypeQL's `links (participant: $a, participant: $d)`.
         for (const [role, players] of Object.entries<any>(record.roles ?? {})) {
-          const [first, ...rest] = players.map((player: any) => models[player.model].get(player.key));
-          row[role] = first;
-          for (const player of rest) extra.push([role, player]);
+          const things = players.map((player: any) => models[player.model].get(player.key));
+          row[role] = things.length === 1 ? things[0] : things;
         }
         const model = models[record.model];
-        const [inserted] = await db.write((tx: any) => [
-          tx.stage(model.insert(row).one()),
-          ...extra.map(([role, player]) => tx.stage(model.get(record.fields.identifier.value).link({ [role]: player }))),
-        ]);
+        const inserted = await db.write(model.insert(row).one());
         iids.set(name, inserted.iid);
         modelPlanIdentity(name, inserted.iid);
       }

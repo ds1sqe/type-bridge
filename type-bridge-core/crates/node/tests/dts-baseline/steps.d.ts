@@ -210,8 +210,8 @@ type Required<F> = {
 type Players<F> = {
     [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never;
 }[keyof F];
-type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
-type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
+type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Input<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
 type LiteralInput<F> = {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
 } & {

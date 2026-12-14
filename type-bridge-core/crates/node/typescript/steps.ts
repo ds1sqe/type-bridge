@@ -220,8 +220,8 @@ type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P>
 type Settable<F> = { [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never }[keyof F];
 type Required<F> = { [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never }[keyof F];
 type Players<F> = { [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never }[keyof F];
-type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
-type Input<D> = D extends Role<infer P, boolean> ? Thing<P> : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
+type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Input<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
 type LiteralInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]> }
   & { readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]> };
 type AnyInput<F> = { readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]> }
@@ -940,10 +940,15 @@ class StepModel {
         fieldValues.push(operand(this.pkg, field.kind, item, { spec: field, check: "field" })(null));
       }
     }
+    // A role given several players links each of them, as TypeQL's
+    // `links (participant: $a, participant: $d)`.
     for (const name of Object.keys(this.spec.roles)) {
       if (!named.has(name)) continue;
-      roles.push(this.role(name).role);
-      things.push(thingOf(named.get(name), this.pkg));
+      const players = named.get(name);
+      for (const player of Array.isArray(players) ? players : [players]) {
+        roles.push(this.role(name).role);
+        things.push(thingOf(player, this.pkg));
+      }
     }
     return { owns, fieldValues, roles, things, matched };
   }
