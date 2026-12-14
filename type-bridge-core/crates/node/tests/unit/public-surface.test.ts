@@ -25,7 +25,7 @@ test("the Node package root has an exact generated-only runtime surface", () => 
     "ProxyConnection", "QueryCancellation", "QueryExecutionResourceLimits", "QueryLimits",
     "RawQueryError", "RawTransaction", "TypeBridgeError",
     "collect", "count", "cross", "debug", "ensureDatabase", "max", "mean", "median", "min",
-    "openMigrationCatalog", "optional", "plan", "select", "setDebugListener", "std", "sum",
+    "openMigrationCatalog", "optional", "plan", "reachable", "select", "setDebugListener", "std", "sum",
   ]);
 });
 

@@ -411,6 +411,19 @@ export declare function defineModel<M, F, K extends keyof F | null, S, Concrete 
 export declare function plan<const S extends readonly AnyStage[], L extends Rows<unknown, Kind>>(...steps: [...S, L]): PlanOf<S, L>;
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export declare function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M>;
+/**
+ * `target` is reachable from `source` in `minimum..maximum` hops of
+ * `relation`, each hop from its `from` player to its `to` player: TypeQL's
+ * disjunction of hop chains, one branch per length. State it on `target`,
+ * as `target.where(reachable(...))`. Both roles belong to `relation`. The
+ * core refuses a reversed range and a depth past its ceiling.
+ */
+export declare function reachable<S>(source: Thing<unknown>, target: Thing<unknown>, relation: {
+    readonly where: (...conditions: Pred<S>[]) => unknown;
+}, from: RoleRef<NoInfer<S>, unknown>, to: RoleRef<NoInfer<S>, unknown>, hops: {
+    readonly minimum: number;
+    readonly maximum: number;
+}): Pred<never>;
 /** Gather each row's related models in IID order. A row with no matches gets an empty array. */
 export declare function collect<M>(binding: Thing<M> & ReadRows<M>): Collected<M>;
 /** Select the columns as the result: a tuple per row. */

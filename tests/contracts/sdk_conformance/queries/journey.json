@@ -307,12 +307,5 @@
       "replayed_reply_refused": true
     }
   },
-  "binding_gaps": [
-    {
-      "observation_ref": "topology",
-      "path": "/reachable",
-      "bindings": ["node"],
-      "reason": "Node steps have no bounded reachability: the generated package exports no reachable, while TypeDB answers a bounded path match."
-    }
-  ]
+  "binding_gaps": []
 }

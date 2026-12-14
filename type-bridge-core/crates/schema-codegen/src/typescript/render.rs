@@ -615,7 +615,7 @@ fn render_model_link(
 fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str(
-        "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { collect, count, cross, max, mean, median, min, optional, plan, select, std, sum } from \"@type-bridge/node\";\n\n",
+        "import * as _Models from \"./models.js\";\nimport { __stepAttribute, __stepModel, type StepAttributeCodecs as _AttributeCodecs, type StepModelCodecs as _ModelCodecs } from \"./runtime.js\";\nimport type * as _Steps from \"@type-bridge/node\";\n\nexport { collect, count, cross, max, mean, median, min, optional, plan, reachable, select, std, sum } from \"@type-bridge/node\";\n\n",
     );
     let mut row_types = BTreeMap::<_, Vec<String>>::new();
     for model in projection

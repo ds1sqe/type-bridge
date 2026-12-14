@@ -1333,6 +1333,7 @@ pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
     "cross",
     "optional",
     "plan",
+    "reachable",
     "select",
     "count",
     "max",

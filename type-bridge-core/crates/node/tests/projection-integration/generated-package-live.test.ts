@@ -689,7 +689,7 @@ async function sdkQueriesObserve(
 ): Promise<Record<string, Record<string, unknown>>> {
   const {
     Employee, Membership, NetworkLink, Person,
-    collect, count, cross, max, mean, median, min, plan, qualifyingScore, select, std, sum,
+    collect, count, cross, max, mean, median, min, plan, qualifyingScore, reachable, select, std, sum,
   } = generated;
   const iid = (name: string): IidValue => iids.get(name)!;
   const adaOrDana = Person.identifier.eq("query-ada").or(Person.identifier.eq("query-dana"));
@@ -780,12 +780,13 @@ async function sdkQueriesObserve(
     },
   };
 
-  // Node steps have no bounded reachability (TypeDB's path match): the
-  // generated package exports no `reachable`, which the journey records as
-  // a Node gap.
-  assert.equal(generated.reachable, undefined);
+  // Dana is one network-link hop from Ada, origin to destination.
+  const [source, target] = [Person.get("query-ada"), Person.where(Person.identifier.eq("query-dana"))];
+  const oneHop = reachable(source, target, NetworkLink, NetworkLink.origin, NetworkLink.destination, { minimum: 1, maximum: 1 });
+  const [[start, end]] = await read(undefined, select(source, target.where(oneHop)));
   const [left, right] = [Person.where(adaOrDana), Person.where(adaOrDana)];
   observed.topology = {
+    reachable: [{ from: sdkQueriesKey(start), to: sdkQueriesKey(end), max_hops: 1 }],
     cross_join_pairs: (await read(
       "topology.cross_join",
       cross(left, right).sort(left.identifier, right.identifier),

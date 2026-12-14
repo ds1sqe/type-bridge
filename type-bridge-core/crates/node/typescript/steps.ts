@@ -501,7 +501,9 @@ class StepSortKey {
 }
 
 class StepRole {
-  constructor(readonly pkg: StepPackage, readonly role: string, readonly receiver: FieldReceiver) {}
+  constructor(
+    readonly pkg: StepPackage, readonly role: string, readonly receiver: FieldReceiver, readonly owner: StepModel,
+  ) {}
   eq(player: { readonly thing: NativeStepThing }): StepPred {
     return new StepPred(this.pkg, (self) => call(() => this.receiver(self).links(this.role, thingOf(player, this.pkg))));
   }
@@ -849,6 +851,7 @@ class StepModel {
 
   constructor(readonly pkg: StepPackage, readonly spec: StepModelSpec) {
     this.fieldNames = new Set(Object.keys(spec.fields));
+    const model = this;
     // A binding's fields and roles read that binding.
     const Bound = class extends StepBinding {};
     for (const [name, field] of Object.entries(spec.fields)) {
@@ -858,7 +861,7 @@ class StepModel {
     }
     for (const [name, role] of Object.entries(spec.roles)) {
       Object.defineProperty(Bound.prototype, name, {
-        get(this: StepBinding) { return new StepRole(pkg, role.role, () => this.thing); },
+        get(this: StepBinding) { return new StepRole(pkg, role.role, () => this.thing, model); },
       });
     }
     this.bindingClass = Bound;
@@ -969,6 +972,9 @@ class StepModel {
   }
 }
 
+/** The runtime of each generated model value. */
+const stepModels = new WeakMap<object, StepModel>();
+
 /**
  * @internal Define a generated model's value from its package and spec. The
  * generated package calls this once per model.
@@ -1005,8 +1011,10 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
   }
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
   for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, model.receiver(name));
-  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(pkg, role.role, model.receiver(name));
-  return Object.freeze(value) as unknown as Model<M, F, K, S, Concrete>;
+  for (const [name, role] of Object.entries(spec.roles)) value[name] = new StepRole(pkg, role.role, model.receiver(name), model);
+  const frozen = Object.freeze(value);
+  stepModels.set(frozen, model);
+  return frozen as unknown as Model<M, F, K, S, Concrete>;
 }
 
 function stageOf(value: unknown): StepPlan {
@@ -1039,6 +1047,32 @@ class StepModelColumn {
 /** TypeQL `try`: the row is kept, with a `null` cell, where `binding` does not match. */
 export function optional<M>(binding: Thing<M> & ReadRows<M>): Optional<M> {
   return new StepModelColumn("optional", binding) as unknown as Optional<M>;
+}
+
+/**
+ * `target` is reachable from `source` in `minimum..maximum` hops of
+ * `relation`, each hop from its `from` player to its `to` player: TypeQL's
+ * disjunction of hop chains, one branch per length. State it on `target`,
+ * as `target.where(reachable(...))`. Both roles belong to `relation`. The
+ * core refuses a reversed range and a depth past its ceiling.
+ */
+export function reachable<S>(
+  source: Thing<unknown>,
+  target: Thing<unknown>,
+  relation: { readonly where: (...conditions: Pred<S>[]) => unknown },
+  from: RoleRef<NoInfer<S>, unknown>,
+  to: RoleRef<NoInfer<S>, unknown>,
+  hops: { readonly minimum: number; readonly maximum: number },
+): Pred<never> {
+  const owner = stepModels.get(relation as object);
+  if (owner === undefined || !(from instanceof StepRole) || !(to instanceof StepRole) || from.owner !== owner || to.owner !== owner) {
+    throw tableError("reachable_role_owner_mismatch");
+  }
+  const pkg = owner.pkg;
+  const [start, end] = [thingOf(source, pkg), thingOf(target, pkg)];
+  return new StepPred(pkg, () => call(() => native().NodeStepCondition.reachable(
+    start, end, owner.spec.type, from.role, to.role, hops.minimum, hops.maximum,
+  ))) as unknown as Pred<never>;
 }
 
 /** Gather each row's related models in IID order. A row with no matches gets an empty array. */

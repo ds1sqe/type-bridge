@@ -6,7 +6,7 @@ import { Many } from "./generated_plan_idioms/src/index.js";
 import { Named } from "./generated_plan_names/src/index.js";
 import { Association, Person as Participant } from "./generated_query_complex/src/index.js";
 import { Chief, Observation, Roster, Staff, staffWeight } from "./generated_subtypes/src/index.js";
-import { Actor, Employee, Employment, Interaction, Manager, Membership, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, select, sum } from "./generated_package/src/index.js";
+import { Actor, Employee, Employment, Interaction, Manager, Membership, NetworkLink, Party, Person, Robot, Score, collect, count, cross, max, mean, min, optional, plan, qualifyingScore, reachable, select, sum } from "./generated_package/src/index.js";
 // The package root names every row type, attribute wrappers included.
 import type * as Models from "./generated_package/src/index.js";
 
@@ -268,6 +268,13 @@ export async function steps(): Promise<void> {
   mean(Person.valDuration);
   const m = await db.read(page.groupBy(Person.score).reduce(count()));
   is<typeof m, [Models.Score, [bigint]][]>(true);
+  // Dana within one network-link hop of Ada; roles of another relation do not type.
+  const [ada, dana] = [Person.get("ada"), Person.all()];
+  const hop = reachable(ada, dana, NetworkLink, NetworkLink.origin, NetworkLink.destination, { minimum: 1, maximum: 1 });
+  const reached = await db.read(select(ada, dana.where(hop)));
+  is<typeof reached, [Models.Person, Models.Person][]>(true);
+  // @ts-expect-error a role of Membership is not a role of NetworkLink
+  reachable(ada, dana, NetworkLink, Membership.member, NetworkLink.destination, { minimum: 1, maximum: 1 });
   // A binding key groups by its things, TypeQL's `groupby $p`: the key is the model.
   const everyone = Person.all();
   const byPerson = await db.read(everyone.groupBy(everyone).reduce(count()));

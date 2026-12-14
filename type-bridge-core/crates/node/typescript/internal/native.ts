@@ -576,6 +576,10 @@ export interface NativeStepModule {
   NodeStepCondition: {
     all(conditions: NativeStepCondition[]): NativeStepCondition;
     any(conditions: NativeStepCondition[]): NativeStepCondition;
+    reachable(
+      source: NativeStepThing, target: NativeStepThing, relationJson: string, fromJson: string, toJson: string,
+      min: number, max: number,
+    ): NativeStepCondition;
   };
   NodeStepProgram: {
     withProjection(projection: NativeProjectionHandle, step: NativeStep): NativeStepProgram;
