@@ -316,10 +316,10 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
     # Python, Node and Rust steps answer every observation; C steps cannot
-    # yet group by a model or call a schema function.
+    # yet call a schema function.
     assert [
         (gap["observation_ref"], gap["path"], gap["bindings"]) for gap in journey["binding_gaps"]
-    ] == [("grouped_reducer", "/groups/binding", ["c"]), ("schema_function", "", ["c"])]
+    ] == [("schema_function", "", ["c"])]
 
     serialized = json.dumps(journey, sort_keys=True)
     for forbidden in (

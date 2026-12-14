@@ -309,12 +309,6 @@
   },
   "binding_gaps": [
     {
-      "observation_ref": "grouped_reducer",
-      "path": "/groups/binding",
-      "bindings": ["c"],
-      "reason": "C steps cannot group by a model: type_bridge_plan_step_reduce takes group value ids, and C has no step value for a thing, while TypeDB answers `reduce ... groupby $p` on a concept variable."
-    },
-    {
       "observation_ref": "schema_function",
       "path": "",
       "bindings": ["c"],

@@ -2671,6 +2671,12 @@ type_bridge_plan_step_thing_key(type_bridge_plan_builder_t *builder, uint32_t ty
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
                                 tb_cond_t condition, uint32_t *out_thing);
+/* thing_value names the thing itself as a step value id: a reduce's
+ * group (the row's cell is its model, TypeQL's `groupby $x`) or a schema
+ * function's argument; anywhere else the statement refuses it. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_thing_value(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                  uint32_t *out_value);
 
 /* A *_step_field call gives a field of a step thing as a typed carrier;
  * an unknown thing or field poisons. The *_step_value calls name a carrier
@@ -2777,7 +2783,8 @@ type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t so
  * step and the thing it creates. A select column is MODEL, OPTIONAL or
  * COLLECT (a thing id: its models matching with the row, read with
  * rows_result_collect_*) or VALUE (a value id); cross selects a pair nothing connects,
- * or declares it for a later write. reduce takes group value ids and
+ * or declares it for a later write. reduce takes group value ids (a
+ * thing_value groups by the thing: its cell is the model) and
  * TYPE_BRIDGE_PLAN_STEP_REDUCE_* reducers over value ids (UINT32_MAX for
  * COUNT); a row holds the groups, then the reductions. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL

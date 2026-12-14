@@ -380,6 +380,11 @@ const STEP_COUNT: u32 = 3;
 const STEP_EXACT: u32 = 1;
 
 unsafe extern "C" {
+    fn type_bridge_plan_step_thing_value(
+        b: *mut Builder,
+        thing: u32,
+        out: *mut u32,
+    ) -> TypeBridgeStatus;
     fn type_bridge_plan_step_thing_key(
         b: *mut Builder,
         ty: u32,
@@ -864,6 +869,39 @@ fn c_step_reduce_refuses_a_field_its_thing_does_not_own() {
             Err("query_plan_undeclared_owns".to_owned()),
             "{grouped:?} {summed:?}"
         );
+    }
+}
+
+/// A thing as a reduce's group is TypeQL's `groupby $item`: one row per
+/// item, its cell the item's model. As a sort key the statement refuses it,
+/// since a thing is a value only as a group or a function's argument.
+#[test]
+fn c_step_reduce_groups_by_a_thing_and_sorts_by_none() {
+    const COUNT: u32 = 1;
+    const ASCENDING: u32 = 1;
+    let package = OpenPackage::new(&purchase_package());
+    let p = step_plan(&package);
+    // SAFETY (every call below): a live builder, readable id arrays and one
+    // writable output slot per id.
+    unsafe {
+        let item = p.id(|b, out| type_bridge_plan_step_thing(b, STEP_EXACT, p.ty("item"), out));
+        let group = p.id(|b, out| type_bridge_plan_step_thing_value(b, item, out));
+        let rows = p.step(|b, out| type_bridge_plan_step_of(b, item, out));
+        let reduced = p.step(|b, out| {
+            type_bridge_plan_step_reduce(b, rows, &group, 1, &COUNT, &u32::MAX, 1, out)
+        });
+        let explained = explain_steps(&p, &[reduced], STEP_ROWS);
+        let statement = explained.split("\n\n").next().unwrap();
+        assert!(statement.contains("= count groupby $item;"), "{statement}");
+        let sorted =
+            p.step(|b, out| type_bridge_plan_step_sort(b, rows, &group, &ASCENDING, 1, out));
+        let (mut bytes, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+        assert_ne!(
+            type_bridge_plan_step_explain(p.0, &sorted, 1, STEP_ROWS, &mut bytes, &mut diagnostics),
+            TypeBridgeStatus::Ok
+        );
+        assert!(bytes.is_null());
+        assert_eq!(take_code(diagnostics), "query_plan_step_thing_value");
     }
 }
 

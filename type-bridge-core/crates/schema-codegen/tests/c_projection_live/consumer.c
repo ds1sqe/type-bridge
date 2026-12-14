@@ -223,10 +223,11 @@ static int emit_grouped_reducer_observation(
   if (value == NULL) {
     return 0;
   }
-  /* A group keyed by a person is a C gap: C steps cannot spell it. */
   return emit_observationf(
       "grouped_reducer", proof_kind,
-      "{\"groups\":{\"field\":[{\"count\":"
+      "{\"groups\":{\"binding\":[{\"count\":%" PRIu64
+      ",\"key\":\"%s\",\"model\":\"person\"},{\"count\":%" PRIu64
+      ",\"key\":\"%s\",\"model\":\"person\"}],\"field\":[{\"count\":"
       "%" PRIu64 ",\"key\":%" PRId64 "},{\"count\":%" PRIu64
       ",\"key\":%" PRId64 "}],\"field_tuple\":[{\"count\":%" PRIu64
       ",\"key\":[%" PRId64 ",%" PRId64 "]},{\"count\":%" PRIu64
@@ -235,6 +236,8 @@ static int emit_grouped_reducer_observation(
       ",\"mean_bits\":\"%016" PRIx64 "\",\"median_bits\":\"%016" PRIx64
       "\",\"min\":%" PRId64 ",\"std_bits\":\"%016" PRIx64
       "\",\"sum\":%" PRId64 "}}",
+      value->binding_counts[0], value->binding_keys[0],
+      value->binding_counts[1], value->binding_keys[1],
       value->field_counts[0], value->field_keys[0], value->field_counts[1],
       value->field_keys[1], value->tuple_counts[0], value->tuple_keys[0][0],
       value->tuple_keys[0][1], value->tuple_counts[1],

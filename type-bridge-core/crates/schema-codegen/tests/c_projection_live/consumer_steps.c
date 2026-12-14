@@ -695,8 +695,8 @@ int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **ou
 
 /* The typed query lanes on the direct connection. Each fact is what step
  * statements answer over the setup's data; the harness compares it with
- * the journey less C's recorded gaps (a schema-function call and a group
- * keyed by a model have no C step spelling). */
+ * the journey less C's recorded gaps (a schema-function call has no C step
+ * spelling). */
 
 #define PERSON_NICKNAME 3u
 #define PERSON_SCORE 4u
@@ -1342,9 +1342,52 @@ static int json_field_groups(step_live_t *live, size_t group_count, step_json_t 
   return 1;
 }
 
-/* Every reducer over the people's scores, then counts grouped by score
- * and by score and floor. Grouping by a person is a C gap: reduce groups
- * by step values, and C has no step value for a thing. */
+/* Count the people grouped by the person itself (TypeQL's `groupby $p`),
+ * as `[{"count":n,"key":k,"model":"person"}]` by key: a row's group cell
+ * is the person's model. */
+static int json_binding_groups(step_live_t *live, step_json_t *json) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t reducer = TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT;
+  const uint32_t no_value = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
+  fixture_person_handle_t h;
+  step_keys_t keys;
+  int64_t counts[4];
+  uint32_t group = 0u;
+  tb_step_t step;
+  size_t row;
+  REQUIRE(people(live, &h) && fixture_person_rows(p, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_thing_value(p, h.binding, &group) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_reduce(p, step, &group, 1u, &reducer, &no_value, 1u, &step) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && person_keys(live, 0u, &keys));
+  for (row = 0u; row < keys.count; ++row) {
+    REQUIRE(type_bridge_rows_result_integer_64(live->rows, row, 1u, &counts[row],
+                                               &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  }
+  for (row = 1u; row < keys.count; ++row) {
+    size_t at = row;
+    char held[STEP_KEY_TEXT];
+    int64_t count = counts[row];
+    memcpy(held, keys.key[row], sizeof(held));
+    while (at > 0u && strcmp(keys.key[at - 1u], held) > 0) {
+      memcpy(keys.key[at], keys.key[at - 1u], sizeof(held));
+      counts[at] = counts[at - 1u];
+      --at;
+    }
+    memcpy(keys.key[at], held, sizeof(held));
+    counts[at] = count;
+  }
+  json_put(json, "[");
+  for (row = 0u; row < keys.count; ++row) {
+    json_put(json, "%s{\"count\":%" PRId64 ",\"key\":\"%s\",\"model\":\"person\"}",
+             row ? "," : "", counts[row], keys.key[row]);
+  }
+  json_put(json, "]");
+  return 1;
+}
+
+/* Every reducer over the people's scores, then counts grouped by the
+ * person, by score, and by score and floor. */
 static int lane_grouped_reducer(step_live_t *live) {
   type_bridge_plan_builder_t *p = live->plan;
   const uint32_t reducers[7] = {
@@ -1377,7 +1420,9 @@ static int lane_grouped_reducer(step_live_t *live) {
                                               &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
     memcpy(&bits[index], &doubles[index], sizeof(bits[index]));
   }
-  json_put(&json, "{\"groups\":{\"field\":");
+  json_put(&json, "{\"groups\":{\"binding\":");
+  REQUIRE(json_binding_groups(live, &json));
+  json_put(&json, ",\"field\":");
   REQUIRE(json_field_groups(live, 1u, &json));
   json_put(&json, ",\"field_tuple\":");
   REQUIRE(json_field_groups(live, 2u, &json));
@@ -1387,7 +1432,7 @@ static int lane_grouped_reducer(step_live_t *live) {
            "\",\"sum\":%" PRId64 "}}",
            integers[0], integers[3], bits[0], bits[1], integers[2], bits[2], integers[1]);
   REQUIRE(emit_json("grouped_reducer", &json));
-  puts("C20 reducers and field groups on steps: passed");
+  puts("C20 reducers and binding and field groups on steps: passed");
   return 1;
 }
 

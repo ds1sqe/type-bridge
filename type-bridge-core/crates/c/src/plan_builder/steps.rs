@@ -522,6 +522,24 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_and(
     }
 }
 
+/// The thing itself as a step value: a reduce's group, whose rows then
+/// hold its model (TypeQL's `groupby $x`), or a schema function's
+/// argument. Anywhere else the statement refuses it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_thing_value(
+    builder: *mut TypeBridgePlanBuilder,
+    thing: u32,
+    out_value: *mut u32,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded pointer contract.
+    unsafe {
+        run(builder, Some(out_value), &[], |b| {
+            let value = b.step_thing(thing).map(|thing| Value::thing(&thing));
+            b.push_value(value)
+        })
+    }
+}
+
 /// The relation thing links the player thing in the registered role.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_links(
@@ -1088,10 +1106,12 @@ pub unsafe extern "C" fn type_bridge_plan_step_cross(
 }
 
 /// Reduce the step's rows: one row without groups, one per distinct value
-/// of the `group_count` group values with them. Each of `reducer_count`
-/// reducers is a TYPE_BRIDGE_PLAN_STEP_REDUCE_* constant over a step value,
-/// or over no value (`UINT32_MAX`) for COUNT. The groups come first in a
-/// row, then the reductions in order.
+/// of the `group_count` group values with them. A group is a value, or a
+/// thing from [`type_bridge_plan_step_thing_value`], whose row cell is its
+/// model. Each of `reducer_count` reducers is a
+/// TYPE_BRIDGE_PLAN_STEP_REDUCE_* constant over a step value, or over no
+/// value (`UINT32_MAX`) for COUNT. The groups come first in a row, then the
+/// reductions in order.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn type_bridge_plan_step_reduce(
