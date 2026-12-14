@@ -272,6 +272,11 @@
       "type_bridge_plan_string_starts_with",
       "type_bridge_plan_string_step_field",
       "type_bridge_plan_string_step_value",
+      "type_bridge_plan_vector_eq",
+      "type_bridge_plan_vector_literal",
+      "type_bridge_plan_vector_ne",
+      "type_bridge_plan_vector_step_field",
+      "type_bridge_plan_vector_step_value",
       "type_bridge_projected_collection_limit_diagnostics",
       "type_bridge_projected_create_builder_add_v1",
       "type_bridge_projected_create_builder_close",
@@ -328,6 +333,8 @@
       "type_bridge_projected_value_string_open",
       "type_bridge_projected_value_text",
       "type_bridge_projected_value_validate_model",
+      "type_bridge_projected_value_vector",
+      "type_bridge_projected_value_vector_open",
       "type_bridge_proxy_connection_authority_fingerprint",
       "type_bridge_proxy_connection_close",
       "type_bridge_proxy_connection_execute_query",
@@ -352,6 +359,7 @@
       "type_bridge_record_json_integer_64",
       "type_bridge_record_json_load_v1",
       "type_bridge_record_json_text",
+      "type_bridge_record_json_vector",
       "type_bridge_rows_result_absent",
       "type_bridge_rows_result_bool",
       "type_bridge_rows_result_collect_count",
@@ -368,6 +376,7 @@
       "type_bridge_rows_result_integer_64",
       "type_bridge_rows_result_model_view",
       "type_bridge_rows_result_string",
+      "type_bridge_rows_result_vector",
       "type_bridge_rows_result_view_json",
       "type_bridge_rows_result_view_snapshot",
       "type_bridge_runtime_close",
@@ -396,7 +405,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "2b42f4a444d0990ee8a955d310d54afc9567bdce3119c405e88ddba1b36c9bbe"
+    "header_sha256": "ea222ee9171f65c8af3b89f9d457f350ab7da36bdd295a78da00af6f49d935fe"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",
@@ -428,12 +437,12 @@
     ]
   },
   "ci_jobs": {
-    "Band feature check (band9)": {
+    "Band feature check (band10)": {
       "Checkout code": "success",
       "Install Rust toolchain": "success",
       "Restore cargo build cache": "success",
-      "Verify isolated V2 driver graph (band9)": "success",
-      "cargo check (band9)": "success"
+      "Verify isolated V2 driver graph (band10)": "success",
+      "cargo check (band10)": "success"
     },
     "Build wheel (aarch64-apple-darwin)": {
       "Build wheel": "success",
@@ -866,6 +875,7 @@
       "Run negated given role IID regression": "success",
       "Run production staged server live smoke": "success",
       "Run specialized relation manager role matching regression": "success",
+      "Run vector round trip": "success",
       "Set up Python for shipped converter lifecycle": "success",
       "Upload C queries report": "success",
       "Upload Rust queries report": "success",
@@ -1111,7 +1121,7 @@
       "Upload immutable non-publishing artifact evidence": "success",
       "Wait for exact TypeDB fixture": "success"
     },
-    "TLS transport (band9-upstream)": {
+    "TLS transport (band10-upstream)": {
       "Checkout code": "success",
       "Fetch the locked Rust graph": "success",
       "Install Rust toolchain": "success",
@@ -1157,7 +1167,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "282f5cbc1cfee36967c88291d52f09e858d33977517f6ab7b23464f749f7550f",
+  "ci_workflow_sha256": "b91324c38929ab6822422c3ff482104b3203feeee08a07fb12017d8b84151132",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

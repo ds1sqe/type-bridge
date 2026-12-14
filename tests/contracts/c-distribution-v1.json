@@ -15,7 +15,7 @@
     "package_metadata_version": "3.0.0",
     "package_metadata_description": "CMake and pkg-config require ABI 3.0.0; regenerate all earlier schema packages.",
     "contract_path": "tests/contracts/c-abi.json",
-    "contract_sha256": "7ac99c8b306f8b26836ca8180352c3c43b1eacdd8a4e5b5766f805fb46897c19",
+    "contract_sha256": "4ecc5b6ecb8b780658a04498ed699fdd6cc0dc3103600badd0f93f0740edc909",
     "static_linkage": "unsupported",
     "shared_linkage": "artifact",
     "accepted_descriptor_minors": [
@@ -166,12 +166,19 @@
       "type_bridge_plan_string_starts_with",
       "type_bridge_plan_string_step_field",
       "type_bridge_plan_string_step_value",
+      "type_bridge_plan_vector_eq",
+      "type_bridge_plan_vector_literal",
+      "type_bridge_plan_vector_ne",
+      "type_bridge_plan_vector_step_field",
+      "type_bridge_plan_vector_step_value",
       "type_bridge_projected_struct_member_double_64_bits",
       "type_bridge_projected_struct_member_integer_64",
       "type_bridge_projected_value_double_64_bits",
       "type_bridge_projected_value_double_64_open",
       "type_bridge_projected_value_integer_64",
       "type_bridge_projected_value_integer_64_open",
+      "type_bridge_projected_value_vector",
+      "type_bridge_projected_value_vector_open",
       "type_bridge_proxy_connection_authority_fingerprint",
       "type_bridge_proxy_connection_close",
       "type_bridge_proxy_connection_execute_query",
@@ -196,6 +203,7 @@
       "type_bridge_record_json_integer_64",
       "type_bridge_record_json_load_v1",
       "type_bridge_record_json_text",
+      "type_bridge_record_json_vector",
       "type_bridge_rows_result_absent",
       "type_bridge_rows_result_bool",
       "type_bridge_rows_result_collect_count",
@@ -212,6 +220,7 @@
       "type_bridge_rows_result_integer_64",
       "type_bridge_rows_result_model_view",
       "type_bridge_rows_result_string",
+      "type_bridge_rows_result_vector",
       "type_bridge_rows_result_view_json",
       "type_bridge_rows_result_view_snapshot",
       "type_bridge_schema_authority_bytes",
@@ -428,7 +437,7 @@
     },
     {
       "path": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-      "sha256": "2b42f4a444d0990ee8a955d310d54afc9567bdce3119c405e88ddba1b36c9bbe"
+      "sha256": "ea222ee9171f65c8af3b89f9d457f350ab7da36bdd295a78da00af6f49d935fe"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/CMakeLists.txt.in",
