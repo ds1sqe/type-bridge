@@ -1112,7 +1112,7 @@ async fn sdk_queries_observe(
     let (left, right) = (Person::where_(ada_or_dana()), Person::where_(ada_or_dana()));
     let pairs = sdk_queries_read(
         db,
-        None,
+        Some("topology.cross_join"),
         cross((&left, &right)).sort((left.identifier(), right.identifier())),
     )
     .await
@@ -1134,7 +1134,7 @@ async fn sdk_queries_observe(
     let members = participant.where_(NetworkLink::PARTICIPANT.of(&linked));
     let [(first_origin, members)]: [(Person, Vec<Person>); 1] = sdk_queries_read(
         db,
-        None,
+        Some("selection_shapes.positional"),
         plan((linked.clone(), select((&origin, collect(&members))))),
     )
     .await
@@ -1209,7 +1209,11 @@ async fn sdk_queries_observe(
     )
     .await;
     // A binding key groups by the person, TypeDB's `groupby $p`.
-    let mut by_person = sdk_queries_read(db, None, people.clone().group_by(&people).reduce((count(),)))
+    let mut by_person = sdk_queries_read(
+        db,
+        Some("grouped_reducer.binding"),
+        people.clone().group_by(&people).reduce((count(),)),
+    )
         .await
         .into_iter()
         .map(|(person, (n,))| json!({

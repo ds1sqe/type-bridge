@@ -819,7 +819,7 @@ async function sdkQueriesObserve(
     ),
   );
   // A binding key groups by the person, TypeDB's `groupby $p`.
-  const byPerson = await read(undefined, people.groupBy(people).reduce(count()));
+  const byPerson = await read("grouped_reducer.binding", people.groupBy(people).reduce(count()));
   const byScore = await read("grouped_reducer.field", people.groupBy(people.score).reduce(count()));
   const byPair = await read(
     "grouped_reducer.field_tuple",

@@ -35,6 +35,7 @@
         "rust"
       ],
       "calls": [
+        "grouped_reducer.binding",
         "grouped_reducer.field",
         "grouped_reducer.field_tuple",
         "grouped_reducer.global"
@@ -155,7 +156,8 @@
     "selection_shapes": {
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
       "calls": [
         "selection_shapes.positional"
@@ -187,7 +189,8 @@
     "topology": {
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
       "calls": [
         "topology.cross_join"

@@ -875,7 +875,7 @@ def _sdk_queries_observe(
         ),
     )
     # A binding key groups by the person, TypeDB's `groupby $p`.
-    by_person = read(None, people.group_by(people).reduce(m.count()))
+    by_person = read("grouped_reducer.binding", people.group_by(people).reduce(m.count()))
     by_score = read("grouped_reducer.field", people.group_by(people.score).reduce(m.count()))
     by_pair = read(
         "grouped_reducer.field_tuple",
