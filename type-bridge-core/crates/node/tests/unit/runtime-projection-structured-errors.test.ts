@@ -61,6 +61,8 @@ test("class fields, roles and IIDs are checked against the receiving model while
   assert.throws(() => device.set({ qty: phoneQty }).explain(), error);
   assert.throws(() => device.reduce(sum(phoneQty)).explain(), error);
   assert.throws(() => device.groupBy(phoneQty).reduce(count()).explain(), error);
+  // Every field of a tuple group is checked, not only the first.
+  assert.throws(() => device.groupBy(device.qty, phoneQty).reduce(count()).explain(), error);
   assert.throws(() => device.where(Phone.iid.eq(new Iid("0x10"))), {
     constructor: TypeError, message: "phone.iid cannot be used on a device binding. Bind phone instead.",
   });

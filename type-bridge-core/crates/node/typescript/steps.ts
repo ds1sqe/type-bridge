@@ -171,15 +171,19 @@ export interface ReadRows<R> extends Rows<R, "read"> {
   limit(rows: number): ReadRows<R>;
   exists(): Plan<boolean, "read">;
   reduce: Reduce<never>;
-  groupBy<F extends Field<never, unknown, unknown>>(key: F): Grouped<GroupKey<F>, never>;
+  groupBy<const F extends GroupFields<never>>(...keys: F): Grouped<GroupKeys<F>, never>;
 }
 
 type GroupKey<F> = F extends { readonly [attrOf]: infer A } ? A : never;
+/** One or more group fields; `S` as for {@link Pred}. */
+type GroupFields<S> = readonly [Field<S, unknown, unknown>, ...Field<S, unknown, unknown>[]];
+/** One field's attribute model, or a tuple of them for several fields. */
+type GroupKeys<F extends readonly unknown[]> = F extends readonly [infer One] ? GroupKey<One> : { -readonly [I in keyof F]: GroupKey<F[I]> };
 type AggOuts<A extends readonly unknown[]> = { -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never };
 type Reduce<in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<AggOuts<A>, "read">;
 type GroupReduce<G, in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<[G, AggOuts<A>][], "read">;
 
-/** Rows grouped by one field; `S` as for {@link Pred}. */
+/** Rows grouped by one or more fields; `S` as for {@link Pred}. */
 export interface Grouped<G, S> {
   reduce: GroupReduce<G, S>;
 }
@@ -249,7 +253,7 @@ export type Binding<M, F, S> = {
   /** Remove players from the matched relations. */
   unlink(players: PlayerInput<F>): Rows<M, "write">;
   reduce: Reduce<S>;
-  groupBy: <G extends Field<S, unknown, unknown>>(key: G) => Grouped<GroupKey<G>, S>;
+  groupBy: <const G extends GroupFields<S>>(...keys: G) => Grouped<GroupKeys<G>, S>;
 } & Omit<ReadRows<M>, "reduce" | "groupBy"> & Thing<M> & { readonly [N in keyof F]: FieldOn<never, F[N]> };
 
 /** A generated model's value: field references and the ways to bind it. */
@@ -634,14 +638,19 @@ class StepRows extends StepPlan {
       "values",
     );
   }
-  groupBy(key: StepField): { reduce(...aggregates: readonly StepAgg[]): StepPlan } {
+  /** Group by one field, keyed by its attribute, or by several, keyed by a tuple of them. */
+  groupBy(...keys: readonly StepField[]): { reduce(...aggregates: readonly StepAgg[]): StepPlan } {
+    const group = (row: readonly unknown[], pkg: StepPackage) => {
+      const values = keys.map((key, index) => (row[index] === null ? null : pkg.attribute(key.spec.attributeType, row[index])));
+      return keys.length === 1 ? values[0] : values;
+    };
     return {
       reduce: (...aggregates: readonly StepAgg[]) => new StepPlan(
         this.pkg,
-        () => reduced(this.build(), [key], aggregates, this.receiver(), this.pkg),
+        () => reduced(this.build(), keys, aggregates, this.receiver(), this.pkg),
         (outcome, pkg) => (outcome.rows ?? []).map((row) => [
-          row[0] === null ? null : pkg.attribute(key.spec.attributeType, row[0]),
-          decodeValues(row.slice(1), aggregates, pkg),
+          group(row, pkg),
+          decodeValues(row.slice(keys.length), aggregates, pkg),
         ]),
         "values",
       ),

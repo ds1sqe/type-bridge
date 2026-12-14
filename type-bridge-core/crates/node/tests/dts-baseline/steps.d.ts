@@ -138,17 +138,23 @@ export interface ReadRows<R> extends Rows<R, "read"> {
     limit(rows: number): ReadRows<R>;
     exists(): Plan<boolean, "read">;
     reduce: Reduce<never>;
-    groupBy<F extends Field<never, unknown, unknown>>(key: F): Grouped<GroupKey<F>, never>;
+    groupBy<const F extends GroupFields<never>>(...keys: F): Grouped<GroupKeys<F>, never>;
 }
 type GroupKey<F> = F extends {
     readonly [attrOf]: infer A;
 } ? A : never;
+/** One or more group fields; `S` as for {@link Pred}. */
+type GroupFields<S> = readonly [Field<S, unknown, unknown>, ...Field<S, unknown, unknown>[]];
+/** One field's attribute model, or a tuple of them for several fields. */
+type GroupKeys<F extends readonly unknown[]> = F extends readonly [infer One] ? GroupKey<One> : {
+    -readonly [I in keyof F]: GroupKey<F[I]>;
+};
 type AggOuts<A extends readonly unknown[]> = {
     -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never;
 };
 type Reduce<in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<AggOuts<A>, "read">;
 type GroupReduce<G, in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<[G, AggOuts<A>][], "read">;
-/** Rows grouped by one field; `S` as for {@link Pred}. */
+/** Rows grouped by one or more fields; `S` as for {@link Pred}. */
 export interface Grouped<G, S> {
     reduce: GroupReduce<G, S>;
 }
@@ -244,7 +250,7 @@ export type Binding<M, F, S> = {
     /** Remove players from the matched relations. */
     unlink(players: PlayerInput<F>): Rows<M, "write">;
     reduce: Reduce<S>;
-    groupBy: <G extends Field<S, unknown, unknown>>(key: G) => Grouped<GroupKey<G>, S>;
+    groupBy: <const G extends GroupFields<S>>(...keys: G) => Grouped<GroupKeys<G>, S>;
 } & Omit<ReadRows<M>, "reduce" | "groupBy"> & Thing<M> & {
     readonly [N in keyof F]: FieldOn<never, F[N]>;
 };
