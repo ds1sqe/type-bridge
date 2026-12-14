@@ -765,6 +765,25 @@ async function sdkQueriesObserve(
   const [source, target] = [Person.get("query-ada"), Person.where(Person.identifier.eq("query-dana"))];
   const oneHop = reachable(source, target, NetworkLink, NetworkLink.origin, NetworkLink.destination, { minimum: 1, maximum: 1 });
   const [[start, end]] = await read(undefined, select(source, target.where(oneHop)));
+
+  // Inside `not` and an `or` branch, as raw TypeQL answers on 3.16: Ada
+  // reaches Dana in one hop and herself in none; no person is the
+  // employee, so that branch adds nobody.
+  const fromAda = async (condition: (ada: any, someone: any) => any): Promise<string[]> => {
+    const [ada, someone] = [Person.get("query-ada"), Person.all()];
+    const rows = await read(undefined, select(ada, someone.where(condition(ada, someone))));
+    return rows.map(([, other]: readonly any[]) => sdkQueriesKey(other)).sort(compareText);
+  };
+  const hops = (ada: any, someone: any, minimum: number, maximum: number) =>
+    reachable(ada, someone, NetworkLink, NetworkLink.origin, NetworkLink.destination, { minimum, maximum });
+  const employee = Person.identifier.eq("query-employee");
+  assert.deepEqual(await fromAda((ada, someone) => hops(ada, someone, 1, 1).not()), ["query-ada"]);
+  assert.deepEqual(await fromAda((ada, someone) => hops(ada, someone, 0, 2).not()), []);
+  assert.deepEqual(await fromAda((ada, someone) => hops(ada, someone, 1, 1).or(employee)), ["query-dana"]);
+  assert.deepEqual(
+    await fromAda((ada, someone) => hops(ada, someone, 0, 2).or(employee)),
+    ["query-ada", "query-dana"],
+  );
   const [left, right] = [Person.where(adaOrDana), Person.where(adaOrDana)];
   observed.topology = {
     reachable: [{ from: sdkQueriesKey(start), to: sdkQueriesKey(end), max_hops: 1 }],

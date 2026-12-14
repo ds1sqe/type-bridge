@@ -810,6 +810,34 @@ def _sdk_queries_observe(
         maximum=1,
     )
     ((start, end),) = db.read(m.select(source, target.where(one_hop)))
+
+    # Inside `not` and an `or` branch, as raw TypeQL answers on 3.16: Ada
+    # reaches Dana in one hop and herself in none; no person is the
+    # employee, so that branch adds nobody.
+    def from_ada(condition: Callable[[Any, Any], Any]) -> list[str]:
+        ada, someone = person.get("query-ada"), person.all()
+        rows = db.read(m.select(ada, someone.where(condition(ada, someone))))
+        return sorted(_sdk_queries_key(other) for _, other in rows)
+
+    def hops(ada: Any, someone: Any, minimum: int, maximum: int) -> Any:
+        return m.reachable(
+            ada,
+            someone,
+            m.NetworkLink,
+            m.NetworkLink.origin,
+            m.NetworkLink.destination,
+            minimum=minimum,
+            maximum=maximum,
+        )
+
+    employee = person.identifier == "query-employee"
+    assert from_ada(lambda ada, someone: ~hops(ada, someone, 1, 1)) == ["query-ada"]
+    assert from_ada(lambda ada, someone: ~hops(ada, someone, 0, 2)) == []
+    assert from_ada(lambda ada, someone: hops(ada, someone, 1, 1) | employee) == ["query-dana"]
+    assert from_ada(lambda ada, someone: hops(ada, someone, 0, 2) | employee) == [
+        "query-ada",
+        "query-dana",
+    ]
     left, right = person.where(ada_or_dana), person.where(ada_or_dana)
     observed["topology"] = {
         "reachable": [

@@ -1109,6 +1109,34 @@ async fn sdk_queries_observe(
         "max_hops": 1,
     }]);
 
+    // Inside `not` and an `or` branch, as the server answers the raw
+    // query on 3.16: Ada reaches Dana in one hop and herself in none; no
+    // person is the employee, so that branch adds nobody.
+    type PersonCond = type_bridge::step::Cond<type_bridge::step::Binding<Person>>;
+    async fn from_ada(
+        db: &Connection<AppSchema>,
+        ada_key: &str,
+        depth: std::ops::RangeInclusive<u8>,
+        shape: fn(PersonCond) -> PersonCond,
+    ) -> Vec<String> {
+        let (ada, someone) = (Person::get(ada_key), Person::all());
+        let hops = reachable(&ada, &someone, NetworkLink::ORIGIN, NetworkLink::DESTINATION, depth);
+        let mut keys = sdk_queries_read(db, None, select((&ada, &someone.clone().where_(shape(hops)))))
+            .await
+            .iter()
+            .map(|(_, other)| other.identifier().value().clone())
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
+    }
+    let negated: fn(PersonCond) -> PersonCond = |hops| !hops;
+    let or_employee: fn(PersonCond) -> PersonCond =
+        |hops| hops.or(Person::IDENTIFIER.eq("query-employee"));
+    assert_eq!(from_ada(db, &ada_key, 1..=1, negated).await, ["query-ada"]);
+    assert!(from_ada(db, &ada_key, 0..=2, negated).await.is_empty());
+    assert_eq!(from_ada(db, &ada_key, 1..=1, or_employee).await, ["query-dana"]);
+    assert_eq!(from_ada(db, &ada_key, 0..=2, or_employee).await, ["query-ada", "query-dana"]);
+
     let (left, right) = (Person::where_(ada_or_dana()), Person::where_(ada_or_dana()));
     let pairs = sdk_queries_read(
         db,

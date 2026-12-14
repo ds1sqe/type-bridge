@@ -196,7 +196,9 @@ Python's `reachable(left, right, Relation, Relation.from_role, Relation.to_role,
 minimum=1, maximum=3)` connects two model bindings through the declared
 roles of a relation. Use the condition in `where`. Each hop must admit the
 selected player types. A bounded traversal and a direct role join both
-declare how the selected models are connected.
+declare how the selected models are connected. The condition negates
+(`~reachable(...)`) and joins one branch of `|` like any other, as TypeQL
+places the hop disjunction inside `not` or `or`.
 
 ## Selection shapes
 
