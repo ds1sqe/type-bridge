@@ -1266,7 +1266,10 @@ async fn live_database(
     for (statement, tx) in [
         (schema, type_bridge_orm::TxType::Schema),
         (data, type_bridge_orm::TxType::Write),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(statement, _)| !statement.is_empty())
+    {
         if let Err(error) = db.execute_raw(statement, tx).await {
             db.delete_database().await.unwrap();
             panic!("fixture failed: {error}");
@@ -1393,6 +1396,15 @@ fn compiled_c_step_family_optional_column() {
 #[ignore = "requires live TypeDB and the C shared library"]
 fn compiled_c_step_family_many_column() {
     compiled_c_steps_live(Some("many_column"));
+}
+
+/// The generated C17 shop consumer checks exact float32 reads, equality,
+/// replacement, a wrong-length refusal before dispatch, and clearing.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires live TypeDB and the C shared library"]
+fn compiled_c_step_cokes_embedding_is_written_replaced_and_cleared() {
+    compiled_c_steps_live(Some("embedding"));
 }
 
 /// Stage the generated package in `stage` and compile `support/{program}.c`
@@ -1712,6 +1724,11 @@ fn compiled_c_steps_live(case: Option<&str>) {
     let shop = SHOP_SOURCE.replace("quantity: { card: { min: 0", "quantity: { card: { min: 1");
     let (source, package, program) = match case {
         None => (shop.as_str(), "shop", "step_purchase"),
+        Some("embedding") => (
+            include_str!("../../schema-codegen/tests/acceptance/schema-shop-embedding.yaml"),
+            "shop",
+            "step_embedding",
+        ),
         Some(_) => (
             include_str!("../../schema-codegen/tests/fixtures/c-step-family.yaml"),
             "tree",
@@ -1755,7 +1772,15 @@ fn compiled_c_steps_live(case: Option<&str>) {
             case.unwrap_or("step"),
             std::process::id()
         );
-        let admin = if case.is_some() {
+        let admin = if case == Some("embedding") {
+            setup.block_on(live_database(
+                &address,
+                http_port,
+                &name,
+                include_str!("../../schema-codegen/tests/acceptance/schema-shop-embedding.tql"),
+                "",
+            ))
+        } else if case.is_some() {
             setup.block_on(live_database(
                 &address,
                 http_port,

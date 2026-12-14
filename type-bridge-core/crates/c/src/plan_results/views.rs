@@ -1,7 +1,7 @@
 //! One aligned owner-held block for generated view structs and their arrays.
 use super::*;
 use type_bridge_contract::projection::c_view::{
-    CViewKey, CViewLayout, CViewLayouts, CViewMemberKind,
+    CViewKey, CViewLayout, CViewLayouts, CViewMemberKind, c_scalar_abi,
 };
 
 pub(super) struct ViewStorage {
@@ -184,6 +184,13 @@ impl Arena {
             Scalar::Double(value) => self.write(offset, *value),
             Scalar::Boolean(value) => self.write(offset, u8::from(*value)),
             Scalar::Text(text) => self.write(offset, text.as_ptr()),
+            Scalar::Vector(elements) => self.write(
+                offset,
+                crate::abi::TypeBridgeFloatView {
+                    data: elements.as_ptr(),
+                    length: elements.len(),
+                },
+            ),
         }
     }
     fn model<'a>(
@@ -241,13 +248,8 @@ impl Arena {
                 } => {
                     let values = model.fields.get(field).map_or(&[][..], Vec::as_slice);
                     if *list {
-                        let size = if *domain == type_bridge_contract::value::ValueTypeTag::Boolean
-                        {
-                            1
-                        } else {
-                            8
-                        };
-                        let base = self.reserve(values.len(), size, size)?;
+                        let (size, alignment) = c_scalar_abi(*domain);
+                        let base = self.reserve(values.len(), size, alignment)?;
                         for (index, value) in values.iter().enumerate() {
                             self.scalar(base + index * size, value)?;
                         }

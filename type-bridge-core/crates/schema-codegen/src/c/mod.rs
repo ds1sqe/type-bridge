@@ -9,7 +9,7 @@ use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority, project};
 
 use crate::{
     GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
-    refuse_vector_attributes, refuse_vector_signatures, resolved_schema_uses_ordered_collections,
+    refuse_vector_signatures, resolved_schema_uses_ordered_collections,
 };
 
 const CMAKE_TEMPLATE: &[u8] = include_bytes!("CMakeLists.txt.in");
@@ -115,7 +115,6 @@ impl CEmitter {
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }
-        refuse_vector_attributes(projection)?;
         refuse_vector_signatures(projection)?;
         let embedded = embedded_authority(projection, authority)?;
         let canonical_projection = project(

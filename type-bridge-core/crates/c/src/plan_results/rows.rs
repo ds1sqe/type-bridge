@@ -1,5 +1,6 @@
 //! Generic typed tuple cells over the shared scalar answer or published model proof.
 use super::*;
+use crate::abi::TypeBridgeFloatView;
 use crate::staged_answers::PendingSource;
 use std::ffi::{c_char, c_void};
 use type_bridge_contract::error_code::ErrorCode;
@@ -380,11 +381,8 @@ impl RowsResultState {
             .get_or_init(|| {
                 RetainedRangeIndex::collect(|collector| {
                     for cell in self.cells.iter().flatten() {
-                        if let Cell::Scalar(_, Scalar::Text(text)) = cell {
-                            collector.check_bytes(
-                                text.as_ptr().cast(),
-                                text.as_bytes_with_nul().len(),
-                            )?;
+                        if let Cell::Scalar(_, value) = cell {
+                            value.fence(collector)?;
                         }
                     }
                     Ok(())
@@ -681,6 +679,43 @@ text!(type_bridge_rows_result_datetime, DateTime);
 text!(type_bridge_rows_result_datetime_tz, DateTimeTz);
 text!(type_bridge_rows_result_decimal, Decimal);
 text!(type_bridge_rows_result_duration, Duration);
+
+/// Borrow a vector cell's floats under this result owner, refusing another
+/// kind or domain.
+/// # Safety
+/// Result is live; output and diagnostics are writable and disjoint from inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_rows_result_vector(
+    result: *const TypeBridgeRowsResult,
+    row: usize,
+    column: usize,
+    output: *mut TypeBridgeFloatView,
+    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded result/output contract.
+    unsafe {
+        read(
+            result,
+            ptr::null(),
+            output,
+            TypeBridgeFloatView::EMPTY,
+            diagnostics,
+            |state| match state.cell(row, column)? {
+                Cell::Scalar(ValueTypeTag::Vector { .. }, Scalar::Vector(elements)) => {
+                    Ok(TypeBridgeFloatView {
+                        data: elements.as_ptr(),
+                        length: elements.len(),
+                    })
+                }
+                Cell::Absent => Err(invalid(
+                    ErrorCode::PLAN_CELL_KIND_MISMATCH,
+                    "The selected cell is absent",
+                )),
+                _ => Err(cell_kind()),
+            },
+        )
+    }
+}
 
 /// Borrow a generated model view from a tuple cell under this result owner.
 /// # Safety

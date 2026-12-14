@@ -39,6 +39,7 @@ pub enum TypeBridgeValueKind {
     Duration = 9,
     List = 10,
     Thing = 11,
+    Vector = 12,
 }
 
 fn kind(domain: ValueTypeTag) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
@@ -52,8 +53,7 @@ fn kind(domain: ValueTypeTag) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
         ValueTypeTag::DateTimeTz => TypeBridgeValueKind::DateTimeTz,
         ValueTypeTag::Decimal => TypeBridgeValueKind::Decimal,
         ValueTypeTag::Duration => TypeBridgeValueKind::Duration,
-        // The C SDK has no vector value yet.
-        ValueTypeTag::Vector { .. } => return Err(TypeBridgeStatus::Unsupported),
+        ValueTypeTag::Vector { .. } => TypeBridgeValueKind::Vector,
     })
 }
 
@@ -68,9 +68,7 @@ fn named_kind(name: &str) -> Result<TypeBridgeValueKind, TypeBridgeStatus> {
         "datetime_tz" | "datetime-tz" => TypeBridgeValueKind::DateTimeTz,
         "decimal" => TypeBridgeValueKind::Decimal,
         "duration" => TypeBridgeValueKind::Duration,
-        name if ValueTypeTag::parse_vector(name).is_some() => {
-            return Err(TypeBridgeStatus::Unsupported);
-        }
+        name if ValueTypeTag::parse_vector(name).is_some() => TypeBridgeValueKind::Vector,
         _ => return Err(INVALID),
     })
 }
@@ -914,6 +912,41 @@ pub(crate) mod tests {
     use type_bridge_contract::schema::DocumentId;
     use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
+
+    /// A vector took the next free number in both kind enums; the header a
+    /// C caller compiles against spells the same numbers as the runtime.
+    #[test]
+    fn the_header_spells_the_runtime_value_kinds_and_vector_takes_the_next_number() {
+        use crate::projected_value::TypeBridgeProjectedValueKind as Projected;
+        let header = include_str!("../include/typebridge/type_bridge.h")
+            .split_whitespace()
+            .collect::<String>();
+        assert_eq!(TypeBridgeValueKind::Thing as u32 + 1, 12);
+        assert_eq!(Projected::Duration as i32 + 1, 10);
+        for (name, number) in [
+            ("ABSENT", TypeBridgeValueKind::Absent as u32),
+            ("DURATION", TypeBridgeValueKind::Duration as u32),
+            ("LIST", TypeBridgeValueKind::List as u32),
+            ("THING", TypeBridgeValueKind::Thing as u32),
+            ("VECTOR", TypeBridgeValueKind::Vector as u32),
+        ] {
+            let define =
+                format!("#defineTYPE_BRIDGE_VALUE_{name}((type_bridge_value_kind_t){number})");
+            assert!(header.contains(&define), "{define}");
+        }
+        for (name, number) in [
+            ("STRING", Projected::String as i32),
+            ("DURATION", Projected::Duration as i32),
+            ("VECTOR", Projected::Vector as i32),
+        ] {
+            let define = format!(
+                "#defineTYPE_BRIDGE_PROJECTED_VALUE_{name}\\((type_bridge_projected_value_kind_t){number})"
+            );
+            assert!(header.contains(&define), "{define}");
+        }
+        assert_eq!(TypeBridgeValueKind::Vector as u32, 12);
+        assert_eq!(Projected::Vector as i32, 10);
+    }
 
     pub(crate) fn plan() -> QueryPlan {
         let source = r#"format: typebridge.schema/v2

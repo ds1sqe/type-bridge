@@ -156,6 +156,7 @@ fn scalar_type(domain: ValueTypeTag) -> &'static str {
         ValueTypeTag::Long => "int64_t",
         ValueTypeTag::Double => "double",
         ValueTypeTag::Boolean => "bool",
+        ValueTypeTag::Vector { .. } => "type_bridge_float_view_t",
         _ => "const char *",
     }
 }

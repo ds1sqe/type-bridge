@@ -63,6 +63,15 @@ typedef struct type_bridge_byte_view {
   size_t length;
 } type_bridge_byte_view_t;
 
+/* A vector value's 32-bit floats. Passed in, it is borrowed for the call
+ * and copied (a plan literal: until the statement or condition that
+ * consumes it); handed out, it lives as long as its owner (the projected
+ * value, or the rows result of a cell or view). */
+typedef struct type_bridge_float_view {
+  const float *data;
+  size_t length;
+} type_bridge_float_view_t;
+
 #define TYPE_BRIDGE_PROJECTED_TOKEN_MODEL 1u
 #define TYPE_BRIDGE_PROJECTED_TOKEN_FIELD 2u
 #define TYPE_BRIDGE_PROJECTED_TOKEN_ROLE 3u
@@ -267,6 +276,8 @@ typedef int32_t type_bridge_projected_value_kind_t;
   ((type_bridge_projected_value_kind_t)8)
 #define TYPE_BRIDGE_PROJECTED_VALUE_DURATION                                  \
   ((type_bridge_projected_value_kind_t)9)
+#define TYPE_BRIDGE_PROJECTED_VALUE_VECTOR                                    \
+  ((type_bridge_projected_value_kind_t)10)
 
 #define TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION 1u
 #define TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX 65536u
@@ -926,6 +937,7 @@ typedef uint32_t type_bridge_value_kind_t;
 #define TYPE_BRIDGE_VALUE_DURATION ((type_bridge_value_kind_t)9)
 #define TYPE_BRIDGE_VALUE_LIST ((type_bridge_value_kind_t)10)
 #define TYPE_BRIDGE_VALUE_THING ((type_bridge_value_kind_t)11)
+#define TYPE_BRIDGE_VALUE_VECTOR ((type_bridge_value_kind_t)12)
 
 /*
  * ABI 1.7: the plan builder. It forwards to the one core builder every SDK
@@ -1244,6 +1256,16 @@ TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_gt(tb_durat
 static inline tb_cond_t tb_duration_gt(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_gt(left, right); }
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_ge(tb_duration_t left, tb_duration_t right);
 static inline tb_cond_t tb_duration_ge(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_ge(left, right); }
+/* A vector literal's length is its value type's; the plan refuses one
+ * unlike its field's. TypeDB compares vectors by equality only. */
+typedef struct tb_vector { type_bridge_plan_value_base_t _value; type_bridge_float_view_t _literal; } tb_vector_t;
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL type_bridge_plan_vector_literal(type_bridge_float_view_t value);
+static inline tb_vector_t tb_vector(type_bridge_float_view_t value) { return type_bridge_plan_vector_literal(value); }
+static inline tb_vector_t tb_vector_none(void) { tb_vector_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_vector_eq(tb_vector_t left, tb_vector_t right);
+static inline tb_cond_t tb_vector_eq(tb_vector_t left, tb_vector_t right) { return type_bridge_plan_vector_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_vector_ne(tb_vector_t left, tb_vector_t right);
+static inline tb_cond_t tb_vector_ne(tb_vector_t left, tb_vector_t right) { return type_bridge_plan_vector_ne(left, right); }
 TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_add(tb_integer_64_t left, tb_integer_64_t right);
 static inline tb_integer_64_t tb_integer_64_add(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_add(left, right); }
 TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_sub(tb_integer_64_t left, tb_integer_64_t right);
@@ -1309,6 +1331,9 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_decimal(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_duration(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The floats borrow the rows result. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_vector(const type_bridge_rows_result_t *result, size_t row, size_t column, type_bridge_float_view_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 /* The model pointer and every nested span borrow the rows result owner. An
  * optional model column absent from the row reads as a NULL view. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1584,6 +1609,14 @@ type_bridge_projected_value_duration_open(
     type_bridge_byte_view_t input,
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The floats are copied during the call; the length is the attribute's. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_projected_value_vector_open(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_projected_token_v1_t *attribute_token,
+    type_bridge_float_view_t input,
+    type_bridge_projected_value_t **out_value,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 /* Generated-only, read-only exact nominal attribute-model fence. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_validate_model(
@@ -1610,6 +1643,11 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_boolean(
     const type_bridge_projected_value_t *value,
     uint8_t *out_boolean);
+/* The floats borrow the value. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_projected_value_vector(
+    const type_bridge_projected_value_t *value,
+    type_bridge_float_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_close(type_bridge_projected_value_t **value);
 
@@ -2397,8 +2435,9 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  *
  * Each reader names a field token of that model and sets *out_present, false
  * where the document left the field out. integer_64, double_64 and bool read
- * those value types; text reads every other one as the NUL-terminated
- * spelling model views use, borrowed from the record until it closes. A
+ * those value types, vector reads a float view, and text reads the others
+ * as the NUL-terminated spelling model views use. Float views and strings
+ * borrow from the record until it closes. A
  * reader of another kind, or a field holding more than one value, is refused
  * with plan_cell_kind_mismatch.
  *
@@ -2434,6 +2473,11 @@ type_bridge_record_json_bool(
     const type_bridge_record_json_t *record,
     const type_bridge_projected_token_v1_t *field, bool *out_present,
     bool *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_vector(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    type_bridge_float_view_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_record_json_text(
     const type_bridge_record_json_t *record,
@@ -2657,6 +2701,9 @@ type_bridge_plan_decimal_step_field(type_bridge_plan_builder_t *builder, uint32_
 TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
 type_bridge_plan_duration_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
                                      uint32_t field);
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                   uint32_t field);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_integer_64_step_value(type_bridge_plan_builder_t *builder,
                                        tb_integer_64_t value, uint32_t *out_value);
@@ -2684,6 +2731,9 @@ type_bridge_plan_decimal_step_value(type_bridge_plan_builder_t *builder,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_duration_step_value(type_bridge_plan_builder_t *builder,
                                      tb_duration_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_value(type_bridge_plan_builder_t *builder, tb_vector_t value,
+                                   uint32_t *out_value);
 
 /* Conditions, as typed conditions over step values (a null plan or an
  * invalid argument poisons; content failures stay on the plan). has takes

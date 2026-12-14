@@ -229,8 +229,11 @@ pub(crate) fn check_projected_attribute_value_ranges(
         | CanonicalValue::Date(_)
         | CanonicalValue::DateTime(_)
         | CanonicalValue::DateTimeTz(_)
-        | CanonicalValue::Duration(_)
-        | CanonicalValue::Vector(_) => Ok(()),
+        | CanonicalValue::Duration(_) => Ok(()),
+        // The vector accessor lends these bits.
+        CanonicalValue::Vector(vector) => {
+            preflight.check_bytes(vector.bits().as_ptr().cast(), size_of_val(vector.bits()))
+        }
     }
 }
 

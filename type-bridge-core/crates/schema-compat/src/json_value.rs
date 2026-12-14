@@ -10,7 +10,7 @@ use type_bridge_contract::temporal::{
     CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime, TimeZoneDesignator,
 };
 use type_bridge_contract::value::{
-    CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue, ValueTypeTag,
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, DecimalValue, ValueTypeTag,
 };
 use typeql::value::Literal;
 
@@ -19,7 +19,8 @@ use crate::literal::canonical_literal;
 /// Parse one JSON value for a field whose value type is `value_type`.
 ///
 /// The JSON type is the one `fetch` prints for the value type: a boolean, a
-/// number for integer and double, a string for the others. Its text is
+/// number for integer and double, an array of numbers for a vector, and
+/// a string for the others. Its text is
 /// `fetch`'s own (`"1.25dec"`, `"P1Y2M3DT4H5M6.789000000S"`) or any TypeQL
 /// literal TypeDB stores in that value type (`"P5W"`,
 /// `"2026-12-09T10:15:30Z"`), with nothing around it: no whitespace and no
@@ -27,9 +28,9 @@ use crate::literal::canonical_literal;
 /// decimal, a date in a datetime at midnight; a zone name is matched in
 /// any case and kept in the zone database's spelling; duration seconds are
 /// truncated to nanoseconds. A named-zone datetime also loads in the
-/// offset-and-zone form [`print_json_value`] writes. Numbers are parsed
-/// from their JSON digits, never through `f64` first, so every `i64` is
-/// exact. A value outside the range TypeDB's driver carries (a duration
+/// offset-and-zone form [`print_json_value`] writes. Integers are parsed
+/// directly from their JSON digits, so every `i64` is exact. Vector elements
+/// round to `f32`. A value outside the range TypeDB's driver carries (a duration
 /// past `u64` nanoseconds, say) is refused here.
 ///
 /// A refusal carries the core's code for the reason (`invalid_typeql_date`,
@@ -42,6 +43,12 @@ pub fn parse_json_value(
     let text = json.get();
     let value = match (value_type, text.as_bytes().first()) {
         (ValueTypeTag::Boolean, Some(b't' | b'f')) => CanonicalValue::Boolean(text == "true"),
+        (ValueTypeTag::Vector { .. }, Some(b'[')) => {
+            let elements: Vec<f64> = serde_json::from_str(text)
+                .map_err(|_| invalid(value_type, "a vector requires an array of numbers"))?;
+            let vector = CanonicalVector::new(elements.into_iter().map(|element| element as f32))?;
+            cast(value_type, CanonicalValue::Vector(vector))?
+        }
         (ValueTypeTag::Long | ValueTypeTag::Double, Some(b'-' | b'0'..=b'9')) => {
             literal(value_type, text)?
         }

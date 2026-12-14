@@ -119,6 +119,8 @@ const CONSTRUCTOR_MESSAGES: &[&str] = constructor_messages![
     "tb_string_starts_with",
     "tb_string_ends_with",
     "tb_string_like",
+    "tb_vector_eq",
+    "tb_vector_ne",
 ];
 fn constructor_error(id: u32) -> SdkExecutionDiagnostic {
     invalid(
@@ -139,6 +141,7 @@ enum LiteralInput {
         view: TypeBridgeByteView,
         parse: fn(&str, type_bridge_contract::limits::CodecLimits) -> Option<CanonicalValue>,
     },
+    Vector(crate::abi::TypeBridgeFloatView),
 }
 impl LiteralInput {
     fn parse(
@@ -170,6 +173,10 @@ impl LiteralInput {
                     .and_then(|text| parse(text, limits))
                     .ok_or_else(value_invalid)
             }
+            // SAFETY: literal views remain readable until their consuming statement or constructor finishes.
+            Self::Vector(view) => unsafe { view.snapshot() }
+                .map(CanonicalValue::Vector)
+                .map_err(|_| value_invalid()),
         }
     }
 }
@@ -1478,6 +1485,45 @@ text_scalar!(
     |text, _limits| CanonicalDuration::from_str(text)
         .ok()
         .map(CanonicalValue::Duration)
+);
+
+/// A typed vector value, borrowing a builder or literal floats until consumed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TypeBridgePlanVector {
+    base: ValueBase,
+    literal: crate::abi::TypeBridgeFloatView,
+}
+impl TypeBridgePlanVector {
+    fn operand(self) -> OperandValue {
+        OperandValue {
+            base: self.base,
+            literal: LiteralInput::Vector(self.literal),
+        }
+    }
+}
+/// Borrow literal floats, which must remain readable until consumed by a
+/// statement or condition. The length is the vector's; the plan refuses one
+/// unlike its field's.
+#[unsafe(no_mangle)]
+pub extern "C" fn type_bridge_plan_vector_literal(
+    value: crate::abi::TypeBridgeFloatView,
+) -> TypeBridgePlanVector {
+    TypeBridgePlanVector {
+        base: ValueBase::LITERAL,
+        literal: value,
+    }
+}
+// TypeDB compares vectors by equality only.
+comparisons!(TypeBridgePlanVector;
+    type_bridge_plan_vector_eq => Equal, 68;
+    type_bridge_plan_vector_ne => NotEqual, 69;
+);
+step_value!(TypeBridgePlanVector, type_bridge_plan_vector_step_value);
+step_field!(
+    TypeBridgePlanVector,
+    type_bridge_plan_vector_step_field,
+    crate::abi::TypeBridgeFloatView::EMPTY
 );
 
 comparisons!(TypeBridgePlanBoolean;

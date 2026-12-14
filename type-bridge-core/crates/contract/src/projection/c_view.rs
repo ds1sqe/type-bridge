@@ -211,6 +211,16 @@ impl CViewLayouts {
         self.digest
     }
 }
+/// Size and alignment of one C view scalar of `domain`: `bool`, `int64_t`,
+/// `double` or `const char *`, and for a vector a borrowed
+/// `type_bridge_float_view_t` (pointer and length).
+pub fn c_scalar_abi(domain: ValueTypeTag) -> (usize, usize) {
+    match domain {
+        ValueTypeTag::Boolean => (1, 1),
+        ValueTypeTag::Vector { .. } => (16, 8),
+        _ => (8, 8),
+    }
+}
 fn layout_error() -> Diagnostic {
     Diagnostic::new(
         ErrorCode::C_PLAN_VIEW_LAYOUT_INVALID,
@@ -315,11 +325,8 @@ fn exact(
             .and_then(|attribute| attribute.declaration().value_type())
             .ok_or_else(layout_error)?;
         let list = field.multiplicity().container() != ProjectedContainer::Scalar;
-        let (size, alignment) = if !list && domain == ValueTypeTag::Boolean {
-            (1, 1)
-        } else {
-            (8, 8)
-        };
+        // A list member is one pointer to its array of scalars.
+        let (size, alignment) = if list { (8, 8) } else { c_scalar_abi(domain) };
         layout.member(
             CViewMemberKind::Field {
                 field: token.id().clone(),

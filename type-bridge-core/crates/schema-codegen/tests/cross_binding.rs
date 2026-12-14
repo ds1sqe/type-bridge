@@ -393,13 +393,12 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     assert!(c_package.get("src/models.c").is_some());
 }
 
-/// The shop's items carry an embedding. A generator that does not spell a
-/// vector field yet refuses the schema with one code instead of emitting a
-/// package that cannot carry the value; Rust spells it as `Vec<f32>`, Python
-/// as a `Vector` attribute holding `tuple[float, ...]`, TypeScript as
-/// `readonly number[]`.
+/// The shop's items carry an embedding, and every generator spells it as
+/// its language's sequence of 32-bit floats: Rust as `Vec<f32>`, Python as
+/// a `Vector` attribute holding `tuple[float, ...]`, TypeScript as
+/// `readonly number[]` and C as a borrowed `type_bridge_float_view_t`.
 #[test]
-fn every_generator_refuses_an_embedding_until_it_spells_vectors() {
+fn every_generator_spells_an_embedding() {
     const SHOP: &str = r#"format: typebridge.schema/v2
 attributes:
   name: { value: string }
@@ -418,16 +417,23 @@ entities:
     let typescript = TypeScriptEmitter::new();
     let rust = RustEmitter::new();
     let c = CEmitter::new();
-    let refusal = c.emit(
-        &project(
-            &resolved,
-            BindingTarget::C,
-            &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
-            &c.generator_handlers_for(&resolved),
-            &c.code_resources_for(&resolved).unwrap(),
+    let c = c
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::C,
+                &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
+                &c.generator_handlers_for(&resolved),
+                &c.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
         )
-        .unwrap(),
-        &authority,
+        .unwrap();
+    let header = std::str::from_utf8(c.get("include/shop/models.h").unwrap()).unwrap();
+    assert!(
+        header.contains("typedef struct shop_item_set_t {\ntb_vector_t embedding;\n}"),
+        "{header}"
     );
     let rust = rust
         .emit(
@@ -485,11 +491,4 @@ entities:
         models.contains("QueryAttribute<\"Vector\"> {\n  readonly value: readonly number[];\n}"),
         "{models}"
     );
-    let error = refusal.unwrap_err();
-    assert_eq!(
-        error.code().as_str(),
-        "vector_value_unsupported",
-        "{error:?}"
-    );
-    assert_eq!(error.details().get("label"), Some(&"embedding".into()));
 }

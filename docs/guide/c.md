@@ -210,6 +210,31 @@ Append a `type_bridge_plan_step_select` to the write steps. Pass
 `item.binding` and `buyer.binding`. Fire with `TYPE_BRIDGE_PLAN_STEP_ROWS`
 and read column 0 with `shop_item_at` and column 1 with `shop_account_at`.
 
+### Vectors
+
+A TypeDB 3.16 vector attribute (`value: { type: 'vector(4, "float32")',
+index: hnsw:cosine }`) is one `type_bridge_float_view_t` member,
+`{ const float *data; size_t length; }`, shaped like a byte view. A view
+passed in is borrowed for the call and copied into the recording; a view
+read from a model view or `type_bridge_rows_result_vector` lives as long as
+its rows result. `tb_vector(view)` is a literal carrier, `tb_vector_none()`
+clears an optional one, and a vector compares only with `tb_vector_eq` and
+`tb_vector_ne`, as TypeDB compares vectors. A vector of another length is
+another value type: firing or explaining the statement refuses it with
+`query_plan_write_value_type` before anything is sent. This is the shop's
+Coke embedding, replaced and then cleared:
+
+```c
+static const float drink[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+shop_item_handle_t coke;
+OK(shop_item_get(p, "Coke", &coke));
+OK(shop_item_set(p, coke,
+                 &(shop_item_set_t){.embedding = tb_vector((type_bridge_float_view_t){drink, 4})},
+                 &step));
+/* ... fire it, then clear it: */
+OK(shop_item_set(p, coke, &(shop_item_set_t){.embedding = tb_vector_none()}, &step));
+```
+
 ## Fire a statement
 
 | Target | Read | Write |
@@ -311,7 +336,7 @@ row of one integer or boolean cell.
 | --- | --- |
 | a model | `<m>_at(rows, row, column, &view, &diagnostics)`: a `<m>_plan_view_t`, NULL where an optional column is absent |
 | a collected column | `type_bridge_rows_result_collect_count(rows, row, column, &count, &diagnostics)`, then `<m>_collect_at(rows, row, column, index, &view, &diagnostics)`, in IID order; zero when no model matches the row |
-| a value | `type_bridge_rows_result_integer_64`, `_double_64`, `_bool`, `_string`, `_date`, `_datetime`, `_datetime_tz`, `_decimal`, `_duration` |
+| a value | `type_bridge_rows_result_integer_64`, `_double_64`, `_bool`, `_string`, `_date`, `_datetime`, `_datetime_tz`, `_decimal`, `_duration`, `_vector` |
 
 Use the reader for the model selected in that column, including an abstract
 model. When concrete subtypes can occur, its `<m>_plan_view_t` has a
@@ -352,8 +377,8 @@ and prints it, with the same rules and codes in every SDK.
   for entities whose fields all hold one value. A document that breaks a
   schema rule is refused here with the core's code
   (`regex_constraint_violation`, `record_json_unknown_key`, ...), before
-  anything is sent. The text is borrowed for the call. The strings in
-  `values` borrow `record`: close it with `type_bridge_record_json_close`
+  anything is sent. The text is borrowed for the call. The strings and
+  vector views in `values` borrow from `record`. Close it with `type_bridge_record_json_close`
   after the last use of `values`. `put` and `insert` copy what they read.
   A datetime-tz with a named zone reads as `<local>[<zone>]`, as in every
   C view; in a fall-back hour, where that local time names two instants,
@@ -572,6 +597,7 @@ handle. A null callback clears the listener. A handle derived with
 | `datetime` | Date/time components with nanosecond precision, no leap seconds |
 | `datetime-tz` | Local components, effective offset, and optional IANA zone; nanosecond precision |
 | `duration` | Canonical month/day/second/nanosecond components; writes require nonnegative values, `u32` months/days and `u64` total time nanoseconds |
+| `vector(N, "float32")` | `N` finite IEEE-754 binary32 floats in a `type_bridge_float_view_t` |
 
 Temporal values stay canonical through hydration, codecs, and writes. Scalar
 results retain their exact components without conversion through a narrower

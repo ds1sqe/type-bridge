@@ -20,8 +20,8 @@ use type_bridge_schema::{
 };
 
 use crate::abi::{
-    SchemaPackageState, TypeBridgeByteView, TypeBridgeSchemaPackage, TypeBridgeStatus,
-    borrowed_view, close_box, guarded, initialize_view,
+    SchemaPackageState, TypeBridgeByteView, TypeBridgeFloatView, TypeBridgeSchemaPackage,
+    TypeBridgeStatus, borrowed_view, close_box, guarded, initialize_view,
 };
 use crate::allocation::{AllocationSite, allocation_exhausted, try_box};
 use crate::execution_diagnostic::{
@@ -56,6 +56,8 @@ pub enum TypeBridgeProjectedValueKind {
     Decimal = 8,
     /// Canonical duration text.
     Duration = 9,
+    /// A vector of 32-bit floats.
+    Vector = 10,
 }
 
 /// Opaque immutable package-branded canonical projected scalar.
@@ -279,7 +281,7 @@ impl TypeBridgeProjectedValue {
             CanonicalValue::DateTimeTz(_) => TypeBridgeProjectedValueKind::DateTimeTz,
             CanonicalValue::Decimal(_) => TypeBridgeProjectedValueKind::Decimal,
             CanonicalValue::Duration(_) => TypeBridgeProjectedValueKind::Duration,
-            CanonicalValue::Vector(_) => unreachable!("generated packages refuse vector values"),
+            CanonicalValue::Vector(_) => TypeBridgeProjectedValueKind::Vector,
         }
     }
 }
@@ -659,6 +661,36 @@ lexical_constructor!(
     "The projected duration must use canonical lexical form"
 );
 
+/// Construct a package-branded vector scalar; the floats are copied during
+/// the call. Its length must be the attribute's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_projected_value_vector_open(
+    package: *const TypeBridgeSchemaPackage,
+    attribute_token: *const TypeBridgeProjectedTokenV1,
+    input: TypeBridgeFloatView,
+    out_value: *mut *mut TypeBridgeProjectedValue,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: all caller pointers are validated and snapshotted by the shared constructor.
+    unsafe {
+        open_value(
+            package,
+            attribute_token,
+            Some(input.byte_view()),
+            out_value,
+            out_diagnostics,
+            |_| {
+                input.snapshot().map(CanonicalValue::Vector).map_err(|_| {
+                    SdkExecutionDiagnostic::new(
+                        ErrorCode::INVALID_CANONICAL_SCALAR,
+                        message("The projected vector must hold 1 to 65535 finite floats"),
+                    )
+                })
+            },
+        )
+    }
+}
+
 /// Validate a projected scalar against its generated exact attribute-model token.
 ///
 /// This generated-only fence is read-only and performs no provider I/O.
@@ -868,6 +900,39 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean(
             CanonicalValue::Boolean(value) => {
                 // SAFETY: output was validated above.
                 unsafe { out_boolean.write_unaligned(u8::from(*value)) };
+                TypeBridgeStatus::Ok
+            }
+            _ => TypeBridgeStatus::InvalidArgument,
+        }
+    })
+}
+
+/// Borrow a vector scalar's floats; they live as long as the value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_projected_value_vector(
+    value: *const TypeBridgeProjectedValue,
+    out_value: *mut TypeBridgeFloatView,
+) -> TypeBridgeStatus {
+    // SAFETY: this is a read-only complete-range check before caller writes.
+    if let Err(status) =
+        unsafe { preflight_value_output(value, out_value.cast(), size_of::<TypeBridgeFloatView>()) }
+    {
+        return status;
+    }
+    guarded(|| {
+        if out_value.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller supplied a writable output slot.
+        unsafe { out_value.write_unaligned(TypeBridgeFloatView::EMPTY) };
+        if value.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller retains a live immutable value during this call.
+        match unsafe { (*value).value.value() } {
+            CanonicalValue::Vector(vector) => {
+                // SAFETY: output was validated above.
+                unsafe { out_value.write_unaligned(TypeBridgeFloatView::from_bits(vector.bits())) };
                 TypeBridgeStatus::Ok
             }
             _ => TypeBridgeStatus::InvalidArgument,

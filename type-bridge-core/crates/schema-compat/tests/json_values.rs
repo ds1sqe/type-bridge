@@ -1,6 +1,6 @@
 //! The shop's values in JSON, as TypeDB 3.16.0-rc0 prints them.
 //!
-//! Every row below was measured on 3.16.0-rc0: the shop wrote the
+//! The STORED and REFUSED rows were measured on 3.16.0-rc0: the shop wrote the
 //! literal with `insert $x isa item, has <attribute> <literal>;` and read
 //! it back with `match ...; fetch { "v": $x.<attribute> };` over HTTP. A
 //! row holds the literal as JSON (a number, or a string holding the
@@ -267,6 +267,19 @@ const REFUSED: &[(ValueTypeTag, &str, &str)] = &[
         "json_value_invalid",
     ),
 ];
+
+#[test]
+fn a_vector_round_trips_as_one_array_of_the_declared_length() {
+    let domain = ValueTypeTag::Vector { length: 4 };
+    let value = load(domain, "[0.9,0.1,-0.0,0]");
+    let printed = print_json_value(&value);
+    assert_eq!(printed, "[0.8999999761581421,0.10000000149011612,-0.0,0.0]");
+    assert_eq!(load(domain, &printed), value);
+    for invalid in ["[1,2,3]", "[1,2,3,null]", "[[1,2,3,4]]"] {
+        let error = parse_json_value(domain, &raw(invalid)).unwrap_err();
+        assert_eq!(error.code().as_str(), "json_value_invalid", "{invalid}");
+    }
+}
 
 #[test]
 fn what_typedb_refused_is_refused_with_the_cores_code() {

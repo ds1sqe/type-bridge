@@ -52,8 +52,9 @@ mod thing_crud;
 
 pub use abi::{
     TYPE_BRIDGE_CHUNKED_BYTE_VIEW_VERSION, TypeBridgeByteView, TypeBridgeChunkedByteViewV1,
-    TypeBridgeDiagnostics, TypeBridgeSchemaPackage, TypeBridgeSchemaPackageChunkedDescriptorV1,
-    TypeBridgeSchemaPackageDescriptorV1, TypeBridgeStatus,
+    TypeBridgeDiagnostics, TypeBridgeFloatView, TypeBridgeSchemaPackage,
+    TypeBridgeSchemaPackageChunkedDescriptorV1, TypeBridgeSchemaPackageDescriptorV1,
+    TypeBridgeStatus,
 };
 pub use canonical_archive::{
     TypeBridgeCanonicalArchive, TypeBridgeCanonicalArchiveBuilder, TypeBridgeCanonicalBytes,
@@ -133,7 +134,7 @@ pub use staged::{
 pub use plan_builder::idioms::{
     TypeBridgePlanBoolean, TypeBridgePlanCondition, TypeBridgePlanDate, TypeBridgePlanDateTime,
     TypeBridgePlanDateTimeTz, TypeBridgePlanDecimal, TypeBridgePlanDouble64,
-    TypeBridgePlanDuration, TypeBridgePlanInteger64, TypeBridgePlanString,
+    TypeBridgePlanDuration, TypeBridgePlanInteger64, TypeBridgePlanString, TypeBridgePlanVector,
 };
 pub use plan_builder::steps::TypeBridgePlanStep;
 

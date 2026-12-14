@@ -132,22 +132,6 @@ pub fn verify_projection_evidence(
     Ok(())
 }
 
-/// Refuse a projection with a vector attribute: this generator has no
-/// vector field yet.
-fn refuse_vector_attributes(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
-    let attribute = projection.models().iter().find_map(|(id, model)| {
-        matches!(
-            model.declaration().value_type(),
-            Some(ValueTypeTag::Vector { .. })
-        )
-        .then(|| id.label().as_str().to_owned())
-    });
-    vector_refusal(
-        attribute,
-        "this generator has no field for a vector value type yet",
-    )
-}
-
 /// Refuse a projection whose schema functions or structs carry a vector
 /// value: no generator spells a vector there yet.
 fn refuse_vector_signatures(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
@@ -177,19 +161,13 @@ fn refuse_vector_signatures(projection: &RuntimeProjection) -> Result<(), Diagno
             .any(|field| matches!(field.value_type(), ValueTypeTag::Vector { .. }))
             .then(|| structure.id().label().as_str().to_owned())
     });
-    vector_refusal(
-        function.or(structure),
-        "a vector value in a schema function or struct has no generated form yet",
-    )
-}
-
-fn vector_refusal(label: Option<String>, message: &'static str) -> Result<(), Diagnostic> {
-    match label {
+    match function.or(structure) {
         None => Ok(()),
-        Some(label) => Err(
-            Diagnostic::new(ErrorCode::VECTOR_VALUE_UNSUPPORTED, message)
-                .with_detail("label", label),
-        ),
+        Some(label) => Err(Diagnostic::new(
+            ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+            "a vector value in a schema function or struct has no generated form yet",
+        )
+        .with_detail("label", label)),
     }
 }
 

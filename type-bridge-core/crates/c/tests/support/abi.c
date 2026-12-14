@@ -26,6 +26,7 @@ CHECK_LITERAL(date, type_bridge_byte_view_t, datetime);
 CHECK_LITERAL(datetime, type_bridge_byte_view_t, datetime_tz);
 CHECK_LITERAL(datetime_tz, type_bridge_byte_view_t, datetime);
 CHECK_LITERAL(duration, type_bridge_byte_view_t, string);
+CHECK_LITERAL(vector, type_bridge_float_view_t, string);
 #undef CHECK_LITERAL
 #endif
 
@@ -35,7 +36,12 @@ ABI_ASSERT(ABI_ALIGNOF(type_bridge_migration_execution_options_v1_t) == 8u, "mig
 ABI_ASSERT(sizeof(type_bridge_projected_codec_options_v1_t) == 72u, "codec options size");
 ABI_ASSERT(ABI_ALIGNOF(type_bridge_projected_codec_options_v1_t) == 8u, "codec options alignment");
 ABI_ASSERT(offsetof(type_bridge_projected_codec_options_v1_t, cancellation) == 64u, "codec cancellation offset");
+/* A vector's floats travel as one borrowed view shaped like a byte view. */
+ABI_ASSERT(sizeof(type_bridge_float_view_t) == sizeof(type_bridge_byte_view_t), "float view size");
+ABI_ASSERT(offsetof(type_bridge_float_view_t, length) == offsetof(type_bridge_byte_view_t, length), "float view length offset");
 #endif
+ABI_ASSERT(TYPE_BRIDGE_VALUE_VECTOR == 12u, "vector value kind drifted");
+ABI_ASSERT(TYPE_BRIDGE_PROJECTED_VALUE_VECTOR == 10, "vector projected kind drifted");
 
 ABI_ASSERT(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "ABI major drifted");
 ABI_ASSERT(TYPE_BRIDGE_C_ABI_MINOR == 0u, "C ABI is no longer supported");

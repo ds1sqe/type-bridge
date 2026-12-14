@@ -50,7 +50,10 @@ fn textual(
 ) -> Result<bool, Diagnostic> {
     Ok(!matches!(
         query::field_domain(projection, field)?,
-        ValueTypeTag::Long | ValueTypeTag::Double | ValueTypeTag::Boolean
+        ValueTypeTag::Long
+            | ValueTypeTag::Double
+            | ValueTypeTag::Boolean
+            | ValueTypeTag::Vector { .. }
     ))
 }
 /// Name a host value as a step value id in `target`: `tb_string(view)` for
@@ -67,7 +70,9 @@ fn lower(
     };
     Ok(match query::field_domain(projection, field)? {
         ValueTypeTag::Boolean => call(&format!("tb_bool({host} ? 1u : 0u)")),
-        ValueTypeTag::Long | ValueTypeTag::Double => call(&format!("tb_{domain}({host})")),
+        ValueTypeTag::Long | ValueTypeTag::Double | ValueTypeTag::Vector { .. } => {
+            call(&format!("tb_{domain}({host})"))
+        }
         _ => format!(
             "{{ type_bridge_byte_view_t text = {{ (const uint8_t *){host}, strlen({host}) }}; {} }}",
             call(&format!("tb_{domain}(text)"))
@@ -260,13 +265,19 @@ type_bridge_generated_opaque_input_v1_t inputs[{input_capacity}]; size_t count =
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));", input_capacity = 2 + writable_fields.len());
         for (_, field) in &writable_fields {
-            if textual(projection, field)? {
-                let member = member(prefix, field)?;
-                let _ = writeln!(
-                    output,
-                    "if (values != NULL && values->{member}._value._kind == 1u) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values->{member}._literal.data, values->{member}._literal.length);"
-                );
-            }
+            let member = member(prefix, field)?;
+            let literal = format!("values->{member}._literal");
+            let length = if textual(projection, field)? {
+                format!("{literal}.length")
+            } else if vector(projection, field)? {
+                float_bytes(&literal)
+            } else {
+                continue;
+            };
+            let _ = writeln!(
+                output,
+                "if (values != NULL && values->{member}._value._kind == 1u) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {literal}.data, {length});"
+            );
         }
         let _ = writeln!(
             output,
@@ -350,7 +361,7 @@ static inline type_bridge_status_t {function}(const type_bridge_rows_result_t *r
 
 /// `<m>_values_from_json`: the values struct filled from fetch JSON by the
 /// core's loader, which checks every schema rule; the struct borrows the
-/// loaded record's strings.
+/// loaded record's strings and vectors.
 fn render_values_from_json(
     output: &mut String,
     projection: &CProjection<'_>,
@@ -384,6 +395,10 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
             ValueTypeTag::Long => "integer_64",
             ValueTypeTag::Double => "double_64",
             ValueTypeTag::Boolean => "bool",
+            ValueTypeTag::Vector { .. } => {
+                output.push_str("/* The float view also borrows from *out_record. */\n");
+                "vector"
+            }
             _ => "text",
         };
         let field_token = field_token_symbol(projection, model.id(), create.token())?;
@@ -464,15 +479,24 @@ fn create_text_inputs(
     let mut inputs = String::new();
     for create_field in model.create().fields() {
         let field = &model.query_tokens().fields()[create_field.token()];
-        if !textual(projection, field)? {
-            continue;
-        }
         let member = member(prefix, field)?;
         let present = if create_field.multiplicity().required() {
             "true".to_owned()
         } else {
             format!("{row}has_{member}")
         };
+        if vector(projection, field)? {
+            let view = format!("{row}{member}");
+            let _ = writeln!(
+                inputs,
+                "if ({present}) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {view}.data, {});",
+                float_bytes(&view)
+            );
+            continue;
+        }
+        if !textual(projection, field)? {
+            continue;
+        }
         let _ = writeln!(
             inputs,
             "if ({present}) {{ if ({row}{member} == NULL) valid_text = false;

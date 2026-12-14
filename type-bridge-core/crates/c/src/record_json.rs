@@ -1,6 +1,6 @@
 //! A thing as TypeDB's `fetch { $x.* }` prints it, loaded through the core
 //! loader. The record holds the loaded values in the C spellings model views
-//! use, so a generated values struct can borrow its strings.
+//! use, so a generated values struct can borrow its strings and vectors.
 
 use std::collections::BTreeMap;
 use std::ffi::c_char;
@@ -14,7 +14,8 @@ use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_orm::ProjectedCreate;
 
 use crate::abi::{
-    SchemaPackageState, TypeBridgeByteView, TypeBridgeSchemaPackage, TypeBridgeStatus, guarded,
+    SchemaPackageState, TypeBridgeByteView, TypeBridgeFloatView, TypeBridgeSchemaPackage,
+    TypeBridgeStatus, guarded,
 };
 use crate::allocation::{AllocationSite, allocation_exhausted, try_box};
 use crate::execution_diagnostic::{
@@ -44,9 +45,7 @@ impl TypeBridgeRecordJson {
         outputs.check_bytes((self as *const Self).cast(), size_of::<Self>())?;
         outputs.check_package_borrowed_ranges(&self.package)?;
         for value in self.fields.values().flatten() {
-            if let Scalar::Text(text) = value {
-                outputs.check_bytes(text.as_ptr().cast(), text.as_bytes_with_nul().len())?;
-            }
+            value.fence(outputs)?;
         }
         Ok(())
     }
@@ -309,6 +308,19 @@ reader!(
     "Read a boolean field of a loaded record."
 );
 reader!(
+    type_bridge_record_json_vector,
+    TypeBridgeFloatView,
+    TypeBridgeFloatView::EMPTY,
+    |value: &Scalar| match value {
+        Scalar::Vector(elements) => Some(TypeBridgeFloatView {
+            data: elements.as_ptr(),
+            length: elements.len(),
+        }),
+        _ => None,
+    },
+    "Borrow a loaded vector's floats until the record closes."
+);
+reader!(
     type_bridge_record_json_text,
     *const c_char,
     ptr::null(),
@@ -321,7 +333,7 @@ reader!(
 );
 
 /// Close a loaded record and clear its slot, invalidating every string
-/// borrowed from it.
+/// and vector borrowed from it.
 ///
 /// # Safety
 /// The slot is null, or writable and holding null or a record from

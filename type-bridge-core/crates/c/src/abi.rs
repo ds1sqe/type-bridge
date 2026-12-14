@@ -71,6 +71,62 @@ pub struct TypeBridgeByteView {
     pub length: usize,
 }
 
+/// Borrowed 32-bit floats crossing the C ABI: a vector value's elements.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TypeBridgeFloatView {
+    /// First element, or null only when `length` is zero.
+    pub data: *const f32,
+    /// Number of readable elements.
+    pub length: usize,
+}
+
+impl TypeBridgeFloatView {
+    pub(crate) const EMPTY: Self = Self {
+        data: ptr::null(),
+        length: 0,
+    };
+
+    /// Lend a canonical vector's elements; its bits are the floats.
+    pub(crate) fn from_bits(bits: &[u32]) -> Self {
+        Self {
+            data: bits.as_ptr().cast(),
+            length: bits.len(),
+        }
+    }
+
+    /// The borrowed bytes, for overlap checks; saturates rather than wraps.
+    pub(crate) fn byte_view(self) -> TypeBridgeByteView {
+        TypeBridgeByteView {
+            data: self.data.cast(),
+            length: self.length.saturating_mul(size_of::<f32>()),
+        }
+    }
+
+    /// Copy the elements into a canonical vector, which refuses an empty,
+    /// over-long or non-finite one.
+    ///
+    /// # Safety
+    /// `data..data+length` is readable for the call when `data` is not null.
+    pub(crate) unsafe fn snapshot(
+        self,
+    ) -> Result<
+        type_bridge_contract::value::CanonicalVector,
+        type_bridge_contract::diagnostic::Diagnostic,
+    > {
+        // A null or longer-than-any-vector view is refused unread, as empty.
+        let length = if self.data.is_null() || self.length > usize::from(u16::MAX) {
+            0
+        } else {
+            self.length
+        };
+        type_bridge_contract::value::CanonicalVector::new((0..length).map(|index| {
+            // SAFETY: caller contract; an unaligned caller array is read as such.
+            unsafe { self.data.add(index).read_unaligned() }
+        }))
+    }
+}
+
 impl TypeBridgeByteView {
     const EMPTY: Self = Self {
         data: ptr::null(),

@@ -304,6 +304,12 @@ impl CanonicalVector {
     pub fn elements(&self) -> impl ExactSizeIterator<Item = f32> + '_ {
         self.0.iter().map(|bits| f32::from_bits(*bits))
     }
+
+    /// Return the elements' IEEE-754 binary32 bits, in order. A native
+    /// binding can lend them as floats without a copy.
+    pub fn bits(&self) -> &[u32] {
+        &self.0
+    }
 }
 
 /// A canonical scalar value with an explicit domain tag.

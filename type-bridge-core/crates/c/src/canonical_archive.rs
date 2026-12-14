@@ -238,7 +238,7 @@ impl TypeBridgeProjectedStructMember {
             CanonicalValue::DateTimeTz(_) => TypeBridgeProjectedValueKind::DateTimeTz,
             CanonicalValue::Decimal(_) => TypeBridgeProjectedValueKind::Decimal,
             CanonicalValue::Duration(_) => TypeBridgeProjectedValueKind::Duration,
-            CanonicalValue::Vector(_) => unreachable!("generated packages refuse vector values"),
+            CanonicalValue::Vector(_) => TypeBridgeProjectedValueKind::Vector,
         }
     }
 

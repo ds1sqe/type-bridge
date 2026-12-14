@@ -59,6 +59,7 @@ pub(crate) enum Scalar {
     Double(f64),
     Boolean(bool),
     Text(CString),
+    Vector(Box<[f32]>),
 }
 impl Scalar {
     fn new(value: &CanonicalValue) -> Result<Self, SdkExecutionDiagnostic> {
@@ -68,12 +69,27 @@ impl Scalar {
             CanonicalValue::Boolean(value) => Self::Boolean(*value),
             CanonicalValue::String(value) => Self::Text(c_string(value.as_str().as_bytes())?),
             CanonicalValue::Decimal(value) => Self::Text(c_string(value.as_str().as_bytes())?),
+            CanonicalValue::Vector(value) => Self::Vector(value.elements().collect()),
             value => {
                 let text = crate::projected_value::InlineCanonicalText::new(value)
                     .expect("temporal scalar");
                 Self::Text(c_string(text.as_bytes())?)
             }
         })
+    }
+}
+impl Scalar {
+    /// Check the bytes a view or reader lends from this value.
+    pub(crate) fn fence(&self, outputs: &dyn BorrowedRangeVisitor) -> Result<(), TypeBridgeStatus> {
+        match self {
+            Self::Text(text) => {
+                outputs.check_bytes(text.as_ptr().cast(), text.as_bytes_with_nul().len())
+            }
+            Self::Vector(elements) => {
+                outputs.check_bytes(elements.as_ptr().cast(), size_of_val(&**elements))
+            }
+            Self::Long(_) | Self::Double(_) | Self::Boolean(_) => Ok(()),
+        }
     }
 }
 fn c_string(bytes: &[u8]) -> Result<CString, SdkExecutionDiagnostic> {
@@ -152,9 +168,7 @@ impl ModelViewData {
         outputs.check_bytes(self.iid.as_ptr().cast(), self.iid.as_bytes_with_nul().len())?;
         for values in self.fields.values() {
             for value in values {
-                if let Scalar::Text(text) = value {
-                    outputs.check_bytes(text.as_ptr().cast(), text.as_bytes_with_nul().len())?;
-                }
+                value.fence(outputs)?;
             }
         }
         for players in self.roles.values() {

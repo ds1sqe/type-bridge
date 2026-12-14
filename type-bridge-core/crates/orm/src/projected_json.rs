@@ -79,16 +79,25 @@ impl ProjectedCreate {
                         path.clone(),
                     )
                 })?;
-            let texts = match json.get().as_bytes().first() {
+            let array = match json.get().as_bytes().first() {
                 Some(b'n') => continue,
-                Some(b'[') => serde_json::from_str::<Vec<&RawValue>>(json.get())
-                    .expect("a JSON array holds JSON values"),
-                _ => vec![json],
+                Some(b'[') => Some(
+                    serde_json::from_str::<Vec<&RawValue>>(json.get())
+                        .expect("a JSON array holds JSON values"),
+                ),
+                _ => None,
             };
+            // A vector is one array of numbers. A list of vectors holds arrays.
+            let list = array.filter(|items| {
+                value_type.vector_length().is_none()
+                    || items.iter().all(|item| item.get().starts_with('['))
+            });
+            let indexed = list.is_some();
+            let texts = list.unwrap_or_else(|| vec![json]);
             let mut values = Vec::with_capacity(texts.len());
             for (index, text) in texts.into_iter().enumerate() {
                 let mut path = path.clone();
-                if json.get().starts_with('[') {
+                if indexed {
                     path.push(SdkDiagnosticPathSegment::Index(
                         u64::try_from(index).unwrap_or(u64::MAX),
                     ));

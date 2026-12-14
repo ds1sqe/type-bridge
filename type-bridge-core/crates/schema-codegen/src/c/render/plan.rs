@@ -45,8 +45,22 @@ fn domain(
         ValueTypeTag::DateTimeTz => "datetime_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
-        ValueTypeTag::Vector { .. } => unreachable!("vector values are refused before rendering"),
+        ValueTypeTag::Vector { .. } => "vector",
     })
+}
+fn vector(
+    projection: &RuntimeProjection,
+    field: &FieldTokenProjection,
+) -> Result<bool, Diagnostic> {
+    Ok(matches!(
+        query::field_domain(projection, field)?,
+        ValueTypeTag::Vector { .. }
+    ))
+}
+/// The byte length of the float view `view`, saturated rather than wrapped,
+/// for an alias fence.
+pub(super) fn float_bytes(view: &str) -> String {
+    format!("({view}.length > SIZE_MAX / sizeof(float) ? SIZE_MAX : {view}.length * sizeof(float))")
 }
 fn writable(field: &FieldTokenProjection) -> bool {
     !field.is_key() && field.multiplicity().container() == ProjectedContainer::Scalar
@@ -96,6 +110,7 @@ fn host_type(
         ValueTypeTag::Long => "int64_t",
         ValueTypeTag::Double => "double",
         ValueTypeTag::Boolean => "bool",
+        ValueTypeTag::Vector { .. } => "type_bridge_float_view_t",
         _ => "const char *",
     })
 }
@@ -128,6 +143,10 @@ pub(super) fn runtime_symbols() -> BTreeSet<String> {
     }
     for comparison in ["contains", "starts_with", "ends_with", "like"] {
         names.insert(format!("tb_string_{comparison}"));
+    }
+    // A vector compares by equality only.
+    for suffix in ["", "_t", "_none", "_eq", "_ne"] {
+        names.insert(format!("tb_vector{suffix}"));
     }
     names
 }
@@ -389,9 +408,7 @@ pub(super) fn render_legacy(
                         ValueTypeTag::DateTimeTz => "DATETIME_TZ",
                         ValueTypeTag::Decimal => "DECIMAL",
                         ValueTypeTag::Duration => "DURATION",
-                        ValueTypeTag::Vector { .. } => {
-                            unreachable!("vector values are refused before rendering")
-                        }
+                        ValueTypeTag::Vector { .. } => "VECTOR",
                     };
                     let presence = if create.multiplicity().required() {
                         "SIZE_MAX".to_owned()
