@@ -1,8 +1,9 @@
-"""Band 10 must consume the latest stable official TypeDB 3.16 driver; typeql is on 3.15."""
+"""Band 10 must consume the latest official TypeDB 3.16 driver and protocol."""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tomllib
@@ -66,13 +67,7 @@ def _run_validator(
         f"[dependencies]\n{dependency}\n\n{feature_block}\n{manifest_suffix}",
         encoding="utf-8",
     )
-    candidate = requirement.removeprefix("=")
-    lock_version = (
-        candidate
-        if len(candidate.split(".")) == 3
-        and all(component.isdigit() for component in candidate.split("."))
-        else "3.16.0"
-    )
+    lock_version = requirement.removeprefix("=")
     if lock_entries is None:
         lock_entries = [
             _lock_entry(lock_version),
@@ -284,17 +279,41 @@ def test_rejects_an_exact_pin_when_a_newer_patch_has_been_released(tmp_path: Pat
     )
 
     assert result.returncode == 1
-    assert "newest non-yanked stable 3.16.x release is 3.16.1" in result.stderr
+    assert "newest non-yanked 3.16.x release is 3.16.1" in result.stderr
 
 
-def test_repository_pin_is_refused_while_it_is_a_prerelease() -> None:
-    """The release step's command refuses the live pin until the series' final driver."""
-    manifest = REPO_ROOT / "type-bridge-core/crates/typedb-runtime/Cargo.toml"
-    requirement = tomllib.loads(manifest.read_text())["dependencies"]["typedb-driver"]["version"]
-    if "-" not in requirement:
-        pytest.skip(f"the repository pins the final driver {requirement}")
+def test_release_command_accepts_repository_pin(tmp_path: Path) -> None:
+    """Run the unmodified release command with offline crates.io responses."""
+    core = REPO_ROOT / "type-bridge-core"
+    packages = tomllib.loads((core / "Cargo.lock").read_text())["package"]
+    (driver,) = (p for p in packages if p["name"] == "typedb-driver")
+    (protocol,) = (p for p in packages if p["name"] == "typedb-protocol")
+    pin = driver["version"]
+    responses = {
+        "/api/v1/crates/typedb-driver": {
+            "versions": [_version(pin, checksum=driver["checksum"])],
+        },
+        f"/api/v1/crates/typedb-driver/{pin}/dependencies": {
+            "dependencies": [_dependency("=" + protocol["version"])],
+        },
+        "/api/v1/crates/typedb-protocol": {
+            "versions": [_protocol_version(protocol["version"], checksum=protocol["checksum"])],
+        },
+    }
+    # Supply only the HTTP transport in the child so argument and path defaults
+    # are exactly those used by the release step.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import io, json, urllib.request\n"
+        f"responses = {responses!r}\n"
+        "def urlopen(request, timeout):\n"
+        "    stream = io.BytesIO(json.dumps(responses[request.selector]).encode())\n"
+        "    stream.headers = {}\n"
+        "    return stream\n"
+        "urllib.request.urlopen = urlopen\n"
+    )
     result = subprocess.run(
-        [sys.executable, str(VALIDATOR), "--committed-cutoff"],
+        [sys.executable, "scripts/ci/validate_latest_typedb_driver_pin.py", "--committed-cutoff"],
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
         cwd=REPO_ROOT,
         check=False,
         capture_output=True,
@@ -302,16 +321,39 @@ def test_repository_pin_is_refused_while_it_is_a_prerelease() -> None:
         timeout=60,
     )
 
+    assert result.returncode == 0, result.stderr
+    assert f"committed-cutoff official typedb-driver 3.16.x: ={pin}" in result.stdout
+
+
+@pytest.mark.parametrize("pin", ["3.16.0-rc0", "3.16.0-rc.1", "3.16.0-rc10"])
+def test_accepts_latest_candidate_and_its_protocol(tmp_path: Path, pin: str) -> None:
+    result = _run_validator(
+        tmp_path, f"={pin}", [_version(pin), _version("3.16.0-rc11", yanked=True)]
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("newest", ["3.16.0-rc10", "3.16.0"])
+def test_rejects_superseded_candidate_before_cutoff(tmp_path: Path, newest: str) -> None:
+    result = _run_validator(tmp_path, "=3.16.0-rc9", [_version("3.16.0-rc9"), _version(newest)])
     assert result.returncode == 1
-    series = ".".join(requirement.removeprefix("=").split(".")[:2])
-    assert (
-        f"band 10 pins the pre-release typedb-driver '{requirement}'; a stable release "
-        f"waits for a final typedb-driver {series} release"
-    ) in result.stderr
+    assert f"newest non-yanked 3.16.x release is {newest}" in result.stderr
 
 
-@pytest.mark.parametrize("requirement", ["3.16.0", "=3.16.x", "^3.16.0", "=3.16.0-rc.1"])
-def test_rejects_floating_or_non_stable_requirements(
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        "3.16.0",
+        "=3.16.x",
+        "^3.16.0",
+        ">=3.16.0-rc0",
+        "=3.16.0-rc0,<3.17",
+        "=3.16.0-rc",
+        "=3.15.0",
+        "=3.17.0-rc0",
+    ],
+)
+def test_rejects_invalid_or_out_of_series_requirements(
     tmp_path: Path,
     requirement: str,
 ) -> None:
@@ -321,7 +363,7 @@ def test_rejects_floating_or_non_stable_requirements(
     assert "pin" in result.stderr
 
 
-def test_ignores_yanked_and_prerelease_versions(tmp_path: Path) -> None:
+def test_prefers_a_final_over_a_later_patch_candidate_and_ignores_yanks(tmp_path: Path) -> None:
     result = _run_validator(
         tmp_path,
         "=3.16.0",
@@ -356,8 +398,8 @@ def test_ignores_yanked_and_prerelease_versions(tmp_path: Path) -> None:
             "must exact-pin typedb-protocol",
         ),
         (
-            [_dependency("=3.16.0-rc.1")],
-            "must exact-pin a stable typedb-protocol release",
+            [_dependency("=3.17.0-rc0")],
+            "must exact-pin a 3.16.x typedb-protocol release",
         ),
     ],
 )

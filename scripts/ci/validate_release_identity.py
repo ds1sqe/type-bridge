@@ -24,7 +24,7 @@ try:
         validate_python_package_version,
         validate_root_python_manifest_lockstep,
     )
-    from validate_latest_typedb_driver_pin import EXPECTED_SERIES as TYPEDB_BAND9_SERIES
+    from validate_latest_typedb_driver_pin import SERIES_TEXT, typedb_release_key
 except ModuleNotFoundError:
     from scripts.ci.cargo_release_inventory import (
         load_inventory as load_cargo_release_inventory,
@@ -38,7 +38,8 @@ except ModuleNotFoundError:
         validate_root_python_manifest_lockstep,
     )
     from scripts.ci.validate_latest_typedb_driver_pin import (
-        EXPECTED_SERIES as TYPEDB_BAND9_SERIES,
+        SERIES_TEXT,
+        typedb_release_key,
     )
 
 
@@ -241,11 +242,11 @@ def semantic_version(value: object, *, label: str) -> str:
     return value
 
 
-def stable_version(value: object, *, label: str) -> str:
-    """Return one stable semantic version string."""
+def typedb_version(value: object, *, label: str) -> str:
+    """Require the same official driver series and RC syntax as the registry gate."""
     value = semantic_version(value, label=label)
-    if "-" in value.partition("+")[0]:
-        raise ValidationError(f"{label} is a prerelease version: {value!r}")
+    if typedb_release_key(value) is None:
+        raise ValidationError(f"{label} must be a TypeDB {SERIES_TEXT} release: {value!r}")
     return value
 
 
@@ -1095,15 +1096,7 @@ def validate_typedb_runtime_driver_pins(package: CargoPackage) -> str:
         raise ValidationError(
             "TypeDB runtime source must define the band-9 upstream pin exactly once"
         )
-    label = "TypeDB runtime pinned driver version"
-    candidate = semantic_version(matches[0], label=label)
-    try:
-        pinned_version = stable_version(candidate, label=label)
-    except ValidationError as error:
-        series = ".".join(candidate.split(".")[:2])
-        raise ValidationError(
-            f"{error}; a stable release waits for a final typedb-driver {series} release"
-        ) from error
+    pinned_version = typedb_version(matches[0], label="TypeDB runtime pinned driver version")
     expected_requirement = f"={pinned_version}"
     requirement = specification.get("version")
     if requirement != expected_requirement:
@@ -1136,10 +1129,7 @@ def resolved_official_band9_components(
                 f"found={len(matches)}"
             )
         row = matches[0]
-        version = stable_version(row.get("version"), label=f"Cargo lockfile {name} version")
-        major, minor = TYPEDB_BAND9_SERIES
-        if re.fullmatch(rf"{major}\.{minor}\.(?:0|[1-9]\d*)", version) is None:
-            raise ValidationError(f"Cargo lockfile {name} is outside official band 9: {version!r}")
+        version = typedb_version(row.get("version"), label=f"Cargo lockfile {name} version")
         source = row.get("source")
         if source != CRATES_IO_SOURCE:
             raise ValidationError(

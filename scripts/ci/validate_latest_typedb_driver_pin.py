@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Require band 10 to bind the newest stable official driver and protocol.
+"""Require the official TypeDB 3.16 driver and its exact protocol dependency.
 
-The band-10 driver series is ``EXPECTED_SERIES``, the series the runtime pin
-is in. A pre-release pin on that series is refused: a stable release waits for
-the series' final driver. The check also fails when crates.io publishes a
-stable ``typedb-driver`` on a newer minor line, so a new TypeDB minor is
-noticed and reviewed (window, semantic profile, driver series) instead of
-silently ignored.
+A stable TypeBridge release can use a release candidate. Before the graph
+cutoff, require the newest non-yanked final driver in the series, or the
+latest release candidate if there is no final driver. A stable driver on
+a newer minor line still requires a support review.
 """
 
 from __future__ import annotations
@@ -34,6 +32,7 @@ PROTOCOL_CRATES_IO_URL = f"https://crates.io/api/v1/crates/{PROTOCOL_CRATE_NAME}
 CRATES_IO_LOCK_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 STABLE_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+RC_SUFFIX = re.compile(r"rc\.?(0|[1-9][0-9]*)")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REGISTRY_DEPENDENCY_FIELDS = frozenset({"version", "optional", "default-features", "features"})
 
@@ -82,6 +81,25 @@ def _stable_tuple(value: object) -> tuple[int, int, int] | None:
         return None
     try:
         return tuple(int(component) for component in match.groups())  # type: ignore[return-value]
+    except ValueError:
+        return None
+
+
+def typedb_release_key(value: object) -> tuple[bool, int, int] | None:
+    """Rank 3.16 finals ahead of candidates and order upstream rc numbers numerically."""
+    if not isinstance(value, str):
+        return None
+    release, separator, suffix = value.partition("-")
+    parsed = _stable_tuple(release)
+    if parsed is None or parsed[:2] != EXPECTED_SERIES:
+        return None
+    if not separator:
+        return True, parsed[2], 0
+    candidate = RC_SUFFIX.fullmatch(suffix)
+    if candidate is None:
+        return None
+    try:
+        return False, parsed[2], int(candidate[1])
     except ValueError:
         return None
 
@@ -163,7 +181,7 @@ def _validate_band10_feature(manifest: dict[str, Any], dependencies: dict[str, A
         )
 
 
-def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
+def _manifest_pin(path: Path) -> str:
     manifest = _read_toml(path, "typedb-runtime manifest")
     dependencies = manifest.get("dependencies")
     if not isinstance(dependencies, dict) or CRATE_NAME not in dependencies:
@@ -195,19 +213,12 @@ def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
             f"band 10 must use one concrete exact {CRATE_NAME} pin, not {requirement!r}"
         )
     version = requirement[1:]
-    parsed = _stable_tuple(version)
-    series = f"{EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}"
-    if parsed is None and version.startswith(f"{series}.") and "-" in version:
+    if typedb_release_key(version) is None:
         raise ValidationError(
-            f"band 10 pins the pre-release {CRATE_NAME} {requirement!r}; a stable release "
-            f"waits for a final {CRATE_NAME} {series} release"
-        )
-    if parsed is None or parsed[:2] != EXPECTED_SERIES:
-        raise ValidationError(
-            f"band 10 must exact-pin a stable {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
+            f"band 10 must exact-pin a {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
         )
     _validate_band10_feature(manifest, dependencies)
-    return version, parsed
+    return version
 
 
 def _is_driver_alias(value: object) -> bool:
@@ -421,32 +432,27 @@ def _validate_lock(
     _validate_protocol_lock_edge(driver, protocol_version=protocol_version)
 
 
-def _latest_upstream(
-    metadata: object,
-) -> tuple[str, tuple[int, int, int], dict[str, Any]]:
+def _latest_upstream(metadata: object) -> str:
     if not isinstance(metadata, dict) or not isinstance(metadata.get("versions"), list):
         raise ValidationError("crates.io metadata has no versions array")
-    candidates: list[tuple[tuple[int, int, int], str, dict[str, Any]]] = []
+    candidates = []
     for entry in metadata["versions"]:
         if not isinstance(entry, dict) or entry.get("yanked") is not False:
             continue
         version = entry.get("num")
-        parsed = _stable_tuple(version)
-        if parsed is not None and parsed[:2] == EXPECTED_SERIES:
-            candidates.append((parsed, version, entry))
+        key = typedb_release_key(version)
+        if key is not None:
+            candidates.append((key, version))
     if not candidates:
-        raise ValidationError(
-            f"crates.io reports no non-yanked stable {CRATE_NAME} {SERIES_TEXT} release"
-        )
-    latest = max(candidate[0] for candidate in candidates)
-    selected = [candidate for candidate in candidates if candidate[0] == latest]
+        raise ValidationError(f"crates.io reports no non-yanked {CRATE_NAME} {SERIES_TEXT} release")
+    latest = max(key for key, _ in candidates)
+    selected = [version for key, version in candidates if key == latest]
     if len(selected) != 1:
         raise ValidationError(
             "crates.io metadata must contain exactly one record for the newest non-yanked "
-            f"stable {CRATE_NAME} {SERIES_TEXT} release, found {len(selected)}"
+            f"{CRATE_NAME} {SERIES_TEXT} release, found {len(selected)}"
         )
-    parsed, version, entry = selected[0]
-    return version, parsed, entry
+    return selected[0]
 
 
 def _require_typeql_on_series(lock_path: Path) -> None:
@@ -467,8 +473,6 @@ def _require_typeql_on_series(lock_path: Path) -> None:
         raise ValidationError(
             f"{lock_path} must resolve exactly one typeql package, found {len(versions)}"
         )
-    # The driver pin's own check holds a release until the series is final;
-    # typeql follows the driver's pre-release while it lasts.
     release = versions[0].split("-", 1)[0] if isinstance(versions[0], str) else None
     parsed = _stable_tuple(release)
     if parsed is None or parsed[:2] != TYPEQL_SERIES:
@@ -554,9 +558,9 @@ def _protocol_requirement(metadata: object) -> str:
             f"not {requirement!r}"
         )
     version = requirement[1:]
-    if _stable_tuple(version) is None:
+    if typedb_release_key(version) is None:
         raise ValidationError(
-            f"crates.io metadata for {CRATE_NAME} must exact-pin a stable "
+            f"crates.io metadata for {CRATE_NAME} must exact-pin a {SERIES_TEXT} "
             f"{PROTOCOL_CRATE_NAME} release, not {requirement!r}"
         )
     return version
@@ -634,13 +638,13 @@ def validate(
     committed_cutoff: bool = False,
 ) -> str:
     """Return the accepted exact version, or raise ``ValidationError``."""
-    pin, parsed_pin = _manifest_pin(manifest)
+    pin = _manifest_pin(manifest)
     _reject_workspace_overrides(lock)
     if not committed_cutoff:
-        latest, parsed_latest, _ = _latest_upstream(driver_metadata)
-        if parsed_pin != parsed_latest:
+        latest = _latest_upstream(driver_metadata)
+        if pin != latest:
             raise ValidationError(
-                f"band 10 pins {CRATE_NAME} ={pin}, but the newest non-yanked stable "
+                f"band 10 pins {CRATE_NAME} ={pin}, but the newest non-yanked "
                 f"{SERIES_TEXT} release is {latest}"
             )
         _reject_newer_upstream_line(driver_metadata)
@@ -714,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         _require_typeql_on_series(arguments.typeql_lock)
-        selected_pin, _ = _manifest_pin(arguments.manifest)
+        selected_pin = _manifest_pin(arguments.manifest)
         driver_metadata, dependency_metadata, protocol_metadata = _metadata_documents(
             arguments.metadata,
             arguments.dependencies,
@@ -732,9 +736,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValidationError as error:
         print(f"typedb-driver pin validation failed: {error}", file=sys.stderr)
         return 1
-    relationship = (
-        "committed-cutoff official" if arguments.committed_cutoff else "newest stable upstream"
-    )
+    relationship = "committed-cutoff official" if arguments.committed_cutoff else "newest upstream"
     print(
         f"band 10 exact-pins {relationship} {CRATE_NAME} {SERIES_TEXT}: ={pin}; "
         f"official {PROTOCOL_CRATE_NAME} provenance is bound"

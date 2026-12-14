@@ -30,10 +30,8 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 validator = load_module("validate_release_identity", VALIDATOR_PATH)
 
-# The gate refuses a pre-release driver pin for a stable release. The tests
-# below exercise the gate's logic, so they run on a copy of the workspace whose
-# driver pin is spelled as its final release; one test states what the gate
-# answers for the repository's own pin.
+# Keep a final-driver fixture for provenance mutations even when the
+# repository pins a release candidate.
 REPOSITORY_DRIVER_PIN = validator.TYPEDB_RUNTIME_BAND9_PIN_PATTERN.findall(
     (ROOT / "type-bridge-core/crates/typedb-runtime/src/lib.rs").read_text()
 )[0]
@@ -222,23 +220,22 @@ def test_repository_cargo_inclusive_stable_identity_is_complete() -> None:
     ]
 
 
-def test_repository_driver_pin_is_refused_while_it_is_a_prerelease() -> None:
-    """A stable 3.0 release waits for a final driver of the pinned series."""
-    repository = ROOT / "type-bridge-core/Cargo.toml"
-    if REPOSITORY_DRIVER_PIN == STABLE_DRIVER_PIN:
-        assert validate(workspace_manifest=repository)["typedb_runtime_driver_pin"] == (
-            REPOSITORY_DRIVER_PIN
-        )
-        return
-    series = re.escape(".".join(REPOSITORY_DRIVER_PIN.split(".")[:2]))
-    with pytest.raises(
-        validator.ValidationError,
-        match=(
-            rf"prerelease version: '{re.escape(REPOSITORY_DRIVER_PIN)}'; "
-            rf"a stable release waits for a final typedb-driver {series} release"
-        ),
-    ):
-        validate(workspace_manifest=repository)
+def test_stable_release_accepts_repository_driver_pin() -> None:
+    report = validate(workspace_manifest=ROOT / "type-bridge-core/Cargo.toml")
+    assert report["typedb_runtime_driver_pin"] == REPOSITORY_DRIVER_PIN
+
+
+@pytest.mark.parametrize("pin", ["3.16.0-rc0", "3.16.0-rc1", "3.17.0-rc0", "3.15.0"])
+def test_stable_release_requires_the_supported_driver_series(tmp_path: Path, pin: str) -> None:
+    workspace = copy_workspace_manifests(tmp_path)
+    for relative in DRIVER_PIN_FILES:
+        path = workspace.parent / relative
+        path.write_text(path.read_text().replace(PIN, pin))
+    if pin.startswith("3.16."):
+        assert validate(workspace_manifest=workspace)["typedb_runtime_driver_pin"] == pin
+    else:
+        with pytest.raises(validator.ValidationError, match="must be a TypeDB 3.16.x release"):
+            validate(workspace_manifest=workspace)
 
 
 def test_repository_cargo_graph_is_complete_and_ordered() -> None:
