@@ -32,8 +32,8 @@ share this check. To move an existing database, follow the
 CI, the local harness and the live SDK performance pipelines use TypeDB
 `3.16.0-rc0`. The separate [released-version comparison](performance.md#released-versions)
 still configures TypeDB 3.14.0, which head refuses at connect. Released
-2.3.x packages cannot parse `3.16.0-rc0`, so the comparison currently has
-no common server.
+2.3.x packages cannot parse `3.16.0-rc0`, so the comparison has no common
+server and is skipped until the final performance pass.
 
 `migration apply`, `migration verify`, `migration rollback --execute`, and
 `migration upgrade-profile` run on the workspace semantic profile

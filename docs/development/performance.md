@@ -255,18 +255,16 @@ than Rust's records 0 overhead; the converter prints the signed difference.
 
 ## Released versions
 
-**The comparison currently has no common TypeDB server.** The `released`
-job configures TypeDB 3.14.0 for every matrix entry. Head refuses that
-server at connect. Switching all entries to `3.16.0-rc0` would fail for
-released 2.3.x packages, which cannot parse the pre-release suffix.
-Sharing the `typedb-3.13.6/v1` semantic profile does not make their
-connection requirements compatible.
+**The `versions` and `released` jobs are skipped until the final
+performance pass.** The comparison has no common TypeDB server: the
+`released` job configures TypeDB 3.14.0 for every matrix entry, which head
+refuses at connect, and released 2.3.x packages cannot parse the
+pre-release suffix of `3.16.0-rc0`. Sharing the `typedb-3.13.6/v1` semantic
+profile does not make their connection requirements compatible. The final
+pass compares both lines on a TypeDB 3.16 release they both reach.
 
-`versions` and `released` run nightly, on manual dispatch and on published
-releases. A failed matrix entry prevents `store` from saving **any** results
-from that workflow run, including successful pipeline measurements.
-Runs triggered by successful master push CI skip both comparison jobs
-and can still update history.
+Once enabled, `versions` and `released` run nightly, on manual dispatch and
+on published releases. `store` does not wait for them.
 
 `python -m perf.harness.released` runs one Python release through the same
 six CRUD ops as every other compared version: `insert_one`, `fetch_by_key`
@@ -353,9 +351,9 @@ to one `perf.harness.micro` call, so they share one result file.
 ## Where history lives
 
 The `store` job appends results to the orphan branch `perf-data` only when
-no producer failed or was cancelled. See [Released versions](#released-versions)
-for the current limitation on release, nightly and manual runs. Pull
-requests never write history.
+no producer failed or was cancelled. The skipped
+[released-version comparison](#released-versions) is not one of its
+producers. Pull requests never write history.
 
 ```text
 runs/<YYYY-MM-DD>/<sha>-<trigger>.json   one result per UTC day, commit and trigger

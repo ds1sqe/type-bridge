@@ -11,7 +11,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   # A published release runs everything, and the released matrix adds it to
-  # the version comparison once PyPI and npm both serve it.
+  # the version comparison once PyPI and npm both serve it (that matrix is
+  # skipped until the final performance pass; see `versions`).
   release:
     types: [published]
   schedule:
@@ -621,12 +622,19 @@ jobs:
   # come from PyPI and npm; the head is built from this commit.
   # The newest patch of every line from 2.0 that PyPI and npm both serve,
   # then the head. A release run waits until its own version is there.
+  #
+  # Skipped until the final performance pass: `versions` and `released`
+  # have no common server. Head supports TypeDB 3.16 only and refuses
+  # 3.14.0; released 2.3.x packages cannot parse `3.16.0-rc0`. That pass
+  # compares on a TypeDB 3.16 release both lines reach; it removes
+  # `false &&` here, which also runs `released`, and moves that job's
+  # 3.14.0 service to the release. `store` waits for neither job.
   versions:
     name: Compared versions
     if: >-
-      github.event_name == 'schedule'
+      false && (github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
-      || github.event_name == 'release'
+      || github.event_name == 'release')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -653,6 +661,7 @@ jobs:
 
   released:
     needs: [metadata, versions]
+    # Skipped while `versions` is: a job whose need was skipped does not run.
     name: Released ${{ matrix.sdk }} ${{ matrix.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -896,8 +905,9 @@ jobs:
   # Concurrent stores are serialized by the push retry below instead.
   store:
     name: Store perf history
-    # versions and released are skipped on master runs; any failed or cancelled producer
-    # still stores nothing.
+    # Any failed or cancelled producer stores nothing. It does not wait for
+    # versions and released, which are skipped until the final performance
+    # pass.
     if: >-
       !cancelled()
       && !contains(needs.*.result, 'failure')
@@ -907,7 +917,7 @@ jobs:
         || github.event_name == 'release'
         || github.event_name == 'schedule'
         || github.event_name == 'workflow_dispatch')
-    needs: [micro, build, size, suite, pipeline, binding, versions, released]
+    needs: [micro, build, size, suite, pipeline, binding]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

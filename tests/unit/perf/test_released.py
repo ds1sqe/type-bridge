@@ -278,7 +278,7 @@ def test_main_fails_without_a_result_on_a_version_mismatch(
     assert not out.exists()
 
 
-def test_the_released_job_runs_every_sdk_and_version_into_the_store() -> None:
+def test_the_released_job_runs_every_sdk_and_version_and_is_skipped_for_now() -> None:
     workflow = yaml.safe_load((micro.REPO_ROOT / ".github/workflows/perf.yml").read_text())
     job = workflow["jobs"]["released"]
 
@@ -291,6 +291,11 @@ def test_the_released_job_runs_every_sdk_and_version_into_the_store() -> None:
     versions = workflow["jobs"]["versions"]
     for event in ("schedule", "workflow_dispatch", "release"):
         assert event in versions["if"]
+    # Until the final performance pass the two lines share no server: head
+    # refuses TypeDB 3.14.0 and released 2.3.x cannot parse 3.16.0-rc0.
+    # `released` needs `versions`, so it is skipped with it.
+    assert versions["if"].startswith("false && (")
+    assert "if" not in job
     pick = "\n".join(step.get("run", "") for step in versions["steps"])
     assert "python -m perf.harness.versions" in pick
     assert "--require" in pick
@@ -315,7 +320,7 @@ def test_the_released_job_runs_every_sdk_and_version_into_the_store() -> None:
     assert "npm pack" in commands
     assert "perf.harness.released_node" in commands
     store = workflow["jobs"]["store"]
-    assert "released" in store["needs"] and "versions" in store["needs"]
+    # Skipped comparison jobs must not keep history from being stored.
+    assert "released" not in store["needs"] and "versions" not in store["needs"]
     assert "github.event_name == 'release'" in store["if"]
-    # A skipped released job (master pushes) must not skip the store.
     assert store["if"].startswith("!cancelled()")

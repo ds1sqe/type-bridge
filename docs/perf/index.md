@@ -22,10 +22,10 @@ more stable than wall times.
 
 **Released versions** shows the latest stored measurements for six CRUD
 operations in Python and Node. The `head` bar can refer to an earlier commit.
-There is currently no common server for a fresh comparison. Head refuses
+The comparison is skipped until the final performance pass: head refuses
 TypeDB 3.14.0, and released 2.3.x packages cannot parse `3.16.0-rc0`.
-This blocks history updates from nightly, manual and release runs.
-The `master` workflow skips that comparison.
+Every other chart keeps updating from master, nightly, manual and release
+runs.
 
 See [Performance tracking](../development/performance.md) for how the data is
 produced and how to add a metric.
