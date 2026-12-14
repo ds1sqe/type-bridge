@@ -3042,7 +3042,10 @@ fn sdk_models_generated_package_integrity() {
         "provider_enforced_families": [{"family": "unique", "projection_fact_retained": true, "local_preflight": "not_applicable", "provider_enforced": true}],
         "representative_diagnostic": {
             "category": "invalid_input", "code": "range_constraint_violation",
-            "path": [{"kind": "type", "value": "attribute:val_constrained"}],
+            "path": [
+                {"kind": "type", "value": "entity:person"},
+                {"kind": "field", "value": "person:val_constrained"},
+            ],
             "details": {"actual": {"kind": "signed", "value": "81"}, "maximum": {"kind": "signed", "value": "80"}},
             "provider_calls": 0
         }

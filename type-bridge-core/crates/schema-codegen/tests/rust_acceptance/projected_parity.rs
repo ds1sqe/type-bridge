@@ -655,7 +655,7 @@ fn constraint_observation(
     assert_eq!(range_error.code(), "range_constraint_violation");
     assert_eq!(
         range_error.field(),
-        "attribute:val_constrained",
+        "entity:person.person:val_constrained",
         "generated validation answers the core's typed path"
     );
     assert!(
@@ -712,7 +712,10 @@ fn constraint_observation(
                     "actual": {"kind": "signed", "value": "81"},
                     "maximum": {"kind": "signed", "value": "80"},
                 },
-                "path": [{"kind": "type", "value": "attribute:val_constrained"}],
+                "path": [
+                    {"kind": "type", "value": "entity:person"},
+                    {"kind": "field", "value": "person:val_constrained"},
+                ],
                 "provider_calls": 0,
             },
             "scalar_domains": [

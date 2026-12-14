@@ -351,28 +351,15 @@ pub(crate) fn project_encoded_create(
 
     let mut fields = Vec::with_capacity(encoded.fields().len());
     for (field_index, (identity, values)) in encoded.fields().iter().enumerate() {
-        let field_path = vec![format!("fields[{field_index}]")];
         let field_id = resolve_owns_identity(
             installed,
             expected_type,
             identity,
             ModelValidationPhase::Input,
             ErrorCode::UNEXPECTED_FIELD_EVIDENCE,
-            field_path.clone(),
+            vec![format!("fields[{field_index}]")],
             "generated ownership identity is not one projected field of the selected model",
         )?;
-        let attribute_type =
-            TypeId::new(TypeKind::Attribute, field_id.attribute().label().as_str()).map_err(
-                |source| {
-                    Error::model_validation(
-                        ModelValidationPhase::Input,
-                        ErrorCode::INVALID_FIELD_IDENTITY,
-                        field_path.clone(),
-                        "generated ownership identity has an invalid attribute type",
-                        Some(Box::new(source)),
-                    )
-                },
-            )?;
         let mut projected_values = Vec::with_capacity(values.len());
         for (value_index, value) in values.iter().enumerate() {
             let path = ValidationPath::root()
@@ -382,7 +369,7 @@ pub(crate) fn project_encoded_create(
                 .to_canonical_value(&path)
                 .map_err(|error| map_validation_error(error, ModelValidationPhase::Input))?;
             projected_values.push(
-                ProjectedAttributeValue::try_new(installed, attribute_type.clone(), canonical)
+                ProjectedAttributeValue::try_new_for_field(installed, &field_id, canonical)
                     .map_err(Error::from_sdk)?,
             );
         }

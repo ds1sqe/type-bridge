@@ -554,9 +554,18 @@ def _constraint_observation(
         category="invalid_input",
         code="missing_required_field",
     )
-    range_error = rejected(
+    attribute_error = rejected(
         "range",
         lambda: package.ValConstrained(81),
+        category="invalid_input",
+        code="range_constraint_violation",
+    )
+    assert attribute_error.path == [
+        {"kind": "type", "value": _type_id("attribute", "val_constrained")}
+    ]
+    range_error = rejected(
+        "range",
+        lambda: _make_person(package, val_constrained=81),
         category="invalid_input",
         code="range_constraint_violation",
     )
@@ -639,8 +648,9 @@ def _constraint_observation(
 
     if facts["person"]["aliases"]["unique"] is not True:
         raise AssertionError("generated projection did not retain provider-owned uniqueness")
-    (range_path,) = range_error.path
+    range_path, field_path = range_error.path
     range_type = range_path["value"]
+    field = field_path["value"]
     actual = range_error.details["actual"]
     maximum = range_error.details["maximum"]
 
@@ -674,9 +684,13 @@ def _constraint_observation(
                 },
                 "path": [
                     {
-                        "kind": "type",
+                        "kind": range_path["kind"],
                         "value": f"{range_type['kind']}:{range_type['label']}",
-                    }
+                    },
+                    {
+                        "kind": field_path["kind"],
+                        "value": f"{field['owner']['label']}:{field['attribute']}",
+                    },
                 ],
                 "provider_calls": 0,
             },

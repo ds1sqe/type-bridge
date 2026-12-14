@@ -18,9 +18,9 @@ use type_bridge_contract::value::CanonicalValue;
 
 use crate::projected_model::{
     ProjectedAttributeValue, ProjectedCreate, ProjectedReference, ProjectedRolePlayer,
-    ProjectedThing, ProjectionBrand, field_path,
+    ProjectedThing, ProjectionBrand,
 };
-use crate::runtime_projection::{InstalledRuntimeProjection, replace_sdk_path};
+use crate::runtime_projection::InstalledRuntimeProjection;
 
 /// A validated ORM value admitted by the shared canonical record seam.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -805,9 +805,7 @@ fn field_value(
     value: CanonicalValue,
     stored: bool,
 ) -> Result<ProjectedAttributeValue, ProjectedCodecError> {
-    let attribute_type = TypeId::new(TypeKind::Attribute, fact.attribute().label().as_str())?;
-    ProjectedAttributeValue::try_new(installed, attribute_type, value).map_err(|diagnostic| {
-        let diagnostic = replace_sdk_path(diagnostic, field_path(fact.owner(), fact));
+    ProjectedAttributeValue::try_new_for_field(installed, fact, value).map_err(|diagnostic| {
         if stored {
             diagnostic.stored_value()
         } else {
@@ -1228,13 +1226,21 @@ structs:
                 })
         };
 
+        let middle = ProjectedAttributeValue::try_new_for_field(
+            &installed,
+            &field_id("middle"),
+            identifier("Upper"),
+        )
+        .unwrap_err();
         let created = refusal(ProjectedRecordContent::EntityCreate {
             r#type: person.clone(),
             fields: with("middle", &["Upper"]),
         });
-        assert_eq!(created.category(), ErrorCategory::InvalidInput);
-        assert_eq!(created.code(), ErrorCode::REGEX_CONSTRAINT_VIOLATION);
-        assert_eq!(created.path(), at("middle"));
+        for refused in [middle, created] {
+            assert_eq!(refused.category(), ErrorCategory::InvalidInput);
+            assert_eq!(refused.code(), ErrorCode::REGEX_CONSTRAINT_VIOLATION);
+            assert_eq!(refused.path(), at("middle"));
+        }
 
         let stored = |fields| {
             refusal(ProjectedRecordContent::EntitySnapshot {

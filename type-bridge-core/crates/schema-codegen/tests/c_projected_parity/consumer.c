@@ -112,24 +112,34 @@ static int diagnostic_signed_detail(
 }
 
 static int range_diagnostic_is_exact(
-    const type_bridge_execution_diagnostics_t *diagnostics) {
+    const type_bridge_execution_diagnostics_t *diagnostics, int on_person) {
   type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
   type_bridge_execution_diagnostic_path_view_v1_t path = {0};
-  return diagnostic_is(diagnostics,
-                       TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
-                       "range_constraint_violation") &&
-         type_bridge_execution_diagnostics_get_v1(diagnostics, 0u,
-                                                  &diagnostic) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         diagnostic.path_count == 1u &&
-         type_bridge_execution_diagnostics_path_get_v1(diagnostics, 0u, 0u,
+  REQUIRE(diagnostic_is(diagnostics,
+                        TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT,
+                        "range_constraint_violation") &&
+          diagnostic_signed_detail(diagnostics, "actual", 81) &&
+          diagnostic_signed_detail(diagnostics, "maximum", 80));
+  REQUIRE(type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &diagnostic) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_execution_diagnostics_path_get_v1(diagnostics, 0u, 0u,
+                                                        &path) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          path.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_TYPE);
+  if (!on_person)
+    return diagnostic.path_count == 1u &&
+           same_view(path.primary, VIEW("attribute")) &&
+           same_view(path.secondary, VIEW("val_constrained"));
+  return diagnostic.path_count == 2u &&
+         same_view(path.primary, VIEW("entity")) &&
+         same_view(path.secondary, VIEW("person")) &&
+         type_bridge_execution_diagnostics_path_get_v1(diagnostics, 0u, 1u,
                                                        &path) ==
              TYPE_BRIDGE_STATUS_OK &&
-         path.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_TYPE &&
-         same_view(path.primary, VIEW("attribute")) &&
-         same_view(path.secondary, VIEW("val_constrained")) &&
-         diagnostic_signed_detail(diagnostics, "actual", 81) &&
-         diagnostic_signed_detail(diagnostics, "maximum", 80);
+         path.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_FIELD &&
+         same_view(path.primary, VIEW("entity")) &&
+         same_view(path.secondary, VIEW("person")) &&
+         same_view(path.tertiary, VIEW("val_constrained"));
 }
 
 static int close_diagnostics(type_bridge_execution_diagnostics_t **diagnostics) {
@@ -577,7 +587,7 @@ static int run_constraint_rejections(
   REQUIRE(projected_val_constrained_open(package, 81, &too_large,
                                        &diagnostics) ==
               TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
-          too_large == NULL && range_diagnostic_is_exact(diagnostics) &&
+          too_large == NULL && range_diagnostic_is_exact(diagnostics, 0) &&
           close_diagnostics(&diagnostics));
   REQUIRE(type_bridge_projected_value_string_open(
               package, &projected_score_model, VIEW("38"), &wrong_domain,
@@ -1516,7 +1526,7 @@ static int run_role_and_package_evidence(
   return 1;
 }
 
-static int run_projection_evidence(void) {
+static int run_projection_evidence(type_bridge_byte_view_t out_of_range_create) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_schema_package_t *foreign_package = NULL;
   type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
@@ -1533,6 +1543,11 @@ static int run_projection_evidence(void) {
                                              &package_diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
           foreign_package != NULL && package_diagnostics == NULL);
+  REQUIRE(projected_person_create_canonical_decode(
+              package, out_of_range_create, &person_create, &diagnostics) ==
+              TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
+          person_create == NULL && range_diagnostic_is_exact(diagnostics, 1) &&
+          close_diagnostics(&diagnostics));
   REQUIRE(open_person_values(package, &values, &diagnostics));
   REQUIRE(diagnostics == NULL);
   init_person_fields(&person_fields, &values);
@@ -1607,14 +1622,16 @@ static int run_projection_evidence(void) {
   return package == NULL && foreign_package == NULL && diagnostics == NULL;
 }
 
-int main(void) {
-  CHECK(run_projection_evidence());
+int main(int argc, char **argv) {
+  CHECK(argc == 2);
+  type_bridge_byte_view_t record = {(const uint8_t *)argv[1], strlen(argv[1])};
+  CHECK(run_projection_evidence(record));
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tcanonical_scalar_values\t{\"authored\":{\"boolean\":{\"kind\":\"boolean\",\"value\":false},\"date\":{\"kind\":\"date\",\"value\":\"2026-08-12\"},\"datetime\":{\"kind\":\"datetime\",\"value\":\"2026-08-12T09:30:00\"},\"datetime_tz\":{\"kind\":\"datetime_tz\",\"value\":\"2026-08-12T09:30:00Z\"},\"decimal\":{\"kind\":\"decimal\",\"value\":\"38.5\"},\"double\":{\"bits\":\"4043000000000000\",\"kind\":\"double\"},\"duration\":{\"kind\":\"duration\",\"value\":\"PT38S\"},\"long\":{\"kind\":\"long\",\"value\":\"38\"},\"string\":{\"kind\":\"string\",\"value\":\"Ada\"}},\"constructed\":{\"boolean\":{\"kind\":\"boolean\",\"value\":false},\"date\":{\"kind\":\"date\",\"value\":\"2026-08-12\"},\"datetime\":{\"kind\":\"datetime\",\"value\":\"2026-08-12T09:30:00\"},\"datetime_tz\":{\"kind\":\"datetime_tz\",\"value\":\"2026-08-12T09:30:00Z\"},\"decimal\":{\"kind\":\"decimal\",\"value\":\"38.5\"},\"double\":{\"bits\":\"4043000000000000\",\"kind\":\"double\"},\"duration\":{\"kind\":\"duration\",\"value\":\"PT38S\"},\"long\":{\"kind\":\"long\",\"value\":\"38\"},\"string\":{\"kind\":\"string\",\"value\":\"Ada\"}},\"hydrated\":{\"boolean\":{\"kind\":\"boolean\",\"value\":false},\"date\":{\"kind\":\"date\",\"value\":\"2026-08-12\"},\"datetime\":{\"kind\":\"datetime\",\"value\":\"2026-08-12T09:30:00\"},\"datetime_tz\":{\"kind\":\"datetime_tz\",\"value\":\"2026-08-12T09:30:00Z\"},\"decimal\":{\"kind\":\"decimal\",\"value\":\"38.5\"},\"double\":{\"bits\":\"4043000000000000\",\"kind\":\"double\"},\"duration\":{\"kind\":\"duration\",\"value\":\"PT38S\"},\"long\":{\"kind\":\"long\",\"value\":\"38\"},\"string\":{\"kind\":\"string\",\"value\":\"Ada\"}}}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tfield_name_identity\t{\"generated_tokens\":[{\"binding_name\":\"foo__bar\",\"canonical_attribute\":\"attribute:foo__bar\",\"canonical_owner\":\"entity:person\",\"owns_fact\":\"person:foo__bar\"},{\"binding_name\":\"score__gte\",\"canonical_attribute\":\"attribute:score__gte\",\"canonical_owner\":\"entity:person\",\"owns_fact\":\"person:score__gte\"}],\"package_branded\":true,\"token_identities_distinct\":true}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tinherited_relation_role\t{\"constructed\":true,\"hydrated\":true,\"inherited_relation\":\"base-activity\",\"inherited_role\":\"participant\",\"model\":\"plain-activity\",\"player_model\":\"person\",\"role_identity_preserved\":true}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tinteger_key_polymorphic_role\t{\"absent\":{\"relation_ref\":\"interaction-absent\",\"role_present\":false,\"round_trip_exact\":true},\"integer_keys\":[{\"model\":\"robot\",\"round_trip_exact\":true,\"sign\":\"negative\",\"value\":\"-7\"},{\"model\":\"robot\",\"round_trip_exact\":true,\"sign\":\"positive\",\"value\":\"7\"}],\"optional_role\":\"actor\",\"polymorphic_players_observed\":[\"person\",\"robot\"],\"present\":[{\"player\":{\"key\":\"data-ada\",\"model\":\"person\"},\"relation_ref\":\"interaction-person\"},{\"player\":{\"key\":\"7\",\"model\":\"robot\"},\"relation_ref\":\"interaction-robot\"}],\"relation\":\"interaction\",\"relation_as_player\":{\"owner_model\":\"container\",\"player_model\":\"event\",\"preserved\":true,\"role\":\"item\"}}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\tordered_distinct_collections\t{\"owns\":{\"authored\":[\"analyst\",\"mathematician\"],\"constructed\":[\"analyst\",\"mathematician\"],\"distinct\":true,\"field\":\"aliases\",\"hydrated\":[\"analyst\",\"mathematician\"],\"mode\":\"ordered_list\"},\"player_duplicate\":{\"canonical_player\":{\"key\":\"data-ada\",\"model\":\"person\"},\"category\":\"invalid_input\",\"code\":\"ordered_distinct_duplicate\",\"duplicate_index\":1,\"first_index\":0,\"rejected_before_provider_io\":true},\"relates\":{\"authored\":[\"data-ada\",\"data-dana\"],\"constructed\":[\"data-ada\",\"data-dana\"],\"distinct\":true,\"hydrated\":[\"data-ada\",\"data-dana\"],\"mode\":\"ordered_list\",\"role\":\"participant\"},\"scalar_duplicate\":{\"canonical_value\":\"analyst\",\"category\":\"invalid_input\",\"code\":\"ordered_distinct_duplicate\",\"duplicate_index\":1,\"first_index\":0,\"rejected_before_provider_io\":true},\"unordered_compatibility_default\":true}");
-  puts("TYPE_BRIDGE_C_PROJECTED_FACT\tprojected_constraint_validation\t{\"provider_enforced_families\":[{\"family\":\"unique\",\"local_preflight\":\"not_applicable\",\"projection_fact_retained\":true,\"provider_enforced\":true}],\"rejection_families\":[{\"family\":\"abstract_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"allowed_values\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"field_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_owns\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_plays\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_relates\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"invalid_player_type\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"key\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"maximum_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_player\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_scalar\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ownership_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"range\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"regex\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"required_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"scalar_domain\",\"rejected\":true,\"rejected_before_provider_io\":true}],\"representative_diagnostic\":{\"category\":\"invalid_input\",\"code\":\"range_constraint_violation\",\"details\":{\"actual\":{\"kind\":\"signed\",\"value\":\"81\"},\"maximum\":{\"kind\":\"signed\",\"value\":\"80\"}},\"path\":[{\"kind\":\"type\",\"value\":\"attribute:val_constrained\"}],\"provider_calls\":0},\"scalar_domains\":[\"boolean\",\"date\",\"datetime\",\"datetime_tz\",\"decimal\",\"double\",\"duration\",\"long\",\"string\"]}");
+  puts("TYPE_BRIDGE_C_PROJECTED_FACT\tprojected_constraint_validation\t{\"provider_enforced_families\":[{\"family\":\"unique\",\"local_preflight\":\"not_applicable\",\"projection_fact_retained\":true,\"provider_enforced\":true}],\"rejection_families\":[{\"family\":\"abstract_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"allowed_values\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"field_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_owns\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_plays\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"inherited_relates\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"invalid_player_type\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"key\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"maximum_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_player\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ordered_distinct_scalar\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"ownership_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"range\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"regex\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"required_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_cardinality\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"role_constructibility\",\"rejected\":true,\"rejected_before_provider_io\":true},{\"family\":\"scalar_domain\",\"rejected\":true,\"rejected_before_provider_io\":true}],\"representative_diagnostic\":{\"category\":\"invalid_input\",\"code\":\"range_constraint_violation\",\"details\":{\"actual\":{\"kind\":\"signed\",\"value\":\"81\"},\"maximum\":{\"kind\":\"signed\",\"value\":\"80\"}},\"path\":[{\"kind\":\"type\",\"value\":\"entity:person\"},{\"kind\":\"field\",\"value\":\"person:val_constrained\"}],\"provider_calls\":0},\"scalar_domains\":[\"boolean\",\"date\",\"datetime\",\"datetime_tz\",\"decimal\",\"double\",\"duration\",\"long\",\"string\"]}");
   puts("TYPE_BRIDGE_C_PROJECTED_FACT\ttoken_package_fencing\t{\"accepted_local\":{\"construction\":true,\"hydration\":true},\"foreign_rejections\":{\"construction\":{\"category\":\"integrity\",\"code\":\"generated_token_package_mismatch\",\"rejected_before_provider_io\":true},\"hydration\":{\"category\":\"invalid_input\",\"code\":\"projected_record_schema_mismatch\",\"public_result_published\":false}},\"provider_text_exposed\":false}");
   return 0;
 }

@@ -19,7 +19,9 @@ use type_bridge_contract::sdk_diagnostic::{
 };
 use type_bridge_contract::value::CanonicalValue;
 
-use crate::runtime_projection::{InstalledRuntimeProjection, attribute_value_from_canonical};
+use crate::runtime_projection::{
+    InstalledRuntimeProjection, attribute_value_from_canonical, replace_sdk_path,
+};
 use crate::session::database::DatabaseExecutionIdentity;
 use crate::value::AttributeValue;
 
@@ -228,6 +230,18 @@ impl ProjectedAttributeValue {
             value,
             size: ProjectedSize { members: 1, bytes },
         })
+    }
+
+    /// Brand a scalar supplied for a model's effective ownership. If the
+    /// attribute refuses the value, name the field that received it.
+    #[doc(hidden)]
+    pub fn try_new_for_field(
+        installed: &InstalledRuntimeProjection,
+        field: &OwnsFactId,
+        value: CanonicalValue,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        Self::try_new(installed, attribute_type_for_field(field), value)
+            .map_err(|diagnostic| replace_sdk_path(diagnostic, field_path(field.owner(), field)))
     }
 
     /// Validate and brand one canonical match-input scalar using installed

@@ -703,7 +703,11 @@
           "path": [
             {
               "kind": "type",
-              "value": "attribute:val_constrained"
+              "value": "entity:person"
+            },
+            {
+              "kind": "field",
+              "value": "person:val_constrained"
             }
           ],
           "details": {
@@ -1242,7 +1246,11 @@
         "path": [
           {
             "kind": "type",
-            "value": "attribute:val_constrained"
+            "value": "entity:person"
+          },
+          {
+            "kind": "field",
+            "value": "person:val_constrained"
           }
         ],
         "details": {

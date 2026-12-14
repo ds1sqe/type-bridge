@@ -819,9 +819,20 @@ function constraintObservation(package_, constructed, facts) {
     () => package_.Person.create(personWithoutScore),
     { category: "invalid_input", code: "missing_required_field" },
   );
-  const rangeError = rejected(
+  const attributeError = rejected(
     "range",
     () => package_.ValConstrained.create(81n),
+    { category: "invalid_input", code: "range_constraint_violation" },
+  );
+  const attributePath = attributeError.diagnostic.path;
+  requireCondition(
+    attributePath.length === 1 && attributePath[0].kind === "type" &&
+      attributePath[0].value.kind === "attribute" && attributePath[0].value.label === "val_constrained",
+    "a standalone range refusal must name the attribute",
+  );
+  const rangeError = rejected(
+    "range",
+    () => makePerson(package_, { valConstrained: 81n }),
     { category: "invalid_input", code: "range_constraint_violation" },
   );
   rejected("regex", () => package_.Nickname.create("ada"), {
@@ -915,13 +926,15 @@ function constraintObservation(package_, constructed, facts) {
   const diagnostic = rangeError.diagnostic;
   requireCondition(
     diagnostic !== null &&
-      diagnostic.path.length === 1 &&
+      diagnostic.path.length === 2 &&
       typeof diagnostic.path[0].value === "object" &&
+      typeof diagnostic.path[1].value === "object" &&
       typeof diagnostic.details.actual === "object" &&
       typeof diagnostic.details.maximum === "object",
     "representative range diagnostic is malformed",
   );
   const rangeType = diagnostic.path[0].value;
+  const rangeField = diagnostic.path[1].value;
   return {
     observation: {
       provider_enforced_families: [
@@ -952,8 +965,12 @@ function constraintObservation(package_, constructed, facts) {
         },
         path: [
           {
-            kind: "type",
+            kind: diagnostic.path[0].kind,
             value: `${rangeType.kind}:${rangeType.label}`,
+          },
+          {
+            kind: diagnostic.path[1].kind,
+            value: `${rangeField.owner.label}:${rangeField.attribute}`,
           },
         ],
         provider_calls: providerCalls,

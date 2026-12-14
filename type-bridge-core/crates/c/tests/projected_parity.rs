@@ -15,11 +15,16 @@ use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::projected_record::{
+    ProjectedCollectionMode, ProjectedField, ProjectedFieldId, ProjectedMemberValues,
+    ProjectedRecord, ProjectedRecordContent,
+};
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ModelProjection, ProjectedTokenIdentity, ProjectionConfig,
     RuntimeProjection,
 };
 use type_bridge_contract::schema::{AnnotationKindId, CollectionMode, DocumentId};
+use type_bridge_contract::value::CanonicalValue;
 use type_bridge_schema::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, SchemaDocumentSet, build_schema_authority,
     normalize_documents, project, resolve,
@@ -83,6 +88,7 @@ struct EmittedFixture {
     local: GeneratedPackage,
     foreign: GeneratedPackage,
     local_projection: RuntimeProjection,
+    out_of_range_create: String,
 }
 
 fn repository_root() -> PathBuf {
@@ -169,10 +175,41 @@ fn emitted_fixture() -> EmittedFixture {
         foreign_projection.projection_fingerprint(),
         "the foreign package must have genuinely distinct authority",
     );
+    // The C create builder takes validated wrappers. Give the decoder a
+    // canonical create record so the invalid scalar reaches it as a field.
+    let person = model(&local_projection, TypeKind::Entity, "person");
+    let fields = person
+        .create()
+        .fields()
+        .iter()
+        .map(|field| {
+            let attribute = field.token().attribute();
+            let id = ProjectedFieldId::new(person.id().clone(), attribute.clone()).unwrap();
+            let member = if attribute.label().as_str() == "val_constrained" {
+                ProjectedMemberValues::Present {
+                    collection: ProjectedCollectionMode::Unordered,
+                    values: vec![CanonicalValue::Long(81)],
+                }
+            } else {
+                ProjectedMemberValues::Absent
+            };
+            ProjectedField::new(id, member)
+        })
+        .collect();
+    let record = ProjectedRecord::try_new(
+        SemanticProfileId::new(semantic_profile()).unwrap(),
+        local_resolved.declared_identity_fingerprint().clone(),
+        ProjectedRecordContent::EntityCreate {
+            r#type: person.id().clone(),
+            fields,
+        },
+    )
+    .unwrap();
     EmittedFixture {
         local,
         foreign,
         local_projection,
+        out_of_range_create: String::from_utf8(record.encode().unwrap()).unwrap(),
     }
 }
 
@@ -678,6 +715,7 @@ fn generated_c17_projected_parity_producer_is_exact_and_comparator_accepted() {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .arg(&fixture.out_of_range_create)
             .env("LD_LIBRARY_PATH", library_directory)
             .env("DYLD_LIBRARY_PATH", library_directory)
             .output()

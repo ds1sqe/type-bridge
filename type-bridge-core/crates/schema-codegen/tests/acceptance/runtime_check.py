@@ -819,7 +819,10 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         "representative_diagnostic": {
             "category": "invalid_input",
             "code": "range_constraint_violation",
-            "path": [{"kind": "type", "value": "attribute:val_constrained"}],
+            "path": [
+                {"kind": "type", "value": "entity:person"},
+                {"kind": "field", "value": "person:val_constrained"},
+            ],
             "details": {
                 "actual": {"kind": "signed", "value": "81"},
                 "maximum": {"kind": "signed", "value": "80"},
