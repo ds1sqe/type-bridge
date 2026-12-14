@@ -527,8 +527,9 @@ def native_witness(
 ) -> None:
     """Publish the exact selected native lowerings from the private conformance sink.
 
-    ``exchange`` is the producer's own witness of proxy exchanges: its calls
-    and records join the traced ones. A call has one source, and a trace no
+    ``exchange`` is the witness a producer still on the legacy managers keeps
+    of its proxy exchanges: its records and the calls coverage still names for
+    the binding join the traced ones. A call has one source, and a trace no
     selected call wrote is empty.
     """
     calls: dict[str, Any] = {}
@@ -538,7 +539,17 @@ def native_witness(
             _regular_bytes(exchange, "exchange plan witness", 16 * 1024 * 1024), "plan witness"
         )
         witness_calls(produced, suite, profile, binding)
-        calls, records = dict(produced["calls"]), dict(produced["records"])
+        coverage = _load_json(
+            ROOT / f"tests/contracts/sdk_conformance/{suite}/plans/coverage.json", "plan coverage"
+        ).value
+        covered = {
+            call
+            for observation in coverage["observations"].values()
+            if binding in observation.get("bindings", BINDINGS)
+            for call in observation["calls"]
+        }
+        calls = {name: call for name, call in produced["calls"].items() if name in covered}
+        records = dict(produced["records"])
     traced: dict[str, Any] = {}
     lines = (
         _regular_bytes(trace, "native trace", 16 * 1024 * 1024).splitlines()

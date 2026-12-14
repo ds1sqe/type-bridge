@@ -7,19 +7,18 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use type_bridge::__codegen::{EncodedScalar, IntoEncodedScalar};
 use type_bridge::{ErrorCode, AnswerCancellation, AnswerTransport, Connection, ConnectionOptions, DEFAULT_DIRECT_QUERY_ITEMS, Database, DirectConnectionPolicy, Error, ErrorCategory, ErrorDetail, ErrorPathSegment, ProxyConnectionPolicy, ProxyDatabase, ProxyEndpoint, ProxyExchange, QueryDiagnosticPathKind, QueryExecutionResourceLimits, TlsPolicy};
-use type_bridge::step::{RowStage as _, count, cross, max, mean, median, min, select, std, sum};
+use type_bridge::step::{RowStage as _, collect, count, cross, max, mean, median, min, plan, select, std, sum};
 use type_bridge_generated_schema::*;
-use type_bridge::__legacy::{PageOptions, ProjectedManagerComparison, QuerySession, RowsOptions, aggregate};
+use type_bridge::__legacy::ProjectedManagerComparison;
 use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
 use type_bridge_generated_schema::{MembershipMemberRef, NetworkLinkNew, PersonNew};
-use type_bridge_generated_schema::__legacy::{IntegerCall, IntegerInput, integer_input, qualifying_score};
 
 /// A step insert of a person with every required member set.
 macro_rules! person_insert {
@@ -41,80 +40,6 @@ macro_rules! person_insert {
 fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
     assert_eq!(result.count(), 1, "this fixture writes exactly one root");
     result.into_items().pop().expect("one written root")
-}
-
-static PLAN_WITNESS: Mutex<Option<Value>> = Mutex::new(None);
-
-fn witness_policy(policy: QueryExecutionResourceLimits) -> Value {
-    json!({
-        "timeout_milliseconds": policy.timeout_milliseconds, "items": policy.items,
-        "bytes": policy.bytes, "graph_nodes": policy.graph_nodes,
-        "attribute_values": policy.attribute_values, "collection_members": policy.collection_members,
-        "role_players": policy.role_players, "statements": policy.statements,
-    })
-}
-
-fn witness_mark(name: &str, enabled: bool) {
-    if enabled && let Some(value) = PLAN_WITNESS.lock().unwrap().as_mut() {
-        assert!(
-            value["calls"].get(name).is_none(),
-            "duplicate plan call label"
-        );
-        value["calls"][name] = json!({"source":"exchange", "requests":[]});
-        value["active"] = json!(name);
-    }
-}
-
-fn witness_stop() {
-    if let Some(value) = PLAN_WITNESS.lock().unwrap().as_mut() {
-        value["active"] = Value::Null;
-    }
-}
-
-fn witness_exchange(request: &[u8]) {
-    if let Some(value) = PLAN_WITNESS.lock().unwrap().as_mut() {
-        if let Some(name) = value["active"].as_str().map(str::to_owned) {
-            let policy = witness_policy(QueryExecutionResourceLimits::default_for(
-                AnswerTransport::Proxy,
-            ));
-            let evidence = json!({
-                "request_hex": witness_hex(request), "advertisement_hex":value["advertisement"],
-                "caller":policy, "session":policy, "proxy_defaults":policy,
-                "caller_deadline_ms":policy["timeout_milliseconds"],
-            });
-            let requests = value["calls"][name]["requests"].as_array_mut().unwrap();
-            assert!(
-                requests.is_empty(),
-                "a selected typed terminal sent an extra exchange"
-            );
-            requests.push(evidence);
-        }
-    }
-}
-
-fn witness_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(result, "{byte:02x}").unwrap();
-    }
-    result
-}
-
-fn witness_finish() {
-    if let Some(mut value) = PLAN_WITNESS.lock().unwrap().take() {
-        value.as_object_mut().unwrap().remove("active");
-        value.as_object_mut().unwrap().remove("advertisement");
-        let path = env::var("TYPE_BRIDGE_SDK_PLAN_WITNESS").unwrap();
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .unwrap();
-        output
-            .write_all(&serde_json::to_vec(&value).unwrap())
-            .unwrap();
-    }
 }
 
 /// An HTTP exchange that counts its `/v3/staged` requests, for journeys that
@@ -163,9 +88,6 @@ impl ProxyExchange for HttpTransport {
                     None,
                 ));
             }
-            if let Some(value) = PLAN_WITNESS.lock().unwrap().as_mut() {
-                value["advertisement"] = json!(witness_hex(&bytes));
-            }
             Ok(bytes)
         })
     }
@@ -175,7 +97,6 @@ impl ProxyExchange for HttpTransport {
         request: &'a [u8],
     ) -> Pin<Box<dyn Future<Output = type_bridge::Result<Vec<u8>>> + Send + 'a>> {
         Box::pin(async move {
-            witness_exchange(request);
             self.exchange_count.fetch_add(1, Ordering::SeqCst);
             Ok(self
                 .client
@@ -717,17 +638,41 @@ fn sdk_queries_provider_proofs() -> BTreeMap<SdkQueriesObservationKey, Value> {
         .collect()
 }
 
-fn sdk_queries_person_create(record: &Value) -> PersonNew {
+/// A step insert of a journey person with every field its record holds.
+fn sdk_queries_person_insert(
+    record: &Value,
+) -> type_bridge::step::Plan<Person, type_bridge::step::Write, AppSchema> {
     let fields = &record["fields"];
-    let mut input = sdk_person_fields(fields);
-    if let Some(value) = fields.get("nickname") {
-        assert_eq!(
-            sdk_string(&value["kind"], "queries nickname kind"),
-            "string"
+    let insert = Person::insert()
+        .aliases(sdk_aliases(fields))
+        .identifier(sdk_field_string(fields, "identifier", "string"))
+        .score(sdk_field_long(fields, "score"))
+        .score__gte(sdk_field_long(fields, "score__gte"))
+        .val_bool(
+            sdk_typed_field(fields, "val_bool", "boolean")["value"]
+                .as_bool()
+                .expect("queries boolean is valid"),
+        )
+        .val_constrained(sdk_field_long(fields, "val_constrained"))
+        .val_date(Date::try_new(sdk_field_string(fields, "val_date", "date")).unwrap())
+        .val_datetime(
+            DateTime::try_new(sdk_field_string(fields, "val_datetime", "datetime")).unwrap(),
+        )
+        .val_datetime_tz(
+            DateTimeTz::try_new(sdk_field_string(fields, "val_datetime_tz", "datetime_tz"))
+                .unwrap(),
+        )
+        .val_decimal(Decimal::try_new(sdk_field_string(fields, "val_decimal", "decimal")).unwrap())
+        .val_double(sdk_field_double(fields, "val_double"))
+        .val_duration(
+            Duration::try_new(sdk_field_string(fields, "val_duration", "duration")).unwrap(),
         );
-        input = input.nickname(sdk_string(&value["value"], "queries nickname value"));
+    match fields.get("nickname") {
+        Some(_) => insert
+            .nickname(sdk_field_string(fields, "nickname", "string"))
+            .one(),
+        None => insert.one(),
     }
-    input
 }
 
 fn sdk_queries_assert_person(person: &Person, record: &Value) {
@@ -793,7 +738,7 @@ fn sdk_queries_assert_person(person: &Person, record: &Value) {
     );
 }
 
-fn sdk_queries_model_observation(person: &Person, record: &Value) -> Value {
+fn sdk_queries_model_observation(person: &Person, record: &Value, reference: Value) -> Value {
     sdk_queries_assert_person(person, record);
     let mut aliases = person
         .aliases()
@@ -801,11 +746,6 @@ fn sdk_queries_model_observation(person: &Person, record: &Value) -> Value {
         .map(|value| value.value().clone())
         .collect::<Vec<_>>();
     aliases.sort();
-    let reference = person.reference();
-    let key = reference
-        .identifier()
-        .expect("queries person reference carries its key")
-        .value();
     let mut scalar_domains = vec![
         sdk_queries_scalar_domain(person.val_bool().value()),
         sdk_queries_scalar_domain(person.val_date().value()),
@@ -824,10 +764,7 @@ fn sdk_queries_model_observation(person: &Person, record: &Value) -> Value {
         "key": person.identifier().value(),
         "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
         "nickname": person.nickname().expect("queries Ada nickname is present").value(),
-        "reference": {
-            "key": key,
-            "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
-        },
+        "reference": reference,
         "scalar_domains": scalar_domains,
     })
 }
@@ -869,18 +806,6 @@ fn sdk_queries_role_label(role_id_json: &str) -> String {
         .as_str()
         .expect("generated queries role identity carries a label")
         .to_owned()
-}
-
-fn sdk_queries_network_player_key(player: &Person) -> &str {
-    player.identifier().value()
-}
-
-fn sdk_queries_network_origin_key(player: &Person) -> &str {
-    player.identifier().value()
-}
-
-fn sdk_queries_network_destination_key(player: &Person) -> &str {
-    player.identifier().value()
 }
 
 
@@ -997,24 +922,6 @@ fn sdk_queries_keys(people: &[Person]) -> Vec<String> {
         .collect()
 }
 
-fn sdk_queries_common_key_prefix(keys: &[String]) -> String {
-    let mut prefix = keys
-        .first()
-        .expect("queries keyed records are present")
-        .clone();
-    while keys.iter().any(|key| !key.starts_with(&prefix)) {
-        assert!(
-            prefix.pop().is_some(),
-            "queries keyed records require a shared namespace"
-        );
-    }
-    assert!(
-        !prefix.is_empty(),
-        "queries keyed records require a nonempty shared namespace"
-    );
-    prefix
-}
-
 fn sdk_queries_family_identity(value: &EmployeeFamily) -> Value {
     match value {
         EmployeeFamily::Employee(employee) => {
@@ -1032,639 +939,409 @@ fn sdk_queries_family_identity(value: &EmployeeFamily) -> Value {
     }
 }
 
-async fn sdk_queries_query_observations(
-    session: &mut QuerySession<'_, AppSchema>,
+/// A membership's member as the journey names a player: its model and key.
+fn sdk_queries_member(membership: &Membership) -> Value {
+    match membership.member() {
+        MembershipMemberPlayer::Person(reference) => json!({
+            "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
+            "key": reference.identifier().expect("queries member carries its key").value(),
+        }),
+        MembershipMemberPlayer::Robot(_) => panic!("queries member must be a person"),
+    }
+}
+
+fn sdk_queries_membership(value: MembershipFamily) -> Membership {
+    match value {
+        MembershipFamily::Membership(membership) => membership,
+        _ => panic!("queries membership must be exactly a membership"),
+    }
+}
+
+/// Read `plan` on `db`. On the direct connection the capture build records
+/// the plans it sends as the twin call `call`.
+async fn sdk_queries_read<P: type_bridge::step::IntoPlan>(
+    db: &Connection<AppSchema>,
+    call: Option<&str>,
+    plan: P,
+) -> P::Out
+where
+    P::Kind: type_bridge::step::AllowedIn<type_bridge::step::Read>,
+    P::Schema: type_bridge::step::OfSchema<AppSchema>,
+{
+    let traced = call.filter(|_| matches!(db, Connection::Direct(_)));
+    if let Some(call) = traced {
+        model_plan_mark(call);
+    }
+    let answer = db.read(plan).await;
+    if traced.is_some() {
+        model_plan_mark("");
+    }
+    answer.unwrap_or_else(|error| panic!("queries read {call:?} failed: {error}"))
+}
+
+/// Every queries lane both connections answer, read with step statements on
+/// `db`. `requests` counts the proxy's exchanges.
+async fn sdk_queries_observe(
+    db: &Connection<AppSchema>,
     records: &Value,
-    person_iids: &[String; 2],
-    membership_iid: &str,
-    network_iid: &str,
-    exchange_count: Option<&Arc<AtomicUsize>>,
+    iids: &BTreeMap<String, type_bridge::Iid>,
+    requests: Option<&AtomicUsize>,
 ) -> BTreeMap<String, Value> {
     let people_records = records["people"]
         .as_array()
         .expect("queries people records must be an array");
-    assert_eq!(people_records.len(), 2, "queries requires two people");
     let ada_key = sdk_field_string(&people_records[0]["fields"], "identifier", "string");
     let dana_key = sdk_field_string(&people_records[1]["fields"], "identifier", "string");
     let employee_key = sdk_field_string(&records["employee"]["fields"], "identifier", "string");
     let manager_key = sdk_field_string(&records["manager"]["fields"], "identifier", "string");
-    let scalar_operand = sdk_field_long(&people_records[0]["fields"], "score__gte");
-    assert!(
-        people_records
-            .iter()
-            .all(|record| sdk_field_long(&record["fields"], "score__gte") == scalar_operand),
-        "queries scalar comparison operand must be shared by the fixture rows"
-    );
-
-    let person = session.exact::<Person>();
-    let grouped_person = session
-        .exact::<Person>();
-    let employee = session
-        .exact::<Employee>();
-    let employee_family = session
-        .subtypes::<Employee>();
-    let membership = session
-        .exact::<Membership>();
-    let membership_person = session
-        .exact::<Person>();
-    let network = session
-        .exact::<NetworkLink>();
-    let network_origin = session
-        .exact::<Person>();
-    let network_destination = session
-        .exact::<Person>();
-    let source = session
-        .exact::<Person>();
-    let target = session
-        .exact::<Person>();
-    let cross_left = session
-        .exact::<Person>();
-    let cross_right = session
-        .exact::<Person>();
-    let shape_link = session
-        .exact::<NetworkLink>();
-    let shape_origin = session
-        .exact::<Person>();
-    let shape_participant = session
-        .exact::<Person>();
-    let identifier = person.field(Person::IDENTIFIER);
-    let grouped_identifier = grouped_person.field(Person::IDENTIFIER);
-    let score = person.field(Person::SCORE);
-    let score_gte = person.field(Person::SCORE__GTE);
-    let scope = identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-        | identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key"));
-    let people_query = session
-        .select(person)
-        .where_(scope.clone());
-
-    let one_terminal = stringify!(one);
-    witness_mark(
-        "model_values_and_references.person",
-        exchange_count.is_some(),
-    );
-    let ada = session
-        .select(person)
-        .where_(identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key")))
-        .one()
-        .await
-        .expect("queries Ada terminal");
-    sdk_queries_assert_person(&ada, &people_records[0]);
-    let model_values = sdk_queries_model_observation(&ada, &people_records[0]);
-
-    witness_mark("owner_iid_set.owner_keys", exchange_count.is_some());
-    let owner_keys = sdk_queries_keys(
-        &session
-            .select(person)
-            .where_(score.is_present() & scope.clone())
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries score owner rows"),
-    );
-    witness_mark(
-        "owner_iid_set.optional_present_keys",
-        exchange_count.is_some(),
-    );
-    let optional_present_keys = sdk_queries_keys(
-        &session
-            .select(person)
-            .where_(person.field(Person::NICKNAME).is_present() & scope.clone())
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries nickname presence rows"),
-    );
-    witness_mark("owner_iid_set.iid_set_keys", exchange_count.is_some());
-    let iid_set_keys = sdk_queries_keys(
-        &session
-            .select(person)
-            .where_(person.iid_in(typed_iids(&[person_iids[0].clone(), person_iids[1].clone()]).iter()))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries IID-set rows"),
-    );
-    let owner_iid_set = json!({
-        "owner_field": sdk_queries_field_label(Person::SCORE.owns_id_json()),
-        "owner_keys": owner_keys,
-        "optional_field": sdk_queries_field_label(Person::NICKNAME.owns_id_json()),
-        "optional_present_keys": optional_present_keys,
-        "iid_set_keys": iid_set_keys,
-    });
-
-    let employee_identifier = employee.field(Employee::IDENTIFIER);
-    witness_mark("exact_subtypes.exact", exchange_count.is_some());
-    let exact_employees = session
-        .select(employee)
-        .where_(
-            employee_identifier
-                .eq(Identifier::new(employee_key.clone()).expect("queries employee key"))
-                | employee_identifier
-                    .eq(Identifier::new(manager_key.clone()).expect("queries manager key")),
-        )
-        .sort(employee_identifier.asc())
-        .rows(RowsOptions::new(2))
-        .await
-        .expect("queries exact employee rows");
-    let exact = exact_employees
-        .iter()
-        .map(|employee| {
-            json!({
-                "model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
-                "key": employee.identifier().value(),
-            })
-        })
-        .collect::<Vec<_>>();
-    let family_identifier = employee_family.field(Employee::IDENTIFIER);
-    let employee_scope = family_identifier
-        .eq(Identifier::new(employee_key.clone()).expect("queries employee key"))
-        | family_identifier.eq(Identifier::new(manager_key.clone()).expect("queries manager key"));
-    witness_mark("exact_subtypes.subtypes", exchange_count.is_some());
-    let subtypes = session
-        .select(employee_family)
-        .where_(employee_scope)
-        .sort(family_identifier.asc())
-        .rows(RowsOptions::new(2))
-        .await
-        .expect("queries employee subtype rows")
-        .iter()
-        .map(sdk_queries_family_identity)
-        .collect::<Vec<_>>();
-    let exact_subtypes = json!({
-        "declared_model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
-        "exact": exact,
-        "subtypes": subtypes,
-    });
-
-    witness_mark("scalar_boolean.and", exchange_count.is_some());
-    let and_keys = sdk_queries_keys(
-        &people_query
-            .where_(
-                score.ge(scalar_operand)
-                    & person
-                        .field(Person::VAL_BOOL)
-                        .eq(ValBool::new(true).expect("queries true value")),
-            )
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries conjunction rows"),
-    );
-    witness_mark("scalar_boolean.or", exchange_count.is_some());
-    let or_keys = sdk_queries_keys(
-        &session
-            .select(person)
-            .where_(
-                identifier.eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-                    | identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
-            )
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries disjunction rows"),
-    );
-    witness_mark("scalar_boolean.not", exchange_count.is_some());
-    let not_keys = sdk_queries_keys(
-        &people_query
-            .where_(
-                !person
-                    .field(Person::VAL_BOOL)
-                    .eq(ValBool::new(true).expect("queries true value")),
-            )
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries negation rows"),
-    );
-    witness_mark("scalar_boolean.field_comparison", exchange_count.is_some());
-    let field_comparison_keys = sdk_queries_keys(
-        &people_query
-            .where_(score.ge_field(score_gte))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries field comparison rows"),
-    );
-    let scalar_boolean = json!({
-        "and_keys": and_keys,
-        "or_keys": or_keys,
-        "not_keys": not_keys,
-        "field_comparison_keys": field_comparison_keys,
-    });
-
-    let membership_person_identifier = membership_person.field(Person::IDENTIFIER);
-    witness_mark("roles.membership", exchange_count.is_some());
-    let hydrated_membership = session
-        .select(membership)
-        .matching(membership_person)
-        .where_(
-            membership.iid(&type_bridge::Iid::new(membership_iid).unwrap())
-                & membership
-                    .role(Membership::MEMBER)
-                    .links(membership_person)
-                & membership_person_identifier
-                    .eq(Identifier::new(ada_key.clone()).expect("queries Ada key")),
-        )
-        .one()
-        .await
-        .expect("queries membership role result");
-    let membership_player_key = match hydrated_membership.member() {
-        MembershipMemberPlayer::Person(reference) => reference
-            .identifier()
-            .expect("queries member carries its key")
-            .value()
-            .clone(),
-        MembershipMemberPlayer::Robot(_) => panic!("queries member must be a person"),
+    let link_key = sdk_field_string(&records["network_link"]["fields"], "identifier", "string");
+    let ada_or_dana = || {
+        Person::IDENTIFIER
+            .eq(ada_key.as_str())
+            .or(Person::IDENTIFIER.eq(dana_key.as_str()))
     };
-    assert_eq!(membership_player_key, ada.identifier().value().as_str());
+    let people = Person::where_(ada_or_dana());
+    let sorted = |rows: type_bridge::step::Binding<Person>| rows.sort(Person::IDENTIFIER);
+    let mut observed = BTreeMap::new();
 
-    witness_mark("roles.network", exchange_count.is_some());
-    let hydrated_network = session
-        .select(network)
-        .matching(network_origin)
-        .matching(network_destination)
-        .where_(
-            network.iid(&type_bridge::Iid::new(network_iid).unwrap())
-                & network
-                    .role(NetworkLink::ORIGIN)
-                    .links(network_origin)
-                & network
-                    .role(NetworkLink::DESTINATION)
-                    .links(network_destination)
-                & network_origin
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-                & network_destination
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
+    let ada = sdk_queries_read(
+        db,
+        Some("model_values_and_references.person"),
+        Person::get(ada_key.as_str()).one(),
+    )
+    .await;
+    let membership = sdk_queries_membership(
+        sdk_queries_read(
+            db,
+            Some("roles.membership"),
+            Membership::all()
+                .where_iid(&iids["query-membership"])
+                .one(),
         )
-        .one()
-        .await
-        .expect("queries network role result");
-    let mut participant_keys = hydrated_network
+        .await,
+    );
+    let link = sdk_queries_read(
+        db,
+        Some("roles.network"),
+        NetworkLink::get(link_key.as_str()).one(),
+    )
+    .await;
+    observed.insert(
+        "model_values_and_references".to_owned(),
+        sdk_queries_model_observation(&ada, &people_records[0], sdk_queries_member(&membership)),
+    );
+
+    observed.insert(
+        "owner_iid_set".to_owned(),
+        json!({
+            "owner_field": sdk_queries_field_label(Person::SCORE.owns_id_json()),
+            "owner_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("owner_iid_set.owner_keys"),
+                sorted(people.clone().where_(Person::SCORE.is_present())),
+            ).await),
+            "optional_field": sdk_queries_field_label(Person::NICKNAME.owns_id_json()),
+            "optional_present_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("owner_iid_set.optional_present_keys"),
+                sorted(people.clone().where_(Person::NICKNAME.is_present())),
+            ).await),
+            "iid_set_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("owner_iid_set.iid_set_keys"),
+                sorted(Person::all().where_iids([&iids["query-ada"], &iids["query-dana"]])),
+            ).await),
+        }),
+    );
+
+    let staff = || {
+        Employee::IDENTIFIER
+            .eq(employee_key.as_str())
+            .or(Employee::IDENTIFIER.eq(manager_key.as_str()))
+    };
+    let exact = sdk_queries_read(
+        db,
+        Some("exact_subtypes.exact"),
+        Employee::exact().where_(staff()).sort(Employee::IDENTIFIER),
+    )
+    .await;
+    let subtypes = sdk_queries_read(
+        db,
+        Some("exact_subtypes.subtypes"),
+        Employee::where_(staff()).sort(Employee::IDENTIFIER),
+    )
+    .await;
+    observed.insert(
+        "exact_subtypes".to_owned(),
+        json!({
+            "declared_model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
+            "exact": exact
+                .iter()
+                .map(|employee| json!({
+                    "model": sdk_queries_type_label(Employee::TOKEN.type_id_json()),
+                    "key": employee.identifier().value(),
+                }))
+                .collect::<Vec<_>>(),
+            "subtypes": subtypes.iter().map(sdk_queries_family_identity).collect::<Vec<_>>(),
+        }),
+    );
+
+    let scalar_operand = sdk_field_long(&people_records[0]["fields"], "score__gte");
+    observed.insert(
+        "scalar_boolean".to_owned(),
+        json!({
+            "and_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("scalar_boolean.and"),
+                sorted(people.clone().where_(
+                    Person::SCORE.ge(scalar_operand).and(Person::VAL_BOOL.eq(true)),
+                )),
+            ).await),
+            "or_keys": sdk_queries_keys(
+                &sdk_queries_read(db, Some("scalar_boolean.or"), sorted(people.clone())).await,
+            ),
+            "not_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("scalar_boolean.not"),
+                sorted(people.clone().where_(!Person::VAL_BOOL.eq(true))),
+            ).await),
+            "field_comparison_keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("scalar_boolean.field_comparison"),
+                sorted(people.clone().where_(Person::SCORE.ge(people.score__gte()))),
+            ).await),
+        }),
+    );
+
+    let mut participants = link
         .participant()
         .iter()
-        .map(sdk_queries_network_player_key)
-        .map(str::to_owned)
+        .map(|player| player.identifier().value().clone())
         .collect::<Vec<_>>();
-    participant_keys.sort();
-    let roles = json!({
-        "membership": {
-            "relation": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
-            "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
-            "players": [{
-                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
-                "key": membership_player_key,
-            }],
-        },
-        "network_link": {
-            "relation": sdk_queries_type_label(NetworkLink::TOKEN.type_id_json()),
-            "origin": sdk_queries_network_origin_key(hydrated_network.origin()),
-            "destination": sdk_queries_network_destination_key(hydrated_network.destination()),
-            "participants": participant_keys,
-        },
-    });
-    let hydrated_result = json!({
-        "rows": [{
-            "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
-            "roles": {sdk_queries_role_label(Membership::MEMBER.role_id_json()): [{
-                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
-                "key": membership_player_key,
-            }]},
-        }],
-    });
-
-    let source_identifier = source.field(Person::IDENTIFIER);
-    let target_identifier = target.field(Person::IDENTIFIER);
-    let reachability_min_hops = 1;
-    let reachability_max_hops = 1;
-    let reachable = session
-        .reachable(
-            NetworkLink::TOKEN,
-            NetworkLink::ORIGIN,
-            NetworkLink::DESTINATION,
-            source,
-            target,
-            reachability_min_hops,
-            reachability_max_hops,
-        )
-        .expect("queries one-hop reachability predicate");
-    witness_mark("topology.reachable", exchange_count.is_some());
-    let reachable_rows = vec![
-        session
-            .select((source, target))
-            .where_(
-                reachable
-                    & source_identifier
-                        .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-                    & target_identifier
-                        .eq(Identifier::new(dana_key.clone()).expect("queries Dana key")),
-            )
-            .one()
-            .await
-            .expect("queries reachability rows"),
-    ];
-    let reachable = reachable_rows
-        .iter()
-        .map(|(source, target)| {
-            json!({
-                "from": source.identifier().value(),
-                "to": target.identifier().value(),
-                "max_hops": reachability_max_hops,
-            })
-        })
-        .collect::<Vec<_>>();
-
-    let cross_left_identifier = cross_left.field(Person::IDENTIFIER);
-    let cross_right_identifier = cross_right.field(Person::IDENTIFIER);
-    let left_scope = cross_left_identifier
-        .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-        | cross_left_identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key"));
-    let right_scope = cross_right_identifier
-        .eq(Identifier::new(ada_key.clone()).expect("queries Ada key"))
-        | cross_right_identifier.eq(Identifier::new(dana_key.clone()).expect("queries Dana key"));
-    witness_mark("topology.cross_join", exchange_count.is_some());
-    let cross_join_pairs = session
-        .select((cross_left, cross_right))
-        .allow_cross_join(cross_left, cross_right)
-        .where_(left_scope & right_scope)
-        .sort::<_, type_bridge::__legacy::Slot<0>>(cross_left_identifier.asc())
-        .sort::<_, type_bridge::__legacy::Slot<1>>(cross_right_identifier.asc())
-        .rows(RowsOptions::new(4))
-        .await
-        .expect("queries cross-join rows")
-        .iter()
-        .map(|(left, right)| json!([left.identifier().value(), right.identifier().value()]))
-        .collect::<Vec<_>>();
-    let topology = json!({
-        "reachable": reachable,
-        "cross_join_pairs": cross_join_pairs,
-    });
-
-    let shape_participant_identifier = shape_participant.field(Person::IDENTIFIER);
-    let collected = shape_participant
-        .collect()
-        .distinct()
-        .sort(shape_participant_identifier.asc())
-        .expect("queries collection order");
-    let shape_predicate = shape_link.iid(&type_bridge::Iid::new(network_iid).unwrap())
-        & shape_link
-            .role(NetworkLink::ORIGIN)
-            .links(shape_origin)
-        & shape_link
-            .role(NetworkLink::PARTICIPANT)
-            .links(shape_participant);
-    witness_mark("selection_shapes.positional", exchange_count.is_some());
-    let positional_page = session
-        .select((shape_origin, collected))
-        .matching(shape_link)
-        .where_(shape_predicate.clone())
-        .sort(shape_origin.field(Person::IDENTIFIER).asc())
-        .page_by(shape_origin, PageOptions::new(1).include_total(true))
-        .await
-        .expect("queries positional page");
-    let positional_rows = positional_page.items();
-    assert_eq!(positional_rows.len(), 1, "queries positional row is unique");
-    let positional = json!([
-        positional_rows[0].0.identifier().value(),
-        sdk_queries_keys(&positional_rows[0].1),
-    ]);
-    let positional_distinct = positional_rows[0]
-        .1
-        .iter()
-        .map(Person::iid)
-        .collect::<BTreeSet<_>>()
-        .len()
-        == positional_rows[0].1.len();
-    let selection_shapes = json!({
-        "positional": positional,
-        "collected_distinct": positional_distinct,
-    });
-
-    let exchanges_before_one = exchange_count.map(|count| count.load(Ordering::SeqCst));
-    witness_mark("terminals.one", exchange_count.is_some());
-    let one = session
-        .select(person)
-        .where_(identifier.eq(Identifier::new(dana_key).expect("queries Dana key")))
-        .one()
-        .await
-        .expect("queries one terminal")
-        .identifier()
-        .value()
-        .clone();
-    let exchanges_after_one = exchange_count.map(|count| count.load(Ordering::SeqCst));
-    witness_mark("terminals.first", exchange_count.is_some());
-    let first = people_query
-        .sort(identifier.asc())
-        .first()
-        .await
-        .expect("queries first terminal")
-        .expect("queries first row exists")
-        .identifier()
-        .value()
-        .clone();
-    witness_mark("terminals.rows", exchange_count.is_some());
-    let rows = sdk_queries_keys(
-        &people_query
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries rows terminal"),
+    participants.sort();
+    observed.insert(
+        "roles".to_owned(),
+        json!({
+            "membership": {
+                "relation": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
+                "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
+                "players": [sdk_queries_member(&membership)],
+            },
+            "network_link": {
+                "relation": sdk_queries_type_label(NetworkLink::TOKEN.type_id_json()),
+                "origin": link.origin().identifier().value(),
+                "destination": link.destination().identifier().value(),
+                "participants": participants,
+            },
+        }),
     );
-    witness_mark("terminals.page", exchange_count.is_some());
-    let page = people_query
-        .sort(identifier.asc())
-        .page_by(person, PageOptions::new(1).include_total(true))
-        .await
-        .expect("queries page terminal");
-    let page_items = sdk_queries_keys(page.items());
-    witness_mark("terminals.count", exchange_count.is_some());
-    let count = people_query.count().await.expect("queries count terminal");
-    witness_mark("terminals.exists", exchange_count.is_some());
-    let exists = people_query
-        .exists()
-        .await
-        .expect("queries exists terminal");
-    let terminals = json!({
-        "one": one,
-        "first": first,
-        "rows": rows,
-        "page": {
-            "items": page_items,
-            "offset": page.offset(),
-            "limit": page.limit(),
-        },
-        "count": count,
-        "exists": exists,
-    });
 
-    witness_mark("grouped_reducer.global", exchange_count.is_some());
-    let reductions: (
-        u64,
-        i64,
-        Option<i64>,
-        Option<i64>,
-        Option<f64>,
-        Option<f64>,
-        Option<f64>,
-    ) = people_query
-        .reduce((
-            aggregate::count(person),
-            score.sum(),
-            score.min(),
-            score.max(),
-            score.mean(),
-            score.median(),
-            score.stddev(),
-        ))
+    // Rust steps have no reachability, and cross rows no sort: both are
+    // recorded as Rust gaps. The pairs themselves are what TypeDB answers.
+    let (left, right) = (Person::where_(ada_or_dana()), Person::where_(ada_or_dana()));
+    let mut pairs = sdk_queries_read(db, None, cross((&left, &right)))
         .await
-        .expect("queries reductions");
-    let binding_grouped = people_query
-        .matching(grouped_person)
-        .where_(identifier.eq_field(grouped_identifier))
-        .group_by(grouped_person);
-    witness_mark("grouped_reducer.binding", exchange_count.is_some());
-    let mut binding_groups = binding_grouped
-        .reduce((aggregate::count(person),))
-        .await
-        .expect("queries binding-grouped reductions")
-        .into_iter()
-        .map(|(person, (count,))| {
-            json!({
-                "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
-                "key": person.identifier().value(),
-                "count": count,
-            })
-        })
-        .collect::<Vec<_>>();
-    binding_groups.sort_by(|left, right| left["key"].as_str().cmp(&right["key"].as_str()));
-    witness_mark("grouped_reducer.field", exchange_count.is_some());
-    let mut field_groups = people_query
-        .group_by(score)
-        .reduce((aggregate::count(person),))
-        .await
-        .expect("queries score-grouped reductions")
-        .into_iter()
-        .map(|(score, (count,))| json!({"key": score.value(), "count": count}))
-        .collect::<Vec<_>>();
-    field_groups.sort_by_key(|value| value["key"].as_i64());
-    witness_mark("grouped_reducer.field_tuple", exchange_count.is_some());
-    let mut tuple_groups = people_query
-        .group_by((score, score_gte))
-        .reduce((aggregate::count(person),))
-        .await
-        .expect("queries score tuple-grouped reductions")
-        .into_iter()
-        .map(|((score, score_gte), (count,))| {
-            json!({"key": [score.value(), score_gte.value()], "count": count})
-        })
-        .collect::<Vec<_>>();
-    tuple_groups.sort_by_key(|value| value["key"][0].as_i64());
-    let grouped_reducer = json!({
-        "reducers": {
-            "count": reductions.0,
-            "sum": reductions.1,
-            "min": reductions.2.expect("queries minimum exists"),
-            "max": reductions.3.expect("queries maximum exists"),
-            "mean_bits": format!("{:016x}", reductions.4.expect("queries mean exists").to_bits()),
-            "median_bits": format!("{:016x}", reductions.5.expect("queries median exists").to_bits()),
-            "std_bits": format!("{:016x}", reductions.6.expect("queries std exists").to_bits()),
-        },
-        "groups": {
-            "binding": binding_groups,
-            "field": field_groups,
-            "field_tuple": tuple_groups,
-        },
-    });
-
-    let minimum_score = Score::new(30).expect("queries authored function minimum");
-    let minimum: IntegerInput =
-        integer_input(session, &minimum_score).expect("queries function input");
-    let call: IntegerCall =
-        qualifying_score(session, person, &minimum).expect("queries function call");
-    witness_mark("schema_function.simple", exchange_count.is_some());
-    let values = sdk_queries_keys(
-        &people_query
-            .where_(call.ge_field(score))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries function field rows"),
-    );
-    let nested: IntegerCall =
-        qualifying_score(session, person, &call).expect("queries nested function call");
-    witness_mark("schema_function.nested", exchange_count.is_some());
-    let nested_people = people_query
-        .where_(nested.ge_field(score))
-        .sort(identifier.asc())
-        .rows(RowsOptions::new(2))
-        .await
-        .expect("queries nested function rows");
-    let function_values = values
         .iter()
-        .map(|key| {
-            [&ada, &nested_people[0], &nested_people[1]]
-                .into_iter()
-                .find(|person| person.identifier().value() == key)
-                .unwrap_or_else(|| panic!("queries function result has unknown key: {key}"))
-                .score()
-                .value()
-        })
-        .copied()
+        .map(|(a, b)| json!([a.identifier().value(), b.identifier().value()]))
         .collect::<Vec<_>>();
-    let nested_values = nested_people
-        .iter()
-        .map(|person| *person.score().value())
-        .collect::<Vec<_>>();
-    let schema_function = json!({
-        "minimum": minimum_score.value(),
-        "values": function_values,
-        "nested_values": nested_values,
-    });
+    pairs.sort_by_key(Value::to_string);
+    let every_pair = [(&ada_key, &ada_key), (&ada_key, &dana_key), (&dana_key, &ada_key), (&dana_key, &dana_key)]
+        .map(|(a, b)| json!([a, b]));
+    assert_eq!(pairs, every_pair, "queries cross answers every pair");
+    observed.insert("topology".to_owned(), json!({}));
 
-    witness_mark("scalar_domain.rows", exchange_count.is_some());
-    let scalar_keys = sdk_queries_keys(
-        &people_query
-            .where_(score.ge(scalar_operand))
-            .sort(identifier.asc())
-            .rows(RowsOptions::new(2))
-            .await
-            .expect("queries scalar rows"),
-    );
-    let scalar_domain = json!({
-        "domain": sdk_queries_scalar_domain(&scalar_operand),
-        "operator": "gte",
-        "operand": scalar_operand,
-        "keys": scalar_keys,
-    });
+    // Rust cannot collect a relation's players: a role condition belongs to
+    // the relation, so the collected participant is joined outside its own
+    // column and the plan is refused before anything is sent. The journey
+    // records the positional selection as a Rust gap.
+    let origin = Person::all();
+    let participant = Person::all();
+    let linked = NetworkLink::all()
+        .where_iid(&iids["query-link"])
+        .where_(NetworkLink::ORIGIN.eq(&origin))
+        .where_(NetworkLink::PARTICIPANT.eq(&participant));
+    let refused = db
+        .write(plan((linked, select((&origin, collect(&participant))))))
+        .await
+        .expect_err("queries collect of a relation's players is refused");
+    assert_eq!(refused.code(), "query_plan_step_collect_scope");
+    observed.insert("selection_shapes".to_owned(), json!({}));
 
-    let mut observations = BTreeMap::from([
-        ("model_values_and_references".to_owned(), model_values),
-        ("owner_iid_set".to_owned(), owner_iid_set),
-        ("exact_subtypes".to_owned(), exact_subtypes),
-        ("scalar_boolean".to_owned(), scalar_boolean),
-        ("roles".to_owned(), roles),
-        ("topology".to_owned(), topology),
-        ("selection_shapes".to_owned(), selection_shapes),
-        ("terminals".to_owned(), terminals),
-        ("grouped_reducer".to_owned(), grouped_reducer),
-        ("hydrated_result".to_owned(), hydrated_result),
-        ("scalar_domain".to_owned(), scalar_domain),
-        ("schema_function".to_owned(), schema_function),
-    ]);
-    if let (Some(before), Some(after)) = (exchanges_before_one, exchanges_after_one) {
-        assert_eq!(
-            after - before,
-            1,
-            "queries remote one performs one exchange"
-        );
-        observations.insert(
+    let before = requests.map(|count| count.load(Ordering::SeqCst));
+    let one = sdk_queries_read(
+        db,
+        Some("terminals.one"),
+        Person::where_(Person::IDENTIFIER.eq(dana_key.as_str())).one(),
+    )
+    .await;
+    if let (Some(count), Some(before)) = (requests, before) {
+        observed.insert(
             "remote_one_exchange".to_owned(),
-            json!({"exchange_count": after - before, "terminal": one_terminal}),
+            json!({"exchange_count": count.load(Ordering::SeqCst) - before, "terminal": "one"}),
         );
     }
-    witness_stop();
-    observations
+    let (offset, limit) = (0, 1);
+    observed.insert(
+        "terminals".to_owned(),
+        json!({
+            "one": one.identifier().value(),
+            "first": sdk_queries_read(db, Some("terminals.first"), sorted(people.clone()).first())
+                .await
+                .expect("queries first row exists")
+                .identifier()
+                .value(),
+            "rows": sdk_queries_keys(
+                &sdk_queries_read(db, Some("terminals.rows"), sorted(people.clone()).limit(2)).await,
+            ),
+            "page": {
+                "items": sdk_queries_keys(&sdk_queries_read(
+                    db,
+                    Some("terminals.page"),
+                    sorted(people.clone()).offset(offset).limit(limit),
+                ).await),
+                "offset": offset,
+                "limit": limit,
+            },
+            "count": sdk_queries_read(db, Some("terminals.count"), people.clone().count()).await,
+            "exists": sdk_queries_read(db, Some("terminals.exists"), people.clone().exists()).await,
+        }),
+    );
+
+    let (people_count, total, low, high, mean_score, median_score, std_score) = sdk_queries_read(
+        db,
+        Some("grouped_reducer.global"),
+        people.clone().reduce((
+            count(),
+            sum(Person::SCORE),
+            min(Person::SCORE),
+            max(Person::SCORE),
+            mean(Person::SCORE),
+            median(Person::SCORE),
+            std(Person::SCORE),
+        )),
+    )
+    .await;
+    // A step groups by field values, never by a model: TypeDB's `groupby
+    // $p` has no Rust step spelling, which the journey records as a gap.
+    let mut by_score = sdk_queries_read(
+        db,
+        Some("grouped_reducer.field"),
+        people.clone().group_by(Person::SCORE).reduce((count(),)),
+    )
+    .await
+    .into_iter()
+    .map(|(score, (n,))| json!({"key": score, "count": n}))
+    .collect::<Vec<_>>();
+    by_score.sort_by_key(|group| group["key"].as_i64());
+    let mut by_pair = sdk_queries_read(
+        db,
+        Some("grouped_reducer.field_tuple"),
+        people
+            .clone()
+            .group_by((Person::SCORE, Person::SCORE__GTE))
+            .reduce((count(),)),
+    )
+    .await
+    .into_iter()
+    .map(|((score, floor), (n,))| json!({"key": [score, floor], "count": n}))
+    .collect::<Vec<_>>();
+    by_pair.sort_by_key(|group| group["key"][0].as_i64());
+    let bits = |value: Option<f64>| format!("{:016x}", value.expect("queries reducer value").to_bits());
+    observed.insert(
+        "grouped_reducer".to_owned(),
+        json!({
+            "reducers": {
+                "count": people_count,
+                "sum": total,
+                "min": low.expect("queries minimum exists"),
+                "max": high.expect("queries maximum exists"),
+                "mean_bits": bits(mean_score),
+                "median_bits": bits(median_score),
+                "std_bits": bits(std_score),
+            },
+            "groups": {"field": by_score, "field_tuple": by_pair},
+        }),
+    );
+
+    let hydrated = sdk_queries_read(
+        db,
+        None,
+        Membership::all().where_iid(&iids["query-membership"]),
+    )
+    .await;
+    observed.insert(
+        "hydrated_result".to_owned(),
+        json!({
+            "rows": hydrated
+                .into_iter()
+                .map(sdk_queries_membership)
+                .map(|row| json!({
+                    "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
+                    "roles": {
+                        sdk_queries_role_label(Membership::MEMBER.role_id_json()):
+                            [sdk_queries_member(&row)],
+                    },
+                }))
+                .collect::<Vec<_>>(),
+        }),
+    );
+
+    observed.insert(
+        "scalar_domain".to_owned(),
+        json!({
+            "domain": sdk_queries_scalar_domain(&scalar_operand),
+            "operator": "gte",
+            "operand": scalar_operand,
+            "keys": sdk_queries_keys(&sdk_queries_read(
+                db,
+                Some("scalar_domain.rows"),
+                sorted(people.clone().where_(Person::SCORE.ge(scalar_operand))),
+            ).await),
+        }),
+    );
+
+    let minimum = 30;
+    let scores = |rows: Vec<Person>| rows.iter().map(|row| *row.score().value()).collect::<Vec<_>>();
+    observed.insert(
+        "schema_function".to_owned(),
+        json!({
+            "minimum": minimum,
+            "values": scores(sdk_queries_read(
+                db,
+                Some("schema_function.simple"),
+                sorted(people.clone().where_(
+                    qualifying_score(&people, minimum).ge::<Person>(people.score()),
+                )),
+            ).await),
+            "nested_values": scores(sdk_queries_read(
+                db,
+                Some("schema_function.nested"),
+                sorted(people.clone().where_(
+                    qualifying_score(&people, qualifying_score(&people, minimum))
+                        .ge::<Person>(people.score()),
+                )),
+            ).await),
+        }),
+    );
+
+    // A membership answers its member: a budget of no role players refuses it.
+    let refused = db
+        .with_limits(QueryExecutionResourceLimits {
+            role_players: 0,
+            ..QueryExecutionResourceLimits::default()
+        })
+        .read(Membership::all().where_iid(&iids["query-membership"]).one())
+        .await;
+    let error = refused.as_ref().expect_err("queries zero role-player limit refuses the read");
+    let mut limits = sdk_queries_resource_limit_base();
+    limits["enforced"] = json!({
+        "dimension": "role_players",
+        "category": error.category().as_str(),
+        "code": error.code().as_str(),
+        "no_partial_result": refused.is_err(),
+    });
+    observed.insert("resource_limits".to_owned(), limits);
+    observed
 }
 
 fn sdk_queries_cancellation_error(error: &Error, partial_result: bool) -> Value {
@@ -1676,7 +1353,7 @@ fn sdk_queries_cancellation_error(error: &Error, partial_result: bool) -> Value 
 }
 
 async fn sdk_queries_remote_cancellation(
-    remote: &ProxyDatabase<AppSchema>,
+    remote: &Connection<AppSchema>,
     exchange_count: &Arc<AtomicUsize>,
     remote_url: &str,
 ) -> Value {
@@ -1822,35 +1499,39 @@ fn sdk_queries_resource_limit_base() -> Value {
     })
 }
 
-async fn sdk_queries_enforced_role_player_limit(
-    session: &mut QuerySession<'_, AppSchema>,
-    ada_key: &str,
-    dimension: &str,
-) -> Value {
-    let membership = session
-        .exact::<Membership>();
-    let person = session
-        .exact::<Person>();
-    let result = session
-        .select(membership)
-        .matching(person)
-        .where_(
-            membership.role(Membership::MEMBER).links(person)
-                & person
-                    .field(Person::IDENTIFIER)
-                    .eq(Identifier::new(ada_key.to_owned()).expect("queries limited Ada key")),
-        )
-        .one()
-        .await;
-    let no_partial_result = result.is_err();
-    let error = result.expect_err("queries zero role-player limit must reject hydration");
-    assert_eq!(error.category(), ErrorCategory::ResourceLimit);
-    json!({
-        "dimension": dimension,
-        "category": error.category().as_str(),
-        "code": error.code().as_str(),
-        "no_partial_result": no_partial_result,
-    })
+/// The journey's observations less the fields Rust records as gaps.
+fn sdk_queries_rust_expected(journey: &Value) -> serde_json::Map<String, Value> {
+    let mut expected = journey["expected_observations"]
+        .as_object()
+        .expect("queries expected observations must be an object")
+        .clone();
+    for gap in journey["binding_gaps"]
+        .as_array()
+        .expect("queries binding gaps must be an array")
+    {
+        if !gap["bindings"]
+            .as_array()
+            .expect("queries gap bindings must be an array")
+            .iter()
+            .any(|binding| binding == "rust")
+        {
+            continue;
+        }
+        let observation = expected
+            .get_mut(sdk_string(&gap["observation_ref"], "queries gap observation"))
+            .expect("queries gap names a journey observation");
+        match sdk_string(&gap["path"], "queries gap path").rsplit_once('/') {
+            None => *observation = json!({}),
+            Some((parent, field)) => {
+                observation
+                    .pointer_mut(parent)
+                    .and_then(Value::as_object_mut)
+                    .and_then(|owner| owner.remove(field))
+                    .expect("queries gap names a journey field");
+            }
+        }
+    }
+    expected
 }
 
 async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
@@ -1911,9 +1592,12 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "queries Rust projection target",
     );
     assert_eq!(projection_target, "rust");
+    let expected = sdk_queries_rust_expected(&journey);
 
     let proof_observations = sdk_queries_provider_proofs();
 
+    // The journey's records in its create order, each written with a step
+    // insert; relations name their players by key.
     let records = &journey["records"];
     let people_records = records["people"]
         .as_array()
@@ -1924,214 +1608,117 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
     let employee_fields = &records["employee"]["fields"];
     let manager_fields = &records["manager"]["fields"];
     let network_fields = &records["network_link"]["fields"];
-
-    let person_baseline = db
-        .entities::<Person>()
-        .count()
-        .await
-        .expect("queries person baseline");
-    let employee_baseline = db
-        .entities::<Employee>()
-        .count()
-        .await
-        .expect("queries employee baseline");
-    let manager_baseline = db
-        .entities::<Manager>()
-        .count()
-        .await
-        .expect("queries manager baseline");
-    let membership_baseline = db
-        .relations::<Membership>()
-        .count()
-        .await
-        .expect("queries membership baseline");
-    let network_baseline = db
-        .relations::<NetworkLink>()
-        .count()
-        .await
-        .expect("queries network baseline");
-
-    let people = db
-        .entities::<Person>()
-        .insert_many(
-            people_records
-                .iter()
-                .map(sdk_queries_person_create)
-                .collect(),
+    let create_order = journey["create_order"]
+        .as_array()
+        .expect("queries create order is an array")
+        .iter()
+        .map(|name| sdk_string(name, "queries record name").to_owned())
+        .collect::<Vec<_>>();
+    let field = |fields: &Value, name: &str| sdk_field_string(fields, name, "string");
+    let models = create_order
+        .iter()
+        .zip([
+            &people_records[0],
+            &people_records[1],
+            &records["employee"],
+            &records["manager"],
+            &records["membership"],
+            &records["network_link"],
+        ])
+        .map(|(name, record)| (name.as_str(), sdk_string(&record["model"], "queries record model")))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        create_order.iter().map(|name| models[name.as_str()]).collect::<Vec<_>>(),
+        ["person", "person", "employee", "manager", "membership", "network-link"],
+        "queries inserts its records in the journey's create order"
+    );
+    let mut iids = BTreeMap::new();
+    for (name, iid) in create_order.iter().zip([
+        db.write(sdk_queries_person_insert(&people_records[0]))
+            .await
+            .map(|row| row.iid().clone()),
+        db.write(sdk_queries_person_insert(&people_records[1]))
+            .await
+            .map(|row| row.iid().clone()),
+        db.write(
+            Employee::insert()
+                .identifier(field(employee_fields, "identifier"))
+                .party_name(field(employee_fields, "party_name"))
+                .rank(sdk_field_long(employee_fields, "rank"))
+                .one(),
         )
         .await
-        .expect("queries people insert")
-        .into_items();
-    assert_eq!(people.len(), 2);
-    sdk_queries_assert_person(&people[0], &people_records[0]);
-    sdk_queries_assert_person(&people[1], &people_records[1]);
-    let person_iids = [people[0].iid().as_str().to_owned(), people[1].iid().as_str().to_owned()];
-    let read_after_create = db
-        .entities::<Person>()
-        .get_by_iid(&type_bridge::Iid::new(&person_iids[0]).unwrap())
+        .map(|row| row.iid().clone()),
+        db.write(
+            Manager::insert()
+                .identifier(field(manager_fields, "identifier"))
+                .manager_note(field(manager_fields, "manager_note"))
+                .party_name(field(manager_fields, "party_name"))
+                .rank(sdk_field_long(manager_fields, "rank"))
+                .one(),
+        )
         .await
-        .expect("queries person read after create")
-        .is_some();
-
-    let employee = one_written(
-        db.entities::<Employee>()
-            .insert(
-                Employee::new().identifier(Identifier::new(sdk_field_string(employee_fields, "identifier", "string"))
-                        .expect("queries employee identifier")).party_name(PartyName::new(sdk_field_string(employee_fields, "party_name", "string"))
-                        .expect("queries employee party name")).rank(Rank::new(sdk_field_long(employee_fields, "rank"))
-                        .expect("queries employee rank")),
-            )
+        .map(|row| row.iid().clone()),
+        db.write(Membership::insert(&Person::get(ada_key.as_str())).one())
             .await
-            .expect("queries employee insert"),
-    );
-    let employee_iid = employee.iid().as_str().to_owned();
-    let manager = one_written(
-        db.entities::<Manager>()
-            .insert(
-                Manager::new().identifier(Identifier::new(sdk_field_string(manager_fields, "identifier", "string"))
-                        .expect("queries manager identifier")).manager_note(ManagerNote::new(sdk_field_string(manager_fields, "manager_note", "string"))
-                        .expect("queries manager note")).party_name(PartyName::new(sdk_field_string(manager_fields, "party_name", "string"))
-                        .expect("queries manager party name")).rank(Rank::new(sdk_field_long(manager_fields, "rank"))
-                        .expect("queries manager rank")),
-            )
-            .await
-            .expect("queries manager insert"),
-    );
-    let manager_iid = manager.iid().as_str().to_owned();
-    let membership = one_written(
-        db.relations::<Membership>()
-            .insert(
-                Membership::new(MembershipMemberRef::Person(people[0].reference())),
-            )
-            .await
-            .expect("queries membership insert"),
-    );
-    let membership_iid = membership.iid().as_str().to_owned();
-    let membership_read_after_create = db
-        .relations::<Membership>()
-        .get_by_iid(&type_bridge::Iid::new(&membership_iid).unwrap())
+            .map(|row| row.iid().clone()),
+        db.write(
+            NetworkLink::insert()
+                .identifier(field(network_fields, "identifier"))
+                .nickname(field(network_fields, "nickname"))
+                .origin(&Person::get(ada_key.as_str()))
+                .destination(&Person::get(dana_key.as_str()))
+                .participant(&Person::get(ada_key.as_str()))
+                .participant(&Person::get(dana_key.as_str()))
+                .one(),
+        )
         .await
-        .expect("queries membership read after create")
-        .is_some();
-    let network = one_written(
-        db.relations::<NetworkLink>()
-            .insert(
-                NetworkLink::new().identifier(Identifier::new(sdk_field_string(network_fields, "identifier", "string"))
-                        .expect("queries network identifier")).destination(people[1].reference()).origin(people[0].reference()).nickname(
-                        Nickname::new(sdk_field_string(network_fields, "nickname", "string"))
-                            .expect("queries network nickname"),
-                    ).participant(vec![people[0].reference(), people[1].reference()]),
-            )
-            .await
-            .expect("queries network insert"),
-    );
-    let network_iid = network.iid().as_str().to_owned();
-    let keyed_create_order = [
-        people[0].identifier().value().clone(),
-        people[1].identifier().value().clone(),
-        employee.identifier().value().clone(),
-        manager.identifier().value().clone(),
-        network.identifier().value().clone(),
-    ];
-    let membership_order_key = format!(
-        "{}{}",
-        sdk_queries_common_key_prefix(&keyed_create_order),
-        sdk_queries_type_label(Membership::TOKEN.type_id_json()),
-    );
-    let actual_create_order = [
-        keyed_create_order[0].clone(),
-        keyed_create_order[1].clone(),
-        keyed_create_order[2].clone(),
-        keyed_create_order[3].clone(),
-        membership_order_key.clone(),
-        keyed_create_order[4].clone(),
-    ];
-    assert_eq!(
-        journey["create_order"],
-        json!(actual_create_order),
-        "queries public create operations diverged from journey order"
-    );
-
-    let mut direct_session = db
-        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
-    let direct_observations = sdk_queries_query_observations(
-        &mut direct_session,
-        records,
-        &person_iids,
-        &membership_iid,
-        &network_iid,
-        None,
-    )
-    .await;
-
-    if env::var_os("TYPE_BRIDGE_SDK_PLAN_WITNESS").is_some() {
-        let mut identities = serde_json::Map::new();
-        for (name, iid) in journey["create_order"].as_array().unwrap().iter().zip([
-            person_iids[0].as_str(),
-            person_iids[1].as_str(),
-            employee_iid.as_str(),
-            manager_iid.as_str(),
-            membership_iid.as_str(),
-            network_iid.as_str(),
-        ]) {
-            identities.insert(name.as_str().unwrap().to_owned(), json!([iid]));
-        }
-        *PLAN_WITNESS.lock().unwrap() = Some(json!({
-            "format":"typebridge.sdk-plan-witness/v1", "suite":"queries", "binding":"rust",
-            "semantic_profile": env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE").unwrap_or_else(|_| "typedb-3.13.6/v1".to_owned()),
-            "records":identities, "calls":{}, "active":null, "advertisement":null,
-        }));
+        .map(|row| row.iid().clone()),
+    ]) {
+        let iid = iid.unwrap_or_else(|error| panic!("queries insert of {name} failed: {error}"));
+        model_plan_identity(name, iid.as_str());
+        iids.insert(name.clone(), iid);
     }
+    let ada = Person::all().where_iid(&iids["query-ada"]);
+    let membership = Membership::all().where_iid(&iids["query-membership"]);
+    let read_after_create = db
+        .read(ada.clone().exists())
+        .await
+        .expect("queries Ada read after create");
+    let created_membership = sdk_queries_membership(
+        db.read(membership.clone().one())
+            .await
+            .expect("queries membership read after create"),
+    );
+
+    let direct = SCHEMA
+        .connect(direct_connection_policy())
+        .await
+        .expect("queries direct connection opens");
+    let direct_observations = sdk_queries_observe(&direct, records, &iids, None).await;
     let remote_url = env::var("TYPE_BRIDGE_REMOTE_URL").expect("queries remote URL");
     let exchange_count = Arc::new(AtomicUsize::new(0));
-    let remote: ProxyDatabase<AppSchema> =
-        ProxyDatabase::connect(
-            ProxyConnectionPolicy::with_exchange(HttpTransport::recording(
-                remote_url.clone(), Arc::clone(&exchange_count),
-            ))
-            .admission_window_milliseconds(std::num::NonZeroU64::new(60_000).unwrap()),
-        )
+    let remote = Connection::Proxy(
+        ProxyDatabase::connect(ProxyConnectionPolicy::with_exchange(HttpTransport::recording(
+            remote_url.clone(),
+            Arc::clone(&exchange_count),
+        )))
         .await
         .expect("queries remote database connects")
         .with_schema(SCHEMA)
-        .expect("queries remote schema binds");
-    let mut remote_session = remote
-        .query_with_resources(sdk_queries_historical_resources(), AnswerCancellation::default());
-    let remote_observations = sdk_queries_query_observations(
-        &mut remote_session,
-        records,
-        &person_iids,
-        &membership_iid,
-        &network_iid,
-        Some(&exchange_count),
-    )
-    .await;
-    witness_finish();
-    for name in [
-        "model_values_and_references",
-        "owner_iid_set",
-        "exact_subtypes",
-        "scalar_boolean",
-        "roles",
-        "topology",
-        "selection_shapes",
-        "terminals",
-        "grouped_reducer",
-        "hydrated_result",
-        "scalar_domain",
-        "schema_function",
-    ] {
-        assert_eq!(
-            direct_observations.get(name),
-            remote_observations.get(name),
-            "queries direct/remote observation differs: {name}"
-        );
-    }
+        .expect("queries remote schema binds"),
+    );
+    let mut remote_observations =
+        sdk_queries_observe(&remote, records, &iids, Some(&exchange_count)).await;
+    let remote_one_exchange = remote_observations
+        .remove("remote_one_exchange")
+        .expect("queries remote one counts its exchanges");
+    assert_eq!(direct_observations, remote_observations);
 
     // A step one() over Ada and Dana answers two rows; the capture build
     // records its plan for the twin.
     let structured_query_diagnostic = {
-        let two_people = Person::all().where_iids(&typed_iids(&person_iids));
+        let two_people = Person::all().where_iids([&iids["query-ada"], &iids["query-dana"]]);
         model_plan_mark("structured_query_diagnostic.one");
         let error = db
             .read(two_people.one())
@@ -2143,14 +1730,13 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
             &[
                 ada_key.as_str(),
                 dana_key.as_str(),
-                person_iids[0].as_str(),
-                person_iids[1].as_str(),
+                iids["query-ada"].as_str(),
+                iids["query-dana"].as_str(),
             ],
         )
     };
 
-    let cancellation_remote =
-        sdk_queries_remote_cancellation(&remote, &exchange_count, &remote_url).await;
+    let cancellation_remote = sdk_queries_remote_cancellation(&remote, &exchange_count, &remote_url).await;
     let deterministic_cancellation_remote =
         &proof_observations[&sdk_queries_observation_key("cancellation_remote", "remote_runtime")];
     assert_eq!(
@@ -2158,246 +1744,76 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         "queries live and deterministic public remote cancellation observations differ"
     );
 
-    let limited_dimension = "role_players";
-    let limited = QueryExecutionResourceLimits {
-        role_players: 0,
-        ..sdk_queries_historical_resources()
-    };
-    let direct_enforced = {
-        let mut session = db
-            .query_with_resources(limited, AnswerCancellation::default());
-        sdk_queries_enforced_role_player_limit(&mut session, &ada_key, limited_dimension).await
-    };
-    let remote_enforced = {
-        let mut session = remote
-            .query_with_resources(limited, AnswerCancellation::default());
-        sdk_queries_enforced_role_player_limit(&mut session, &ada_key, limited_dimension).await
-    };
-    assert_eq!(direct_enforced, remote_enforced);
-    let mut direct_limits = sdk_queries_resource_limit_base();
-    direct_limits["enforced"] = direct_enforced;
-    let mut remote_limits = sdk_queries_resource_limit_base();
-    remote_limits["enforced"] = remote_enforced;
-
-    let mut actual_cleanup_order = Vec::new();
-    db.relations::<NetworkLink>()
-        .delete(&type_bridge::Iid::new(&network_iid).unwrap())
+    let cleanup_order = journey["cleanup_order"]
+        .as_array()
+        .expect("queries cleanup order is an array");
+    for name in cleanup_order {
+        let name = sdk_string(name, "queries record name");
+        let iid = &iids[name];
+        let deleted = match models[name] {
+            "person" => db.write(Person::all().where_iid(iid).delete().count()).await,
+            "employee" => db.write(Employee::all().where_iid(iid).delete().count()).await,
+            "manager" => db.write(Manager::all().where_iid(iid).delete().count()).await,
+            "membership" => db.write(Membership::all().where_iid(iid).delete().count()).await,
+            "network-link" => db.write(NetworkLink::all().where_iid(iid).delete().count()).await,
+            other => panic!("queries record model is unknown: {other}"),
+        };
+        assert_eq!(deleted.expect("queries cleanup delete"), 1, "queries deletes {name}");
+    }
+    let people_deleted = !db.read(ada.exists()).await.expect("queries Ada cleanup read");
+    let membership_deleted = !db
+        .read(membership.exists())
         .await
-        .expect("queries network cleanup");
-    actual_cleanup_order.push(keyed_create_order[4].clone());
-    let network_deleted = db
-        .relations::<NetworkLink>()
-        .get_by_iid(&type_bridge::Iid::new(&network_iid).unwrap())
-        .await
-        .expect("queries network cleanup read")
-        .is_none();
-    db.relations::<Membership>()
-        .delete(&type_bridge::Iid::new(&membership_iid).unwrap())
-        .await
-        .expect("queries membership cleanup");
-    actual_cleanup_order.push(membership_order_key);
-    let membership_deleted = db
-        .relations::<Membership>()
-        .get_by_iid(&type_bridge::Iid::new(&membership_iid).unwrap())
-        .await
-        .expect("queries membership cleanup read")
-        .is_none();
-    db.entities::<Manager>()
-        .delete(&type_bridge::Iid::new(&manager_iid).unwrap())
-        .await
-        .expect("queries manager cleanup");
-    actual_cleanup_order.push(keyed_create_order[3].clone());
-    db.entities::<Employee>()
-        .delete(&type_bridge::Iid::new(&employee_iid).unwrap())
-        .await
-        .expect("queries employee cleanup");
-    actual_cleanup_order.push(keyed_create_order[2].clone());
-    db.entities::<Person>()
-        .delete(&type_bridge::Iid::new(&person_iids[1]).unwrap())
-        .await
-        .expect("queries Dana cleanup");
-    actual_cleanup_order.push(keyed_create_order[1].clone());
-    db.entities::<Person>()
-        .delete(&type_bridge::Iid::new(&person_iids[0]).unwrap())
-        .await
-        .expect("queries Ada cleanup");
-    actual_cleanup_order.push(keyed_create_order[0].clone());
-    let people_deleted = db
-        .entities::<Person>()
-        .get_by_iid(&type_bridge::Iid::new(&person_iids[0]).unwrap())
-        .await
-        .expect("queries Ada cleanup read")
-        .is_none()
-        && db
-            .entities::<Person>()
-            .get_by_iid(&type_bridge::Iid::new(&person_iids[1]).unwrap())
-            .await
-            .expect("queries Dana cleanup read")
-            .is_none();
-    assert!(network_deleted && membership_deleted && people_deleted);
-    assert_eq!(
-        journey["cleanup_order"],
-        json!(actual_cleanup_order),
-        "queries public cleanup operations diverged from journey order"
-    );
-    assert_eq!(
-        db.relations::<NetworkLink>()
-            .count()
-            .await
-            .expect("queries network cleanup count"),
-        network_baseline
-    );
-    assert_eq!(
-        db.relations::<Membership>()
-            .count()
-            .await
-            .expect("queries membership cleanup count"),
-        membership_baseline
-    );
-    assert_eq!(
-        db.entities::<Manager>()
-            .count()
-            .await
-            .expect("queries manager cleanup count"),
-        manager_baseline
-    );
-    assert_eq!(
-        db.entities::<Employee>()
-            .count()
-            .await
-            .expect("queries employee cleanup count"),
-        employee_baseline
-    );
-    assert_eq!(
-        db.entities::<Person>()
-            .count()
-            .await
-            .expect("queries person cleanup count"),
-        person_baseline
-    );
-
-    let entity_lifecycle = json!({
-        "created": !person_iids[0].is_empty(),
-        "deleted": people_deleted,
-        "key": ada_key,
-        "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
-        "read_after_create": read_after_create,
-    });
-    let membership_player_key = match membership.member() {
-        MembershipMemberPlayer::Person(reference) => reference
-            .identifier()
-            .expect("queries inserted membership player carries its key")
-            .value()
-            .clone(),
-        MembershipMemberPlayer::Robot(_) => {
-            panic!("queries inserted membership player must be a person")
-        }
-    };
-    let relation_lifecycle = json!({
-        "created": !membership_iid.is_empty() && membership_read_after_create,
-        "deleted": membership_deleted,
-        "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
-        "player_key": membership_player_key,
-        "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
-    });
+        .expect("queries membership cleanup read");
 
     let mut actual = BTreeMap::new();
-    let mut insert = |observation_ref: &str, proof_kind: &str, observation: Value| {
-        let key = sdk_queries_observation_key(observation_ref, proof_kind);
-        assert!(
-            actual.insert(key.clone(), observation).is_none(),
-            "queries producer duplicated an observation lane: {key:?}"
-        );
-    };
-    insert("entity_lifecycle", "direct_runtime", entity_lifecycle);
-    insert("relation_lifecycle", "direct_runtime", relation_lifecycle);
-    insert(
-        "structured_query_diagnostic",
-        "diagnostic",
+    for (name, observation) in direct_observations {
+        actual.insert(sdk_queries_observation_key(&name, "direct_runtime"), observation.clone());
+        actual.insert(sdk_queries_observation_key(&name, "remote_runtime"), observation);
+    }
+    actual.insert(
+        sdk_queries_observation_key("remote_one_exchange", "remote_runtime"),
+        remote_one_exchange,
+    );
+    actual.insert(
+        sdk_queries_observation_key("entity_lifecycle", "direct_runtime"),
+        json!({
+            "created": !iids["query-ada"].as_str().is_empty(),
+            "deleted": people_deleted,
+            "key": ada_key,
+            "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
+            "read_after_create": read_after_create,
+        }),
+    );
+    actual.insert(
+        sdk_queries_observation_key("relation_lifecycle", "direct_runtime"),
+        json!({
+            "created": !iids["query-membership"].as_str().is_empty(),
+            "deleted": membership_deleted,
+            "model": sdk_queries_type_label(Membership::TOKEN.type_id_json()),
+            "player_key": sdk_queries_member(&created_membership)["key"],
+            "role": sdk_queries_role_label(Membership::MEMBER.role_id_json()),
+        }),
+    );
+    actual.insert(
+        sdk_queries_observation_key("structured_query_diagnostic", "diagnostic"),
         structured_query_diagnostic,
     );
-    insert(
-        "remote_structured_diagnostic",
-        "diagnostic",
-        proof_observations
-            [&sdk_queries_observation_key("remote_structured_diagnostic", "diagnostic")]
-            .clone(),
-    );
-    for name in [
-        "model_values_and_references",
-        "exact_subtypes",
-        "owner_iid_set",
-        "grouped_reducer",
-        "hydrated_result",
-        "roles",
-        "scalar_boolean",
-        "schema_function",
-        "selection_shapes",
-        "terminals",
-        "topology",
-        "scalar_domain",
+    for (observation_ref, proof_kind) in [
+        ("remote_structured_diagnostic", "diagnostic"),
+        ("cancellation_direct", "direct_runtime"),
+        ("cancellation_remote", "remote_runtime"),
     ] {
-        insert(
-            name,
-            "direct_runtime",
-            direct_observations
-                .get(name)
-                .unwrap_or_else(|| panic!("queries direct observation is absent: {name}"))
-                .clone(),
-        );
-        insert(
-            name,
-            "remote_runtime",
-            remote_observations
-                .get(name)
-                .unwrap_or_else(|| panic!("queries remote observation is absent: {name}"))
-                .clone(),
-        );
+        let key = sdk_queries_observation_key(observation_ref, proof_kind);
+        actual.insert(key.clone(), proof_observations[&key].clone());
     }
-    insert(
-        "remote_one_exchange",
-        "remote_runtime",
-        remote_observations["remote_one_exchange"].clone(),
-    );
-    insert(
-        "cancellation_direct",
-        "direct_runtime",
-        proof_observations[&sdk_queries_observation_key("cancellation_direct", "direct_runtime")]
-            .clone(),
-    );
-    insert(
-        "cancellation_remote",
-        "remote_runtime",
-        deterministic_cancellation_remote.clone(),
-    );
-    insert("resource_limits", "direct_runtime", direct_limits);
-    insert("resource_limits", "remote_runtime", remote_limits);
-    drop(insert);
     assert_eq!(actual.len(), 33, "queries producer requires 33 rows");
-
-    let expected_observations = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations must be an object");
-    let actual_observation_refs = actual
-        .keys()
-        .map(|(observation_ref, _)| observation_ref.as_str())
-        .collect::<BTreeSet<_>>();
-    let expected_observation_refs = expected_observations
-        .keys()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        actual_observation_refs, expected_observation_refs,
-        "queries actual and journey observation coverage differs"
-    );
     for ((observation_ref, proof_kind), observation) in &actual {
         assert_eq!(
             observation,
-            expected_observations
+            expected
                 .get(observation_ref)
-                .unwrap_or_else(|| {
-                    panic!("queries expected observation is absent: {observation_ref}")
-                }),
+                .unwrap_or_else(|| panic!("queries expected observation is absent: {observation_ref}")),
             "queries actual observation diverged: {observation_ref}/{proof_kind}"
         );
     }

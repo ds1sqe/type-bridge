@@ -694,17 +694,31 @@ def _sdk_queries_observe(
     ada_or_dana = (person.identifier == "query-ada") | (person.identifier == "query-dana")
     people = person.where(ada_or_dana)
 
-    def keys(query: Any) -> list[str]:
-        return _sdk_queries_keys(db.read(query.sort(person.identifier)))
+    def read(call: str | None, query: Any) -> Any:
+        """Read ``query``; on the direct connection the capture build records
+        the plans it sends as the twin call ``call``."""
+        traced = call is not None and requests is None
+        if traced:
+            _model_plan_mark(call)
+        try:
+            return db.read(query)
+        finally:
+            if traced:
+                _model_plan_mark()
+
+    def keys(call: str, query: Any) -> list[str]:
+        return _sdk_queries_keys(read(call, query.sort(person.identifier)))
 
     def model_key(value: object) -> dict[str, str]:
         return _sdk_queries_model_key(m, value)
 
     observed: dict[str, dict[str, object]] = {}
 
-    ada = db.read(person.get("query-ada").one())
-    membership = db.read(m.Membership.where(m.Membership.iid == iids["query-membership"]).one())
-    link = db.read(m.NetworkLink.get("query-link").one())
+    ada = read("model_values_and_references.person", person.get("query-ada").one())
+    membership = read(
+        "roles.membership", m.Membership.where(m.Membership.iid == iids["query-membership"]).one()
+    )
+    link = read("roles.network", m.NetworkLink.get("query-link").one())
     scalars = {
         "boolean": ada.val_bool,
         "date": ada.val_date,
@@ -727,10 +741,15 @@ def _sdk_queries_observe(
 
     observed["owner_iid_set"] = {
         "owner_field": "score",
-        "owner_keys": keys(people.where(person.score.present())),
+        "owner_keys": keys("owner_iid_set.owner_keys", people.where(person.score.present())),
         "optional_field": "nickname",
-        "optional_present_keys": keys(people.where(person.nickname.present())),
-        "iid_set_keys": keys(person.where(person.iid.in_([iids["query-ada"], iids["query-dana"]]))),
+        "optional_present_keys": keys(
+            "owner_iid_set.optional_present_keys", people.where(person.nickname.present())
+        ),
+        "iid_set_keys": keys(
+            "owner_iid_set.iid_set_keys",
+            person.where(person.iid.in_([iids["query-ada"], iids["query-dana"]])),
+        ),
     }
 
     employee = m.Employee
@@ -739,18 +758,28 @@ def _sdk_queries_observe(
         "declared_model": "employee",
         "exact": [
             model_key(value)
-            for value in db.read(employee.exact().where(staff).sort(employee.identifier))
+            for value in read(
+                "exact_subtypes.exact", employee.exact().where(staff).sort(employee.identifier)
+            )
         ],
         "subtypes": [
-            model_key(value) for value in db.read(employee.where(staff).sort(employee.identifier))
+            model_key(value)
+            for value in read(
+                "exact_subtypes.subtypes", employee.where(staff).sort(employee.identifier)
+            )
         ],
     }
 
     observed["scalar_boolean"] = {
-        "and_keys": keys(people.where((person.score >= 40) & (person.val_bool == True))),  # noqa: E712
-        "or_keys": keys(people),
-        "not_keys": keys(people.where(~(person.val_bool == True))),  # noqa: E712
-        "field_comparison_keys": keys(people.where(person.score >= person.score__gte)),
+        "and_keys": keys(
+            "scalar_boolean.and",
+            people.where((person.score >= 40) & (person.val_bool == True)),  # noqa: E712
+        ),
+        "or_keys": keys("scalar_boolean.or", people),
+        "not_keys": keys("scalar_boolean.not", people.where(~(person.val_bool == True))),  # noqa: E712
+        "field_comparison_keys": keys(
+            "scalar_boolean.field_comparison", people.where(person.score >= person.score__gte)
+        ),
     }
 
     observed["roles"] = {
@@ -809,24 +838,27 @@ def _sdk_queries_observe(
 
     dana = person.where(person.identifier == "query-dana").one()
     before = requests() if requests is not None else 0
-    one = _sdk_queries_key(db.read(dana))
+    one = _sdk_queries_key(read("terminals.one", dana))
     if requests is not None:
         observed["remote_one_exchange"] = {"exchange_count": requests() - before, "terminal": "one"}
     offset, limit = 0, 1
     observed["terminals"] = {
         "one": one,
-        "first": _sdk_queries_key(db.read(people.sort(person.identifier).first())),
-        "rows": _sdk_queries_keys(db.read(people.sort(person.identifier).limit(2))),
+        "first": _sdk_queries_key(read("terminals.first", people.sort(person.identifier).first())),
+        "rows": _sdk_queries_keys(read("terminals.rows", people.sort(person.identifier).limit(2))),
         "page": {
-            "items": keys(people.sort(person.identifier).offset(offset).limit(limit)),
+            "items": _sdk_queries_keys(
+                read("terminals.page", people.sort(person.identifier).offset(offset).limit(limit))
+            ),
             "offset": offset,
             "limit": limit,
         },
-        "count": db.read(people.count()),
-        "exists": db.read(people.exists()),
+        "count": read("terminals.count", people.count()),
+        "exists": read("terminals.exists", people.exists()),
     }
 
-    count, total, low, high, mean, median, std = db.read(
+    count, total, low, high, mean, median, std = read(
+        "grouped_reducer.global",
         people.reduce(
             m.count(),
             m.sum_(people.score),
@@ -835,15 +867,18 @@ def _sdk_queries_observe(
             m.mean(people.score),
             m.median(people.score),
             m.std(people.score),
-        )
+        ),
     )
     # A step groups by values, never by a model: TypeDB's `groupby $p` has no
     # step spelling, which the journey records as a Python gap.
     with pytest.raises(TypeBridgeError) as by_model:
         db.read(people.group_by(cast(Any, people)).reduce(m.count()))
     assert by_model.value.code == "query_plan_step_value_unbound"
-    by_score = db.read(people.group_by(people.score).reduce(m.count()))
-    by_pair = db.read(people.group_by(people.score, people.score__gte).reduce(m.count()))
+    by_score = read("grouped_reducer.field", people.group_by(people.score).reduce(m.count()))
+    by_pair = read(
+        "grouped_reducer.field_tuple",
+        people.group_by(people.score, people.score__gte).reduce(m.count()),
+    )
 
     def bits(value: Any) -> str:
         return struct.pack(">d", value.value).hex()
@@ -885,7 +920,7 @@ def _sdk_queries_observe(
         "domain": "long",
         "operator": "gte",
         "operand": operand,
-        "keys": keys(people.where(person.score >= operand)),
+        "keys": keys("scalar_domain.rows", people.where(person.score >= operand)),
     }
 
     minimum = 30
@@ -894,16 +929,18 @@ def _sdk_queries_observe(
         "minimum": minimum,
         "values": [
             row.score.value
-            for row in db.read(
-                people.where(qualifying(people, minimum) >= people.score).sort(person.identifier)
+            for row in read(
+                "schema_function.simple",
+                people.where(qualifying(people, minimum) >= people.score).sort(person.identifier),
             )
         ],
         "nested_values": [
             row.score.value
-            for row in db.read(
+            for row in read(
+                "schema_function.nested",
                 people.where(qualifying(people, qualifying(people, minimum)) >= people.score).sort(
                     person.identifier
-                )
+                ),
             )
         ],
     }

@@ -18,9 +18,8 @@
     },
     "exact_subtypes": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "exact_subtypes.exact",
@@ -30,12 +29,10 @@
     },
     "grouped_reducer": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
-        "grouped_reducer.binding",
         "grouped_reducer.field",
         "grouped_reducer.field_tuple",
         "grouped_reducer.global"
@@ -44,9 +41,8 @@
     },
     "hydrated_result": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "roles.membership"
@@ -55,9 +51,8 @@
     },
     "model_values_and_references": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "model_values_and_references.person",
@@ -67,9 +62,8 @@
     },
     "owner_iid_set": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "owner_iid_set.iid_set_keys",
@@ -85,9 +79,8 @@
     },
     "remote_one_exchange": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "terminals.one"
@@ -106,9 +99,8 @@
     },
     "roles": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "roles.membership",
@@ -118,9 +110,8 @@
     },
     "scalar_boolean": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "scalar_boolean.and",
@@ -132,9 +123,8 @@
     },
     "scalar_domain": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "scalar_domain.rows"
@@ -143,9 +133,8 @@
     },
     "schema_function": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "schema_function.nested",
@@ -156,7 +145,6 @@
     "selection_shapes": {
       "bindings": [
         "node",
-        "rust",
         "c"
       ],
       "calls": [
@@ -172,9 +160,8 @@
     },
     "terminals": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "rust"
       ],
       "calls": [
         "terminals.count",
@@ -189,7 +176,6 @@
     "topology": {
       "bindings": [
         "node",
-        "rust",
         "c"
       ],
       "calls": [

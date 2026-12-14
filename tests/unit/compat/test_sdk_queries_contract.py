@@ -313,10 +313,16 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    # Python steps group by values only; the other three group by a model.
+    # Python and Rust steps group by values only; Rust steps have no
+    # reachability, no sorted cross rows and no collect of a relation's players.
     assert [
         (gap["observation_ref"], gap["path"], gap["bindings"]) for gap in journey["binding_gaps"]
-    ] == [("grouped_reducer", "/groups/binding", ["python"])]
+    ] == [
+        ("grouped_reducer", "/groups/binding", ["python", "rust"]),
+        ("topology", "/reachable", ["rust"]),
+        ("topology", "/cross_join_pairs", ["rust"]),
+        ("selection_shapes", "", ["rust"]),
+    ]
 
     serialized = json.dumps(journey, sort_keys=True)
     for forbidden in (

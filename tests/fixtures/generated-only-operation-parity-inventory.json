@@ -857,6 +857,8 @@
         },
         "rust": {
           "surface": "generated_steps",
+          "status": "gap",
+          "reason": "Rust steps have no bounded reachability, and cross rows have no sort; the cross itself runs on steps.",
           "evidence": [
             {
               "mode": "live",
@@ -972,7 +974,7 @@
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
@@ -981,7 +983,7 @@
                 ".one()",
                 "Party::all().sort(Party::PARTY_NAME)",
                 "by_name.offset(1).limit(1)",
-                ".page_by("
+                "sorted(people.clone()).offset(offset).limit(limit)"
               ]
             }
           ]
