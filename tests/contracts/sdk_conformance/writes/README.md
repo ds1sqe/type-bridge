@@ -45,9 +45,11 @@ race (STC2), since their number depends on timing.
 
 The purchase, constraints and subtypes programs are
 `examples/purchase/{python,ts,rust,c}/`; the shop programs are
-`examples/shop/{python,ts,rust,c}/`. The purchase programs build their plans
-from the generated package's tokens and authority; the shop programs write step
-statements and report each one's plan from the SDK's plan bytes accessor. Each
+`examples/shop/{python,ts,rust,c}/`. Every program writes step statements and
+reports each one's plans from the SDK's plan bytes accessor; a purchase
+program reports a statement's plans as a list in execution order (a relation
+read runs two: the models, then their players). The Rust purchase program
+builds the constraints and subtypes suites with the feature of that name. Each
 prints one JSON report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 `TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT` set it also runs the program on both
 transports.

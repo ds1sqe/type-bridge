@@ -1083,7 +1083,7 @@ def writes_rust_manifest(generated: Path) -> str:
     rust = CORE / "crates/rust"
     return (
         '[package]\nname = "sdk-writes-purchase"\nversion = "0.0.0"\nedition = "2024"\n'
-        "publish = false\n\n[features]\nconstraints = []\n\n[dependencies]\n"
+        "publish = false\n\n[features]\nconstraints = []\nsubtypes = []\n\n[dependencies]\n"
         f'models = {{ package = "type-bridge-generated-schema", path = "{generated}" }}\n'
         f'type-bridge = {{ path = "{rust}", features = ["typedb"] }}\n'
         'serde_json = "1"\n'
@@ -1124,9 +1124,8 @@ def writes_programs(
     )
     node_source = programs / ("node" if suite == "scenarios" else "ts")
     shutil.copy2(node_source / "program.ts", typescript / "src")
-    for name in ("program_explicit.ts", "statements.ts"):
-        if (source := node_source / name).is_file():
-            shutil.copy2(source, typescript / "src")
+    if (source := node_source / "statements.ts").is_file():
+        shutil.copy2(source, typescript / "src")
     run(
         ["node", str(NODE / "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
         cwd=typescript,
@@ -1138,14 +1137,13 @@ def writes_programs(
     consumer = directory / "rust"
     (consumer / "src").mkdir(parents=True)
     shutil.copy2(programs / "rust/main.rs", consumer / "src")
-    for name in ("main_explicit.rs", "statements.rs"):
-        if (source := programs / "rust" / name).is_file():
-            shutil.copy2(source, consumer / "src")
+    if (source := programs / "rust/statements.rs").is_file():
+        shutil.copy2(source, consumer / "src")
     shutil.copy2(CORE / "Cargo.lock", consumer / "Cargo.lock")
     (consumer / "Cargo.toml").write_text(writes_rust_manifest(generated / "rust"))
     manifest = ["--quiet", "--offline", "--manifest-path", str(consumer / "Cargo.toml")]
-    if suite == "constraints":
-        manifest.extend(["--features", "constraints"])
+    if suite in {"constraints", "subtypes"}:
+        manifest.extend(["--features", suite])
     run(["cargo", "build", *manifest], env=environment)
     rust = (["cargo", "run", *manifest], consumer, {})
 
