@@ -204,7 +204,7 @@ pub(crate) fn redacted_commit_failure(failure: &Failure, error: &impl ProviderEr
 }
 // The pinned driver stringifies tonic transport errors into Other; only entire pinned
 // templates are trusted.
-// Reviewed for 3.16.0-rc0: since 3.14.0 the driver keeps its transport stack
+// The 3.16.0-rc0 driver keeps its transport stack
 // (tonic 0.12, h2, rustls); it drops `ServerIsNotInitialised` and reports a
 // server's gRPC `Unavailable` status as `ConnectionError::ServerUnavailable`
 // instead of `Error::Server`.

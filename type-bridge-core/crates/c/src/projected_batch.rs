@@ -2224,7 +2224,7 @@ plays:
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 16, 0))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -3015,10 +3015,8 @@ plays:
                             }));
                         }
                         ProjectedBatchOperation::Update => {
-                            // The key is cleared and written like any field. The mock
-                            // reports TypeDB 3.13.6, below 3.15: `try`, never `if`.
-                            assert!(mutation.0.contains("delete try"), "{}", mutation.0);
-                            assert!(!mutation.0.contains("isset"), "{}", mutation.0);
+                            // Clearing a missing key is a guarded delete.
+                            assert!(mutation.0.contains("delete if { isset"), "{}", mutation.0);
                         }
                         ProjectedBatchOperation::Delete => {
                             assert!(mutation.0.contains("delete $thing1;"));

@@ -267,8 +267,7 @@ pub fn restock_with_total(
 /// B-bay restocks each sold-out listing with its item's price where the item
 /// has one: `match ...; try { $item has price $price; }; reduce $cheapest =
 /// min($price) groupby $listing; update if { isset $cheapest; } then {
-/// $listing has stock == $cheapest; };` (`update try { .. }` on TypeDB
-/// 3.14). The gift card has no price, so its listing keeps stock 0.
+/// $listing has stock == $cheapest; };`. The gift card has no price, so its listing keeps stock 0.
 pub fn restock_with_cheapest(
     declared: &DeclaredSchema,
     semantics: ManagedSemanticSchemaFingerprint,
@@ -285,8 +284,8 @@ pub fn restock_with_cheapest(
 }
 
 /// B-bay restocks every sold-out listing with 5 inside an optional update
-/// that reads no optional binding (`update $listing has stock == 5;`, or
-/// `update try { .. }` on TypeDB 3.14), which TypeDB runs in every row, the
+/// that reads no optional binding (`update $listing has stock == 5;`).
+/// TypeDB runs it in every row, the
 /// gift card's listing included (its price is matched optionally and not
 /// read).
 pub fn restock_every_listing(

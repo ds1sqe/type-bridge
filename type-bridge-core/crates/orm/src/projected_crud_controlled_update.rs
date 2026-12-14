@@ -156,17 +156,11 @@ impl ProjectedCrudExecutor<'_> {
         )>,
         SdkExecutionDiagnostic,
     > {
-        let (version, query_limits) = match target {
-            WriteTarget::Database(database) => {
-                (database.server_version(), database.shared_query_limits())
-            }
-            WriteTarget::Transaction(transaction) => (
-                transaction.server_version(),
-                transaction.shared_query_limits(),
-            ),
+        let query_limits = match target {
+            WriteTarget::Database(database) => database.shared_query_limits(),
+            WriteTarget::Transaction(transaction) => transaction.shared_query_limits(),
         };
-        let options = crate::execution_program::LowerOptions::for_server(given, version.as_ref());
-        crate::projected_batch_executor::require_native_provider(version)?;
+        let options = crate::execution_program::LowerOptions { given };
         let Some(single) =
             self.prepare_controlled_write(invocation.batch(), identity, query_limits)?
         else {
@@ -954,12 +948,7 @@ impl ProjectedCrudExecutor<'_> {
                 batch.model(),
             ));
         }
-        let version = match target {
-            WriteTarget::Database(database) => database.server_version(),
-            WriteTarget::Transaction(transaction) => transaction.server_version(),
-        };
-        let options = crate::execution_program::LowerOptions::for_server(true, version.as_ref());
-        crate::projected_batch_executor::require_native_provider(version)?;
+        let options = crate::execution_program::LowerOptions { given: true };
         prepared.check_control()?;
         let plan = self.prepare_controlled_delete_plan(batch)?;
         let query =

@@ -141,8 +141,8 @@ pub enum Reason {
         code: Code,
     },
 }
-/// TypeDB root codes of a query naming something its schema lacks, as
-/// measured on 3.14.0: an unknown type label (`INF2`) or role label
+/// TypeDB root codes for names missing from the schema include an
+/// unknown type label (`INF2`) or role label
 /// (`INF3`), an undefined or unowned fetched attribute (`QUA7`, `QUA8`), an
 /// unresolved function (`REP4`), and a value of a type the attribute no
 /// longer declares (`DVL15`). `INF11` (no compatible types for a pair of

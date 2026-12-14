@@ -762,7 +762,7 @@ def test_sdk_models_journey_freezes_20_complete_observation_shapes() -> None:
     assert connection["credentials"]["username_max_bytes"] == 4096
     assert connection["credentials"]["password_max_bytes"] == 65536
     assert connection["trust"]["custom_root_max_bytes"] == 1048576
-    assert connection["compatibility"]["detected_provider_required"] == "3.14.0"
+    assert connection["compatibility"]["detected_provider_required"] == "3.16.0-rc0"
     assert connection["configuration_rejections"]["before_network_io"] is True
     assert connection["version_rejection"]["database_provider_calls"] == 0
 

@@ -351,48 +351,22 @@ pub fn optional(patterns: Vec<Pattern>) -> Pattern {
         }),
     }
 }
-/// How the server's TypeDB line spells what it does with optional
-/// variables: a write block, a match that reads one, a presence check.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OptionalForm {
-    /// Before TypeDB 3.15: a write block is `try { .. }`, a match reads an
-    /// optional variable bare, presence is `$v == $v`.
-    Try,
-    /// TypeDB 3.15 and newer, which warn on the forms above: a write block
-    /// is `if { isset $a; .. } then { .. }`, a block of a match that reads
-    /// an optional variable starts with `isset`, presence is `isset $v`.
-    /// The form without a server at hand.
-    #[default]
-    IsSet,
-}
 
-impl OptionalForm {
-    /// The form `server` accepts; the newest line's form when no server
-    /// version is known.
-    pub fn for_server(server: Option<&crate::version::Version>) -> Self {
-        use crate::version::{Feature, check_feature_supported};
-        match server {
-            Some(server) if check_feature_supported(Feature::IsSet, server).is_err() => Self::Try,
-            _ => Self::IsSet,
-        }
+/// `isset $v;` for each guarded variable; `None` when nothing is guarded.
+fn conditions(guarded: &[&str]) -> Result<Option<Vec<WriteCondition>>, TqlError> {
+    if guarded.is_empty() {
+        return Ok(None);
     }
-
-    /// `isset $v;` for each guarded variable; `None` when nothing is guarded.
-    fn conditions(guarded: &[&str]) -> Result<Option<Vec<WriteCondition>>, TqlError> {
-        if guarded.is_empty() {
-            return Ok(None);
-        }
-        guarded
-            .iter()
-            .map(|name| {
-                Ok(WriteCondition::IsSet(statement::IsSet::new(
-                    None,
-                    vec![variable(name)?],
-                )))
-            })
-            .collect::<Result<_, _>>()
-            .map(Some)
-    }
+    guarded
+        .iter()
+        .map(|name| {
+            Ok(WriteCondition::IsSet(statement::IsSet::new(
+                None,
+                vec![variable(name)?],
+            )))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 /// One item of an insert, put or update stage: a statement or a write block.
@@ -417,27 +391,17 @@ pub fn write(pattern: Pattern) -> Result<WriteItem, TqlError> {
 /// where every `guarded` variable (each optional variable it reads) is set.
 /// This is the one place that spells it; [`delete_optional`] is its delete
 /// form. With nothing guarded, the `if` form is the statement itself.
-pub fn write_optional(
-    block: OptionalForm,
-    guarded: &[&str],
-    pattern: Pattern,
-) -> Result<WriteItem, TqlError> {
+pub fn write_optional(guarded: &[&str], pattern: Pattern) -> Result<WriteItem, TqlError> {
     let pattern::Pattern::Statement(statement) = pattern.inner else {
         return Err(TqlError::InvalidShape);
     };
-    let inner = match block {
-        OptionalForm::Try => WritePattern::Optional(pattern::Optional {
-            span: None,
-            patterns: vec![pattern::Pattern::Statement(statement)],
-        }),
-        OptionalForm::IsSet => match OptionalForm::conditions(guarded)? {
-            Some(conditions) => WritePattern::If(WritePatternIf::new(
-                None,
-                conditions,
-                vec![WritePattern::Statement(statement)],
-            )),
-            None => WritePattern::Statement(statement),
-        },
+    let inner = match conditions(guarded)? {
+        Some(conditions) => WritePattern::If(WritePatternIf::new(
+            None,
+            conditions,
+            vec![WritePattern::Statement(statement)],
+        )),
+        None => WritePattern::Statement(statement),
     };
     Ok(WriteItem { inner })
 }
@@ -472,22 +436,14 @@ pub fn match_stage(patterns: Vec<Pattern>) -> Stage {
 
 /// A match stage whose statements may read `optional`, the variables that
 /// may be absent in a row (bound in an earlier `try`, an unset reduce
-/// output, an optional input). In the [`OptionalForm::IsSet`] form each
-/// block (the root, a `try`, a `not`, an `or` branch) whose own statements
-/// read some of them starts with one `isset` naming them, the guard TypeDB
-/// 3.15 injects (with a deprecation warning) when it is missing, so the
-/// rows are the same. A presence check `$v == $v` on an optional variable
-/// is that `isset`. The [`OptionalForm::Try`] form is the patterns as
-/// given.
-pub fn match_reading(form: OptionalForm, optional: &[&str], patterns: Vec<Pattern>) -> Stage {
+/// output, an optional input). Each block that reads an optional variable
+/// starts with an `isset` guard for the variables its own statements read.
+pub fn match_reading(optional: &[&str], patterns: Vec<Pattern>) -> Stage {
     let patterns = patterns.into_iter().map(|pattern| pattern.inner).collect();
     Stage {
         inner: stage::Stage::Match(stage::Match {
             span: None,
-            patterns: match form {
-                OptionalForm::Try => patterns,
-                OptionalForm::IsSet => isset_block(patterns, optional),
-            },
+            patterns: isset_block(patterns, optional),
         }),
     }
 }
@@ -760,22 +716,13 @@ pub fn delete_links(relation: &str, players: Vec<(&str, &str)>) -> Result<Deleta
 }
 
 /// The write block of a delete: see [`write_optional`].
-pub fn delete_optional(
-    block: OptionalForm,
-    guarded: &[&str],
-    item: Deletable,
-) -> Result<Deletable, TqlError> {
-    let kind = match block {
-        OptionalForm::Try => delete::DeletableKind::Optional {
+pub fn delete_optional(guarded: &[&str], item: Deletable) -> Result<Deletable, TqlError> {
+    let kind = match conditions(guarded)? {
+        Some(conditions) => delete::DeletableKind::If {
+            conditions,
             deletables: vec![item.inner],
         },
-        OptionalForm::IsSet => match OptionalForm::conditions(guarded)? {
-            Some(conditions) => delete::DeletableKind::If {
-                conditions,
-                deletables: vec![item.inner],
-            },
-            None => return Ok(item),
-        },
+        None => return Ok(item),
     };
     Ok(Deletable {
         inner: delete::Deletable::new(None, kind),
@@ -797,62 +744,52 @@ pub fn fetch_expr(value: Expr) -> FetchValue {
     }
 }
 pub fn fetch_attributes(name: &str) -> Result<FetchValue, TqlError> {
-    fetch_read_attributes(OptionalForm::Try, name, false)
+    fetch_read_attributes(name, false)
 }
 
 /// `{ $name.* }` over a variable that may be absent in the row
 /// (`optional`): see [`fetch_read`].
-pub fn fetch_read_attributes(
-    form: OptionalForm,
-    name: &str,
-    optional: bool,
-) -> Result<FetchValue, TqlError> {
+pub fn fetch_read_attributes(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
     Ok(FetchValue {
         inner: fetch::FetchSome::Object(fetch::FetchObject::new(
             None,
-            fetch::FetchObjectBody::AttributesAll(fetched(form, name, optional)?),
+            fetch::FetchObjectBody::AttributesAll(fetched(name, optional)?),
         )),
     })
 }
 
 /// A fetch entry reading `name`. A variable that may be absent in the row
-/// (`optional`) is read `$name?` in the [`OptionalForm::IsSet`] form, the
-/// read TypeDB 3.15 and newer take without a deprecation warning; TypeDB
-/// 3.14 reads it bare. Either answers null where it is absent.
-pub fn fetch_read(form: OptionalForm, name: &str, optional: bool) -> Result<FetchValue, TqlError> {
+/// (`optional`) is read as `$name?` and returns null when absent.
+pub fn fetch_read(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
     Ok(FetchValue {
         inner: fetch::FetchSome::Single(fetch::FetchSingle::Expression(Expression::Variable(
-            fetched(form, name, optional)?,
+            fetched(name, optional)?,
         ))),
     })
 }
 
 /// A fetch entry `function($name)` (`iid`, `label`). Over a variable that
-/// may be absent in the row, the [`OptionalForm::IsSet`] form computes it
-/// in the match instead, as `let $value = function($name);`, which the
-/// caller puts in the block that binds `name` (a `try`), and the entry
-/// reads `$value?`: TypeDB 3.15 and newer warn on the call over an
-/// optional variable, `function($name?)` included.
+/// may be absent, compute it in the block that binds `name` and read the
+/// result as `$value?`. TypeDB 3.16 warns even on `function($name?)`.
 pub fn fetch_function(
-    form: OptionalForm,
     function: &str,
     name: &str,
     optional: bool,
     value: &str,
 ) -> Result<(Option<Pattern>, FetchValue), TqlError> {
     let call = self::function(function, vec![var(name)?])?;
-    if optional && form == OptionalForm::IsSet {
+    if optional {
         Ok((
             Some(let_value(&[value], call, false)?),
-            fetch_read(form, value, true)?,
+            fetch_read(value, true)?,
         ))
     } else {
         Ok((None, fetch_expr(call)))
     }
 }
 
-fn fetched(form: OptionalForm, name: &str, optional: bool) -> Result<Variable, TqlError> {
-    if !(optional && form == OptionalForm::IsSet) {
+fn fetched(name: &str, optional: bool) -> Result<Variable, TqlError> {
+    if !optional {
         return variable(name);
     }
     // typeql has no public constructor for the `?` marker; take it from a

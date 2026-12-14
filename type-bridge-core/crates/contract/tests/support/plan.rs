@@ -129,7 +129,7 @@ pub fn schema_with_subtype_role() -> DeclaredSchema {
 }
 
 /// The shared schema plus a duration attribute `shift` on `account`, for
-/// tests of the TypeDB 3.14 rules; kept out of the shared fixture schema.
+/// tests of the TypeDB 3.16 rules, kept out of the shared fixture schema.
 pub fn schema_with_duration() -> DeclaredSchema {
     let mut facts = schema_facts();
     let shift = AttributeId::new("shift").unwrap();

@@ -2316,7 +2316,9 @@ fn unique_partition_iids(
     }
     let mut bindings = source.bindings().to_vec();
     bindings.push(AssertionBinding::new(count, QueryVariable::new(name)?));
-    // shortcut: TypeDB 3.12.3/3.13.6/3.14.0 ignore a second Distinct before Fetch with given windows; see second_distinct_given_window_provider_quirk. Replace with Select+Distinct when fixed.
+    // On TypeDB 3.16.0-rc0 a second distinct before fetch can keep all
+    // four pairs in a window over given inputs even after selecting one
+    // side. Grouping by that side returns one document per IID.
     pipeline.push(Stage::Reduce {
         assignments: vec![ReduceAssignment::new(count, Reducer::Count, None)],
         groups: vec![binding],

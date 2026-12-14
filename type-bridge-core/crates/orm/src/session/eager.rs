@@ -38,10 +38,9 @@ impl EagerTransaction {
             .inner
             .as_ref()
             .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
-        Ok(crate::execution_program::LowerOptions::for_server(
-            provider.supports_given_rows(),
-            self.server_version.as_ref(),
-        ))
+        Ok(crate::execution_program::LowerOptions {
+            given: provider.supports_given_rows(),
+        })
     }
 
     pub(crate) fn latch_rollback_only(&mut self) {
@@ -170,7 +169,6 @@ impl EagerTransaction {
     /// Execute a TypeQL query within this transaction.
     pub async fn query(&mut self, typeql: &str) -> Result<QueryResult> {
         self.check_plan_latch()?;
-        self.check_schema_annotation_support(typeql)?;
         let tx = self
             .inner
             .as_mut()
@@ -208,7 +206,6 @@ impl EagerTransaction {
         rows: GivenRowsSpec,
     ) -> Result<QueryResult> {
         self.check_plan_latch()?;
-        self.check_schema_annotation_support(typeql)?;
         let tx = self
             .inner
             .as_mut()
@@ -279,16 +276,6 @@ impl EagerTransaction {
     /// The transaction type.
     pub fn tx_type(&self) -> TxType {
         self.tx_type
-    }
-
-    fn check_schema_annotation_support(&self, typeql: &str) -> Result<()> {
-        if self.tx_type == TxType::Schema {
-            crate::_schema::annotations::check_schema_annotation_support(
-                typeql,
-                self.server_version.clone(),
-            )?;
-        }
-        Ok(())
     }
 }
 

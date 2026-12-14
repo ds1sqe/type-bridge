@@ -7628,7 +7628,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_attribute_self_comparison",
-      "message": "TypeDB 3.12-3.14 crash on an attribute variable compared with itself; compare two independent witnesses or drop the tautology"
+      "message": "An attribute variable cannot be compared with itself. Compare two independent witnesses or drop the tautology"
     },
     {
       "category": "result_decode",

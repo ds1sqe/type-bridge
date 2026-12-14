@@ -505,7 +505,7 @@ async fn dynamic_entity_transaction_commit_and_rollback_against_typedb() {
 }
 
 #[tokio::test]
-async fn typed_string_predicates_execute_across_given_and_inline_provider_bands() {
+async fn typed_string_predicates_execute_with_given_rows() {
     let _guard = crate::common::integration_test_guard().await;
     let (db, schema) = setup_dynamic_database("typed-string-parameters").await;
     let manager =
@@ -526,14 +526,7 @@ async fn typed_string_predicates_execute_across_given_and_inline_provider_bands(
         .expect("typed string-predicate descriptor should register");
     let request = selected_person_string_predicate_request(&registry, &schema);
 
-    let given_feature_supported = db.server_version().is_some_and(|server| {
-        type_bridge_core_lib::version::check_feature_supported(
-            type_bridge_core_lib::version::Feature::GivenStage,
-            &server,
-        )
-        .is_ok()
-    });
-    assert_eq!(db.supports_given_stage(), given_feature_supported);
+    assert!(db.supports_given_stage());
 
     let result = db
         .execute_match(&registry, &request)

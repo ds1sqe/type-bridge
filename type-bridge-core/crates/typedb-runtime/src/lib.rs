@@ -1056,7 +1056,6 @@ impl SecureConnectError {
                 error @ (core_version::VersionError::Unsupported { .. }
                 | core_version::VersionError::BandMismatch { .. }
                 | core_version::VersionError::EmbeddedUnavailable { .. }
-                | core_version::VersionError::FeatureUnsupported { .. }
                 | core_version::VersionError::ProtocolRefused { .. }),
             )) => Some(format!("Unsupported version: {error}")),
             Self::Runtime(

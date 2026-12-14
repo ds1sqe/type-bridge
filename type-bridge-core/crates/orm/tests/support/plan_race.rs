@@ -66,8 +66,7 @@ pub const TOUCH_TYPEQL: &str = "match
 update
   $doctor has on-call == $on_call;";
 
-/// Remove one ownership without deleting the owner (the delete block as
-/// TypeDB 3.15 and newer spell it).
+/// Remove one ownership without deleting the owner.
 pub const DROP_PRICE_TYPEQL: &str = "match
   $item isa! item;
   $item has item-id $item_key;
@@ -569,7 +568,7 @@ pub fn purchase_fetch() -> QueryPlan {
 }
 
 /// What `purchase_fetch` lowers to: the released read-back shape, spelled
-/// for TypeDB 3.15 and newer (the optional item's `iid` and `label` are
+/// for TypeDB 3.16 (the optional item's `iid` and `label` are
 /// computed in its `try`, and the fetch reads them with `?`).
 pub const PURCHASE_FETCH_TYPEQL: &str = r#"match
   $purchase isa! purchase;

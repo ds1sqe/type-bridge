@@ -2260,7 +2260,7 @@ fn validate_comparisons(
         {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON,
-                "TypeDB 3.12-3.14 crash on an attribute variable compared with itself; compare two independent witnesses or drop the tautology",
+                "An attribute variable cannot be compared with itself. Compare two independent witnesses or drop the tautology",
             ));
         }
         if let QueryPattern::Value {
@@ -2481,7 +2481,7 @@ fn reduced_scalar_types(
     Ok(())
 }
 
-/// The input value types TypeDB takes for each reducer (3.14 and 3.16).
+/// The input value types TypeDB takes for each reducer on 3.16.
 fn reducer_takes(reducer: Reducer, input: ValueTypeTag) -> bool {
     use ValueTypeTag::{Date, DateTime, DateTimeTz, Decimal, Double, Long, String};
     match reducer {

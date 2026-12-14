@@ -117,7 +117,7 @@ def create_driver_options(
     *,
     tls_root_ca: str | os.PathLike[str] | None = None,
 ) -> DriverOptions:
-    """Create TypeDB driver options for the retained driver lines.
+    """Create TypeDB driver options for TypeDB 3.16.
 
     The same band map that drives the version gate drives option construction.
     Supported 3.16 drivers use the positional
@@ -141,9 +141,7 @@ def create_driver_options(
     root_ca_path = None if tls_root_ca is None else _root_ca_path(tls_root_ca)
 
     installed = driver_version()
-    b = _ensure_driver_interpreter_supported(installed)
-
-    if b in (9, 10):
+    if _ensure_driver_interpreter_supported(installed) == 10:
         driver_tls_config = _load_tls_config()
         if root_ca_path is not None:
             tls_config = driver_tls_config.enabled_with_root_ca(root_ca_path)

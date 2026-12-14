@@ -1,13 +1,6 @@
-//! The shop's optional writes on a live server, the rows that took TypeDB
-//! 3.16.0-rc0 down while the library spelled every optional write block
-//! `try`: an optional block whose two thing variables are both optional,
-//! the first bound and the second empty in some row. The library spells it
-//! `try { .. }` for TypeDB 3.14 and `if { isset .. } then { .. }` for 3.15
-//! and newer; each story runs on either line (`TYPEDB_ADDRESS` /
-//! `TYPEDB_HTTP_PORT`) and asserts the same stored data. Two stories read
-//! documents: relation documents whose optional role is filled in one and
-//! empty in the other, spelled `$v?` on 3.15+ and bare on 3.14, and an
-//! item with its optional listing after a `select`, one document per row.
+//! Optional writes guard every optional variable with `isset`. Check the
+//! stored data when one or both players are absent and read the resulting
+//! documents with and without optional players.
 
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::migration_assertion::{
@@ -45,33 +38,18 @@ async fn shop_with(seed: &str) -> Database {
     database
 }
 
-/// True when the server takes `if { isset .. }` write blocks (3.15+).
-fn spells_if(database: &Database) -> bool {
-    let version = database
-        .server_version()
-        .expect("the live server reports its version");
-    version.major > 3 || (version.major == 3 && version.minor >= 15)
-}
-
-/// The optional write blocks of `statement` are spelled for the server:
-/// on 3.15+ each `if` block guards exactly `guards` (one entry per block,
-/// in order), since TypeDB 3.16 only warns on a missing `isset`.
-fn spelled_for_server(database: &Database, statement: &str, guards: &[&str]) {
+/// Check each write block's guards in order.
+fn assert_guards(statement: &str, guards: &[&str]) {
     let write_try = ["insert try", "delete try", "update try", "put try"]
         .iter()
         .any(|stage| statement.contains(stage));
-    if spells_if(database) {
-        let guarded: Vec<&str> = statement
-            .split("if { ")
-            .skip(1)
-            .map(|block| block.split(" } then").next().unwrap())
-            .collect();
-        assert_eq!(guarded, guards, "{statement}");
-        assert!(!write_try, "{statement}");
-    } else {
-        assert!(write_try, "{statement}");
-        assert!(!statement.contains("isset"), "{statement}");
-    }
+    let guarded: Vec<&str> = statement
+        .split("if { ")
+        .skip(1)
+        .map(|block| block.split(" } then").next().unwrap())
+        .collect();
+    assert_eq!(guarded, guards, "{statement}");
+    assert!(!write_try, "{statement}");
 }
 
 async fn count(database: &Database, query: &str) -> usize {
@@ -195,8 +173,7 @@ async fn the_gift_card_gets_a_price_while_coke_keeps_its_own_live() {
     assert_eq!(statements.len(), 1, "{statements:?}");
     // The clear guards the alias owner (bound only in rows that clear) and
     // the cleared value; the insert guards the optional input column.
-    spelled_for_server(
-        &database,
+    assert_guards(
         &statements[0],
         &[
             "isset $field_owner2; isset $PlanHas1x0;",
@@ -237,8 +214,7 @@ async fn coke_is_repriced_and_a_pen_without_a_price_is_put_live() {
     assert_eq!(iids.len(), 2);
     let statements = log.lock().unwrap().statements.clone();
     assert_eq!(statements.len(), 1, "{statements:?}");
-    spelled_for_server(
-        &database,
+    assert_guards(
         &statements[0],
         &[
             "isset $field_owner2; isset $PlanHas2x0;",
@@ -462,9 +438,7 @@ insert $l isa listing, links (product: $pen), has stock 4;"#,
 
 /// B-bay lists Coke with stock 5 and keeps an empty shelf. Each listing is
 /// read back as a document with its seller and its product: the empty
-/// shelf's product keys are null, Coke's listing has Coke. On 3.15+ the read
-/// computes the product's IID and type label in its `try` and reads the
-/// product with `?`; 3.14 reads it bare. The documents are the same.
+/// shelf's product keys are null, Coke's listing has Coke. The fetch reads the optional product with `?`.
 #[tokio::test]
 #[ignore = "requires a live TypeDB server"]
 async fn bays_listings_read_back_with_and_without_a_product_live() {
@@ -501,15 +475,11 @@ $l2 isa listing, links (seller: $bay);"#,
     let statements = log.lock().unwrap().statements.clone();
     assert_eq!(statements.len(), 1, "{statements:?}");
     let statement = &statements[0];
-    if spells_if(&database) {
-        assert!(statement.contains("$PlanFetchRole1?.*"), "{statement}");
-        assert!(
-            statement.contains("\"_role_1_iid\": $PlanFetchRole1Iid?"),
-            "{statement}"
-        );
-    } else {
-        assert!(!statement.contains('?'), "{statement}");
-    }
+    assert!(statement.contains("$PlanFetchRole1?.*"), "{statement}");
+    assert!(
+        statement.contains("\"_role_1_iid\": $PlanFetchRole1Iid?"),
+        "{statement}"
+    );
     // The IIDs differ per run: each one read is "<iid>", an absent one null.
     let mut read: Vec<serde_json::Value> = documents
         .into_iter()
@@ -548,7 +518,7 @@ $l2 isa listing, links (seller: $bay);"#,
 /// $listing`, answers two equal documents, one per row, as TypeDB answers
 /// the hand-written statement. Fails if the listing's IID is read in a
 /// match before the fetch, which sees the two equal rows once (one
-/// document on 3.15+).
+/// document on TypeDB 3.16).
 #[tokio::test]
 #[ignore = "requires a live TypeDB server"]
 async fn coke_with_its_listing_answers_a_document_per_store_live() {
@@ -795,13 +765,7 @@ async fn stationery(database: &Database) -> Vec<String> {
 async fn clearing_the_pens_two_tags_answers_two_rows_as_typedb_does_live() {
     let _guard = crate::common::integration_test_guard().await;
     let database = setup_db().await;
-    let block = |value: &str| {
-        if spells_if(&database) {
-            format!("if {{ isset ${value}; }} then {{ has ${value} of $i; }};")
-        } else {
-            format!("try {{ has ${value} of $i; }};")
-        }
-    };
+    let block = |value: &str| format!("if {{ isset ${value}; }} then {{ has ${value} of $i; }};");
     for (name, rows) in [("Pen", 2), ("Mug", 1)] {
         stationer(&database).await;
         let by_hand = format!(

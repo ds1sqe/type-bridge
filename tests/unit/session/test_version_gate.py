@@ -67,9 +67,9 @@ class TestBandReexport:
     def test_preceding_line_is_unmapped(self):
         assert version.band(RETIRED_SERVER_VERSION) is None
 
-    def test_band_9(self):
-        """3.14.0 belongs to band 9."""
-        assert version.band("3.14.0") == 9
+    @pytest.mark.parametrize("server", ["3.14.0", "3.15.0", "3.15.99"])
+    def test_retired_lines_have_no_band(self, server):
+        assert version.band(server) is None
 
     def test_band_10(self):
         """3.16 belongs to band 10."""
@@ -996,15 +996,7 @@ class TestHttpPortBoundaries:
             typedb_driver.server_version("localhost:1729", http_port=70000)
 
 
-class TestSchemaAnnotationGate:
-    """The @doc/@meta schema-annotation feature gate (TypeDB 3.12+).
-
-    `Database.detected_server_version()` surfaces the connect-time detected
-    version; `check_schema_annotation_support()` rejects annotated DDL bound
-    for a pre-3.12 server before it is sent; and schema transactions invoke
-    that gate before opening the transaction.
-    """
-
+class TestDetectedServerVersion:
     def _database_with_rust_stub(self, monkeypatch, stub):
         import type_bridge._native as rust_mod
         from type_bridge import session as session_mod
@@ -1014,10 +1006,10 @@ class TestSchemaAnnotationGate:
 
     def test_detected_server_version_delegates_to_rust_handle(self, monkeypatch):
         stub = MagicMock()
-        stub.server_version.return_value = "3.13.0"
+        stub.server_version.return_value = "3.16.0-rc0"
         db = self._database_with_rust_stub(monkeypatch, stub)
 
-        assert db.detected_server_version() == "3.13.0"
+        assert db.detected_server_version() == "3.16.0-rc0"
 
     def test_detected_server_version_unknown_returns_none(self, monkeypatch):
         """Custom backends may be unable to report a server version."""
@@ -1027,36 +1019,19 @@ class TestSchemaAnnotationGate:
 
         assert db.detected_server_version() is None
 
-    def test_check_schema_annotation_support_propagates_versioned_error(self, monkeypatch):
-        stub = MagicMock()
-        stub.check_schema_annotation_support.side_effect = type_bridge_core.VersionError(
-            "schema annotations (@doc/@meta) require TypeDB 3.12 or newer; detected server below the admission floor"
-        )
-        db = self._database_with_rust_stub(monkeypatch, stub)
-
-        with pytest.raises(type_bridge_core.VersionError, match="3.12 or newer"):
-            db.check_schema_annotation_support('define\nentity person @doc("A person.");')
-        stub.check_schema_annotation_support.assert_called_once()
-
     def test_execute_query_sends_raw_schema_without_annotation_gate(self, monkeypatch):
         stub = MagicMock()
-        stub.check_schema_annotation_support.side_effect = AssertionError("raw query was gated")
         stub.execute_query.return_value = {"answerType": "ok", "queryType": "schema"}
         db = self._database_with_rust_stub(monkeypatch, stub)
         query = 'define\nentity gate-person @doc("Unchecked.");'
 
         assert db.execute_query(query, "schema") == stub.execute_query.return_value
         stub.execute_query.assert_called_once_with(query, "schema")
-        stub.check_schema_annotation_support.assert_not_called()
         stub.transaction.assert_not_called()
 
 
 class TestGivenStageSurface:
-    """The given-stage parameterized-query surface (TypeDB 3.12+).
-
-    `Database.supports_given_stage()` reports the feature check on the
-    detected server version for generated bulk operations.
-    """
+    """Generated bulk operations use the provider’s row transport."""
 
     def _database_with_rust_stub(self, monkeypatch, stub):
         import type_bridge._native as rust_mod

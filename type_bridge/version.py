@@ -46,8 +46,8 @@ def ensure_supported(driver: str, server: str) -> None:
     decision is entirely core's.
 
     Args:
-        driver: Installed driver version string (e.g. ``"3.14.0"``).
-        server: Detected server version string (e.g. ``"3.14.0"``).
+        driver: Installed driver version string (e.g. ``"3.16.0-rc0"``).
+        server: Detected server version string (e.g. ``"3.16.0-rc0"``).
 
     Raises:
         UnsupportedVersionError: When the pair is below the admission floor or crosses

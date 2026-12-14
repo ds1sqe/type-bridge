@@ -335,8 +335,7 @@ fn restocking_from_the_total_price_writes_a_present_value() {
 #[test]
 fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
     // F31: TypeDB runs the optional update only where the cheapest price is
-    // present; the gift card's listing keeps its stock. Offline lowering
-    // spells the block for TypeDB 3.15 and newer.
+    // present; the gift card's listing keeps its stock.
     let declared = declared();
     let plan = shop::restock_with_cheapest(&declared, semantics(&declared));
     lowers_to(
@@ -356,9 +355,7 @@ fn restocking_from_the_cheapest_price_writes_only_inside_an_optional_update() {
 
 #[test]
 fn an_optional_update_that_reads_no_optional_binding_builds() {
-    // F17: TypeDB admits `update try { $l has stock == 1; };` and writes
-    // every row; with nothing optional to guard, the `if` form is the plain
-    // update.
+    // With no optional binding to guard, the update runs in every row.
     let declared = declared();
     let plan = shop::restock_every_listing(&declared, semantics(&declared));
     lowers_to(

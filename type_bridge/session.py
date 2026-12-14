@@ -800,7 +800,7 @@ class Database(StepConnection):
     def detected_server_version(self) -> str | None:
         """The server version detected by the connect-time version gate.
 
-        Returns the version string (e.g. ``"3.14.0"``) when known. ``None``
+        Returns the version string (e.g. ``"3.16.0-rc0"``) when known. ``None``
         means the negotiated connection path produced no authoritative server
         identity; supply ``server_version=`` at construction when strict
         identity validation is required.
@@ -809,24 +809,10 @@ class Database(StepConnection):
 
         return core_database_for(self).server_version()
 
-    def check_schema_annotation_support(self, typeql: str) -> None:
-        """Version-gate schema DDL that uses ``@doc``/``@meta`` annotations.
-
-        Raises the versioned error when the TypeQL uses schema annotations
-        (TypeDB 3.12+) and the detected server version predates 3.12. When
-        the server version is unknown, the DDL is sent as-is and the server
-        decides.
-        """
-        from type_bridge._native import core_database_for
-
-        core_database_for(self).check_schema_annotation_support(typeql)
-
     def supports_given_stage(self) -> bool:
         """Whether ``given`` rows can execute on the active connection.
 
-        This requires both TypeDB 3.12+ syntax support and the retained band-9
-        provider. Bulk operations consult this before dispatch and use their
-        per-row fallback when it is ``False``.
+        The provider must report a server version and transport input rows.
         """
         from type_bridge._native import core_database_for
 

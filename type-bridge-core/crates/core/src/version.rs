@@ -35,17 +35,16 @@
 //!
 //! [`check_server_supported`](crate::version::check_server_supported) answers
 //! *"does **this build** of type-bridge embed a driver that can serve this
-//! server?"* — the embedded runtime can carry several bands at once (the
-//! default build embeds them all), so it tests whether the server's accepted
-//! band set intersects the embedded set.
+//! server?"* The default build embeds the TypeDB 3.16 driver.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -71,8 +70,7 @@ use serde::Serialize;
 /// SemVer pre-release suffix (`"3.16.0-rc0"`).  The suffix is kept so the
 /// version prints as the server reported it. The window check uses the
 /// SemVer order, so `3.16.0-alpha` falls below the 3.16.0-rc0 floor; the profile
-/// and band lookups read only `(major, minor)`, so a pre-release takes its
-/// line's profile and band. Ordering is SemVer precedence, so
+/// and band lookups apply the same floor. Ordering is SemVer precedence, so
 /// `3.16.0-rc0 < 3.16.0`; equality is structural.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
@@ -84,7 +82,7 @@ pub struct Version {
     pub patch: u32,
     /// Pre-release suffix without its leading `-` (`rc0` in `3.16.0-rc0`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pre: Option<Box<str>>,
+    pub pre: Option<Cow<'static, str>>,
 }
 
 impl Ord for Version {
@@ -167,7 +165,7 @@ impl FromStr for Version {
             });
             return match release.parse::<Version>() {
                 Ok(version) if valid_pre && release.split('.').count() == 3 => Ok(Version {
-                    pre: Some(pre.into()),
+                    pre: Some(Cow::Owned(pre.to_owned())),
                     ..version
                 }),
                 _ => Err(VersionError::Parse(format!(
@@ -231,10 +229,12 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// (typedb-driver 3.16.0-rc0) speaks protocol 8.3, which only 3.16 servers
 /// accept, so the floor is the first 3.16 release. Anything below it is
 /// unsupported and must fail fast at connect.
-pub static MIN_SUPPORTED: LazyLock<Version> = LazyLock::new(|| Version {
-    pre: Some("rc0".into()),
-    ..Version::new(3, 16, 0)
-});
+pub const MIN_SUPPORTED: Version = Version {
+    major: 3,
+    minor: 16,
+    patch: 0,
+    pre: Some(Cow::Borrowed("rc0")),
+};
 
 /// Newest measured TypeDB line as `(major, minor)`, inclusive.
 ///
@@ -245,9 +245,8 @@ pub static MIN_SUPPORTED: LazyLock<Version> = LazyLock::new(|| Version {
 /// they are not tested or supported by this TypeBridge release.
 pub const MAX_SUPPORTED_LINE: (u32, u32) = (3, 16);
 
-/// Frozen schema semantic profile for every TypeDB 3.14 to 3.16 patch. The
-/// identifier keeps the 3.13.6 release it was first measured on; those lines
-/// changed no schema syntax, default or lowering.
+/// Frozen schema semantic profile for TypeDB 3.16. The identifier keeps
+/// the version on which the profile was first measured.
 pub const TYPEDB_3_13_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 
 // ---------------------------------------------------------------------------
@@ -256,7 +255,7 @@ pub const TYPEDB_3_13_SEMANTIC_PROFILE_ID: &str = "typedb-3.13.6/v1";
 
 /// Return `true` when `v` meets the minimum admitted version.
 pub fn window_contains(v: &Version) -> bool {
-    *v >= *MIN_SUPPORTED
+    *v >= MIN_SUPPORTED
 }
 
 /// Whether `v` is on a line newer than any measured by this release.
@@ -273,13 +272,7 @@ pub fn newer_than_measured(v: &Version) -> bool {
 /// the admission floor return `None`.
 #[must_use]
 pub fn semantic_profile_id(v: &Version) -> Option<&'static str> {
-    if !window_contains(v) {
-        return None;
-    }
-    match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 14..=16) => Some(TYPEDB_3_13_SEMANTIC_PROFILE_ID),
-        _ => None,
-    }
+    window_contains(v).then_some(TYPEDB_3_13_SEMANTIC_PROFILE_ID)
 }
 
 /// A semantic profile whose generated packages and connected migrations can
@@ -305,69 +298,31 @@ impl GeneratedPackageRelease {
 // Protocol band map (SSOT — measured live)
 // ---------------------------------------------------------------------------
 
-/// Return the measured or assumed protocol band for a TypeDB version.
-/// Newer lines use the newest measured band; below-floor versions are unmapped.
-///
-/// The band encodes which gRPC protocol revision a driver of this version
-/// speaks — a driver connects successfully only to servers that accept its
-/// band (see [`server_accepted_bands`]).  This map lets the gate detect the
-/// mismatch **before** attempting a connection.
-///
-/// A band is a network protocol version: band 9 is protocol 8.2, band 10 is
-/// protocol 8.3. A server accepts a driver whose protocol extension is not
-/// newer than its own (measured; also `server/service/grpc/typedb_service.rs`
-/// in the TypeDB 3.15.0 source).
-///
-/// | Minor line | Band |
-/// |-----------|------|
-/// | 3.14 | `9` (protocol 8.2, driver 3.14.0, measured live) |
-/// | 3.15 | `9` (unmeasured) |
-/// | 3.16 | `10` (protocol 8.3, driver 3.16.0-rc0, measured live on 3.16.0-rc0) |
-/// | newer lines | newest measured line's band (unmeasured assumption) |
-/// | below 3.14 | `None` |
-///
-/// When TypeDB ships a new minor line, measure it live and extend **both**
-/// this map and [`server_accepted_bands`] — together they are the only data
-/// the gate needs to cover the new version.
+/// Protocol 8.3, measured with typedb-driver 3.16.0-rc0 on TypeDB 3.16.0-rc0.
+const DRIVER_BAND: u8 = 10;
+
+/// The active driver band. Newer lines assume the measured protocol.
 pub fn band(v: &Version) -> Option<u8> {
-    match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 14..=15) => Some(9),
-        (3, 16) => Some(10),
-        _ => None,
-    }
+    window_contains(v).then_some(DRIVER_BAND)
 }
 
-/// Return the supported protocol bands for a server, native band first.
-///
-/// Measured: a 3.14.0 server accepts band 9 only (the 3.16.0-rc0 driver is
-/// refused: "implements protocol version 8.3, while the server supports
-/// network protocol version 8.2"); a 3.16.0-rc0 server accepts band 10 and
-/// band 9, but the band 9 driver (3.14.0) cannot decode a vector and hangs on
-/// any answer holding one. 3.15 is unmeasured. Newer lines reuse the newest
-/// measured set; below-floor versions return an empty set.
+/// The only supported driver for an admitted server speaks protocol 8.3.
 /// Discover the version through HTTP or an exact caller declaration before
-/// constructing a driver: probing an unknown version with a newer protocol
-/// can crash a retired server.
+/// constructing the driver.
 pub fn server_accepted_bands(v: &Version) -> &'static [u8] {
-    match (v.major, v.minor).min(MAX_SUPPORTED_LINE) {
-        (3, 14..=15) => &[9],
-        (3, 16) => &[10, 9],
-        _ => &[],
+    if window_contains(v) {
+        &[DRIVER_BAND]
+    } else {
+        &[]
     }
 }
 
 /// Pick the band an embedded runtime should use to connect to `server`.
 ///
-/// Returns the first band in the server's accepted set (native band first,
-/// so a build embedding the server's native driver prefers it) that is also
-/// in `embedded_bands`, or `None` when the server is unmapped or no embedded
-/// driver can serve it.  [`check_server_supported`] is the gate; this is the
-/// selection that follows a passing gate.
+/// Returns None if the version is below the floor or the build lacks the
+/// driver. Called after [`check_server_supported`] admits the server.
 pub fn negotiate_server_band(server: &Version, embedded_bands: &[u8]) -> Option<u8> {
-    server_accepted_bands(server)
-        .iter()
-        .copied()
-        .find(|b| embedded_bands.contains(b))
+    band(server).filter(|b| embedded_bands.contains(b))
 }
 
 // ---------------------------------------------------------------------------
@@ -437,99 +392,19 @@ pub fn check_supported(driver: &Version, server: &Version) -> Result<(), Version
 ///   a non-default single-band build; the default build embeds every band an
 ///   in-window server accepts, so such a server is always served.
 pub fn check_server_supported(server: &Version, embedded_bands: &[u8]) -> Result<(), VersionError> {
-    // Keep the existing diagnostic class for servers below the admission floor.
-    if !window_contains(server) {
+    let Some(required) = band(server) else {
         return Err(VersionError::Unsupported {
             component: "server",
             found: server.clone(),
         });
-    }
-
-    let accepted = server_accepted_bands(server);
-    if accepted.is_empty() {
-        // Defensive: every admitted version maps to a measured band set.
-        return Err(VersionError::Unsupported {
-            component: "server",
-            found: server.clone(),
-        });
-    }
-
-    if accepted.iter().any(|b| embedded_bands.contains(b)) {
+    };
+    if embedded_bands.contains(&required) {
         Ok(())
     } else {
-        // In-window, mapped, but this build embeds no driver the server accepts.
         Err(VersionError::EmbeddedUnavailable {
             server: server.clone(),
         })
     }
-}
-
-// ---------------------------------------------------------------------------
-// Feature gate (server capabilities by version line)
-// ---------------------------------------------------------------------------
-
-/// Server capabilities that only exist from a certain TypeDB version line.
-///
-/// Used to fail fast with an actionable versioned error instead of letting an
-/// older server produce a syntax error for TypeQL it cannot parse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Feature {
-    /// `@doc("...")` / `@meta("key", "value")` schema annotations (TypeDB 3.12+).
-    SchemaAnnotations,
-    /// `given` stage: parameterized multi-row query input (TypeDB 3.12+).
-    GivenStage,
-    /// `isset $x` (TypeDB 3.15+): a match reads an optional variable after
-    /// `isset`, and a write block is `if { isset $x; } then { .. }` instead
-    /// of the write-stage `try { .. }`.
-    IsSet,
-}
-
-impl Feature {
-    /// Human-readable feature name for error messages.
-    pub fn name(self) -> &'static str {
-        match self {
-            Feature::SchemaAnnotations => "schema annotations (@doc/@meta)",
-            Feature::GivenStage => "given-stage parameterized queries",
-            Feature::IsSet => "isset and if write blocks",
-        }
-    }
-
-    /// The minimum server version that supports this feature.
-    pub fn minimum_version(self) -> Version {
-        match self {
-            Feature::SchemaAnnotations => Version::new(3, 12, 0),
-            Feature::GivenStage => Version::new(3, 12, 0),
-            Feature::IsSet => Version::new(3, 15, 0),
-        }
-    }
-
-    /// Feature-specific remediation for the versioned error message.
-    pub fn remediation(self) -> &'static str {
-        match self {
-            Feature::SchemaAnnotations => "remove the annotations from the schema",
-            Feature::GivenStage => "use per-row queries instead",
-            Feature::IsSet => "write the block as try { .. } and read optionals without isset",
-        }
-    }
-}
-
-/// Check that `server` supports `feature`.
-///
-/// # Errors
-///
-/// Returns [`VersionError::FeatureUnsupported`] when the server predates the
-/// feature's minimum version line.
-pub fn check_feature_supported(feature: Feature, server: &Version) -> Result<(), VersionError> {
-    let required = feature.minimum_version();
-    if (server.major, server.minor) < (required.major, required.minor) {
-        return Err(VersionError::FeatureUnsupported {
-            feature: feature.name(),
-            server: server.clone(),
-            required,
-            remediation: feature.remediation(),
-        });
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1864,17 +1739,6 @@ pub enum VersionError {
     Probe(String),
     /// A version string could not be parsed.
     Parse(String),
-    /// The server is in-window but predates a feature the schema requires.
-    FeatureUnsupported {
-        /// Human-readable feature name.
-        feature: &'static str,
-        /// The detected server version.
-        server: Version,
-        /// The minimum server version that supports the feature.
-        required: Version,
-        /// Feature-specific remediation appended to the error message.
-        remediation: &'static str,
-    },
     /// The server refused the embedded driver's network protocol at connect.
     ///
     /// Reached when a declared server version names a line the server is not
@@ -1965,20 +1829,6 @@ impl fmt::Display for VersionError {
             ),
             VersionError::Probe(msg) => write!(f, "version probe failed: {msg}"),
             VersionError::Parse(msg) => write!(f, "version parse error: {msg}"),
-            VersionError::FeatureUnsupported {
-                feature,
-                server,
-                required,
-                remediation,
-            } => {
-                let required_line = format!("{}.{}", required.major, required.minor);
-                write!(
-                    f,
-                    "{feature} require TypeDB {required_line} or newer; detected server \
-                     {server} — upgrade the server to the {required_line} line or \
-                     {remediation}"
-                )
-            }
             VersionError::ProtocolRefused {
                 driver,
                 server_message,
@@ -2296,7 +2146,7 @@ mod tests {
     #[test]
     fn prerelease_of_the_floor_is_below_the_floor() {
         let floor_rc: Version = "3.16.0-alpha".parse().unwrap();
-        assert!(floor_rc < *MIN_SUPPORTED);
+        assert!(floor_rc < MIN_SUPPORTED);
         assert!(!window_contains(&floor_rc));
         assert_eq!(
             check_server_supported(&floor_rc, &[10]),
@@ -2388,14 +2238,12 @@ mod tests {
     }
 
     #[test]
-    fn server_3_16_prefers_band_10_and_shares_the_3_13_profile() {
-        // Measured on 3.16.0-rc0: the 3.16.0-rc0 driver (band 10) and the
-        // 3.14.0 driver (band 9) both connect; band 10 is native.
+    fn server_3_16_uses_only_band_10_and_shares_the_3_13_profile() {
+        const FLOOR: Version = MIN_SUPPORTED;
         let server: Version = "3.16.0-rc0".parse().unwrap();
-        assert_eq!(server_accepted_bands(&server), &[10, 9]);
+        assert_eq!(server, FLOOR);
+        assert_eq!(server_accepted_bands(&server), &[10]);
         assert_eq!(negotiate_server_band(&server, &[10]), Some(10));
-        assert_eq!(negotiate_server_band(&server, &[9, 10]), Some(10));
-        assert_eq!(negotiate_server_band(&server, &[9]), Some(9));
         assert_eq!(negotiate_server_band(&server, &[1]), None);
         assert_eq!(
             semantic_profile_id(&server),
@@ -2495,9 +2343,8 @@ mod tests {
     }
 
     #[test]
-    fn band_3_14_and_3_15_is_9_and_3_16_is_10() {
-        assert_eq!(band(&Version::new(3, 14, 0)), Some(9));
-        assert_eq!(band(&Version::new(3, 15, 0)), Some(9));
+    fn band_starts_at_the_3_16_floor() {
+        assert_eq!(band(&"3.16.0-alpha".parse().unwrap()), None);
         assert_eq!(band(&Version::new(3, 16, 0)), Some(10));
         assert_eq!(band(&"3.16.0-rc0".parse().unwrap()), Some(10));
     }
@@ -2528,45 +2375,26 @@ mod tests {
     }
 
     #[test]
-    fn servers_accept_drivers_whose_protocol_is_not_newer() {
-        // Measured: 3.14.0 refuses the 3.16.0-rc0 driver (protocol 8.3 against
-        // 8.2) and accepts 3.14.0; 3.16.0-rc0 accepts both drivers.
-        assert_eq!(server_accepted_bands(&Version::new(3, 14, 0)), &[9]);
-        assert_eq!(server_accepted_bands(&Version::new(3, 15, 0)), &[9]);
-        assert_eq!(server_accepted_bands(&Version::new(3, 16, 0)), &[10, 9]);
+    fn below_floor_servers_have_no_active_driver() {
+        for text in ["3.14.0", "3.15.0", "3.15.99", "3.16.0-alpha"] {
+            let server = text.parse().unwrap();
+            assert_eq!(band(&server), None);
+            assert!(server_accepted_bands(&server).is_empty());
+            assert_eq!(negotiate_server_band(&server, &[10]), None);
+            assert_eq!(
+                check_server_supported(&server, &[10]),
+                Err(VersionError::Unsupported {
+                    component: "server",
+                    found: server
+                })
+            );
+        }
     }
 
     #[test]
     fn newer_server_uses_the_measured_set_and_retired_servers_remain_unmapped() {
-        assert_eq!(server_accepted_bands(&Version::new(3, 17, 0)), &[10, 9]);
+        assert_eq!(server_accepted_bands(&Version::new(3, 17, 0)), &[10]);
         assert!(server_accepted_bands(&Version::new(2, 28, 0)).is_empty());
-    }
-
-    // -- negotiate_server_band -------------------------------------------------
-
-    #[test]
-    fn negotiate_prefers_native_band_when_embedded() {
-        // A build embedding bands 9 and 10 connects to a 3.16 server natively.
-        assert_eq!(
-            negotiate_server_band(&Version::new(3, 16, 0), &[9, 10]),
-            Some(10)
-        );
-    }
-
-    #[test]
-    fn negotiate_3_14_requires_band9() {
-        assert_eq!(
-            negotiate_server_band(&Version::new(3, 14, 0), &[9, 10]),
-            Some(9)
-        );
-        assert_eq!(negotiate_server_band(&Version::new(3, 14, 0), &[10]), None);
-    }
-
-    #[test]
-    fn negotiate_none_when_no_overlap() {
-        assert_eq!(negotiate_server_band(&Version::new(3, 11, 5), &[9]), None);
-        assert_eq!(negotiate_server_band(&Version::new(3, 12, 3), &[9]), None);
-        assert_eq!(negotiate_server_band(&Version::new(3, 13, 6), &[9]), None);
     }
 
     // -- check_supported -----------------------------------------------------
@@ -2716,7 +2544,7 @@ mod tests {
                 Version::new(3, 15, patch),
             ]
         }) {
-            for embedded in [&[10][..], &[9][..], &[1][..], &[][..]] {
+            for embedded in [&[10][..], &[1][..], &[][..]] {
                 let error = check_server_supported(&server, embedded).unwrap_err();
                 assert!(
                     matches!(error, VersionError::Unsupported { component: "server", found } if found == server)
@@ -2848,26 +2676,26 @@ mod tests {
 
     #[test]
     fn window_human_tracks_the_admission_floor() {
-        assert_eq!(WINDOW_HUMAN, format!("{} or newer", *MIN_SUPPORTED));
+        assert_eq!(WINDOW_HUMAN, format!("{} or newer", MIN_SUPPORTED));
     }
 
     #[test]
     fn band_mismatch_message_contains_versions_and_remediation() {
         let err = VersionError::BandMismatch {
             driver: Version::new(4, 0, 0),
-            server: Version::new(3, 14, 0),
-            driver_band: 10,
-            server_band: 9,
+            server: Version::new(3, 16, 0),
+            driver_band: 11,
+            server_band: 10,
         };
         let msg = err.to_string();
         assert!(msg.contains("4.0.0"), "missing driver version: {msg}");
         assert!(
-            msg.contains(&Version::new(3, 14, 0).to_string()),
+            msg.contains(&Version::new(3, 16, 0).to_string()),
             "missing server version: {msg}"
         );
         // Remediation must mention the server line.
         assert!(
-            msg.contains("3.14"),
+            msg.contains("3.16"),
             "missing server line in remediation: {msg}"
         );
         // Must not expose bare band numbers as the primary explanation.
@@ -2881,13 +2709,13 @@ mod tests {
     fn future_mismatch_does_not_prescribe_an_unavailable_driver() {
         let err = VersionError::BandMismatch {
             driver: Version::new(4, 0, 0),
-            server: Version::new(3, 14, 0),
-            driver_band: 10,
-            server_band: 9,
+            server: Version::new(3, 16, 0),
+            driver_band: 11,
+            server_band: 10,
         };
         let msg = err.to_string();
-        assert!(msg.contains("4.0.0") && msg.contains("3.14.0"));
-        assert!(!msg.contains("~3.14"), "unsafe driver prescription: {msg}");
+        assert!(msg.contains("4.0.0") && msg.contains("3.16.0"));
+        assert!(!msg.contains("~3.16"), "unsafe driver prescription: {msg}");
         assert!(msg.contains("interpreter") && msg.contains("server"));
     }
 
@@ -3605,55 +3433,5 @@ mod tests {
         let json = r#"{"distribution":"TypeDB CE","version":"3.16.0-rc0"}"#;
         let v = parse_version_response(json).unwrap();
         assert_eq!(v.to_string(), "3.16.0-rc0");
-    }
-
-    // -- feature gate ----------------------------------------------------------
-
-    #[test]
-    fn feature_gate_rejects_pre_312_server() {
-        let server = Version::new(3, 11, 5);
-        let err = check_feature_supported(Feature::SchemaAnnotations, &server).unwrap_err();
-        match &err {
-            VersionError::FeatureUnsupported {
-                feature,
-                server,
-                required,
-                remediation,
-            } => {
-                assert_eq!(*feature, "schema annotations (@doc/@meta)");
-                assert_eq!(*server, Version::new(3, 11, 5));
-                assert_eq!(*required, Version::new(3, 12, 0));
-                assert_eq!(*remediation, "remove the annotations from the schema");
-            }
-            other => panic!("expected FeatureUnsupported, got {other:?}"),
-        }
-        let message = err.to_string();
-        assert!(message.contains("3.12"));
-        assert!(message.contains(&Version::new(3, 11, 5).to_string()));
-        assert!(message.contains("upgrade the server"));
-    }
-
-    #[test]
-    fn feature_gate_accepts_312_and_newer() {
-        assert!(
-            check_feature_supported(Feature::SchemaAnnotations, &Version::new(3, 12, 0)).is_ok()
-        );
-        assert!(
-            check_feature_supported(Feature::SchemaAnnotations, &Version::new(3, 12, 7)).is_ok()
-        );
-        assert!(
-            check_feature_supported(Feature::SchemaAnnotations, &Version::new(4, 0, 0)).is_ok()
-        );
-    }
-
-    #[test]
-    fn isset_starts_at_the_315_line() {
-        let supported = |version: &str| {
-            check_feature_supported(Feature::IsSet, &version.parse::<Version>().unwrap()).is_ok()
-        };
-        assert!(!supported("3.14.0"));
-        assert!(supported("3.15.0-rc0"));
-        assert!(supported("3.15.0"));
-        assert!(supported("3.16.0-rc0"));
     }
 }

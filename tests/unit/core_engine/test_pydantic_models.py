@@ -101,10 +101,7 @@ def test_step_iid_set_is_an_or_of_pins_and_an_empty_set_sends_nothing(
 
 def test_step_stock_equal_to_itself_reads_the_stock_twice(generated: ModuleType) -> None:
     item = generated.Item
-    # Each side is its own read of the stock, so the library never sends a
-    # variable compared with itself (`$s == $s`, which crashes TypeDB 3.13
-    # and 3.14; 3.16.0-rc0 answers every item with a stock). Nothing is
-    # refused.
+    # Each side reads the stock independently, even for the same item.
     step = item.where(item.stock == item.stock).explain().steps[0]
     statement = step["plan"]["statements"][0]
     assert "$item has stock $item_stock; $item has stock $item_stock_2;" in statement

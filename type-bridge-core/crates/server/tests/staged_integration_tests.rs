@@ -3137,8 +3137,8 @@ async fn shelf_deletes_the_two_cheapest_sold_out_listings_on_both_routes() {
 
 /// The optional update, on the direct route and over the proxy: B-bay
 /// restocks each sold-out listing from its item's cheapest price in an
-/// optional update (`update if { isset .. } then { .. }` on TypeDB 3.15+,
-/// `update try { .. }` on 3.14), which writes Coke, iced tea and Paperback
+/// optional update (`update if { isset .. } then { .. }` on TypeDB 3.16).
+/// It writes Coke, iced tea and Paperback
 /// and leaves the gift card (no price) at 0; an optional update reading only
 /// a literal then writes every sold-out listing, the gift card included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4716,7 +4716,7 @@ async fn step_rows_insert_in_order_and_put_every_row_on_every_target() {
 
 /// Rows equal only as instants in two zones, or as 0.0 and -0.0, are two
 /// rows: `put_many` puts both and `insert_many` answers each its own model,
-/// whichever order TypeDB answers them in, live on 3.14.0. Two spellings
+/// whichever order TypeDB answers them in on TypeDB 3.16. Two spellings
 /// of one zone are two rows too: each row's put inserts its reading.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]

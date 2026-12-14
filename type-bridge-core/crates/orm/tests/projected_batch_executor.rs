@@ -631,50 +631,35 @@ fn assert_owned_atomic_failure(state: &Arc<Mutex<State>>, expected_calls: usize)
 }
 
 #[tokio::test]
-async fn empty_and_missing_given_transport_reject_without_transaction_or_provider_work() {
+async fn empty_batch_needs_no_transaction_or_provider_work() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
-    let empty = ProjectedBatch::try_new(
-        &installed,
-        person.clone(),
-        ProjectedBatchOperation::Insert,
-        vec![],
-    )
-    .unwrap();
+    let empty =
+        ProjectedBatch::try_new(&installed, person, ProjectedBatchOperation::Insert, vec![])
+            .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 11, 5),
+        Version::new(3, 16, 0),
         false,
         CommitBehavior::Success,
     );
+    let executor = ProjectedBatchExecutor::new(&installed);
+    let inspected = executor
+        .explain_on_target(
+            type_bridge_orm::QueryTarget::Database(&database),
+            &empty,
+            control(),
+        )
+        .unwrap();
+    assert!(inspected.steps.is_empty());
     assert_eq!(
-        ProjectedBatchExecutor::new(&installed)
+        executor
             .execute(&database, &empty, control())
             .await
             .unwrap(),
         ProjectedBatchResult::Things(Default::default())
     );
     assert!(state.lock().unwrap().opens.is_empty());
-
-    let batch = ProjectedBatch::try_new(
-        &installed,
-        person,
-        ProjectedBatchOperation::Insert,
-        vec![ProjectedBatchRow::Create(person_create(&installed, "ada"))],
-    )
-    .unwrap();
-    let diagnostic = ProjectedBatchExecutor::new(&installed)
-        .execute(&database, &batch, control())
-        .await
-        .unwrap_err();
-    assert_eq!(diagnostic.category(), ErrorCategory::UnsupportedCapability);
-    assert_eq!(
-        diagnostic.code().as_str(),
-        "projected_batch_transport_unsupported"
-    );
-    let state = state.lock().unwrap();
-    assert!(state.opens.is_empty());
-    assert!(state.calls.is_empty());
 }
 
 #[tokio::test]
@@ -690,7 +675,7 @@ async fn empty_unkeyed_put_keeps_admission_without_provider_or_transaction_work(
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 14, 0),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -722,7 +707,7 @@ async fn keyless_put_plans_over_the_statement_limit_refuse_before_provider_work(
     assert_eq!(batch.resource_measure().statements(), 1);
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 14, 0),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -759,7 +744,7 @@ async fn empty_mapped_execution_is_infallible_and_never_invokes_the_mapper() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 11, 5),
+        Version::new(3, 16, 0),
         false,
         CommitBehavior::Success,
     );
@@ -789,7 +774,7 @@ async fn mapped_execution_preserves_input_order_before_owned_commit() {
             person_document(2, "0x22", "person-2"),
             person_document(0, "0x20", "person-0"),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -833,7 +818,7 @@ async fn first_middle_and_last_mapper_failures_roll_back_owned_execution_once() 
         let batch = three_row_batch(&installed, BatchKind::Entity);
         let (database, state) = fixture(
             successful_responses(BatchKind::Entity),
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -890,7 +875,7 @@ async fn owned_mapper_panic_rolls_back_once_before_resuming_the_original_panic()
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -927,7 +912,7 @@ async fn borrowed_mapper_failure_latches_the_exact_cause_and_rejects_commit() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -993,7 +978,7 @@ async fn borrowed_mapper_panic_poisons_before_resuming_the_original_panic() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1062,7 +1047,7 @@ async fn cancellation_triggered_by_the_mapper_poisons_borrowed_execution() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1118,7 +1103,7 @@ async fn deadline_crossed_by_the_mapper_poisons_borrowed_execution() {
     let batch = three_row_batch(&installed, BatchKind::Entity);
     let (database, state) = fixture(
         successful_responses(BatchKind::Entity),
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1211,7 +1196,7 @@ async fn entity_insert_is_one_call_and_correlates_shuffled_documents_by_ordinal(
                 person_document(1, "0x11", "bob"),
                 person_document(0, "0x10", "ada"),
             ])],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -1272,7 +1257,7 @@ async fn put_uses_one_multirow_key_pattern_and_preserves_hit_identity() {
             person_document(0, "0x10", "hit"),
             person_document(1, "0x11", "miss"),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1332,7 +1317,7 @@ async fn empty_ordered_only_model_batches_insert_and_update_without_empty_write_
             vec![Response::Documents(vec![
                 json!({"ordinal": 0, "_iid": "0x10", "_type": "memo", "attributes": {}}),
             ])],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -1370,7 +1355,7 @@ async fn empty_ordered_only_model_batches_insert_and_update_without_empty_write_
             Response::Documents(vec![json!({"ordinal": 0, "iid": "0x10"})]),
             Response::Error("readback failed"),
         ],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1418,7 +1403,7 @@ async fn relation_insert_resolves_players_and_creates_exact_type_before_links() 
                 document["role_players"][0]["role"] = json!("membership:member");
                 document
             }])],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -1470,7 +1455,7 @@ async fn key_reference_uses_its_selected_key_and_scoped_roles_are_validated() {
     };
     let (database, state) = fixture(
         vec![Response::Documents(vec![scoped_document()])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1503,7 +1488,7 @@ async fn key_reference_uses_its_selected_key_and_scoped_roles_are_validated() {
             document["role_players"][0]["role"] = json!("other:member");
             document
         }])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1542,7 +1527,7 @@ async fn mixed_iid_and_key_reference_arms_bind_shared_iid_evidence() {
             scoped_document(1, "0x21", "m-key", "0x11"),
             scoped_document(0, "0x20", "m-iid", "0x10"),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1588,7 +1573,7 @@ async fn mixed_relation_put_is_one_call_and_keeps_key_hit_identity() {
             scoped_document(1, "0x31", "miss", "0x11"),
             scoped_document(0, "0x30", "hit", "0x10"),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1616,7 +1601,7 @@ async fn mixed_relation_put_is_one_call_and_keeps_key_hit_identity() {
     assert_eq!(state.calls[0].1.rows.len(), 2);
     let source = &state.calls[0].0;
     assert!(source.contains("put $root0 isa! membership"));
-    assert!(source.contains("delete try { links (member:"));
+    assert!(source.contains("delete if { isset $PlanPlayers2x0; } then { links (member:"));
     assert!(source.contains("of $root0;"));
     assert!(source.contains("$root0 links (member:"));
     assert!(source.contains("\"_role_0_players\""));
@@ -1641,7 +1626,7 @@ async fn relation_update_is_one_call_replaces_keys_and_roles() {
     hydrated["role_players"][0]["role"] = json!("membership:member");
     let (database, state) = fixture(
         vec![Response::Documents(vec![hydrated])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1657,7 +1642,9 @@ async fn relation_update_is_one_call_replaces_keys_and_roles() {
     assert_eq!(state.calls.len(), 1);
     let source = &state.calls[0].0;
     // The key is cleared and written like the role.
-    assert!(source.contains("delete try { has $PlanHas1x0 of $root0; }"));
+    assert!(
+        source.contains("delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }")
+    );
     assert!(source.contains("$root0 has identifier == $field_0_0"));
     assert_eq!(source.matches("links (member: $PlanPlayers").count(), 2);
     assert!(source.contains("$root0 links (member:"));
@@ -1686,7 +1673,7 @@ async fn relation_delete_is_one_exact_idempotent_call() {
             json!({"ordinal": 1}),
             json!({"ordinal": 0, "iid": "0x30"}),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1724,7 +1711,7 @@ async fn delete_is_one_idempotent_call_and_accepts_absent_targets() {
             json!({"ordinal": 1}),
             json!({"ordinal": 0}),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1757,7 +1744,7 @@ async fn borrowed_postmutation_failure_is_atomic_and_latches_exact_first_cause()
             Response::Documents(vec![json!({"ordinal": 0, "iid": "0x10"})]),
             Response::Error("hydrate failed"),
         ],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1798,7 +1785,7 @@ async fn deterministic_item_limit_failure_precedes_first_mutation_dispatch() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1835,7 +1822,7 @@ async fn owned_commit_failure_is_not_followed_by_rollback() {
     .unwrap();
     let (database, state) = fixture(
         vec![Response::Documents(vec![json!({"ordinal": 0})])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Failure,
     );
@@ -1866,7 +1853,7 @@ async fn update_is_one_call_writes_the_key_and_rejects_a_changed_target_iid() {
         vec![Response::Documents(vec![person_document(
             0, "0xab", "new-key",
         )])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1893,7 +1880,7 @@ async fn update_is_one_call_writes_the_key_and_rejects_a_changed_target_iid() {
         vec![Response::Documents(vec![person_document(
             0, "0x11", "new-key",
         )])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1912,7 +1899,7 @@ async fn update_is_one_call_writes_the_key_and_rejects_a_changed_target_iid() {
 }
 
 #[tokio::test]
-async fn borrowed_success_stays_active_and_transport_refusal_does_not_poison() {
+async fn borrowed_success_stays_active() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
     let batch = ProjectedBatch::try_new(
@@ -1924,7 +1911,7 @@ async fn borrowed_success_stays_active_and_transport_refusal_does_not_poison() {
     .unwrap();
     let (database, _) = fixture(
         vec![Response::Documents(vec![person_document(0, "0x10", "ada")])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -1937,27 +1924,6 @@ async fn borrowed_success_stays_active_and_transport_refusal_does_not_poison() {
         transaction.lifecycle_state().await,
         TransactionContextState::Active
     );
-
-    let (database, state) = fixture(
-        vec![],
-        Version::new(3, 11, 5),
-        true,
-        CommitBehavior::Success,
-    );
-    let transaction = database.transaction_context(TxType::Write).await.unwrap();
-    let diagnostic = ProjectedBatchExecutor::new(&installed)
-        .execute_in_transaction(&transaction, &batch, control())
-        .await
-        .unwrap_err();
-    assert_eq!(
-        diagnostic.code().as_str(),
-        "projected_batch_transport_unsupported"
-    );
-    assert_eq!(
-        transaction.lifecycle_state().await,
-        TransactionContextState::Active
-    );
-    assert!(state.lock().unwrap().calls.is_empty());
 }
 
 #[tokio::test]
@@ -1977,7 +1943,7 @@ async fn first_malformed_mutation_item_wins_over_a_later_answer_limit() {
             json!({"ordinal": 0, "iid": "0x10"}),
             json!({"ordinal": 0, "iid": "0x11"}),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2011,7 +1977,7 @@ async fn inline_write_answer_rejects_a_different_requested_player_identity() {
         vec![Response::Documents(vec![membership_document(
             0, "0x20", "m-1", "0x11",
         )])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2065,7 +2031,7 @@ async fn provider_temporal_preflight_keeps_the_exact_batch_field_path() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2148,7 +2114,7 @@ fn first_middle_last_validation_rejects_entity_and_relation_rows_without_io() {
 
     let (_database, state) = fixture(
         vec![],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2168,7 +2134,7 @@ async fn first_middle_last_provider_failures_roll_back_entity_and_relation_batch
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -2199,7 +2165,7 @@ async fn first_middle_last_hydration_failures_publish_nothing_and_roll_back() {
             responses.push(Response::Documents(documents));
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -2232,7 +2198,7 @@ async fn first_middle_last_inflight_cancellation_abandons_both_batch_kinds() {
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -2264,7 +2230,7 @@ async fn first_middle_last_inflight_timeout_abandons_both_batch_kinds() {
             )];
             let (database, state) = fixture(
                 responses,
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -2294,7 +2260,7 @@ async fn allocation_preflight_rejects_both_batch_kinds_before_opening_transactio
         let batch = three_row_batch(&installed, kind);
         let (database, state) = fixture(
             vec![],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -2329,7 +2295,7 @@ async fn commit_failures_are_terminal_for_complete_entity_and_relation_batches()
         let batch = three_row_batch(&installed, kind);
         let (database, state) = fixture(
             successful_responses(kind),
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Failure,
         );
@@ -2359,7 +2325,7 @@ async fn local_reply_accounting_defeats_underreported_provider_stats() {
             person_document(0, "0x10", "ada"),
             person_document(0, "0x10", "ada"),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2395,7 +2361,7 @@ async fn reply_bytes_and_projected_structure_are_bounded_before_publication() {
             "0x10",
             &"x".repeat(131_072),
         )])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2435,7 +2401,7 @@ async fn reply_bytes_and_projected_structure_are_bounded_before_publication() {
     output["role_players"][0]["role"] = json!("membership:member");
     let (database, state) = fixture(
         vec![Response::Documents(vec![output])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -2548,7 +2514,7 @@ async fn native_batches_split_five_thousand_rows_atomically_for_every_write_form
                 }
                 let (database, state) = fixture(
                     responses,
-                    Version::new(3, 13, 6),
+                    Version::new(3, 16, 0),
                     true,
                     CommitBehavior::Success,
                 );
@@ -2654,7 +2620,7 @@ async fn wide_unordered_fields_use_only_forced_pieces_and_last_failure_rolls_bac
                 });
                 let (database, state) = fixture(
                     responses,
-                    Version::new(3, 13, 6),
+                    Version::new(3, 16, 0),
                     true,
                     CommitBehavior::Success,
                 );
@@ -2795,7 +2761,7 @@ async fn wide_unordered_players_use_only_forced_pieces_and_last_failure_rolls_ba
                 });
                 let (database, state) = fixture(
                     responses,
-                    Version::new(3, 13, 6),
+                    Version::new(3, 16, 0),
                     true,
                     CommitBehavior::Success,
                 );
@@ -2868,7 +2834,7 @@ async fn homogeneous_relation_put_hits_and_misses_keep_one_provider_call() {
             vec![Response::Documents(vec![membership_document(
                 0, iid, "m", "0x10",
             )])],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -2916,7 +2882,7 @@ async fn ordered_role_returning_delete_keeps_empty_roles_and_refuses_population_
                 Response::Documents(vec![document]),
                 Response::Documents(vec![]),
             ],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -2993,7 +2959,7 @@ async fn returning_batch_captures_all_chunks_before_any_deletion() {
         });
         let (database, state) = fixture(
             responses,
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -3102,7 +3068,7 @@ async fn returning_capture_keeps_the_first_malformed_item_over_a_later_provider_
         let documents = vec![malformed, person_document(0, "0x11", "q")];
         let (database, state) = fixture(
             vec![Response::ProviderAfter(documents)],
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             transport != Transport::LiteralWithoutGiven,
             CommitBehavior::Success,
         );
@@ -3206,7 +3172,7 @@ async fn self_updates_verify_source_iids_in_one_statement() {
             }
             let (database, state) = fixture(
                 vec![Response::Documents(vec![document])],
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -3286,7 +3252,7 @@ async fn raised_query_dimensions_keep_wide_projected_batches_in_one_statement() 
                 .into();
             let (database, state) = fixture(
                 vec![Response::Documents(vec![document])],
-                Version::new(3, 13, 6),
+                Version::new(3, 16, 0),
                 given,
                 CommitBehavior::Success,
             );
@@ -3366,7 +3332,7 @@ async fn missing_wide_player_rolls_back_before_allocation() {
         vec![Response::ReferenceGuard(vec![
             json!({"ordinal":1,"iid":"0x0002","_type":"person"}),
         ])],
-        Version::new(3, 13, 6),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -3459,7 +3425,7 @@ async fn required_wide_fields_keep_a_same_plan_replacement_proof_and_roll_back_l
                 });
                 let (database, state) = fixture(
                     responses,
-                    Version::new(3, 13, 6),
+                    Version::new(3, 16, 0),
                     true,
                     CommitBehavior::Success,
                 );
@@ -3541,7 +3507,7 @@ async fn returning_delete_inspection_matches_execution_resource_refusals() {
         ] {
             let (database, state) = fixture(
                 vec![],
-                Version::new(3, 14, 0),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -3567,47 +3533,6 @@ async fn returning_delete_inspection_matches_execution_resource_refusals() {
 }
 
 #[tokio::test]
-async fn native_batch_inspection_matches_provider_admission_and_empty_noop() {
-    let installed = installed();
-    let person = type_id(TypeKind::Entity, "person");
-    let (database, state) = fixture(
-        vec![],
-        Version::new(3, 11, 0),
-        true,
-        CommitBehavior::Success,
-    );
-    let executor = ProjectedBatchExecutor::new(&installed);
-    for nonempty in [false, true] {
-        let batch = ProjectedBatch::try_new(
-            &installed,
-            person.clone(),
-            ProjectedBatchOperation::Insert,
-            if nonempty {
-                vec![ProjectedBatchRow::Create(person_create(&installed, "key"))]
-            } else {
-                vec![]
-            },
-        )
-        .unwrap();
-        let inspected = executor.explain_on_target(
-            type_bridge_orm::QueryTarget::Database(&database),
-            &batch,
-            control(),
-        );
-        let executed = executor.execute(&database, &batch, control()).await;
-        if nonempty {
-            assert_eq!(inspected.unwrap_err(), executed.unwrap_err());
-        } else {
-            assert!(inspected.unwrap().steps.is_empty());
-            assert!(executed.is_ok());
-        }
-    }
-    let state = state.lock().unwrap();
-    assert!(state.opens.is_empty());
-    assert!(state.calls.is_empty());
-}
-
-#[tokio::test]
 async fn single_write_explanation_uses_the_recorded_native_transport() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
@@ -3625,7 +3550,7 @@ async fn single_write_explanation_uses_the_recorded_native_transport() {
             vec![Response::Documents(vec![
                 json!({"_iid":"0x10", "_type":"person", "attributes":{"identifier":"caller-key"}}),
             ])],
-            Version::new(3, 14, 0),
+            Version::new(3, 16, 0),
             given,
             CommitBehavior::Success,
         );
@@ -3744,7 +3669,7 @@ async fn iid_batch_chunks_keep_global_order_and_rollback_the_last_chunk() {
         }
         let (database, state) = fixture(
             responses,
-            Version::new(3, 13, 6),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );
@@ -3826,7 +3751,7 @@ async fn manager_read_explanations_match_recorded_dispatches() {
             }
             let (database, state) = fixture(
                 vec![],
-                Version::new(3, 14, 0),
+                Version::new(3, 16, 0),
                 true,
                 CommitBehavior::Success,
             );
@@ -4002,7 +3927,7 @@ async fn manager_read_inspection_keeps_owned_and_borrowed_provider_transport() {
         )
         .unwrap();
     for (version, given, borrowed) in
-        [None, Some(Version::new(3, 14, 0))]
+        [None, Some(Version::new(3, 16, 0))]
             .into_iter()
             .flat_map(|version| {
                 [false, true].into_iter().flat_map(move |given| {
@@ -4163,7 +4088,7 @@ async fn native_single_inspection_matches_request_byte_admission() {
         };
         let (database, state) = fixture(
             vec![],
-            Version::new(3, 14, 0),
+            Version::new(3, 16, 0),
             given,
             CommitBehavior::Success,
         );
@@ -4220,11 +4145,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             &string_value(&installed, "identifier", &filter_value),
         )
         .unwrap();
-    // General filtered execution retains its capability-aware admission; it has
-    // no extra batch-provider floor, even on a custom older backend.
-    for (update, version) in [false, true].into_iter().flat_map(|update| {
-        [Version::new(3, 11, 0), Version::new(3, 14, 0)].map(move |version| (update, version))
-    }) {
+    for update in [false, true] {
         let replacement = person_create(&installed, "after");
         let bytes = filter.resource_measure().bytes() as u64
             + if update {
@@ -4242,7 +4163,12 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
                 Default::default(),
             )
         };
-        let (database, state) = fixture(vec![], version.clone(), true, CommitBehavior::Success);
+        let (database, state) = fixture(
+            vec![],
+            Version::new(3, 16, 0),
+            true,
+            CommitBehavior::Success,
+        );
         let target = QueryTarget::Database(&database);
         let executor = ProjectedManagerFilterExecutor::new(&installed);
         let (inspected, executed) = if update {
@@ -4273,7 +4199,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
             executed.code().as_str(),
             type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
         );
-        if version == Version::new(3, 14, 0) {
+        {
             use type_bridge_contract::sdk_diagnostic::{
                 SdkDiagnosticDetailValue, SdkDiagnosticName,
             };
@@ -4300,7 +4226,7 @@ async fn native_filtered_inspection_matches_request_byte_admission() {
 }
 
 #[tokio::test]
-async fn batch_inspection_keeps_transaction_type_before_provider_floor() {
+async fn batch_inspection_rejects_a_borrowed_read_transaction() {
     use type_bridge_orm::QueryTarget;
     let installed = installed();
     let model = type_id(TypeKind::Entity, "person");
@@ -4316,7 +4242,7 @@ async fn batch_inspection_keeps_transaction_type_before_provider_floor() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 11, 0),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -4349,7 +4275,7 @@ async fn native_single_write_explanation_preserves_inline_delete_refusal() {
     .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 14, 0),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -4388,7 +4314,7 @@ async fn single_inspection_keeps_transaction_kind_before_request_bytes() {
         .unwrap();
     let (database, state) = fixture(
         vec![],
-        Version::new(3, 14, 0),
+        Version::new(3, 16, 0),
         true,
         CommitBehavior::Success,
     );
@@ -4451,99 +4377,96 @@ async fn execution_diagnostic_matrix() {
             &control(),
         )
         .unwrap();
-    for version in [Version::new(3, 11, 0), Version::new(3, 14, 0)] {
-        for given in [false, true] {
-            for kind in [TxType::Read, TxType::Schema, TxType::Write] {
-                for low_budget in [false, true] {
-                    if kind == TxType::Write && version == Version::new(3, 14, 0) && !low_budget {
-                        continue;
-                    }
-                    let (database, state) = fixture(
-                        vec![Response::Error("matrix refusal")],
-                        version.clone(),
-                        given,
-                        CommitBehavior::Success,
-                    );
-                    let transaction = database.transaction_context(kind).await.unwrap();
-                    let target = QueryTarget::Transaction(&transaction);
-                    let limits = if low_budget {
-                        QueryExecutionResourceLimits {
-                            bytes: single.resource_measure().bytes() + 1,
-                            statements: Some(1),
-                            items: 1,
-                            ..Default::default()
-                        }
-                    } else {
-                        Default::default()
-                    };
-                    let single_result = ProjectedCrudExecutor::new(&installed)
-                        .execute_single_write_on_target(
-                            target,
-                            &single,
-                            ProjectedBatchInvocationControl::capture(limits, Default::default()),
-                            Ok,
-                        )
-                        .await;
-                    let error = single_result
-                        .unwrap_err()
-                        .into_diagnostic(SdkProviderOperation::Write);
-                    let code = error.code().as_str();
-                    let expected = if kind != TxType::Write {
-                        "transaction_type_mismatch"
-                    } else if version == Version::new(3, 11, 0) {
-                        "projected_batch_transport_unsupported"
-                    } else {
-                        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
-                    };
-                    assert_eq!(code, expected);
-                    {
-                        let state = state.lock().unwrap();
-                        assert!(state.calls.is_empty());
-                        assert_eq!(state.opens, [kind]);
-                        println!(
-                            "matrix single {version:?} {given} {kind:?} {low_budget}: {} queries={} opens={}",
-                            code,
-                            state.calls.len(),
-                            state.opens.len() - 1,
-                        );
-                    }
-                    transaction.close().await.unwrap();
+    let version = Version::new(3, 16, 0);
+    for given in [false, true] {
+        for kind in [TxType::Read, TxType::Schema, TxType::Write] {
+            for low_budget in [false, true] {
+                if kind == TxType::Write && !low_budget {
+                    continue;
                 }
-            }
-            let (database, state) = fixture(
-                vec![Response::Error("matrix refusal")],
-                version.clone(),
-                given,
-                CommitBehavior::Success,
-            );
-            let transaction = database.transaction_context(TxType::Schema).await.unwrap();
-            let error = ProjectedManagerFilterExecutor::new(&installed)
-                .compatibility_all_on_target(
-                    QueryTarget::Transaction(&transaction),
-                    &model,
-                    &[],
-                    ProjectedManagerFilterInvocationControl::capture(
-                        Default::default(),
-                        Default::default(),
-                    ),
-                )
-                .await
-                .unwrap_err()
-                .into_diagnostic(SdkProviderOperation::Read);
-            {
-                let state = state.lock().unwrap();
-                assert_eq!(error.code().as_str(), "transaction_state_invalid");
-                assert!(state.calls.is_empty());
-                assert_eq!(state.opens, [TxType::Schema]);
-                println!(
-                    "matrix keyword {version:?} {given} Schema: {} queries={} opens={}",
-                    error.code().as_str(),
-                    state.calls.len(),
-                    state.opens.len() - 1,
+                let (database, state) = fixture(
+                    vec![Response::Error("matrix refusal")],
+                    version.clone(),
+                    given,
+                    CommitBehavior::Success,
                 );
+                let transaction = database.transaction_context(kind).await.unwrap();
+                let target = QueryTarget::Transaction(&transaction);
+                let limits = if low_budget {
+                    QueryExecutionResourceLimits {
+                        bytes: single.resource_measure().bytes() + 1,
+                        statements: Some(1),
+                        items: 1,
+                        ..Default::default()
+                    }
+                } else {
+                    Default::default()
+                };
+                let single_result = ProjectedCrudExecutor::new(&installed)
+                    .execute_single_write_on_target(
+                        target,
+                        &single,
+                        ProjectedBatchInvocationControl::capture(limits, Default::default()),
+                        Ok,
+                    )
+                    .await;
+                let error = single_result
+                    .unwrap_err()
+                    .into_diagnostic(SdkProviderOperation::Write);
+                let code = error.code().as_str();
+                let expected = if kind != TxType::Write {
+                    "transaction_type_mismatch"
+                } else {
+                    type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
+                };
+                assert_eq!(code, expected);
+                {
+                    let state = state.lock().unwrap();
+                    assert!(state.calls.is_empty());
+                    assert_eq!(state.opens, [kind]);
+                    println!(
+                        "matrix single {version:?} {given} {kind:?} {low_budget}: {} queries={} opens={}",
+                        code,
+                        state.calls.len(),
+                        state.opens.len() - 1,
+                    );
+                }
+                transaction.close().await.unwrap();
             }
-            transaction.close().await.unwrap();
         }
+        let (database, state) = fixture(
+            vec![Response::Error("matrix refusal")],
+            version.clone(),
+            given,
+            CommitBehavior::Success,
+        );
+        let transaction = database.transaction_context(TxType::Schema).await.unwrap();
+        let error = ProjectedManagerFilterExecutor::new(&installed)
+            .compatibility_all_on_target(
+                QueryTarget::Transaction(&transaction),
+                &model,
+                &[],
+                ProjectedManagerFilterInvocationControl::capture(
+                    Default::default(),
+                    Default::default(),
+                ),
+            )
+            .await
+            .unwrap_err()
+            .into_diagnostic(SdkProviderOperation::Read);
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(error.code().as_str(), "transaction_state_invalid");
+            assert!(state.calls.is_empty());
+            assert_eq!(state.opens, [TxType::Schema]);
+            println!(
+                "matrix keyword {version:?} {given} Schema: {} queries={} opens={}",
+                error.code().as_str(),
+                state.calls.len(),
+                state.opens.len() - 1,
+            );
+        }
+        transaction.close().await.unwrap();
     }
 }
 
@@ -4557,11 +4480,7 @@ async fn execution_diagnostic_matrix_additional_paths() {
     let installed = installed();
     let model = type_id(TypeKind::Entity, "person");
     let filter = ProjectedManagerFilter::try_new(&installed, model.clone()).unwrap();
-    for version in [
-        None,
-        Some(Version::new(3, 11, 0)),
-        Some(Version::new(3, 14, 0)),
-    ] {
+    for version in [None, Some(Version::new(3, 16, 0))] {
         for given in [false, true] {
             for kind in [
                 None,
@@ -4770,10 +4689,9 @@ async fn execution_diagnostic_matrix_native_budgets() {
             ),
         ] {
             for (version, kind, given) in [
-                (Some(Version::new(3, 14, 0)), None, true),
-                (Some(Version::new(3, 14, 0)), Some(TxType::Read), true),
-                (Some(Version::new(3, 14, 0)), Some(TxType::Schema), false),
-                (Some(Version::new(3, 11, 0)), Some(TxType::Write), true),
+                (Some(Version::new(3, 16, 0)), None, true),
+                (Some(Version::new(3, 16, 0)), Some(TxType::Read), true),
+                (Some(Version::new(3, 16, 0)), Some(TxType::Schema), false),
                 (None, Some(TxType::Write), false),
             ] {
                 let key = if label == "reply-byte" {
@@ -4989,7 +4907,7 @@ async fn batch_ledger_refuses_backend_stats_above_dispatched_limits() {
     ] {
         let (db, state) = fixture(
             vec![Response::ReportedStats(stats)],
-            Version::new(3, 14, 0),
+            Version::new(3, 16, 0),
             true,
             CommitBehavior::Success,
         );

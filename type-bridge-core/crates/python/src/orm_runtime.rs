@@ -759,19 +759,8 @@ impl PyDatabase {
         self.db.server_version().map(|version| version.to_string())
     }
 
-    /// Version-gate schema DDL that uses `@doc`/`@meta` annotations.
-    ///
-    /// Raises the versioned error when the TypeQL uses schema annotations
-    /// (TypeDB 3.12+) and the detected server version predates 3.12.
-    fn check_schema_annotation_support(&self, typeql: &str) -> PyResult<()> {
-        self.db
-            .check_schema_annotation_support(typeql)
-            .map_err(py_orm_error)
-    }
-
-    /// Whether the server and active negotiated provider support given-stage
-    /// parameterized queries. `False` for pre-3.12/unknown servers and custom
-    /// backends without given-row transport.
+    /// Whether the connection has a known server and a provider that
+    /// transports given rows.
     fn supports_given_stage(&self) -> bool {
         self.db.supports_given_stage()
     }

@@ -3777,14 +3777,12 @@ async fn a_purchase_that_charges_after_taking_the_stock_keeps_the_stock_taken() 
 /// account with an order the smallest is Danial's 30, Jack's 12, and none
 /// for Mina, whose order has no total: a `min` output may be absent.
 /// Written as it is, the plan is refused, as TypeDB refuses `update
-/// $account has smallest-total == $m;` (`REP252`; `WCP14` on 3.14). Each
+/// $account has smallest-total == $m;` (`REP252`). Each
 /// write below stores what the raw TypeQL beside it stores, run on the same
-/// seed on the same server; on 3.14 the raw `if { isset .. }` form is a
-/// syntax error, so the plan sent the `try` form:
+/// seed on the same server.
 ///
 /// - optional, the update runs only where the output is set: Danial and
-///   Jack are written, three rows (`update if { isset $m; } then { .. };`
-///   from 3.15, `update try { .. };` before);
+///   Jack are written, three rows (`update if { isset $m; } then { .. };`);
 /// - through `required()` Mina's row is dropped: the same two, two rows
 ///   (`match let $r = $m; update ...;`);
 /// - a select of the account and its required smallest total answers
@@ -3801,8 +3799,6 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
         query_steps::{Value, insert, optional, plan},
         schema::OwnsFactId,
     };
-    // The 3.14 line spells a write block `try`; 3.15 and newer `if { isset .. }`.
-    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
@@ -3854,13 +3850,7 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
 
             let guarded = optional(&keep(&smallest));
             let isset = format!("{reduce} update if {{ isset $m; }} then {{ $a has smallest-total == $m; }};");
-            let block = if before_315 {
-                assert!(r.db.execute_raw(&isset, TxType::Write).await.is_err());
-                format!("{reduce} update try {{ $a has smallest-total == $m; }};")
-            } else {
-                isset
-            };
-            let expected = raw(block).await;
+            let expected = raw(isset).await;
             assert_eq!(expected, [1, 1, 2]);
             assert_eq!(r.run(guarded.count(), write).await.unwrap()["value"], 3);
             assert_eq!(stored().await, expected);
@@ -3918,16 +3908,15 @@ async fn an_absent_output_is_written_only_where_it_is_set() {
 /// Every account closes its orders. Each account is a row with its order
 /// in a `try`: Alice has none, Danial one, Jack two and Mina one, five rows.
 /// A plain delete of the order is refused, as TypeDB refuses `delete $o;`
-/// of an optional `$o` (`REP252`; `WCP14` on 3.14). Under `optional(..)`
+/// of an optional `$o` (`REP252`). Under `optional(..)`
 /// the delete runs only in the rows where the order is present, as the
-/// raw `delete try { $o; };` does on 3.16 and 3.14 alike: the four orders
+/// raw `delete if { isset $o; } then { $o; };` does on 3.16. The four orders
 /// are gone, the four accounts stay, and both count five rows.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn every_account_closes_its_orders_as_an_optional_delete_does() {
     use type_bridge_contract::query_steps::optional;
     use type_bridge_orm::session::backend::QueryResult;
-    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
@@ -3957,8 +3946,7 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
                     .await
                     .unwrap_err()
                     .to_string();
-            let code = if before_315 { "WCP14" } else { "REP252" };
-            assert!(refused.contains(code), "{refused}");
+            assert!(refused.contains("REP252"), "{refused}");
             assert_eq!(
                 r.run(close.count(), TransactionKind::Write)
                     .await
@@ -3969,7 +3957,7 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
 
             let QueryResult::Rows(raw) =
                 r.db.execute_raw(
-                    &format!("{rows} delete try {{ $o; }}; reduce $n = count;"),
+                    &format!("{rows} delete if {{ isset $o; }} then {{ $o; }}; reduce $n = count;"),
                     TxType::Write,
                 )
                 .await
@@ -3982,8 +3970,6 @@ async fn every_account_closes_its_orders_as_an_optional_delete_does() {
             reset().await;
 
             let closed = optional(&close);
-            // Explained in the 3.15 form; the ORM sends `delete try { $order; };`
-            // to 3.14.
             let typeql = r.typeql(&closed.count());
             assert!(
                 typeql.contains(
@@ -4056,7 +4042,7 @@ async fn a_gift_line_with_no_player_is_inserted_and_dropped_as_typedb_does() {
 /// in a `try`: Alice has none, Danial one, Jack two and Mina one, five
 /// rows. Writing the order (its total set to 0, its buyer taken off it, a
 /// Pen line added to it) is refused plainly, as TypeDB refuses each raw
-/// statement of an optional `$o` (`REP252`; `WCP14` on 3.14). Under
+/// statement of an optional `$o` (`REP252`). Under
 /// `optional(..)` each runs only in the rows where the order is present,
 /// as the raw write block does, and both count five rows: the four orders
 /// have a total of 0; taken off, the orders are left with no player and
@@ -4064,9 +4050,7 @@ async fn a_gift_line_with_no_player_is_inserted_and_dropped_as_typedb_does() {
 /// and Alice's row adds a line with only the Pen. A line whose only player
 /// is the order is inserted in all five rows too: Alice's is left with no
 /// player, and TypeDB drops it at commit, so eight lines are stored, each
-/// linking an order. The line is not sent to 3.14: its `try` form attaches a
-/// player absent in some rows, which these tests never send. On 3.16, the
-/// orders kept with their totals are the same five rows: the total is read
+/// linking an order. The orders kept with their totals are the same five rows: the total is read
 /// in the order's `try`. Zeroing only an order under 20, adding one to each
 /// total and deleting only an order under 20 would read the order again
 /// after its `try`, and are refused either way; with the filter in the
@@ -4083,7 +4067,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
         value::CanonicalValue,
     };
     use type_bridge_orm::session::backend::QueryResult;
-    let before_315 = std::env::var("TYPEDB_VERSION").is_ok_and(|v| v.starts_with("3.14"));
     each_route_in(
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
@@ -4117,7 +4100,7 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
             );
             let rows = "match $a isa account; try { $o isa order, links (buyer: $a); };";
             // Each write: the step, the raw plain statement, the raw write
-            // block per server, and what is stored after it.
+            // block, and what is stored after it.
             let writes = [
                 (
                     orders.set(
@@ -4125,7 +4108,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                         vec![(zero.clone(), Value::literal(CanonicalValue::Long(0)))],
                     ),
                     "update $o has total 0;",
-                    "update try { $o has total 0; };",
                     "update if { isset $o; } then { $o has total 0; };",
                     (4, 4, 4, 4),
                 ),
@@ -4137,7 +4119,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                         true,
                     ),
                     "delete links (buyer: $a) of $o;",
-                    "delete try { links (buyer: $a) of $o; };",
                     "delete if { isset $o; } then { links (buyer: $a) of $o; };",
                     (0, 0, 4, 0),
                 ),
@@ -4145,7 +4126,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     plan(&[orders.clone(), line]),
                     "select $a, $o; match $pen isa item, has name \"Pen\"; \
                      insert $l isa line, links (order: $o, product: $pen);",
-                    "",
                     "select $a, $o; match $pen isa item, has name \"Pen\"; \
                      insert $l isa line, links (product: $pen); \
                      if { isset $o; } then { $l links (order: $o); };",
@@ -4154,7 +4134,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                 (
                     plan(&[orders.clone(), order_line]),
                     "select $a, $o; insert $l isa line, links (order: $o);",
-                    "",
                     "select $a, $o; insert $l isa line; \
                      if { isset $o; } then { $l links (order: $o); };",
                     (4, 0, 8, 8),
@@ -4185,7 +4164,7 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                 Column::Optional(order.clone()),
                 Column::Value(total.clone()),
             ]);
-            if !before_315 {
+            {
                 let raw = "match $a isa account; try { $o isa order, links (buyer: $a); \
                            try { $o has total $t; }; }; select $a, $o, $t; distinct;";
                 assert_eq!(super::row_count(r.db, raw).await, 5);
@@ -4216,18 +4195,13 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                     ]
                 );
             }
-            for (step, plain, tried, guarded, written) in writes {
-                let block = if before_315 { tried } else { guarded };
-                if block.is_empty() {
-                    continue;
-                }
+            for (step, plain, block, written) in writes {
                 let refused =
                     r.db.execute_raw(&format!("{rows} {plain}"), TxType::Write)
                         .await
                         .unwrap_err()
                         .to_string();
-                let code = if before_315 { "WCP14" } else { "REP252" };
-                assert!(refused.contains(code), "{refused}");
+                assert!(refused.contains("REP252"), "{refused}");
                 assert_eq!(
                     r.run(step.count(), TransactionKind::Write)
                         .await
@@ -4278,9 +4252,6 @@ async fn every_account_settles_its_orders_as_an_optional_write_does() {
                 }
             }
             assert_eq!(stored().await, seeded);
-            if before_315 {
-                return;
-            }
             // The spellings TypeDB runs on 3.16: the filter in the optional
             // column, the total as a value column. Each stores what the raw
             // TypeQL stores and counts what TypeDB counts: four rows with the
@@ -4559,7 +4530,7 @@ async fn a_counted_insert_many_counts_the_rows_typedb_writes() {
 /// its match finds: two, in one statement, as raw `given $code, $total;
 /// match $account isa account, has code == $code; insert $order isa
 /// order, links (buyer: $account), has total == $total;` writes them, on
-/// 3.16 and 3.14.0. The rows answer the two orders. Danial twice is one
+/// 3.16. The rows answer the two orders. Danial twice is one
 /// order, raw and library: TypeDB writes equal given rows behind a match
 /// once per 64-row batch it reads.
 #[tokio::test]
@@ -4803,8 +4774,8 @@ async fn put_rows_run_in_the_callers_order_as_raw_puts_do() {
 /// Jack's wish list holds the IIDs of the Pen and the Coke, the Pen saved
 /// twice. TypeDB refuses a variable IID (`$item iid $given` is `TQL0`), so
 /// the set is raw `match $item isa item; { $item iid PEN; } or { $item iid
-/// COKE; } or { $item iid PEN; };`: two items, the Pen once, on 3.16 and
-/// 3.14.0. An empty list has no TypeQL spelling (there is no empty `or`):
+/// COKE; } or { $item iid PEN; };`: two items, the Pen once, on 3.16.
+/// An empty list has no TypeQL spelling (there is no empty `or`):
 /// it matches nothing, so nothing is sent, the read answers no items and
 /// the delete deletes none.
 #[tokio::test]

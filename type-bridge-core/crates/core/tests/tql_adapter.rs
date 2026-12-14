@@ -537,7 +537,7 @@ fn remote_inspection_masks_nested_values_and_identity_constraints() {
 
 #[test]
 fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
-    // TypeDB 3.15 spells a write block `if { conditions } then { .. }`; a
+    // TypeDB 3.16 spells a write block `if { conditions } then { .. }`; a
     // raw query may carry it, and its conditions may hold literals.
     let if_form = "match $p isa person; try { $n isa name; }; \
         insert if { isset $n; $n == \"secret-a\"; } then { $p has nickname \"secret-b\"; }; \
@@ -561,8 +561,7 @@ fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
 }
 
 #[test]
-fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
-    use tql::OptionalForm::{IsSet, Try};
+fn a_write_block_uses_if_with_one_isset_per_guarded_variable() {
     let link = || tql::thing("e", vec![tql::links(vec![("employer", "c")]).unwrap()]).unwrap();
     let unlink = || tql::delete_links("e", vec![("employer", "c")]).unwrap();
     let render = |insert: tql::WriteItem, delete: tql::Deletable| {
@@ -583,22 +582,13 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
         source
     };
     let guarded = ["e", "c"];
-    let spelled = |block| {
-        render(
-            tql::write_optional(block, &guarded, link()).unwrap(),
-            tql::delete_optional(block, &guarded, unlink()).unwrap(),
-        )
-    };
+    let spelled = render(
+        tql::write_optional(&guarded, link()).unwrap(),
+        tql::delete_optional(&guarded, unlink()).unwrap(),
+    );
     let head = "match try { $e isa employment; \n}; try { $c isa company; \n}; ";
     assert_eq!(
-        spelled(Try),
-        format!(
-            "{head}insert try {{ $e links (employer: $c); \n}}; \
-             delete try {{ links (employer: $c) of $e; }};"
-        )
-    );
-    assert_eq!(
-        spelled(IsSet),
+        spelled,
         format!(
             "{head}insert if {{ isset $e; isset $c; }} then {{ $e links (employer: $c); }}; \
              delete if {{ isset $e; isset $c; }} then {{ links (employer: $c) of $e; }};"
@@ -606,8 +596,8 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
     );
     // Nothing optional to guard: the `if` form is the plain item.
     let plain = render(
-        tql::write_optional(IsSet, &[], link()).unwrap(),
-        tql::delete_optional(IsSet, &[], unlink()).unwrap(),
+        tql::write_optional(&[], link()).unwrap(),
+        tql::delete_optional(&[], unlink()).unwrap(),
     );
     assert!(
         !plain.contains("if {") && !plain.contains("try { $e links"),
@@ -615,20 +605,6 @@ fn a_write_block_is_spelled_try_or_if_with_one_isset_per_guarded_variable() {
     );
     // A match `try` is not a write item.
     assert!(tql::write(tql::optional(vec![link()])).is_err());
-}
-
-#[test]
-fn the_optional_form_follows_the_server_line() {
-    use type_bridge_core_lib::version::Version;
-    let form =
-        |version: &str| tql::OptionalForm::for_server(Some(&version.parse::<Version>().unwrap()));
-    assert_eq!(form("3.14.0"), tql::OptionalForm::Try);
-    assert_eq!(form("3.15.0"), tql::OptionalForm::IsSet);
-    assert_eq!(form("3.16.0-rc0"), tql::OptionalForm::IsSet);
-    assert_eq!(
-        tql::OptionalForm::for_server(None),
-        tql::OptionalForm::IsSet
-    );
 }
 
 #[test]
@@ -658,28 +634,26 @@ fn each_block_of_a_match_guards_the_optional_variables_its_own_statements_read()
         ]
     };
     let optional = ["listing", "new_price"];
-    let render = |form, patterns| {
+    let render = |patterns| {
         let source = tql::render(&tql::pipeline(vec![tql::match_reading(
-            form, &optional, patterns,
+            &optional, patterns,
         )]))
         .unwrap();
         tql::parse(&source).unwrap();
         source
     };
-    // 3.14: the patterns as given, byte for byte.
     let given = tql::render(&tql::pipeline(vec![tql::match_stage(patterns())])).unwrap();
-    assert_eq!(render(tql::OptionalForm::Try, patterns()), given);
-    // 3.15+: the root reads nothing optional; the `try` reads both; the
+    // the root reads nothing optional; the `try` reads both; the
     // presence check is the `isset` itself; `$name == $name` is not one.
     let guarded = "match $item has name $name; \
          try { isset $listing, $new_price; \n $listing has stock $stock; \n $stock == $new_price; \n}; \
          not { isset $new_price; \n}; \
          { isset $new_price; $name == $name; } or { isset $listing; $listing links (product: $item); };";
-    assert_eq!(render(tql::OptionalForm::IsSet, patterns()), guarded);
+    assert_eq!(render(patterns()), guarded);
     // Parsed from text, each `$v` carries its own source span: variables
     // are told apart by name.
     let parsed = tql::parse_patterns(given.strip_prefix("match ").unwrap()).unwrap();
-    assert_eq!(render(tql::OptionalForm::IsSet, parsed), guarded);
+    assert_eq!(render(parsed), guarded);
 }
 
 #[test]

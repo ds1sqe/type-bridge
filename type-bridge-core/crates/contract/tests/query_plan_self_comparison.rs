@@ -58,7 +58,7 @@ fn assert_refused(
             ErrorCode::QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON.as_str(),
             "{comparator:?}"
         );
-        assert!(error.message().contains("TypeDB 3.12-3.14"));
+        assert!(error.message().contains("attribute variable"));
         assert!(error.message().contains("independent witnesses"));
     }
 }

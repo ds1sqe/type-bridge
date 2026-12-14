@@ -1558,7 +1558,7 @@ fn a_reduce_counts_the_rows_of_the_step_it_reduces() {
     );
 }
 
-/// TypeDB 3.14 and 3.16 refuse a reducer of a value type it does not take
+/// TypeDB 3.16 refuses a reducer of a value type it does not take
 /// with QUA15; the plan refuses the same reducers before it is sent.
 #[test]
 fn a_reducer_takes_the_value_types_typedb_takes_qua15() {
@@ -1701,14 +1701,13 @@ fn only_an_exists_before_another_step_is_refused() {
 
 /// Each buyer's least stock: a `min` is absent for a buyer whose items
 /// have no stock, so its output is optional (TypeDB types it so). Written
-/// as it is, TypeDB refuses the statement (`REP252` from 3.15, `WCP14`
-/// before) and so does the plan. Two spellings write it: `optional(..)`,
-/// whose update runs only in the rows where the output is set (`update try
-/// { $account has balance == $least; };`), and `least.required()`, a `let`
+/// as it is, TypeDB refuses the statement (`REP252`) and so does the plan. Two spellings write it: `optional(..)`,
+/// whose update runs only in the rows where the output is set (`update if
+/// { isset $least; } then { $account has balance == $least; };`), and `least.required()`, a `let`
 /// in a match after the reduce that keeps only those rows (`match let
 /// $least_required = $least; update ...;`).
 #[test]
-fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252_wcp14() {
+fn an_absent_output_is_written_only_by_an_optional_write_or_as_required_rep252() {
     use type_bridge_contract::query_plan::{AttachItem, Pattern, Set};
     use type_bridge_contract::query_steps::optional;
     let account = Thing::exact(entity("account"));
@@ -1910,9 +1909,9 @@ fn rereads_the_optional_thing(write: &Step) {
 /// taking the buyer off it each write the column's own binding: plain,
 /// each is refused, as TypeDB refuses `delete $o;`, `insert $o links
 /// (item: $pen);` and `delete links (buyer: $a) of $o;` of an optional
-/// `$o` (`REP252`, `WCP14` before 3.15). Under `optional(..)` each runs
-/// only in the rows where the order is present, as TypeQL's `delete try
-/// { $o; };` does; the pen is matched after the `select`, required.
+/// `$o` (`REP252`). Under `optional(..)` each runs
+/// only in the rows where the order is present, as TypeQL's `delete if
+/// { isset $o; } then { $o; };` does; the pen is matched after the `select`, required.
 /// Closing only the order `p1` would match it again after its `try`, so it
 /// is refused either way; with `p1` in the optional column, the order is
 /// closed where it is present.

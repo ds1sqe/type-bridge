@@ -1,7 +1,4 @@
-//! Each optional write item the library emits, lowered for TypeDB 3.14
-//! (`try { .. }`) and for 3.15 and newer (`if { isset .. } then { .. }`),
-//! with the variables the `if` form guards: every optional variable the
-//! item reads, no other.
+//! Each optional write guards exactly the optional variables it reads.
 
 #[path = "../tests/support/plan_shop.rs"]
 pub(super) mod shop;
@@ -31,28 +28,21 @@ fn price() -> OwnsFactId {
     OwnsFactId::new(shop::entity("item"), shop::attribute("price")).unwrap()
 }
 
-fn lowered(plan: &QueryPlan, form: tql::OptionalForm) -> String {
-    tql::render(&lower_inner(plan, false, false, form).unwrap().query).unwrap()
+fn lowered(plan: &QueryPlan) -> String {
+    tql::render(&lower_inner(plan, false, false).unwrap().query).unwrap()
 }
 
-/// `plan` lowers to `try_form` for 3.14 and to `if_form` for 3.15 and
-/// newer, and nowhere else spells a write block.
-fn spelled(plan: &QueryPlan, try_form: &str, if_form: &str) {
-    let tried = lowered(plan, tql::OptionalForm::Try);
-    assert!(tried.contains(try_form), "{tried}");
-    assert!(!tried.contains("isset"), "{tried}");
-    let guarded = lowered(plan, tql::OptionalForm::IsSet);
+fn spelled(plan: &QueryPlan, if_form: &str) {
+    let guarded = lowered(plan);
     assert!(guarded.contains(if_form), "{guarded}");
     assert_eq!(
         guarded.matches("isset").count(),
         if_form.matches("isset").count(),
         "{guarded}"
     );
-    assert_eq!(
-        guarded.matches("try {").count() + 1,
-        tried.matches("try {").count(),
-        "only the write block changes: {guarded}"
-    );
+    for stage in ["insert", "update", "delete", "put"] {
+        assert!(!guarded.contains(&format!("{stage} try")), "{guarded}");
+    }
 }
 
 fn bay(optional_listing: bool, optional_store: bool, write: Stage) -> QueryPlan {
@@ -63,7 +53,6 @@ fn bay(optional_listing: bool, optional_store: bool, write: Stage) -> QueryPlan 
 fn bay_sells_a_listing_that_may_be_absent() {
     spelled(
         &bay(true, false, bay_sells()),
-        "insert try { $listing links (seller: $store); \n};",
         "insert if { isset $listing; } then { $listing links (seller: $store); };",
     );
 }
@@ -72,23 +61,19 @@ fn bay_sells_a_listing_that_may_be_absent() {
 fn bay_may_be_absent_when_it_sells_a_listing() {
     spelled(
         &bay(false, true, bay_sells()),
-        "insert try { $listing links (seller: $store); \n};",
         "insert if { isset $store; } then { $listing links (seller: $store); };",
     );
 }
 
 #[test]
 fn bay_sells_and_stops_selling_when_both_the_listing_and_bay_may_be_absent() {
-    // Coke has a listing and Pen none, B-bay unmatched: the `try` form
-    // panics TypeDB 3.16.0-rc0, the `if` form writes nothing.
+    // B-bay is unmatched, so even Coke's existing listing is unchanged.
     spelled(
         &bay(true, true, bay_sells()),
-        "insert try { $listing links (seller: $store); \n};",
         "insert if { isset $listing; isset $store; } then { $listing links (seller: $store); };",
     );
     spelled(
         &bay(true, true, bay_stops_selling()),
-        "delete try { links (seller: $store) of $listing; };",
         "delete if { isset $listing; isset $store; } then { links (seller: $store) of $listing; };",
     );
 }
@@ -105,7 +90,6 @@ fn a_listing_takes_its_stock_from_a_price_both_may_be_absent() {
     };
     spelled(
         &bay(true, false, attach),
-        "insert try { $listing has stock == $item_price; \n};",
         "insert if { isset $listing; isset $item_price; } then { $listing has stock == $item_price; };",
     );
 }
@@ -116,7 +100,6 @@ fn restocking_from_the_cheapest_price_guards_the_reduced_price() {
     let declared = declared();
     spelled(
         &shop::restock_with_cheapest(&declared, semantics(&declared)),
-        "update try { $listing has stock == $min_item_price; \n};",
         "update if { isset $min_item_price; } then { $listing has stock == $min_item_price; };",
     );
 }
@@ -132,12 +115,10 @@ fn clearing_a_price_guards_the_cleared_value_and_an_optional_owner() {
     };
     spelled(
         &bay(false, false, clear(false, ITEM, price())),
-        "delete try { has $PlanHas1x0 of $item; };",
         "delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; };",
     );
     spelled(
         &bay(true, false, clear(true, LISTING, shop::stock())),
-        "delete try { has $PlanHas1x0 of $listing; };",
         // The clear's match reads the listing too, so its `try` guards it.
         "match try { isset $listing; \n $listing has stock $PlanHas1x0; \n \
          $PlanHas1x0 isa! stock; \n}; \
@@ -157,16 +138,12 @@ fn deleting_a_price_that_may_be_absent_guards_the_price() {
     };
     spelled(
         &bay(false, false, delete),
-        "delete try { has $item_price of $item; };",
         "delete if { isset $item_price; } then { has $item_price of $item; };",
     );
 }
 
-/// The whole statement in both spellings, so a guard added or dropped
-/// anywhere shows.
-fn spelled_exactly(plan: &QueryPlan, try_form: &str, if_form: &str) {
-    assert_eq!(lowered(plan, tql::OptionalForm::Try), try_form);
-    assert_eq!(lowered(plan, tql::OptionalForm::IsSet), if_form);
+fn spelled_exactly(plan: &QueryPlan, expected: &str) {
+    assert_eq!(lowered(plan), expected);
 }
 
 #[test]
@@ -207,12 +184,6 @@ fn an_item_gets_a_price_only_where_its_row_brings_one() {
          $listing isa! listing, links (product: $item); \
          $store isa! store; $store has name $store_name; $store_name == \"B-bay\"; \
          try { $item has price $item_price; \n}; \
-         insert try { $item has price == $new_price; \n}; reduce $PlanCount = count;",
-        "given $new_price: integer?; match $item isa! item; $item has name $item_name; \
-         { $item_name == \"Coke\"; } or { $item_name == \"Pen\"; }; \
-         $listing isa! listing, links (product: $item); \
-         $store isa! store; $store has name $store_name; $store_name == \"B-bay\"; \
-         try { $item has price $item_price; \n}; \
          insert if { isset $new_price; } then { $item has price == $new_price; }; \
          reduce $PlanCount = count;",
     );
@@ -237,10 +208,6 @@ fn a_listing_that_may_be_absent_is_restocked_from_its_cheapest_price() {
     let plan = plan.build(&declared, semantics(&declared)).unwrap();
     spelled_exactly(
         &plan,
-        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-         try { $item has price $item_price; \n}; \
-         reduce $min_item_price = min($item_price) groupby $listing; \
-         update try { $listing has stock == $min_item_price; \n}; reduce $PlanCount = count;",
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
          try { $item has price $item_price; \n}; \
          reduce $min_item_price = min($item_price) groupby $listing; \

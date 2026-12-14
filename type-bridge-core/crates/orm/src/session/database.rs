@@ -903,24 +903,10 @@ impl Database {
         self.backend.server_version()
     }
 
-    /// Version-gate schema DDL that uses `@doc`/`@meta` annotations.
-    ///
-    /// When the TypeQL uses schema annotations (TypeDB 3.12+) and the detected
-    /// server version predates 3.12, fail with an actionable versioned error
-    /// instead of letting the server produce a syntax error. When a custom
-    /// backend cannot report a server version, the DDL is sent as-is and the
-    /// backend decides.
-    pub fn check_schema_annotation_support(&self, typeql: &str) -> Result<()> {
-        crate::_schema::annotations::check_schema_annotation_support(typeql, self.server_version())
-    }
-
-    /// Whether both the connected server and the active negotiated provider
-    /// support `given`-stage parameterized queries.
-    ///
-    /// `false` when the server predates 3.12 or its version is unknown. Callers
-    /// with a per-row fallback should use it in both cases.
+    /// Whether the connection has a known server and a provider that
+    /// transports `given` rows.
     pub fn supports_given_stage(&self) -> bool {
-        backend_supports_given_stage(self.backend.as_ref())
+        self.server_version().is_some() && self.backend.supports_given_rows()
     }
 
     pub(crate) fn captured_given_transport(&self) -> bool {
@@ -929,29 +915,19 @@ impl Database {
 
     /// How a plan lowers for this connection's server and provider.
     pub(crate) fn lower_options(&self) -> crate::execution_program::LowerOptions {
-        crate::execution_program::LowerOptions::for_server(
-            self.supports_given_stage(),
-            self.server_version().as_ref(),
-        )
+        crate::execution_program::LowerOptions {
+            given: self.supports_given_stage(),
+        }
     }
 
-    /// Version-gate a `given`-stage query.
-    ///
-    /// When the detected server version predates 3.12, fail with an
-    /// actionable versioned error instead of a server-side parse error.
-    /// The server feature and negotiated provider transport are checked
-    /// separately. A custom backend without given-row transport fails before
-    /// opening a transaction instead of receiving an unsupported payload.
+    /// Check row transport before opening a transaction. Custom providers
+    /// may lack a server identity or the ability to send input rows.
     pub fn check_given_stage_support(&self) -> Result<()> {
-        use type_bridge_core_lib::version::{Feature, check_feature_supported};
-
-        let Some(server) = self.server_version() else {
+        if self.server_version().is_none() {
             return Err(crate::error::OrmError::QueryExecution(
                 "given-stage support cannot be proven because the server version is unknown".into(),
             ));
-        };
-        check_feature_supported(Feature::GivenStage, &server)
-            .map_err(crate::error::OrmError::UnsupportedVersion)?;
+        }
         if !self.backend.supports_given_rows() {
             return Err(crate::error::OrmError::QueryExecution(
                 "given-stage input rows require a provider that transports rows; the connected server supports the syntax but the negotiated provider cannot transport rows"
@@ -1037,9 +1013,6 @@ impl Database {
     /// transaction type is `Write` or `Schema`.
     #[tracing::instrument(skip(self, typeql), fields(db = %self.database_name))]
     pub async fn execute_raw(&self, typeql: &str, tx_type: TxType) -> Result<QueryResult> {
-        if tx_type == TxType::Schema {
-            self.check_schema_annotation_support(typeql)?;
-        }
         self.execute_staged(
             super::staged::StagedQuery::new(typeql, tx_type != TxType::Read),
             tx_type,
@@ -1079,7 +1052,7 @@ impl Database {
     /// the transaction lifecycle.
     ///
     /// One compiled pipeline runs over every input row; rows travel through
-    /// the driver API, never the query string. Version-gated via
+    /// the driver API, never the query string. Check transport via
     /// [`Self::check_given_stage_support`] before any transaction is opened.
     #[tracing::instrument(skip(self, typeql, rows), fields(db = %self.database_name))]
     pub async fn execute_with_rows(
@@ -1088,9 +1061,6 @@ impl Database {
         tx_type: TxType,
         rows: GivenRowsSpec,
     ) -> Result<QueryResult> {
-        if tx_type == TxType::Schema {
-            self.check_schema_annotation_support(typeql)?;
-        }
         self.check_given_stage_support()?;
         self.execute_staged(
             super::staged::StagedQuery::new(typeql, tx_type != TxType::Read).with_rows(rows),
@@ -1098,21 +1068,6 @@ impl Database {
         )
         .await
     }
-}
-
-/// Whether the backend's transport and server both carry the `given` stage.
-pub(crate) fn backend_supports_given_stage(backend: &dyn DriverBackend) -> bool {
-    given_stage_supported(backend.server_version(), backend.supports_given_rows())
-}
-
-pub(super) fn given_stage_supported(
-    version: Option<type_bridge_core_lib::version::Version>,
-    transport: bool,
-) -> bool {
-    use type_bridge_core_lib::version::{Feature, check_feature_supported};
-    transport
-        && version
-            .is_some_and(|server| check_feature_supported(Feature::GivenStage, &server).is_ok())
 }
 
 #[cfg(test)]

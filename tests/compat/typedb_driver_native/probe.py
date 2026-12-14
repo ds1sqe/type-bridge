@@ -53,9 +53,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     installed_driver = driver_version()
     line = driver_line(installed_driver)
-    if line not in ((3, 13), (3, 14)):
+    if line != (3, 16):
         raise ProbeError(
-            f"The typedb-driver extra must resolve a 3.13 or 3.14 line, got {installed_driver}"
+            f"The typedb-driver extra must resolve the 3.16 line, got {installed_driver}"
         )
 
     print(

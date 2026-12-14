@@ -905,13 +905,12 @@ pub(crate) struct LoweredPlan {
     pub(crate) snapshot_value_bearing_inputs: BTreeSet<String>,
 }
 
-/// Lower with no server at hand: the newest line's optional form.
 pub(crate) fn lower(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, false, false, tql::OptionalForm::IsSet)
+    lower_inner(plan, false, false)
 }
 
 pub(crate) fn lower_redacted(plan: &QueryPlan) -> Result<LoweredPlan, Diagnostic> {
-    lower_inner(plan, true, false, tql::OptionalForm::IsSet)
+    lower_inner(plan, true, false)
 }
 
 /// A unique, canonical IID per input row gives the same match multiplicity
@@ -1009,7 +1008,6 @@ fn lower_inner(
     plan: &QueryPlan,
     redact_inputs: bool,
     inline_inputs: bool,
-    optional_form: tql::OptionalForm,
 ) -> Result<LoweredPlan, Diagnostic> {
     let mut stages = Vec::new();
     let bindings = plan.bindings();
@@ -1198,7 +1196,6 @@ fn lower_inner(
         rows: plan.given_rows().unwrap_or(&[]),
         literal_policy: &literal_policy,
         optional: BTreeSet::new(),
-        optional_form,
     };
     let mut snapshot = None;
     let mut snapshot_value_bearing_inputs = BTreeSet::new();
@@ -1406,7 +1403,6 @@ fn lower_inner(
                 .map(|field| {
                     let value = match field.source() {
                         DocumentSource::Binding { binding } => ast(tql::fetch_read(
-                            scope.optional_form,
                             scope.name(*binding)?,
                             scope.optional.contains(binding),
                         ))?,
@@ -1472,7 +1468,7 @@ fn inline_placeholder(domain: ValueTypeTag) -> Result<CanonicalValue, Diagnostic
 
 /// A read lowered with literal inputs and no server at hand.
 pub(crate) fn staged_literal_query(plan: &QueryPlan) -> Result<StagedQuery, Diagnostic> {
-    crate::execution_program::lower_statement(plan, LowerOptions::offline(false), None, true)
+    crate::execution_program::lower_statement(plan, LowerOptions { given: false }, None, true)
 }
 
 /// A statement lowered with no server at hand (explanation, tests).
@@ -1482,7 +1478,9 @@ pub(crate) fn staged_query(
 ) -> Result<StagedQuery, Diagnostic> {
     crate::execution_program::lower_statement(
         plan,
-        LowerOptions::offline(supports_given_rows),
+        LowerOptions {
+            given: supports_given_rows,
+        },
         None,
         false,
     )
@@ -1508,7 +1506,7 @@ pub(crate) fn staged_query_inner(
         given,
         value_bearing_inputs,
         snapshot_value_bearing_inputs,
-    } = lower_inner(plan, false, inline_inputs, options.optional_form)?;
+    } = lower_inner(plan, false, inline_inputs)?;
     if given.is_some() && !options.given {
         return Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_GIVEN_TRANSPORT_UNSUPPORTED,
@@ -1539,12 +1537,7 @@ pub(crate) fn staged_query_inner(
         && !value_bearing_inputs.is_empty()
         && (plan.known_inspection() || !plan.has_literal_parameters())
     {
-        Some(lower_inner(
-            plan,
-            true,
-            inline_inputs,
-            options.optional_form,
-        )?)
+        Some(lower_inner(plan, true, inline_inputs)?)
     } else {
         None
     };
@@ -2312,7 +2305,6 @@ struct Scope<'a> {
     literal_policy: &'a LiteralComparisonPolicy<'a>,
     /// The visible bindings established only inside a match `try`.
     optional: BTreeSet<BindingId>,
-    optional_form: tql::OptionalForm,
 }
 
 impl Scope<'_> {
@@ -2360,7 +2352,7 @@ impl Scope<'_> {
         Ok(guarded)
     }
 
-    /// A match stage of this scope: on TypeDB 3.15 and newer each block
+    /// In a match stage, each block
     /// reading a variable that may be absent (an optional binding or
     /// input) guards it with `isset`.
     fn match_stage(&self, patterns: Vec<tql::Pattern>) -> Result<tql::Stage, Diagnostic> {
@@ -2371,7 +2363,7 @@ impl Scope<'_> {
                 .filter(|input| input.optional())
                 .map(|input| input.public_name().as_str()),
         );
-        Ok(tql::match_reading(self.optional_form, &optional, patterns))
+        Ok(tql::match_reading(&optional, patterns))
     }
 
     fn names(&self, bindings: &[BindingId]) -> Result<Vec<&str>, Diagnostic> {
@@ -2468,7 +2460,7 @@ impl Scope<'_> {
     }
 
     /// `has A == $v` for every bound variable and `has A <literal>` for
-    /// plan constants. TypeDB 3.13 reads `has A $v` in a write stage as a
+    /// plan constants. TypeDB 3.16 reads `has A $v` in a write stage as a
     /// new `$v isa A` and rejects it (WCP1) when `$v` is already bound.
     fn has(
         &self,
@@ -2541,7 +2533,7 @@ impl Scope<'_> {
         guarded: &[&str],
     ) -> Result<tql::WriteItem, Diagnostic> {
         if optional {
-            ast(tql::write_optional(self.optional_form, guarded, pattern))
+            ast(tql::write_optional(guarded, pattern))
         } else {
             ast(tql::write(pattern))
         }
@@ -2679,7 +2671,6 @@ impl Scope<'_> {
             "_type".to_owned(),
             "attributes".to_owned(),
         ];
-        let form = self.optional_form;
         let mut values = vec![
             tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(thing))?]))?),
             label,
@@ -2701,8 +2692,8 @@ impl Scope<'_> {
                     })
                 {
                     let iid = ast(tql::function("iid", vec![ast(tql::var(name))?]))?;
-                    if optional && form == tql::OptionalForm::IsSet {
-                        // TypeDB 3.15+ warns on `iid($x)` over an optional
+                    if optional {
+                        // TypeDB 3.16 warns on `iid($x)` over an optional
                         // variable; the entry's own match guards it with
                         // `isset` and answers null where it is absent.
                         let value = format!("PlanFetchScalar{index}");
@@ -2778,14 +2769,12 @@ impl Scope<'_> {
             }
             let optional = !listed.required;
             let (iid, iid_value) = ast(tql::fetch_function(
-                form,
                 "iid",
                 &player,
                 optional,
                 &format!("{player}Iid"),
             ))?;
             let (label, label_value) = ast(tql::fetch_function(
-                form,
                 "label",
                 &player_type,
                 optional,
@@ -2806,7 +2795,7 @@ impl Scope<'_> {
             values.extend([
                 iid_value,
                 label_value,
-                ast(tql::fetch_read_attributes(form, &player, optional))?,
+                ast(tql::fetch_read_attributes(&player, optional))?,
             ]);
         }
         if !patterns.is_empty() {
@@ -2838,7 +2827,7 @@ impl Scope<'_> {
                     let deletion = ast(tql::delete_thing(self.name(*binding)?))?;
                     if *optional {
                         let guarded = self.guarded(&[*binding], None)?;
-                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
+                        ast(tql::delete_optional(&guarded, deletion))?
                     } else {
                         deletion
                     }
@@ -2855,7 +2844,7 @@ impl Scope<'_> {
                     ))?;
                     if *optional {
                         let guarded = self.guarded(&[*relation, *player], None)?;
-                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
+                        ast(tql::delete_optional(&guarded, deletion))?
                     } else {
                         deletion
                     }
@@ -2869,7 +2858,7 @@ impl Scope<'_> {
                     let deletion = ast(tql::delete_has(self.name(*owner)?, self.name(*value)?))?;
                     if *optional {
                         let guarded = self.guarded(&[*owner, *value], None)?;
-                        ast(tql::delete_optional(self.optional_form, &guarded, deletion))?
+                        ast(tql::delete_optional(&guarded, deletion))?
                     } else {
                         deletion
                     }
@@ -2894,7 +2883,6 @@ impl Scope<'_> {
                     let mut guarded = self.guarded(&[*owner_binding], None)?;
                     guarded.push(&value);
                     ast(tql::delete_optional(
-                        self.optional_form,
                         &guarded,
                         ast(tql::delete_has(owner, &value))?,
                     ))?
@@ -2915,7 +2903,6 @@ impl Scope<'_> {
                     let mut guarded = self.guarded(&[*relation_binding], None)?;
                     guarded.push(&player);
                     ast(tql::delete_optional(
-                        self.optional_form,
                         &guarded,
                         ast(tql::delete_links(relation, vec![(role, player.as_str())]))?,
                     ))?
@@ -3122,16 +3109,6 @@ mod tests {
     fn typeql(plan: &QueryPlan) -> (String, Option<GivenRowsSpec>) {
         let lowered = lower(plan).unwrap();
         (tql::render(&lowered.query).unwrap(), lowered.given)
-    }
-
-    /// The statement with its write block spelled for TypeDB 3.14.
-    fn typeql_314(plan: &QueryPlan) -> String {
-        tql::render(
-            &lower_inner(plan, false, false, tql::OptionalForm::Try)
-                .unwrap()
-                .query,
-        )
-        .unwrap()
     }
 
     fn assert_same_ast(actual: &str, expected: &str) {
@@ -3698,10 +3675,9 @@ mod tests {
     /// Replacing an item's stock and price from two inputs clears both
     /// fields in one match and one delete, then inserts the inputs: no
     /// `select` or `distinct` between them. Measured on TypeDB 3.16.0-rc0
-    /// (raw TypeQL, both spellings): fields with at most one value keep the
+    /// (raw TypeQL): fields with at most one value keep the
     /// rows (1 to 1, 2 to 2, 4 to 4); a field with two values answers 2 rows
-    /// for one thing, and two such fields 4, as TypeDB does. The 3.14 text
-    /// is asserted here, not run.
+    /// for one thing, and two such fields 4, as TypeDB does.
     #[test]
     fn replacing_two_fields_from_inputs_clears_them_in_one_delete() {
         use crate::plan_builders::{ValueTransport, authority::PlanAuthority, write};
@@ -3756,10 +3732,6 @@ mod tests {
                  if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $thing0; };",
             ),
         );
-        assert_same_ast(
-            &typeql_314(plan.local()),
-            &written("try { has $PlanHas1x0 of $thing0; }; try { has $PlanHas1x1 of $thing0; };"),
-        );
     }
 
     #[test]
@@ -3769,13 +3741,6 @@ mod tests {
         assert_same_ast(
             &typeql(&race::drop_price()).0,
             &counted(race::DROP_PRICE_TYPEQL),
-        );
-        assert_same_ast(
-            &typeql_314(&race::drop_price()),
-            &counted(&race::DROP_PRICE_TYPEQL.replace(
-                "if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $item; }",
-                "try { has $PlanHas1x0 of $item; }",
-            )),
         );
     }
 
@@ -3903,7 +3868,6 @@ mod tests {
             &typeql(&plan).0,
             &statement("if { isset $PlanPlayers1x0; } then"),
         );
-        assert_same_ast(&typeql_314(&plan), &statement("try"));
     }
 
     #[test]
@@ -3922,7 +3886,6 @@ mod tests {
             &typeql(&plan).0,
             &statement("if { isset $price; } then", "if { isset $buyer; } then"),
         );
-        assert_same_ast(&typeql_314(&plan), &statement("try", "try"));
         let refusal = race::void_purchases(false).unwrap_err();
         assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
     }
@@ -3939,7 +3902,6 @@ mod tests {
         };
         let plan = race::name_the_buyer(true).unwrap();
         assert_same_ast(&typeql(&plan).0, &statement("if { isset $purchase; } then"));
-        assert_same_ast(&typeql_314(&plan), &statement("try"));
         let refusal = race::name_the_buyer(false).unwrap_err();
         assert_eq!(refusal.code().as_str(), "query_plan_write_unbound_target");
     }
@@ -4001,7 +3963,7 @@ mod tests {
                 .unwrap();
             let source = typeql(plan.local()).0;
             // An optional peer's IID is read in the entry's own match,
-            // guarded by `isset` (TypeDB 3.15+).
+            // guarded by `isset` (TypeDB 3.16).
             assert!(
                 source.contains(if optional {
                     "\"reference\": ( match isset $peer1; let $PlanFetchScalar0 = iid($peer1); return first $PlanFetchScalar0; )"

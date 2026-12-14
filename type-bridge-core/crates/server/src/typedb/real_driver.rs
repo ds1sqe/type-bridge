@@ -80,7 +80,6 @@ pub(crate) fn sanitize_prepared_connect_error(error: runtime::SecureConnectError
             error @ (VersionError::Unsupported { .. }
             | VersionError::BandMismatch { .. }
             | VersionError::EmbeddedUnavailable { .. }
-            | VersionError::FeatureUnsupported { .. }
             | VersionError::ProtocolRefused { .. }),
         )) => PipelineError::UnsupportedVersion(error),
         _ => PipelineError::Connection(
@@ -104,7 +103,7 @@ mod tests {
             username: "admin".to_owned(),
             password: "password".to_owned(),
             http_port: 8000,
-            server_version: Some("3.13.6".to_owned()),
+            server_version: Some("3.16.0-rc0".to_owned()),
         }
     }
 

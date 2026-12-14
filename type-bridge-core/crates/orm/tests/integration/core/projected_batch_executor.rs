@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::common::rust_binding::{server_supports_conformance, setup_db, unique_label};
+use crate::common::rust_binding::{setup_db, unique_label};
 use crate::common::typedb::connect_options_from_env;
 use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
@@ -413,10 +413,6 @@ relation {container},
 async fn projected_batch_all_operations_domains_roles_and_mixed_players_live() {
     let _guard = crate::common::integration_test_guard().await;
     let database = setup_db().await;
-    if !server_supports_conformance(&database) {
-        database.delete_database().await.unwrap();
-        return;
-    }
     let prefix = unique_label("projected-batch-live");
     let (installed, ids) = installed(&prefix);
     let schema = schema_text(&ids);
@@ -1099,25 +1095,21 @@ impl CountingTransaction {
 /// A fresh fixture database whose connection counts provider calls.
 async fn counted_fixture(
     tag: &str,
-) -> Option<(
+) -> (
     Database,
     Database,
     InstalledRuntimeProjection,
     LiveIds,
     Arc<Mutex<DispatchLog>>,
-)> {
+) {
     let database = setup_db().await;
-    if !server_supports_conformance(&database) {
-        database.delete_database().await.unwrap();
-        return None;
-    }
     let (installed, ids) = installed(&unique_label(tag));
     database
         .execute_raw(&schema_text(&ids), TxType::Schema)
         .await
         .unwrap();
     let (counted, log) = counted_connection(&database, false).await;
-    Some((database, counted, installed, ids, log))
+    (database, counted, installed, ids, log)
 }
 
 pub(super) async fn counted_connection(
@@ -1146,9 +1138,7 @@ pub(super) async fn counted_connection(
 #[ignore = "requires a live TypeDB server"]
 async fn keyed_relation_put_replaces_players_live() {
     let _guard = crate::common::integration_test_guard().await;
-    let Some((database, counted, installed, ids, log)) = counted_fixture("keyed-put").await else {
-        return;
-    };
+    let (database, counted, installed, ids, log) = counted_fixture("keyed-put").await;
     let executor = type_bridge_orm::ProjectedCrudExecutor::new(&installed);
     let first = executor
         .insert_entity(&counted, &person_create(&installed, &ids, "first", false))
@@ -1888,9 +1878,7 @@ async fn person_count(database: &Database, ids: &LiveIds) -> usize {
 #[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_thousand_rows_fire_one_mutation_live() {
     let _guard = crate::common::integration_test_guard().await;
-    let Some((database, counted, installed, ids, log)) = counted_fixture("batch-1k").await else {
-        return;
-    };
+    let (database, counted, installed, ids, log) = counted_fixture("batch-1k").await;
     let batch = person_rows(&installed, &ids, 1_000, |row| format!("p-{row}"));
     let inserted = things(
         ProjectedBatchExecutor::new(&installed)
@@ -1920,10 +1908,7 @@ async fn projected_batch_thousand_rows_fire_one_mutation_live() {
 #[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_past_row_limit_splits_in_one_transaction_live() {
     let _guard = crate::common::integration_test_guard().await;
-    let Some((database, counted, installed, ids, log)) = counted_fixture("batch-split").await
-    else {
-        return;
-    };
+    let (database, counted, installed, ids, log) = counted_fixture("batch-split").await;
     let batch = person_rows(&installed, &ids, 5_000, |row| format!("p-{row}"));
     let inserted = things(
         ProjectedBatchExecutor::new(&installed)
@@ -1959,10 +1944,7 @@ async fn projected_batch_past_row_limit_splits_in_one_transaction_live() {
 #[ignore = "requires the exact TypeDB CE live fixture"]
 async fn projected_batch_split_key_clash_in_last_chunk_stores_nothing_live() {
     let _guard = crate::common::integration_test_guard().await;
-    let Some((database, counted, installed, ids, log)) = counted_fixture("batch-split-clash").await
-    else {
-        return;
-    };
+    let (database, counted, installed, ids, log) = counted_fixture("batch-split-clash").await;
     let executor = ProjectedBatchExecutor::new(&installed);
     executor
         .execute(
@@ -2661,11 +2643,13 @@ async fn conditional_partial_update_matches_looped_answers_live() {
 let $root_iid = iid($root);
 try {{ $name_owner isa! {person}; iid($name_owner) == $root_iid; $row == 0; }};
 try {{ $tag_owner isa! {person}; iid($tag_owner) == $root_iid; $row == 1; }};
-match try {{ $name_owner has {name} $old_name; $old_name isa! {name}; }};
-try {{ $tag_owner has {tag} $old_tag; $old_tag isa! {tag}; }};
-delete try {{ has $old_name of $name_owner; }}; try {{ has $old_tag of $tag_owner; }};
-insert try {{ $name_owner has {name} "new-name"; }};
-try {{ $tag_owner has {tag} "x"; }}; try {{ $tag_owner has {tag} "y"; }};
+match try {{ isset $name_owner; $name_owner has {name} $old_name; $old_name isa! {name}; }};
+try {{ isset $tag_owner; $tag_owner has {tag} $old_tag; $old_tag isa! {tag}; }};
+delete if {{ isset $name_owner; isset $old_name; }} then {{ has $old_name of $name_owner; }};
+if {{ isset $tag_owner; isset $old_tag; }} then {{ has $old_tag of $tag_owner; }};
+insert if {{ isset $name_owner; }} then {{ $name_owner has {name} "new-name"; }};
+if {{ isset $tag_owner; }} then {{ $tag_owner has {tag} "x"; }};
+if {{ isset $tag_owner; }} then {{ $tag_owner has {tag} "y"; }};
 select $root; distinct;
 "#,
         aid = iids[0],
@@ -4069,7 +4053,7 @@ async fn wide_sequential_and_full_match_puts_preserve_loop_answers_live() {
                 .collect::<Vec<_>>()
                 .join(" ");
             let query = format!(
-                "put $e isa partial-person, has partial-key {key_literal}; match $e isa partial-person, has partial-key {key_literal}; try {{ $e has partial-tag $old; }}; delete try {{ $old of $e; }}; insert {insert_tags} fetch {{ \"iid\": iid($e) }};"
+                "put $e isa partial-person, has partial-key {key_literal}; match $e isa partial-person, has partial-key {key_literal}; try {{ $e has partial-tag $old; }}; delete if {{ isset $old; }} then {{ $old of $e; }}; insert {insert_tags} fetch {{ \"iid\": iid($e) }};"
             );
             let QueryResult::Documents(documents) = tx.query(&query).await.unwrap() else {
                 panic!("raw Put documents");
@@ -6229,10 +6213,6 @@ async fn dynamic_nonkey_single_write_results_follow_typeql_fanout_and_role_cardi
     use type_bridge_orm::_manager::{DynamicEntityManager, DynamicRelationManager};
     use type_bridge_orm::AttributeValue;
     let database = setup_db().await;
-    if !server_supports_conformance(&database) {
-        database.delete_database().await.unwrap();
-        return;
-    }
     let yaml = r#"format: typebridge.schema/v2
 attributes:
   fanout-key: { value: string }

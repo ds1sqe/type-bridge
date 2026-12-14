@@ -9616,7 +9616,7 @@ mod tests {
             "credentials": {"username_nonempty": true, "username_max_bytes": 4096, "password_may_be_empty": true, "password_max_bytes": 65536, "copied_after_configuration_validation": true},
             "http_probe": {"authoritative": true, "probe_port_source": "connection_policy", "provider_version": "3.16.0-rc0", "caller_version_surface_present": false},
             "trust": {"modes": ["disabled", "native_roots", "custom_root_snapshot"], "custom_root_min_bytes": 1, "custom_root_max_bytes": 1048576, "custom_root_snapshotted_once": true, "snapshot_before_credentials": true},
-            "compatibility": {"semantic_profile": "typedb-3.13.6/v1", "policy_source": "generated_package", "detected_provider_required": "3.14.0"},
+            "compatibility": {"semantic_profile": "typedb-3.13.6/v1", "policy_source": "generated_package", "detected_provider_required": "3.16.0-rc0"},
             "deadline_clock": "monotonic_absolute", "resources_tighten_only": true,
             "configuration_rejections": {"families": ["credentials_bounds", "database_input", "endpoint_input", "package_profile", "policy_relaxation", "trust_material", "tls_mode"], "before_credentials": true, "before_network_io": true},
             "version_rejection": {"category": "unsupported_capability", "code": "provider_version_unsupported", "probe_requests": 1, "database_provider_calls": 0, "credentials_used": false},
@@ -10222,7 +10222,7 @@ plays:
         }
 
         fn server_version(&self) -> Option<type_bridge_orm::_ProviderVersion> {
-            Some(type_bridge_orm::_ProviderVersion::new(3, 13, 6))
+            Some(type_bridge_orm::_ProviderVersion::new(3, 16, 0))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -11486,7 +11486,7 @@ class StructBase:
                     assert!(source.contains(&format!("put $root0 isa! {label}")))
                 }
                 ProjectedBatchOperation::Update => {
-                    assert!(source.contains("delete try"));
+                    assert!(source.contains("delete if { isset"));
                     assert!(rows.variables.iter().any(|name| name == "target_iid"));
                 }
                 ProjectedBatchOperation::Delete => unreachable!(),

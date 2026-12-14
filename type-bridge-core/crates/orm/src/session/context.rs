@@ -217,10 +217,9 @@ impl TransactionContextMutationLease {
             crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
         }
-        let options = crate::execution_program::LowerOptions::for_server(
-            self.transaction()?.supports_given_rows(),
-            self.server_version.as_ref(),
-        );
+        let options = crate::execution_program::LowerOptions {
+            given: self.transaction()?.supports_given_rows(),
+        };
         crate::query_plan_exec::execute_plan_stack_counted::<false>(
             self.transaction()?,
             options,
@@ -390,8 +389,7 @@ impl TransactionContext {
         let given_transport = inner
             .provider_ref()
             .is_ok_and(|provider| provider.supports_given_rows());
-        let given_stage =
-            super::database::given_stage_supported(server_version.clone(), given_transport);
+        let given_stage = server_version.is_some() && given_transport;
         Self {
             owns_lifecycle: true,
             migration_controls: None,
@@ -540,7 +538,6 @@ impl TransactionContext {
 
     /// Execute a query on the shared transaction.
     pub async fn query(&self, typeql: &str) -> Result<QueryResult> {
-        self.check_schema_annotation_support(typeql)?;
         let mut guard = self.inner.lock().await;
         let tx = active_transaction(&mut guard)?;
         tx.query(typeql).await
@@ -593,7 +590,6 @@ impl TransactionContext {
                 "Bounded reads cannot dispatch writes or snapshots".into(),
             ));
         }
-        self.check_schema_annotation_support(&query.typeql)?;
         let mut guard = self.inner.lock().await;
         let tx = active_transaction(&mut guard)?;
         tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
@@ -622,7 +618,6 @@ impl TransactionContext {
         let query =
             crate::query_plan_exec::prepare_statement(plan, self.lower_options().await?, true)
                 .map_err(plan_diagnostic_error)?;
-        self.check_schema_annotation_support(&query.typeql)?;
         Ok(query)
     }
 
@@ -688,7 +683,6 @@ impl TransactionContext {
     /// Requires a connection whose provider transports `given` rows; see
     /// [`Database::check_given_stage_support`](super::database::Database::check_given_stage_support).
     pub async fn query_with_rows(&self, typeql: &str, rows: GivenRowsSpec) -> Result<QueryResult> {
-        self.check_schema_annotation_support(typeql)?;
         let mut guard = self.inner.lock().await;
         let tx = active_transaction(&mut guard)?;
         tx.query_with_rows(typeql, rows).await
@@ -704,10 +698,9 @@ impl TransactionContext {
 
     /// How a plan lowers for this transaction's server and provider.
     pub(crate) async fn lower_options(&self) -> Result<crate::execution_program::LowerOptions> {
-        Ok(crate::execution_program::LowerOptions::for_server(
-            self.supports_given_stage().await?,
-            self.server_version.as_ref(),
-        ))
+        Ok(crate::execution_program::LowerOptions {
+            given: self.supports_given_stage().await?,
+        })
     }
 
     pub(crate) const fn captured_given_transport(&self) -> bool {
@@ -836,16 +829,6 @@ impl TransactionContext {
     /// The transaction type.
     pub fn tx_type(&self) -> TxType {
         self.tx_type
-    }
-
-    fn check_schema_annotation_support(&self, typeql: &str) -> Result<()> {
-        if self.tx_type == TxType::Schema {
-            crate::_schema::annotations::check_schema_annotation_support(
-                typeql,
-                self.server_version.clone(),
-            )?;
-        }
-        Ok(())
     }
 
     /// Execute read plans on Read, Write or Schema contexts, and write plans on
@@ -981,10 +964,9 @@ impl TransactionContext {
                         server_version: self.server_version.clone(),
                         given_stage: self.given_stage,
                     };
-                    let options = crate::execution_program::LowerOptions::for_server(
-                        lease.transaction()?.supports_given_rows(),
-                        lease.server_version.as_ref(),
-                    );
+                    let options = crate::execution_program::LowerOptions {
+                        given: lease.transaction()?.supports_given_rows(),
+                    };
                     let prepared = stack.prepare(options, || {
                         super::backend::BoundedAnswerReader::new(limits.answer.clone())
                             .check_before_read()
@@ -1035,10 +1017,9 @@ impl TransactionContext {
             crate::execution_phases::record(
                 type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted,
             );
-            let options = crate::execution_program::LowerOptions::for_server(
-                tx.supports_given_rows(),
-                self.server_version.as_ref(),
-            );
+            let options = crate::execution_program::LowerOptions {
+                given: tx.supports_given_rows(),
+            };
             let result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
                 tx,
                 options,

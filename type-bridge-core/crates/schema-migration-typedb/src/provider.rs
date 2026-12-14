@@ -1119,7 +1119,7 @@ mod tests {
 
     #[test]
     fn migration_server_gate_requires_a_negotiated_version() {
-        require_negotiated_server_version(version(3, 14, 0))
+        require_negotiated_server_version(version(3, 16, 0))
             .expect("a negotiated version is accepted");
         let unknown = require_negotiated_server_version(None).expect_err("unknown must reject");
         assert_eq!(
@@ -1137,7 +1137,7 @@ mod tests {
                 )
             )
         );
-        let journal = require_negotiated_pair_server_versions(version(3, 14, 0), None)
+        let journal = require_negotiated_pair_server_versions(version(3, 16, 0), None)
             .expect_err("journal identity is checked after the managed identity");
         assert_eq!(
             journal.details().get("database_role"),
@@ -1147,7 +1147,7 @@ mod tests {
                 )
             )
         );
-        require_negotiated_pair_server_versions(version(3, 14, 0), version(3, 14, 0))
+        require_negotiated_pair_server_versions(version(3, 16, 0), version(3, 16, 0))
             .expect("both pair members carry the exact negotiated version");
     }
 

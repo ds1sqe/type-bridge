@@ -1784,7 +1784,7 @@ address = "localhost:1729"
 database = "mydb"
 username = "root"
 password = "secret"
-server_version = "3.14.0"
+server_version = "3.16.0-rc0"
 
 [interceptors]
 enabled = ["audit-log"]
@@ -1847,7 +1847,7 @@ password = "password"
         assert_eq!(config.typedb.database, "mydb");
         assert_eq!(config.typedb.username, "root");
         assert_eq!(config.typedb.password, "secret");
-        assert_eq!(config.typedb.server_version.as_deref(), Some("3.14.0"));
+        assert_eq!(config.typedb.server_version.as_deref(), Some("3.16.0-rc0"));
         assert_eq!(config.interceptors.enabled, vec!["audit-log"]);
         let audit = config.interceptors.audit_log.unwrap();
         assert_eq!(audit.output, "file");

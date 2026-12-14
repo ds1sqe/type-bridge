@@ -1,12 +1,6 @@
-//! Matches that read a variable which may be absent in a row, from the
-//! shop's own manager calls and step plans, lowered for TypeDB 3.14 (read
-//! bare, presence `$v == $v`) and for 3.15 and newer, which warn on that
-//! ("Deprecated usage of optional variable"): each block that reads one
-//! starts with `isset`, and a presence check is that `isset`. TypeDB 3.16
-//! injects the same `isset` itself, so the rows do not change. A fetch
-//! entry over such a variable reads it `$v?` on 3.15+, and `iid` / `label`
-//! of one are computed by a `let` in the `try` that binds it, since the
-//! call warns even as `iid($v?)`.
+//! TypeDB 3.16 guards optional reads with `isset`. Fetch reads use `$v?`.
+//! Compute `iid` and `label` inside the binding's `try` because even a
+//! call such as `iid($v?)` triggers a deprecation warning.
 
 use super::write_blocks::shop;
 use super::{lower_inner, tql};
@@ -28,14 +22,12 @@ const COKE: &str = "0x1e00000000000000000001";
 const PEN: &str = "0x1e00000000000000000002";
 const COKE_LISTING: &str = "0x1e00000000000000000003";
 
-fn lowered(plan: &QueryPlan, form: tql::OptionalForm) -> String {
-    tql::render(&lower_inner(plan, false, false, form).unwrap().query).unwrap()
+fn lowered(plan: &QueryPlan) -> String {
+    tql::render(&lower_inner(plan, false, false).unwrap().query).unwrap()
 }
 
-/// The whole statement in both spellings.
-fn spelled_exactly(plan: &QueryPlan, try_form: &str, isset_form: &str) {
-    assert_eq!(lowered(plan, tql::OptionalForm::Try), try_form);
-    assert_eq!(lowered(plan, tql::OptionalForm::IsSet), isset_form);
+fn spelled_exactly(plan: &QueryPlan, expected: &str) {
+    assert_eq!(lowered(plan), expected);
 }
 
 /// The shop's managers, as an application installs them.
@@ -99,24 +91,11 @@ fn coke_repriced_pen_untouched() -> QueryPlan {
 
 #[test]
 fn update_many_reads_the_price_column_and_the_owner_it_matched_optionally() {
-    // 3.15+: the owner's `try` starts with `isset $field_0_0` (it was the
+    // The owner's `try` starts with `isset $field_0_0` (it was the
     // presence check), each IID branch reads the optional target column,
     // and the clear's match reads the owner bound in that `try`.
     spelled_exactly(
         &coke_repriced_pen_untouched(),
-        "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: integer?; \
-        match $root0 isa item; { { $target_iid == \"0x1e00000000000000000001\"; \
-        $root0 iid 0x1e00000000000000000001; \
-        } or { $target_iid == \"0x1e00000000000000000002\"; \
-        $root0 iid 0x1e00000000000000000002; }; \
-        } or { not { $target_iid == $target_iid; \n}; }; \
-        try { $field_owner2 isa item; \n $identity_route == 0; \n $field_0_0 == $field_0_0; \n { $target_iid == \"0x1e00000000000000000001\"; \
-        $field_owner2 iid 0x1e00000000000000000001; \
-        } or { $target_iid == \"0x1e00000000000000000002\"; \
-        $field_owner2 iid 0x1e00000000000000000002; }; \n}; let $ordinal1 = $ordinal_input; \
-        match try { $field_owner2 has price $PlanHas1x0; \n $PlanHas1x0 isa! price; \n}; \
-        delete try { has $PlanHas1x0 of $field_owner2; }; \
-        insert try { $root0 has price == $field_0_0; \n}; reduce $PlanCount = count;",
         "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: integer?; \
         match $root0 isa item; { { isset $target_iid; \
         $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; \
@@ -154,7 +133,6 @@ fn a_full_update_replaces_the_key_and_clears_pens_price() {
     // their `try` has no `isset`.
     spelled_exactly(
         &coke_repriced_pen_cleared(),
-        "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete try { has $PlanHas1x0 of $root0; }; try { has $PlanHas1x1 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; distinct; fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
         "given $ordinal_input: integer, $target_iid: string, $field_0_0: string, $field_1_0: integer?; match $root0 isa! item; { $target_iid == \"0x1e00000000000000000001\"; $root0 iid 0x1e00000000000000000001; } or { $target_iid == \"0x1e00000000000000000002\"; $root0 iid 0x1e00000000000000000002; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; try { $root0 has price $PlanHas1x1; \n $PlanHas1x1 isa! price; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; if { isset $PlanHas1x1; } then { has $PlanHas1x1 of $root0; }; insert $root0 has name == $field_0_0; if { isset $field_1_0; } then { $root0 has price == $field_1_0; }; select $root0, $ordinal1; distinct; fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1};",
     );
 }
@@ -178,7 +156,6 @@ fn a_key_changing_update_writes_cokes_new_name() {
     // the first statement.
     spelled_exactly(
         &coke_becomes_cola(),
-        "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: string; match $root0 isa item; { $root0 iid 0x1e00000000000000000001; } or { not { $target_iid == $target_iid; \n}; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; delete try { has $PlanHas1x0 of $root0; }; insert try { $root0 has name == $field_0_0; \n}; reduce $PlanCount = count;",
         "given $ordinal_input: integer, $target_iid: string?, $identity_route: integer, $field_0_0: string; match $root0 isa item; { $root0 iid 0x1e00000000000000000001; } or { not { isset $target_iid; \n}; }; let $ordinal1 = $ordinal_input; match try { $root0 has name $PlanHas1x0; \n $PlanHas1x0 isa! name; \n}; delete if { isset $PlanHas1x0; } then { has $PlanHas1x0 of $root0; }; insert $root0 has name == $field_0_0; reduce $PlanCount = count;",
     );
 }
@@ -200,13 +177,6 @@ fn coke_repriced_and_pen_put() -> QueryPlan {
 fn put_many_reads_the_price_column_where_it_finds_the_owner() {
     spelled_exactly(
         &coke_repriced_and_pen_put(),
-        "given $ordinal_input: integer, $field_0_0: string, $field_1_0: integer?; \
-        match try { $field_owner2 isa item; \n $field_1_0 == $field_1_0; \n $field_owner2 has name $owner_key3; \n $owner_key3 == $field_0_0; \n}; \
-        let $ordinal1 = $ordinal_input; put $root0 isa item, has name == $field_0_0; \
-        match try { $field_owner2 has price $PlanHas2x0; \n $PlanHas2x0 isa! price; \n}; \
-        delete try { has $PlanHas2x0 of $field_owner2; }; \
-        insert try { $root0 has price == $field_1_0; \n}; select $root0, $ordinal1; \
-        distinct; select $ordinal1, $root0;",
         "given $ordinal_input: integer, $field_0_0: string, $field_1_0: integer?; \
         match try { isset $field_1_0; \n $field_owner2 isa item; \n $field_owner2 has name $owner_key3; \n $owner_key3 == $field_0_0; \n}; \
         let $ordinal1 = $ordinal_input; put $root0 isa item, has name == $field_0_0; \
@@ -247,21 +217,9 @@ fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
     // The product's `try`, and the `or` branch that requires it to exist,
     // start with `isset $player_0_0`; the absence branch is
     // `not { isset $player_0_0; }`. The document read back reads its
-    // roles, both bound in a `try`, with `?` (3.15+).
+    // roles, both bound in a `try`, with `?`.
     spelled_exactly(
         &bay_lists_coke_and_an_empty_shelf(),
-        "given $ordinal_input: integer, $player_0_0: string?, $player_1_0: string; \
-        match try { $optional_player4 isa! item; \n $optional_player4 has name $key5; \n $key5 == $player_0_0; \n}; \
-        { not { $player_0_0 == $player_0_0; \n}; } or { $guard2 isa! item; \
-        $guard2 has name $key3; $key3 == $player_0_0; }; { $player6 isa! store; \
-        $player6 has name $key7; $key7 == $player_1_0; }; let $ordinal1 = $ordinal_input; \
-        insert $root0 isa listing; \
-        insert try { $root0 links (product: $optional_player4); \n}; \
-        $root0 links (seller: $player6); select $root0, $ordinal1; distinct; \
-        match \
-        try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
-        try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
         "given $ordinal_input: integer, $player_0_0: string?, $player_1_0: string; \
         match try { isset $player_0_0; \n $optional_player4 isa! item; \n $optional_player4 has name $key5; \n $key5 == $player_0_0; \n}; \
         { not { isset $player_0_0; \n}; } or { isset $player_0_0; $guard2 isa! item; \
@@ -304,8 +262,6 @@ fn a_later_match_guards_the_listing_an_earlier_try_bound() {
     spelled_exactly(
         &listing_stock_where_listed(),
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-        match try { $listing has stock $listing_stock; \n}; select $item, $listing_stock;",
-        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
         match try { isset $listing; \n $listing has stock $listing_stock; \n}; \
         select $item, $listing_stock;",
     );
@@ -342,13 +298,6 @@ fn a_later_match_guards_the_cheapest_price_a_min_may_leave_unset() {
         $listing isa! listing, links (product: $item, seller: $store); $store_name == $name; \
         try { $item has price $item_price; \n}; \
         reduce $min_item_price = min($item_price) groupby $listing; \
-        match $listing has stock $listing_stock; $listing_stock < $min_item_price; \
-        select $listing, $min_item_price;",
-        "given $name: string; match $store isa! store; $item isa! item; \
-        $store has name $store_name; \
-        $listing isa! listing, links (product: $item, seller: $store); $store_name == $name; \
-        try { $item has price $item_price; \n}; \
-        reduce $min_item_price = min($item_price) groupby $listing; \
         match isset $min_item_price; $listing has stock $listing_stock; \
         $listing_stock < $min_item_price; select $listing, $min_item_price;",
     );
@@ -372,16 +321,10 @@ fn listings_with_their_products() -> QueryPlan {
 
 #[test]
 fn a_listing_document_reads_its_absent_product_with_a_question_mark() {
-    // 3.15+: the product's IID and type label are computed in its `try`
+    // The product's IID and type label are computed in its `try`
     // and every product entry reads `?`; the required seller is read bare.
     spelled_exactly(
         &listings_with_their_products(),
-        "match $listing isa! listing; match \
-        $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
-        try { $listing links (product: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($listing), \"_type\": ( match $listing isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $listing.*}, \
-        \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \
-        \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};",
         "match $listing isa! listing; match \
         $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
         try { $listing links (product: $PlanFetchRole1); \
@@ -401,26 +344,9 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
         .unwrap()
         .local()
         .clone();
-    let snapshot = |form| {
-        tql::render(
-            &lower_inner(&plan, false, false, form)
-                .unwrap()
-                .snapshot
-                .unwrap(),
-        )
-        .unwrap()
-    };
+    let snapshot = lower_inner(&plan, false, false).unwrap().snapshot.unwrap();
     assert_eq!(
-        snapshot(tql::OptionalForm::Try),
-        "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
-        match try { $root0 links (product: $PlanFetchRole0); \
-        \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n}; \
-        try { $root0 links (seller: $PlanFetchRole1); \
-        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": iid($PlanFetchRole1), \"_role_1_type\": label($PlanFetchRole1Type), \"_role_1_attributes\": {  $PlanFetchRole1.*}};"
-    );
-    assert_eq!(
-        snapshot(tql::OptionalForm::IsSet),
+        tql::render(&snapshot).unwrap(),
         "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
         match try { $root0 links (product: $PlanFetchRole0); \
         \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \
@@ -491,13 +417,11 @@ fn items_with_their_listing() -> QueryPlan {
 
 #[test]
 fn an_item_document_reads_the_listing_an_earlier_try_bound() {
-    // 3.15+: the listing's IID is read in the fetch entry's own match,
+    // The listing's IID is read in the fetch entry's own match,
     // which starts with `isset $listing`; a match before the fetch would
     // merge equal rows.
     spelled_exactly(
         &items_with_their_listing(),
-        "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
-        fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": iid($listing)};",
         "match $item isa! item; try { $listing isa! listing, links (product: $item); \n}; \
         fetch { \"_iid\": iid($item), \"_type\": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $item.*}, \"listing\": ( match isset $listing; let $PlanFetchScalar0 = iid($listing); return first $PlanFetchScalar0; )};",
     );
@@ -529,7 +453,7 @@ fn every_read_of_an_optional_variable_has_its_isset_in_its_block() {
         race::void_purchases(true).unwrap(),
         race::name_the_buyer(true).unwrap(),
     ] {
-        every_optional_read_is_guarded(&lowered(&plan, tql::OptionalForm::IsSet));
+        every_optional_read_is_guarded(&lowered(&plan));
     }
 }
 

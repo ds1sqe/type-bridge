@@ -2787,13 +2787,13 @@ mod credential_error_redaction_tests {
         let sanitized = sanitize_connected_error(
             "cannot connect the managed database".to_owned(),
             "typedb_database_connect_failed",
-            type_bridge_orm::SecureConnectError::DriverTlsConfiguration { band: 9 },
+            type_bridge_orm::SecureConnectError::DriverTlsConfiguration { band: 10 },
         );
         assert!(
             sanitized.contains("tls_driver_lowering_failed"),
             "{sanitized}"
         );
-        assert!(sanitized.contains("driver band 9"), "{sanitized}");
+        assert!(sanitized.contains("driver band 10"), "{sanitized}");
         assert!(
             !sanitized.contains("typedb_database_connect_failed"),
             "{sanitized}"

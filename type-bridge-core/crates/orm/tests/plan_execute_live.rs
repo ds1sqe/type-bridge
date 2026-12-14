@@ -1771,7 +1771,7 @@ async fn expired_staged_write_does_not_wait_for_busy_provider_rollback() {
         TransactionOptions::default()
             .with_timeout(type_bridge_orm::QueryTimeout::from_milliseconds(100)),
     );
-    transaction.stage(StagedQuery::new("match $x isa thing; try { $x has tag $a; }; try { $x has tag $b; }; delete try { has $a of $x; }; try { has $b of $x; };", true)).unwrap();
+    transaction.stage(StagedQuery::new("match $x isa thing; try { $x has tag $a; }; try { $x has tag $b; }; delete if { isset $a; } then { has $a of $x; }; if { isset $b; } then { has $b of $x; };", true)).unwrap();
     let started = std::time::Instant::now();
     let error = transaction.commit().await.unwrap_err();
     assert_eq!(

@@ -1727,7 +1727,7 @@ codes! {
     QUERY_PLAN_ADAPTER_WITNESS = "query_plan_adapter_witness", Integrity, "A match witness the adapter needs is absent";
     QUERY_PLAN_ANSWER_SHAPE = "query_plan_answer_shape", Integrity, "a plan pipeline answered without a row stream";
     QUERY_PLAN_ATTACH_OPERAND_TYPE = "query_plan_attach_operand_type", InvalidPlan, "optional attachment requires a typed scalar";
-    QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON = "query_plan_attribute_self_comparison", InvalidPlan, "TypeDB 3.12-3.14 crash on an attribute variable compared with itself; compare two independent witnesses or drop the tautology";
+    QUERY_PLAN_ATTRIBUTE_SELF_COMPARISON = "query_plan_attribute_self_comparison", InvalidPlan, "An attribute variable cannot be compared with itself. Compare two independent witnesses or drop the tautology";
     // Several sites use this code with different texts.
     QUERY_PLAN_BATCH_ANSWER = "query_plan_batch_answer", ResultDecode, "Query plan batch answer";
     QUERY_PLAN_BATCH_INPUT = "query_plan_batch_input", InvalidPlan, "batch inputs do not match their typed native columns";

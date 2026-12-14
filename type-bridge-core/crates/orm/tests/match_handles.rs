@@ -837,7 +837,7 @@ async fn direct_schema_function_execution_uses_one_canonical_given_row() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -871,7 +871,7 @@ async fn direct_model_only_schema_function_keeps_empty_inputs_but_requires_full_
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -904,7 +904,7 @@ async fn direct_model_only_schema_function_still_rejects_missing_given_capabilit
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -937,7 +937,7 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -966,38 +966,6 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
 }
 
 #[tokio::test]
-async fn schema_function_server_version_rejects_with_the_same_preopen_capability_error() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let events = Arc::new(FunctionProviderEvents::default());
-    let database = Database::with_backend(
-        Box::new(FunctionBackend {
-            events: Arc::clone(&events),
-            given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 11, 5),
-        }),
-        "test",
-    );
-
-    let error = database
-        .execute_match(&registry, &validated)
-        .await
-        .expect_err("a pre-given server must fail before transaction open");
-    let OrmError::Match(error) = error else {
-        panic!("server feature rejection must stay structured")
-    };
-    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
-    assert_eq!(
-        error.code().as_str(),
-        "schema_function_given_rows_unsupported"
-    );
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Operation]);
-    assert_eq!(events.opens.load(AtomicOrdering::SeqCst), 0);
-    assert!(events.given.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn borrowed_schema_function_given_capability_uses_the_same_structured_rejection() {
     let installed = installed_function_projection();
     let registry = Arc::new(installed.match_registry().unwrap());
@@ -1007,7 +975,7 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 13, 6),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -1019,40 +987,6 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
         .expect_err("borrowed provider without given rows must fail before a statement");
     let OrmError::Match(error) = error else {
         panic!("given-row capability rejection must stay structured")
-    };
-    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
-    assert_eq!(
-        error.code().as_str(),
-        "schema_function_given_rows_unsupported"
-    );
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Operation]);
-    assert_eq!(events.opens.load(AtomicOrdering::SeqCst), 1);
-    assert!(events.given.lock().unwrap().is_empty());
-    context.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn borrowed_schema_function_server_version_uses_the_same_structured_rejection() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let events = Arc::new(FunctionProviderEvents::default());
-    let database = Database::with_backend(
-        Box::new(FunctionBackend {
-            events: Arc::clone(&events),
-            given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 11, 5),
-        }),
-        "test",
-    );
-    let context = database.transaction_context(TxType::Read).await.unwrap();
-
-    let error = context
-        .execute_match(&registry, &validated)
-        .await
-        .expect_err("a borrowed pre-given server must fail before a statement");
-    let OrmError::Match(error) = error else {
-        panic!("server feature rejection must stay structured")
     };
     assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(

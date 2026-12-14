@@ -796,8 +796,7 @@ impl Step {
     /// it wrote. An optional column's thing is written as it is bound, by
     /// this and every other write ([`Step::unset`], [`Step::delete`],
     /// [`Step::link`], an [`insert`]'s players): only under [`optional`],
-    /// as TypeDB refuses `update $o has ..;` of an optional `$o` (`REP252`,
-    /// `WCP14` before 3.15).
+    /// as TypeDB refuses `update $o has ..;` of an optional `$o` (`REP252`).
     #[must_use]
     pub fn set(&self, thing: &Thing, fields: Vec<(OwnsFactId, Value)>) -> Self {
         self.staged().replaced(
@@ -1120,23 +1119,16 @@ pub fn plan(steps: &[Step]) -> Step {
     }))
 }
 
-/// `write` with every write item optional: each runs only in the rows
-/// where the optional values and things it reads are present, and the
-/// other rows go on unwritten, as TypeQL's write block does (`try { .. }`,
-/// and `if { isset .. } then { .. }` from TypeDB 3.15, which the ORM
-/// spells for the server it runs on). Without it a write that reads an
-/// optional value, a reduce's `min` output say, is refused when it is
-/// built (`query_plan_write_optional_operand`), as TypeDB refuses it
-/// (`REP252`, `WCP14` before 3.15). A `set`, `unset`, `link` and unlink is
-/// each such an item; an `insert` attaches its fields after it, each in
-/// one (`insert $n isa memo; try { $n has low == $m; };`), and so a player
-/// that may be absent. Each write of an optional column's thing writes it
-/// where it is present (`update try { $o has total 0; };`, `delete try {
-/// $o; };`). A `put` has no optional item and stays as it is: one with an
-/// optional column's thing as a player is refused, as TypeDB refuses it.
-/// So is a write that filters the thing it writes further, or reads a
-/// field of it the `select` did not keep: put the filter in the optional
-/// column, or read the field as a value column.
+/// Run each write item only in rows where its optional inputs are present.
+/// Other rows continue through the pipeline. TypeDB 3.16 spells the guard
+/// `if { isset $o; } then { .. };`. Without it, writing an optional value
+/// such as a `min` result fails at build time (`query_plan_write_optional_operand`),
+/// just as TypeDB refuses the unguarded write (`REP252`).
+///
+/// Each set, unset, link or unlink has its own guard. An insert attaches
+/// optional fields and players after creating the thing. A put has no
+/// optional items and cannot use an optional player. Put filters on an
+/// optional thing in its column and select any field needed for the write.
 #[must_use]
 pub fn optional(write: &Step) -> Step {
     let mut node = write.0.as_ref().clone();
@@ -2980,7 +2972,7 @@ impl StepNode {
             }
             // A write reads an optional column's thing it writes as it is
             // bound, as TypeQL's write stage reads `$o`: plain, it is refused
-            // as TypeDB refuses it (`REP252`, `WCP14` before 3.15); under
+            // as TypeDB refuses it (`REP252`); under
             // `optional(..)` it writes where the thing is present.
             let written = stage.written();
             // Filtered further, or read for a field the `select` did not

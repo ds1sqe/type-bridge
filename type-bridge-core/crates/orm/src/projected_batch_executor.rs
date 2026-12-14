@@ -123,19 +123,16 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             ));
         }
         invocation.check_control()?;
-        let (identity, limits, version) = match target {
+        let (identity, limits) = match target {
             Target::Database(database) => (
                 database.execution_identity(),
                 database.shared_query_limits(),
-                database.server_version(),
             ),
             Target::Transaction(transaction) => (
                 transaction.execution_identity().clone(),
                 transaction.shared_query_limits(),
-                transaction.server_version(),
             ),
         };
-        require_native_provider(version)?;
         let plan = BatchPlan::compile(
             self.installed,
             &invocation,
@@ -512,21 +509,6 @@ fn empty_result(operation: ProjectedBatchOperation) -> ProjectedBatchResult {
         ProjectedBatchResult::Deleted
     } else {
         ProjectedBatchResult::Things(crate::BatchWriteResult::default())
-    }
-}
-
-pub(crate) fn require_native_provider(
-    version: Option<type_bridge_core_lib::version::Version>,
-) -> std::result::Result<(), SdkExecutionDiagnostic> {
-    if version
-        .is_none_or(|version| version >= type_bridge_core_lib::version::Version::new(3, 12, 0))
-    {
-        Ok(())
-    } else {
-        Err(SdkExecutionDiagnostic::new(
-            ErrorCode::PROJECTED_BATCH_TRANSPORT_UNSUPPORTED,
-            message("Projected batch execution requires TypeDB 3.12 or newer"),
-        ))
     }
 }
 
