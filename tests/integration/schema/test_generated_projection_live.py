@@ -984,13 +984,19 @@ def test_sdk_queries_journey_live(
 
     people = records["people"]
     assert isinstance(people, list)
-    inserts = dict(
+    inserts: dict[str, dict[str, Any]] = dict(
         zip(
-            journey["create_order"],
-            [
-                *people,
-                *(records[name] for name in ("employee", "manager", "membership", "network_link")),
-            ],
+            cast(list[str], journey["create_order"]),
+            cast(
+                list[dict[str, Any]],
+                [
+                    *people,
+                    *(
+                        records[name]
+                        for name in ("employee", "manager", "membership", "network_link")
+                    ),
+                ],
+            ),
             strict=True,
         )
     )
@@ -1028,7 +1034,7 @@ def test_sdk_queries_journey_live(
             db.read(m.Person.where(m.Person.iid.in_([iids["query-ada"], iids["query-dana"]])).one())
         _model_plan_mark()
 
-        for name in journey["cleanup_order"]:
+        for name in cast(list[str], journey["cleanup_order"]):
             model = models[inserts[name]["model"]]
             assert db.write(model.where(model.iid == iids[name]).delete().count()) == 1
         deleted = (db.read(ada.exists()), db.read(membership.exists()))
@@ -1590,12 +1596,14 @@ def _sdk_models_step_blocks(m: ModuleType, db: Database) -> dict[str, object]:
     }
     db.write(m.Person.get("data-commit").delete())
 
+    seen_before_rollback: list[bool] = []
     with pytest.raises(RuntimeError, match="rollback sentinel"):
         with db.write() as tx:
             tx.stage(m.Person.insert(person("data-rollback")))
             inside = tx.stage(m.Person.get("data-rollback").exists())
-            outside_before_rollback = visible("data-rollback")
+            seen_before_rollback.append(visible("data-rollback"))
             raise RuntimeError("rollback sentinel")
+    (outside_before_rollback,) = seen_before_rollback
     # The block sent nothing, so it has no answer from inside it: a gap.
     with pytest.raises(TypeBridgeError, match="staged_not_committed"):
         inside.result()
@@ -1607,10 +1615,12 @@ def _sdk_models_step_blocks(m: ModuleType, db: Database) -> dict[str, object]:
     # A second data-ada breaks its key: the commit raises that failure, and
     # the statement after it is not sent. There is no rollback-only state
     # to report: a gap.
+    staged_after_failure = []
     with pytest.raises(TypeBridgeError) as failed:
         with db.write() as tx:
             tx.stage(m.Person.insert(person("data-ada")))
-            later = tx.stage(m.Person.insert(person("data-poison")))
+            staged_after_failure.append(tx.stage(m.Person.insert(person("data-poison"))))
+    (later,) = staged_after_failure
     assert (failed.value.category, failed.value.code) == ("provider", "provider_operation_failed")
     with pytest.raises(TypeBridgeError, match="staged_not_committed"):
         later.result()
