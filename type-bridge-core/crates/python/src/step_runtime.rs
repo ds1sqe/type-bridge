@@ -338,16 +338,26 @@ impl PyStepCondition {
         relation_json: &str,
         from_json: &str,
         to_json: &str,
-        minimum: u8,
-        maximum: u8,
+        minimum: i64,
+        maximum: i64,
     ) -> PyResult<Self> {
+        // The core refuses a reversed range and a depth past its ceiling;
+        // only a hop count no plan can hold is refused here, as in Node.
+        let hops = |hops: i64| {
+            u8::try_from(hops).map_err(|_| {
+                invalid(
+                    ErrorCode::PLAN_BUILDER_EXPR_INVALID,
+                    "hop count out of range",
+                )
+            })
+        };
         Ok(Self(Condition::reachable(
             &source.0,
             &target.0,
             type_id(relation_json)?,
             role_id(from_json)?,
             role_id(to_json)?,
-            minimum..=maximum,
+            hops(minimum)?..=hops(maximum)?,
         )))
     }
 }

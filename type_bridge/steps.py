@@ -693,8 +693,6 @@ def reachable[A: mv.Model, B: mv.Model](
         or to_role._owner is not relation
     ):
         raise _error("reachable_role_owner_mismatch")
-    if not (0 <= minimum <= maximum <= 255):
-        raise _error("query_plan_reachable_depth")
 
     start = _player(source)
     end = _player(target)

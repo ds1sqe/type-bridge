@@ -590,6 +590,28 @@ def test_loaded_players_require_a_binding_at_the_call(generated: ModuleType) -> 
         assert caught.value.code == "incompatible_role_player"
 
 
+def test_reachable_bounds_are_the_cores(generated: ModuleType) -> None:
+    # The core refuses a reversed range, as in every SDK; only a hop count
+    # no plan can hold is refused as the condition lowers.
+    m = generated
+    bound, other = m.Item.get("I1"), m.Item.all()
+    roles = (m.Purchase, m.Purchase.product, m.Purchase.alternatives)
+
+    def explain(minimum: int, maximum: int) -> object:
+        hop = m.reachable(bound, other, *roles, minimum=minimum, maximum=maximum)
+        return m.select(bound, other.where(hop)).explain()
+
+    for (minimum, maximum), code in (
+        ((2, 1), "query_plan_reachable_bounds"),
+        ((0, 256), "plan_builder_expr_invalid"),
+        ((-1, 1), "plan_builder_expr_invalid"),
+    ):
+        with pytest.raises(TypeBridgeError) as caught:
+            explain(minimum, maximum)
+        assert caught.value.code == code
+    assert "(product: $item, alternatives: " in str(explain(1, 1))
+
+
 def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     m = generated
     query = m.Item.get("x")
