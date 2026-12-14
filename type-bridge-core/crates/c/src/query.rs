@@ -8560,12 +8560,12 @@ mod tests {
         let mut result = ptr::dangling_mut();
         assert_eq!(
             unsafe { type_bridge_pending_query_result(pending, &mut result, &mut diagnostics) },
-            TypeBridgeStatus::InvalidArgument
+            TypeBridgeStatus::ExecutionFailed
         );
         assert!(result.is_null());
         assert_eq!(
             unsafe { diagnostic_code(diagnostics) },
-            "staged_transaction_lifecycle"
+            "transaction_rolled_back"
         );
         unsafe {
             close_diagnostics(&mut diagnostics);
