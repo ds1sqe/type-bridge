@@ -385,8 +385,8 @@ export function escapedFieldNames(): void {
   void [named.set({ set_: "new" }), Named.recording_, Named.field_, Named.open_, Named.modelType_, Named.byIid_];
 }
 
-// The package root carries no 2.x surface (managers, the query session,
-// recording, host exchanges); only the producers' legacy entry does.
+// The package carries no 2.x surface (managers, the query session,
+// recording, host exchanges).
 // @ts-expect-error the query session is not public
 import type { QuerySession } from "./generated_package/src/index.js";
 // @ts-expect-error host-exchange connections are removed; use connectProxy

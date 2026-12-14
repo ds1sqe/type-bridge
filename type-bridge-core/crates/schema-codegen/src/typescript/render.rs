@@ -6,9 +6,9 @@ use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{
-    FunctionReturnElementProjection, FunctionReturnProjection, ModelProjection, ProjectedContainer,
-    ProjectedModelForm, ProjectedModelUse, ProjectedMultiplicity, ProjectedTypeRef,
-    RuntimeProjection, TYPESCRIPT_MODEL_RESERVED_NAMES as MODEL_RESERVED_NAMES,
+    FunctionReturnProjection, ModelProjection, ProjectedContainer, ProjectedModelForm,
+    ProjectedModelUse, ProjectedMultiplicity, ProjectedTypeRef, RuntimeProjection,
+    TYPESCRIPT_MODEL_RESERVED_NAMES as MODEL_RESERVED_NAMES,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::ValueTypeTag;
@@ -20,9 +20,6 @@ use crate::{
     EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
     documentation_annotation, model_documentation,
 };
-
-#[path = "plan.rs"]
-mod plan;
 
 macro_rules! canonical_text {
     ($value:expr) => {
@@ -46,7 +43,7 @@ pub(super) fn render(
     tsconfig_json: &[u8],
 ) -> Result<GeneratedPackage, Diagnostic> {
     validate_projection(projection)?;
-    let (functions, legacy) = render_functions(projection)?;
+    let functions = render_functions(projection)?;
     GeneratedPackage::try_new([
         ("package.json".to_owned(), package_json.to_vec()),
         ("src/authority.ts".to_owned(), render_authority().into_bytes()),
@@ -66,7 +63,6 @@ pub(super) fn render(
             "src/index.ts".to_owned(),
             render_index().into_bytes(),
         ),
-        ("src/legacy.ts".to_owned(), legacy.into_bytes()),
         (
             "src/models.ts".to_owned(),
             render_models(projection)?.into_bytes(),
@@ -110,16 +106,6 @@ fn render_index() -> String {
     )
 }
 
-/// Not public: the 2.x surfaces (model tokens with managers, codecs and
-/// recording methods, the query session, schema functions over a session)
-/// for the conformance producers until they re-record on step values.
-fn render_legacy() -> String {
-    format!(
-        "{}// Not public: the 2.x surfaces, kept for the conformance producers.\nexport {{ MigrationCatalog, MIGRATION_HISTORY_RESOURCE, openMigrationCatalog, schemaAuthority }} from \"./index.js\";\nexport * from \"./runtime.js\";\nexport * from \"./models.js\";\nexport * from \"./structs.js\";\nexport * from \"./schema.js\";\n",
-        header(),
-    )
-}
-
 /// Schema-sized JSON travels as package resources: one JS string literal
 /// would grow past the canonical string ceiling with the schema. The
 /// authority is the package's private copy, apart from the workspace's
@@ -141,13 +127,8 @@ fn render_authority() -> String {
 
 fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
-    let (define_model, model_token) = (
-        "defineOrderedModel as defineModel",
-        "type OrderedModelToken as ModelToken",
-    );
-    let _ = write!(
-        output,
-        "import {{\n  defineFieldToken,\n  {define_model},\n  defineRoleToken,\n  type CompleteFacet,\n  type QueryAttribute,\n  type QueryModelToken as _QueryModelToken,\n  type FieldToken,\n  {model_token},\n  type ReferenceFacet,\n  type RoleToken,\n  Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput,\n  planDefinition, planMatch, planModelMatch, planModelInsert, planInsertMany,\n}} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
+    output.push_str(
+        "import {\n  defineModel,\n  type CompleteFacet,\n  type ModelToken,\n  type QueryAttribute,\n  type ReferenceFacet,\n  Iid,\n} from \"./runtime.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
     );
 
     for id in projection.emission().model_shells() {
@@ -156,7 +137,6 @@ fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             .get(id)
             .ok_or_else(|| facet_error("emission plan references an absent model"))?;
         render_model_shell(&mut output, projection, model)?;
-        plan::shell(&mut output, projection, model)?;
     }
 
     for component in projection.emission().model_link_components() {
@@ -166,7 +146,7 @@ fn render_models(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 .models()
                 .get(id)
                 .ok_or_else(|| facet_error("emission plan references an absent model"))?;
-            render_model_link(&mut output, projection, model)?;
+            render_model_link(&mut output, model)?;
         }
         output.push('\n');
     }
@@ -330,46 +310,6 @@ fn render_model_shell(
         );
     }
 
-    let _ = writeln!(output, "export interface {name}FieldTokens {{");
-    for (owns, token) in model.query_tokens().fields() {
-        let value = projected_type(projection, field_value(model, owns)?, "", "Structs.")?;
-        let scalar = plan::scalar(projection, owns)?;
-        let attribute = identity_literal!(owns.attribute());
-        if let Some(documentation) = documentation_annotation(token.annotations()) {
-            render_indented_jsdoc(output, "  ", documentation);
-        }
-        let _ = writeln!(
-            output,
-            "  readonly {}: FieldToken<{id}, {attribute}, {value}, {scalar}>;",
-            token.target_name().as_str()
-        );
-    }
-    output.push_str("}\n\n");
-
-    let _ = writeln!(output, "export interface {name}RoleTokens {{");
-    for token in model.query_tokens().roles().values() {
-        let role = identity_literal!(token.role());
-        let players = logical_player_union(
-            projection,
-            &compatible_exact_players(projection, token.accepted_players())?,
-            "",
-        )?;
-        let subtype_roots = logical_player_union(
-            projection,
-            &compatible_subtype_roots(projection, token.accepted_players())?,
-            "",
-        )?;
-        if let Some(documentation) = documentation_annotation(token.annotations()) {
-            render_indented_jsdoc(output, "  ", documentation);
-        }
-        let _ = writeln!(
-            output,
-            "  readonly {}: RoleToken<{id}, {role}, {players}, {subtype_roots}>;",
-            token.target_name().as_str()
-        );
-    }
-    output.push_str("}\n\n");
-
     let create_factory = if model.create().enabled() {
         if model_value_type(model)?.is_some() {
             format!("(value: {name}Create) => {name}")
@@ -386,28 +326,14 @@ fn render_model_shell(
         ),
         None => "undefined".to_owned(),
     };
-    let plan_methods = if matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
-        format!(" & {name}PlanMethods")
-    } else {
-        String::new()
-    };
-    let abstract_read =
-        model.declaration().is_abstract() || model.id().kind() == TypeKind::Attribute;
-    let exact_policy = format!(
-        " & _QueryModelToken<{id}, {name}, {abstract_read}, {name}FieldTokens & {name}RoleTokens>"
-    );
     let _ = writeln!(
         output,
-        "export let {name}: ModelToken<{id}, {name}, {create_factory}, {reference_factory}, {name}FieldTokens, {name}RoleTokens>{plan_methods}{exact_policy};\n"
+        "export let {name}: ModelToken<{id}, {name}, {create_factory}, {reference_factory}>;\n"
     );
     Ok(())
 }
 
-fn render_model_link(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    model: &ModelProjection,
-) -> Result<(), Diagnostic> {
+fn render_model_link(output: &mut String, model: &ModelProjection) -> Result<(), Diagnostic> {
     let name = model.target_name().as_str();
     let id = identity_literal!(model.id());
     let create_factory = if model.create().enabled() {
@@ -426,14 +352,9 @@ fn render_model_link(
         ),
         None => "undefined".to_owned(),
     };
-    let plan_methods = if matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
-        format!(", {name}PlanMethods")
-    } else {
-        String::new()
-    };
     let _ = writeln!(
         output,
-        "{name} = defineModel<{id}, {name}, {create_factory}, {reference_factory}, {name}FieldTokens, {name}RoleTokens{plan_methods}>({{"
+        "{name} = defineModel<{id}, {name}, {create_factory}, {reference_factory}>({{"
     );
     let _ = writeln!(output, "  typeKey: {id},");
     let _ = writeln!(output, "  id: {},", canonical_text!(model.id()));
@@ -445,15 +366,9 @@ fn render_model_link(
     let _ = writeln!(output, "  valueType: {value_type},");
     output.push_str("  fields: {\n");
     for (owns, token) in model.query_tokens().fields() {
-        let value = projected_type(projection, field_value(model, owns)?, "", "Structs.")?;
-        let scalar = plan::scalar(projection, owns)?;
         let attribute = identity_literal!(owns.attribute());
         let metadata = canonical_text!(token);
-        let _ = writeln!(
-            output,
-            "    {}: defineFieldToken<{id}, {attribute}, {value}, {scalar}>({{",
-            token.target_name().as_str()
-        );
+        let _ = writeln!(output, "    {}: {{", token.target_name().as_str());
         let _ = writeln!(output, "      owner: {id},");
         let _ = writeln!(output, "      attribute: {attribute},");
         let _ = writeln!(
@@ -468,21 +383,11 @@ fn render_model_link(
         );
         let _ = writeln!(output, "      key: {},", token.is_key());
         let _ = writeln!(output, "      unique: {},", token.is_unique());
-        let _ = writeln!(output, "      metadata: {metadata},\n    }}),");
+        let _ = writeln!(output, "      metadata: {metadata},\n    }},");
     }
     output.push_str("  },\n  roles: {\n");
     for token in model.query_tokens().roles().values() {
         let role = identity_literal!(token.role());
-        let players = logical_player_union(
-            projection,
-            &compatible_exact_players(projection, token.accepted_players())?,
-            "",
-        )?;
-        let subtype_roots = logical_player_union(
-            projection,
-            &compatible_subtype_roots(projection, token.accepted_players())?,
-            "",
-        )?;
         let accepted = token
             .accepted_players()
             .iter()
@@ -490,11 +395,7 @@ fn render_model_link(
             .collect::<Result<Vec<_>, Diagnostic>>()?
             .join(", ");
         let metadata = canonical_text!(token);
-        let _ = writeln!(
-            output,
-            "    {}: defineRoleToken<{id}, {role}, {players}, {subtype_roots}>({{",
-            token.target_name().as_str()
-        );
+        let _ = writeln!(output, "    {}: {{", token.target_name().as_str());
         let _ = writeln!(output, "      owner: {id},");
         let _ = writeln!(output, "      role: {role},");
         let _ = writeln!(
@@ -514,7 +415,7 @@ fn render_model_link(
             canonical_text!(&token.multiplicity())
         );
         let _ = writeln!(output, "      abstract: {},", token.is_abstract());
-        let _ = writeln!(output, "      metadata: {metadata},\n    }}),");
+        let _ = writeln!(output, "      metadata: {metadata},\n    }},");
     }
     output.push_str("  },\n  completeMembers: [\n");
     for field in model.complete_read().fields() {
@@ -605,8 +506,7 @@ fn render_model_link(
         .collect::<Result<Vec<_>, _>>()?
         .join(", ");
     let _ = writeln!(output, "  referenceKeys: [{keys}],");
-    let _ = writeln!(output, "  metadata: {},", canonical_text!(model));
-    plan::link_tail(output, projection, model)?;
+    let _ = writeln!(output, "  metadata: {},\n}});", canonical_text!(model));
     Ok(())
 }
 
@@ -816,17 +716,13 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
     Ok(output)
 }
 
-fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), Diagnostic> {
+/// Each schema function whose step spelling exists: scalar and model
+/// parameters, one non-optional scalar result.
+fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut steps = String::from(header());
     steps.push_str(
         "import type { Expr, Thing } from \"@type-bridge/node\";\nimport { stepFunction as _stepFunction } from \"@type-bridge/node/internal\";\nimport { __stepPackage } from \"./runtime.js\";\nimport type * as Models from \"./steps.js\";\n\n",
     );
-    let mut output = render_legacy();
-    output.push_str(
-        "import { defineFunctionToken, type BoundVar, type FunctionCall, type FunctionInput, type FunctionToken, type QueryMatchMode, type QueryConnection, QuerySession } from \"./runtime.js\";\nimport type * as Models from \"./models.js\";\nimport type * as Structs from \"./structs.js\";\n\n",
-    );
-    let mut emitted_inputs = BTreeSet::new();
-    let mut emitted_calls = BTreeSet::new();
     for id in projection.emission().functions() {
         let function = projection
             .functions()
@@ -834,101 +730,18 @@ fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), 
             .ok_or_else(|| facet_error("emission plan references an absent function"))?;
         let name = function.target_name().as_str();
         let id = js_string(function.id().label().as_str())?;
-        let arguments = if function.parameters().is_empty() {
-            "readonly []".to_owned()
-        } else {
-            format!(
-                "readonly [{}]",
-                function
-                    .parameters()
-                    .iter()
-                    .map(|parameter| {
-                        Ok(format!(
-                            "{}: {}",
-                            parameter.target_name().as_str(),
-                            projected_type(
-                                projection,
-                                parameter.type_ref(),
-                                "Models.",
-                                "Structs."
-                            )?
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, Diagnostic>>()?
-                    .join(", ")
-            )
-        };
-        let returns = function_return(projection, function.returns())?;
-        let supported_return = match function.returns() {
-            FunctionReturnProjection::Scalar(element) if !element.optional() => {
-                if let ProjectedTypeRef::Scalar(domain) = element.type_ref() {
-                    Some(*domain)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let supported = supported_return.is_some()
-            && function.parameters().iter().all(|parameter| {
-                matches!(
-                    parameter.type_ref(),
-                    ProjectedTypeRef::Model(_) | ProjectedTypeRef::Scalar(_)
-                )
-            });
-        let token_name = if supported {
-            format!("__tb{}Token", upper_first(function.target_name().as_str()))
-        } else {
-            function.target_name().as_str().to_owned()
-        };
-        if let Some(documentation) = documentation_annotation(function.annotations()) {
-            render_jsdoc(&mut output, documentation);
-        }
-        let _ = writeln!(
-            output,
-            "{}const {token_name}: FunctionToken<{id}, {arguments}, {returns}> = defineFunctionToken({{\n  id: {id},\n  name: {},\n  metadata: {},\n}});\n",
-            if supported { "" } else { "export " },
-            js_string(name)?,
-            canonical_text!(function)
-        );
-
-        let Some(return_domain) = supported_return.filter(|_| supported) else {
+        let FunctionReturnProjection::Scalar(element) = function.returns() else {
             continue;
         };
-        let call_alias = format!("{}Call", scalar_domain_name(return_domain));
-        if emitted_calls.insert(call_alias.clone()) {
-            let _ = writeln!(
-                output,
-                "export type {call_alias} = FunctionCall<{}>;",
-                scalar_type(return_domain)
-            );
+        let ProjectedTypeRef::Scalar(return_domain) = element.type_ref() else {
+            continue;
+        };
+        if element.optional() {
+            continue;
         }
-        for domain in
-            function
-                .parameters()
-                .iter()
-                .filter_map(|parameter| match parameter.type_ref() {
-                    ProjectedTypeRef::Scalar(domain) => Some(*domain),
-                    _ => None,
-                })
-        {
-            let alias = format!("{}Input", scalar_domain_name(domain));
-            if emitted_inputs.insert(alias.clone()) {
-                let constructor = format!("{}Input", scalar_domain_function_name(domain));
-                let scalar = scalar_type(domain);
-                let _ = writeln!(
-                    output,
-                    "export type {alias} = FunctionInput<{scalar}>;\nexport function {constructor}<Value extends {{ readonly value: {scalar} }}>(session: QuerySession<QueryConnection>, value: Value): {alias} {{\n  return session.__functionInput(value);\n}}"
-                );
-            }
-        }
-
-        let mut generics = Vec::new();
-        let mut parameters = vec!["session: QuerySession<QueryConnection>".to_owned()];
-        let mut arguments_expr = Vec::new();
         let mut step_parameters = Vec::new();
         let mut step_arguments = Vec::new();
-        for (index, parameter) in function.parameters().iter().enumerate() {
+        for parameter in function.parameters() {
             let parameter_name = parameter.target_name().as_str();
             match parameter.type_ref() {
                 ProjectedTypeRef::Model(model_use) => {
@@ -940,11 +753,6 @@ fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), 
                         .as_str();
                     step_parameters.push(format!("{parameter_name}: Thing<Models.{model_name}>"));
                     step_arguments.push(format!("[null, {parameter_name}]"));
-                    generics.push(format!("Model{index} extends Models.{model_name}"));
-                    generics.push(format!("Mode{index} extends QueryMatchMode"));
-                    parameters.push(format!(
-                        "{parameter_name}: BoundVar<Model{index}, Mode{index}>"
-                    ));
                 }
                 ProjectedTypeRef::Scalar(domain) => {
                     let value = scalar_type(*domain);
@@ -953,14 +761,12 @@ fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), 
                         "{parameter_name}: {literal} | Expr<never, {value}>"
                     ));
                     step_arguments.push(format!("[\"{}\", {parameter_name}]", step_kind(*domain)));
-                    parameters.push(format!(
-                        "{parameter_name}: {}Input | FunctionCall<{value}>",
-                        scalar_domain_name(*domain),
-                    ));
                 }
-                ProjectedTypeRef::Struct(_) => unreachable!("struct parameters were filtered"),
+                ProjectedTypeRef::Struct(_) => break,
             }
-            arguments_expr.push(parameter_name.to_owned());
+        }
+        if step_arguments.len() != function.parameters().len() {
+            continue;
         }
         if let Some(documentation) = documentation_annotation(function.annotations()) {
             render_jsdoc(&mut steps, documentation);
@@ -969,23 +775,12 @@ fn render_functions(projection: &RuntimeProjection) -> Result<(String, String), 
             steps,
             "export function {name}({}): Expr<never, {}> {{\n  return _stepFunction(__stepPackage, {id}, \"{}\", [{}]);\n}}\n",
             step_parameters.join(", "),
-            scalar_type(return_domain),
-            step_kind(return_domain),
+            scalar_type(*return_domain),
+            step_kind(*return_domain),
             step_arguments.join(", "),
         );
-        let generic_clause = if generics.is_empty() {
-            String::new()
-        } else {
-            format!("<{}>", generics.join(", "))
-        };
-        let _ = writeln!(
-            output,
-            "export function {name}{generic_clause}({}): {call_alias} {{\n  return session.__callFunction({token_name}, [{}]);\n}}\n",
-            parameters.join(", "),
-            arguments_expr.join(", "),
-        );
     }
-    Ok((steps, output))
+    Ok(steps)
 }
 
 fn step_kind(tag: ValueTypeTag) -> &'static str {
@@ -1010,30 +805,6 @@ fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::Duration => "Duration",
         ValueTypeTag::Vector { .. } => "Vector",
     }
-}
-
-fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
-    match tag {
-        ValueTypeTag::String => "string",
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::Double => "double",
-        ValueTypeTag::Boolean => "boolean",
-        ValueTypeTag::Date => "date",
-        ValueTypeTag::DateTime => "dateTime",
-        ValueTypeTag::DateTimeTz => "dateTimeTz",
-        ValueTypeTag::Decimal => "decimal",
-        ValueTypeTag::Duration => "duration",
-        ValueTypeTag::Vector { .. } => {
-            unreachable!("vector signatures are refused before rendering")
-        }
-    }
-}
-
-fn upper_first(value: &str) -> String {
-    let mut characters = value.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
 }
 
 fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
@@ -1186,35 +957,6 @@ fn logical_player_union(
         .map(|values| values.join(" | "))
 }
 
-fn compatible_exact_players(
-    projection: &RuntimeProjection,
-    accepted_players: &BTreeSet<TypeId>,
-) -> Result<BTreeSet<TypeId>, Diagnostic> {
-    let mut players = accepted_players.clone();
-    for root in compatible_subtype_roots(projection, accepted_players)? {
-        if projection.models()[&root].declaration().is_abstract() {
-            players.insert(root);
-        }
-    }
-    Ok(players)
-}
-
-fn compatible_subtype_roots(
-    projection: &RuntimeProjection,
-    accepted_players: &BTreeSet<TypeId>,
-) -> Result<BTreeSet<TypeId>, Diagnostic> {
-    let mut roots = BTreeSet::new();
-    for player in accepted_players {
-        let projected = projection
-            .models()
-            .get(player)
-            .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        roots.insert(player.clone());
-        roots.extend(projected.complete_read().nominal_upcasts().iter().cloned());
-    }
-    Ok(roots)
-}
-
 fn model_use_literal(value: &ProjectedModelUse) -> Result<String, Diagnostic> {
     let type_key = identity_literal!(value.id());
     let form = match value.form() {
@@ -1222,47 +964,6 @@ fn model_use_literal(value: &ProjectedModelUse) -> Result<String, Diagnostic> {
         ProjectedModelForm::Reference => "reference",
     };
     Ok(format!("{{ typeKey: {type_key}, form: \"{form}\" }}"))
-}
-
-fn function_return(
-    projection: &RuntimeProjection,
-    returns: &FunctionReturnProjection,
-) -> Result<String, Diagnostic> {
-    match returns {
-        FunctionReturnProjection::Scalar(value) => return_element(projection, value),
-        FunctionReturnProjection::Tuple(values) => Ok(format!(
-            "readonly [{}]",
-            values
-                .iter()
-                .map(|value| return_element(projection, value))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(", ")
-        )),
-        FunctionReturnProjection::Stream(values) => {
-            let values = values
-                .iter()
-                .map(|value| return_element(projection, value))
-                .collect::<Result<Vec<_>, _>>()?;
-            let row = if values.len() == 1 {
-                values[0].clone()
-            } else {
-                format!("readonly [{}]", values.join(", "))
-            };
-            Ok(format!("AsyncIterable<{row}>"))
-        }
-    }
-}
-
-fn return_element(
-    projection: &RuntimeProjection,
-    element: &FunctionReturnElementProjection,
-) -> Result<String, Diagnostic> {
-    let value = projected_type(projection, element.type_ref(), "Models.", "Structs.")?;
-    Ok(if element.optional() {
-        format!("{value} | null")
-    } else {
-        value
-    })
 }
 
 #[derive(Clone, Copy)]

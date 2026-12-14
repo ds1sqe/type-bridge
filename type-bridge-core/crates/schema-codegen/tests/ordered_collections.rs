@@ -218,37 +218,6 @@ fn ordered_roles_omit_plan_factories_and_link_helpers_but_keep_scalar_setters() 
         assert!(!handle.contains("def link("));
         assert!(!handle.contains("def unlink("));
     }
-    let typescript = TypeScriptEmitter::new();
-    let typescript_projection = projection(
-        &schema,
-        BindingTarget::TypeScript,
-        &ProjectionConfig::typescript(),
-        &typescript.generator_handlers_for(&schema),
-        &typescript.code_resources_for(&schema).unwrap(),
-    );
-    let package = typescript.emit(&typescript_projection, &authority).unwrap();
-    let source = std::str::from_utf8(package.get("src/models.ts").unwrap()).unwrap();
-    let model = source
-        .split("interface TeamPlanMethods {")
-        .nth(1)
-        .unwrap()
-        .split("\n}")
-        .next()
-        .unwrap();
-    assert!(model.contains("match("));
-    assert!(model.contains("byIid("));
-    assert!(!model.contains("insert("));
-    assert!(!model.contains("put("));
-    let handle = source
-        .split("class TeamHandle ")
-        .nth(1)
-        .unwrap()
-        .split("\n}\n")
-        .next()
-        .unwrap();
-    assert!(handle.contains("set(values: { readonly count_?:"));
-    assert!(!handle.contains("link("));
-    assert!(!handle.contains("unlink("));
 }
 
 #[test]
@@ -330,22 +299,10 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     let typescript_runtime =
         std::str::from_utf8(typescript_package.get("src/runtime.ts").unwrap()).unwrap();
     assert!(typescript_models.contains("\"collection_mode\":\"ordered_list\""));
-    assert!(typescript_models.contains("defineOrderedModel as defineModel"));
-    assert!(typescript_models.contains("type OrderedModelToken as ModelToken"));
+    assert!(typescript_models.contains("\n  defineModel,\n"));
     assert!(typescript_models.contains("\"kind\":\"distinct\""));
     assert!(typescript_models.contains("readonly (Tag)[]"));
     assert!(typescript_runtime.contains("readonly collection_mode?: \"ordered_list\""));
-    assert!(typescript_runtime.contains("TYPE_BRIDGE_ORDERED_COLLECTION_RESOURCE_VERSION = 4"));
-    assert!(typescript_runtime.contains("export type ProjectedBatchUpdate<Complete>"));
-    assert!(typescript_runtime.contains("export interface OrderedProjectedModelManager<"));
-    assert!(typescript_runtime.contains("export interface ProjectedModelFilter<"));
-    assert!(typescript_runtime.contains("export type ProjectedManagerComparison ="));
-    assert!(typescript_runtime.contains("export type OrderedModelToken<"));
-    assert!(typescript_runtime.contains("native.insertManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.putManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.updateManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.deleteManyProjected("));
-    assert!(typescript_runtime.contains("projectedBatchMaterializer: materializeProjectedBatch"));
     assert!(typescript_runtime.contains("descriptors[HYDRATE_COMPLETE_BRAND]"));
     assert!(typescript_runtime.contains("requireProjection().validateThingJson("));
     let typescript_index =
@@ -824,21 +781,8 @@ fn unordered_schema_aware_evidence_uses_the_same_native_fixed_resources() {
     );
     let typescript_models =
         std::str::from_utf8(typescript_package.get("src/models.ts").unwrap()).unwrap();
-    assert!(typescript_models.contains("\n  defineOrderedModel as defineModel,\n"));
-    assert!(typescript_models.contains("\n  type OrderedModelToken as ModelToken,\n"));
-    let typescript_runtime =
-        std::str::from_utf8(typescript_package.get("src/runtime.ts").unwrap()).unwrap();
-    assert!(typescript_runtime.contains("ProjectedBatchUpdate"));
-    assert!(typescript_runtime.contains("OrderedProjectedModelManager"));
-    assert!(typescript_runtime.contains("ProjectedManagerComparison"));
-    assert!(typescript_runtime.contains("ProjectedModelFilter"));
-    assert!(typescript_runtime.contains("OrderedModelToken"));
-    assert!(typescript_runtime.contains("insertManyProjected"));
-    assert!(typescript_runtime.contains("putManyProjected"));
-    assert!(typescript_runtime.contains("updateManyProjected"));
-    assert!(typescript_runtime.contains("deleteManyProjected"));
-    assert!(typescript_runtime.contains("projectedBatchMaterializer: materializeProjectedBatch"));
-    assert!(typescript_runtime.contains("native.insertProjected<Complete>"));
+    assert!(typescript_models.contains("\n  defineModel,\n"));
+    assert!(typescript_models.contains("\n  type ModelToken,\n"));
     let typescript_index =
         std::str::from_utf8(typescript_package.get("src/index.ts").unwrap()).unwrap();
     assert!(typescript_index.contains("__installOrderedRuntimeProjectionPackage("));
