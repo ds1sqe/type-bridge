@@ -13,13 +13,14 @@ count them, set the left value to `11`, read it, and stage a count in a
 read block; the batch lane sets both values to `22` by IID and deletes
 both. The NetworkLink lane inserts and puts `data-link-forward` and
 `data-link-return` between Ada and Dana by key, then sets both nicknames
-and deletes both by IID. Node and Rust also capture one Person and one
+and deletes both by IID. Node, Rust and C also capture one Person and one
 NetworkLink whose ordered list and ordered role stay empty: insert, put,
 count, set, read and delete.
 
 Person owns an ordered list, so every SDK writes its rows one statement
-each; a write of two persons lowers to two plans and has no twin. C copies
-the journey and records no twin until its models lanes move to steps.
+each; a write of two persons lowers to two plans and has no twin. C's
+generated wrappers spell no insert or put for Person or NetworkLink, so
+its lanes write them with the generic insert steps.
 
 Twins retain every selected native plan, including given rows. Each
 selected call must execute exactly one plan. The comparison and allowed

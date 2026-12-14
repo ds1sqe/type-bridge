@@ -10,7 +10,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "borrowed_transaction_lifecycle.staged_count"
@@ -41,7 +42,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "unkeyed_entity_iid_lifecycle.insert"
@@ -52,7 +54,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "entity_batch_update_delete_atomic.update",
@@ -78,7 +81,8 @@
     "ordered_distinct_collections": {
       "bindings": [
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "ordered_distinct_collections.entity_insert",
@@ -110,7 +114,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "relation_batch_insert_put.insert",
@@ -122,7 +127,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "relation_batch_update_delete_atomic.update",
@@ -139,7 +145,8 @@
       "bindings": [
         "python",
         "node",
-        "rust"
+        "rust",
+        "c"
       ],
       "calls": [
         "unkeyed_entity_iid_lifecycle.update",
