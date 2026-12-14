@@ -54,7 +54,7 @@
       "rust": {
         "algorithm": "sha256",
         "canonicalization": "typebridge.binding-projection/v1",
-        "digest": "c2fdd31fe0e7f4db51a9a81f5cb85736acfd990fd65370f91041ddaee2508a41",
+        "digest": "899d9232597cf0f86b5e4c4f8f0056642fc71a6f51767d1761d38ff6e11fad2e",
         "domain": "typebridge.binding.projection",
         "semantic_profile": "typedb-3.13.6/v1"
       }

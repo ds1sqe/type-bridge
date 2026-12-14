@@ -385,12 +385,8 @@ async fn canonical_connection() -> type_bridge::Result<()> {
         database.close()?;
     }
 
-    for connection in [
-        SCHEMA.connect(canonical_policy()).await?,
-        SCHEMA.connect(proxy_policy()).await?,
-    ] {
-        let _session = connection.query_with_resources(limits(), AnswerCancellation::default());
-    }
+    let _direct: Connection<AppSchema> = SCHEMA.connect(canonical_policy()).await?;
+    let _proxy: Connection<AppSchema> = SCHEMA.connect(proxy_policy()).await?;
     Ok(())
 }
 
@@ -1161,10 +1157,10 @@ fn mix_database_handles(db_b: Database<schema_b::AppSchema>) {
     expects_schema_a_database(db_b);
 }
 
-fn expects_schema_a_function(_: schema_a::FunctionToken<schema_a::AppSchema, (), ()>) {}
+fn expects_schema_a_expression(_: type_bridge::step::Expr<Option<i64>, schema_a::AppSchema>) {}
 
-fn mix_function_tokens(token_b: schema_b::FunctionToken<schema_b::AppSchema, (), ()>) {
-    expects_schema_a_function(token_b);
+fn mix_step_expressions(expression_b: type_bridge::step::Expr<Option<i64>, schema_b::AppSchema>) {
+    expects_schema_a_expression(expression_b);
 }
 
 fn expects_schema_a_model(_: schema_a::PersonRef) {}
@@ -3329,7 +3325,7 @@ fn generated_rust_projected_parity_producer() {
     assert!(
         stderr.contains("mismatched types")
             && stderr.contains("type_bridge_generated_schema_foreign")
-            && stderr.contains("RoleInput<PersonRef")
+            && stderr.contains("From<type_bridge_generated_schema_foreign::PersonRef>")
             && stderr.contains("type_bridge_generated_schema::Person"),
         "foreign nominal-fence diagnostics were incomplete:\n{stderr}"
     );

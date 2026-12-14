@@ -507,6 +507,7 @@ are no longer part of the public API. See [Rust Client](rust.md#plans).
 | `handle.unset(Item::PRICE)` | `item.set(Item::PRICE, None)` |
 | `Item::insert(p, Item::new("M1").price(3))` | `Item::insert("M1").price(3)` |
 | `Item::insert_many(p, rows_of_ItemNew)` | `Item::insert_many(rows_of_Item::insert(..))` |
+| `ItemNew<ManagerInput>`, `ItemNew<LiteralInput>` | `ItemNew`, one type with no mode parameter |
 | `db.entities::<Item>().insert(x).await?` | `db.write(Item::insert(..).one()).await?` |
 | `db.entities::<Item>().filter()?.iid(i)?.all()` | `db.read(Item::all().where_iid(i)).await?` |
 | `.update(model)` / `.delete_returning(iid)` | `db.write(item.set(..))` / `db.write(item.delete())`; `.count()` for the number |

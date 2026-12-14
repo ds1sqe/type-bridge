@@ -134,7 +134,7 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
     let rust = rust_emitter.emit(&rust_projection, &authority).unwrap();
     let rust_read = std::str::from_utf8(rust.get("src/read.rs").unwrap()).unwrap();
     let rust_tokens = std::str::from_utf8(rust.get("src/tokens.rs").unwrap()).unwrap();
-    let rust_functions = std::str::from_utf8(rust.get("src/functions.rs").unwrap()).unwrap();
+    let rust_steps = std::str::from_utf8(rust.get("src/steps.rs").unwrap()).unwrap();
     let rust_manifest = std::str::from_utf8(rust.get("Cargo.toml").unwrap()).unwrap();
     assert!(rust_read.contains(
         "/// Type */ documentation.\n/// \n/// Direct subtype of `actor`:\n/// Sub */ documentation."
@@ -148,8 +148,8 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
     assert!(rust_tokens.contains(
         "/// Plays */ documentation.\n#[allow(non_upper_case_globals)]\npub const plays_person_employment_employee:"
     ));
-    assert!(rust_functions.contains(
-        "/// Function */ documentation.\n#[allow(non_upper_case_globals)]\npub const documented:"
-    ));
+    // Rust spells only scalar schema functions, as step expressions; this
+    // fixture's function returns a stream.
+    assert!(!rust_steps.contains("documented"));
     assert!(rust_manifest.contains("doctest = false"));
 }

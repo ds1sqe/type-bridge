@@ -7,9 +7,8 @@ use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
-    FunctionReturnElementProjection, FunctionReturnProjection, ModelProjection, ProjectedContainer,
-    ProjectedModelForm, ProjectedModelUse, ProjectedMultiplicity, ProjectedTypeRef,
-    RuntimeProjection,
+    ModelProjection, ProjectedContainer, ProjectedModelForm, ProjectedModelUse,
+    ProjectedMultiplicity, ProjectedTypeRef, RuntimeProjection,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{Cardinality, ValueTypeTag};
@@ -17,7 +16,6 @@ use type_bridge_contract::value::{Cardinality, ValueTypeTag};
 use crate::{
     EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
     documentation_annotation, model_documentation, projection_uses_ordered_collections,
-    required_scalar_result,
 };
 
 macro_rules! canonical_text {
@@ -51,10 +49,6 @@ pub(super) fn render(
         ("Cargo.toml".to_owned(), cargo_toml.to_vec()),
         ("src/lib.rs".to_owned(), render_lib(projection).into_bytes()),
         (
-            "src/plan.rs".to_owned(),
-            super::plan::render(projection)?.into_bytes(),
-        ),
-        (
             "src/steps.rs".to_owned(),
             super::steps::render(projection)?.into_bytes(),
         ),
@@ -80,16 +74,8 @@ pub(super) fn render(
             render_tokens(projection)?.into_bytes(),
         ),
         (
-            "src/query_members.rs".to_owned(),
-            render_query_members(projection)?.into_bytes(),
-        ),
-        (
             "src/structs.rs".to_owned(),
             render_structs(projection)?.into_bytes(),
-        ),
-        (
-            "src/functions.rs".to_owned(),
-            render_functions(projection)?.into_bytes(),
         ),
         (
             "src/schema.rs".to_owned(),
@@ -105,13 +91,8 @@ pub(super) fn header() -> &'static str {
 
 fn render_lib(projection: &RuntimeProjection) -> String {
     let mut output = format!(
-        "{}#![forbid(unsafe_code)]\n\nmod plan;\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\nmod query_members;\npub mod declaration;\nmod create;\nmod functions;\npub mod schema;\n\n/// The recorded plans, query members and function inputs of the 2.x\n/// surface, kept for the conformance producers until they go.\n#[doc(hidden)]\npub mod __legacy {{\n{}    pub use crate::plan::*;\n    pub use crate::query_members::*;\n}}\n\npub use declaration::*;\n",
+        "{}#![forbid(unsafe_code)]\n\npub mod runtime;\npub mod structs;\npub mod reference;\npub mod read;\npub mod tokens;\npub mod declaration;\nmod create;\npub mod schema;\n\npub use declaration::*;\n",
         header(),
-        if projection.emission().functions().is_empty() {
-            ""
-        } else {
-            "    pub use crate::functions::*;\n"
-        }
     );
     output.push_str(
         "pub use create::*;\npub use read::*;\npub use reference::*;\npub use runtime::*;\npub use schema::*;\n",
@@ -359,7 +340,6 @@ fn collect_optional_entries(entries: &str) -> String {
 fn render_create(projection: &RuntimeProjection, ordered: bool) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str("use crate::read::*;\n#[allow(unused_imports)]\nuse crate::reference::*;\nuse crate::runtime::*;\n#[allow(unused_imports)]\nuse crate::structs::*;\n\n");
-    output.push_str("#[allow(unused_imports)]\nuse type_bridge::__legacy::plan::recording;\n");
     for id in projection.emission().model_shells() {
         let model = model(projection, id)?;
         if !model.create().enabled() || model.declaration().is_abstract() {
@@ -665,6 +645,8 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
                 output,
                 "#[derive(Clone, Debug, PartialEq)]\npub struct {name} {{\n  value: {scalar_t},\n}}\n\nimpl {name} {{\n  pub fn new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    let value = value.into();\n{canonical_check}{checks}    Ok(Self {{ value }})\n  }}\n\n  pub fn try_new(value: impl Into<{scalar_t}>) -> Result<Self, ValidationError> {{\n    Self::new(value)\n  }}\n\n  #[must_use]\n  pub fn value(&self) -> &{scalar_t} {{\n    &self.value\n  }}\n}}\n\nimpl IntoEncodedScalar for {name} {{\n  fn into_encoded_scalar(&self) -> EncodedScalar {{\n    self.value.clone().into_encoded_scalar()\n  }}\n}}\n"
             );
+            // A create setter takes the attribute's value as well as its
+            // domain value.
             let (domain, raw) = if value_type == ValueTypeTag::Double {
                 ("f64", "value.value.get()")
             } else {
@@ -672,7 +654,7 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             };
             let _ = writeln!(
                 output,
-                "impl<M: type_bridge::__legacy::plan::recording::WriteMode> From<{name}> for type_bridge::__legacy::plan::recording::FieldInput<{domain}, M, M> where Self: From<{domain}> {{ fn from(value: {name}) -> Self {{ Self::from({raw}) }} }}"
+                "impl From<{name}> for {domain} {{ fn from(value: {name}) -> Self {{ {raw} }} }}"
             );
             let domain_markers: &[&str] = match value_type {
                 ValueTypeTag::String => &["TextValued", "OrderedValued"],
@@ -1583,72 +1565,6 @@ fn render_tokens(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     Ok(output)
 }
 
-/// Binding member accessors. `Binding` belongs to the SDK crate, so each
-/// generated model gets an extension trait that consumers import with
-/// `use <package>::query_members::*;`.
-fn render_query_members(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
-    let mut output = String::from(header());
-    output.push_str(
-        "//! Typed field and role accessors for query bindings.\n//!\n//! Import with `use <package>::query_members::*;`.\n\n",
-    );
-    for id in projection.emission().model_shells() {
-        if !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
-            continue;
-        }
-        let model = model(projection, id)?;
-        let tokens = model.query_tokens();
-        if tokens.fields().is_empty() && tokens.roles().is_empty() {
-            continue;
-        }
-        let owner = model.target_name().as_str();
-        let mut declarations = String::new();
-        let mut bodies = String::new();
-        for token in tokens.fields().values() {
-            let value = match projected_field_value(model, token.id())? {
-                ProjectedTypeRef::Scalar(tag) => match scalar_type(*tag) {
-                    primitive @ ("String" | "i64" | "bool") => primitive.to_owned(),
-                    wrapper => format!("crate::runtime::{wrapper}"),
-                },
-                value => format!("crate::{}", projected_type(projection, value)?),
-            };
-            let name = token.target_name().as_str();
-            if let Some(documentation) = documentation_annotation(token.annotations()) {
-                render_indented_rustdoc(&mut declarations, "  ", documentation);
-            }
-            let signature = format!(
-                "fn {name}(self) -> type_bridge::__legacy::BoundField<crate::AppSchema, crate::{owner}, {value}>"
-            );
-            let _ = writeln!(declarations, "  {signature};");
-            let _ = writeln!(
-                bodies,
-                "  #[inline]\n  {signature} {{ self.field(crate::{owner}::{}) }}",
-                name.to_ascii_uppercase()
-            );
-        }
-        for token in tokens.roles().values() {
-            let (token_owner, token_union) = role_owner_and_union(projection, token.role())?;
-            let name = token.target_name().as_str();
-            if let Some(documentation) = documentation_annotation(token.annotations()) {
-                render_indented_rustdoc(&mut declarations, "  ", documentation);
-            }
-            let signature = format!(
-                "fn {name}(self) -> type_bridge::__legacy::BoundRole<crate::AppSchema, crate::{token_owner}, crate::{token_union}>"
-            );
-            let _ = writeln!(declarations, "  {signature};");
-            let _ = writeln!(
-                bodies,
-                "  #[inline]\n  {signature} {{ self.role(crate::{owner}::{}) }}",
-                name.to_ascii_uppercase()
-            );
-        }
-        let _ = writeln!(
-            output,
-            "/// Fields and roles of a [`crate::{owner}`] query binding.\npub trait {owner}Members: Copy {{\n{declarations}}}\n\nimpl<Mode: type_bridge::__codegen::SelectionMode> {owner}Members for type_bridge::__legacy::Binding<crate::AppSchema, crate::{owner}, Mode> {{\n{bodies}}}\n"
-        );
-    }
-    Ok(output)
-}
-
 fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     if projection.emission().structs().is_empty() {
@@ -1767,183 +1683,13 @@ fn render_structs(projection: &RuntimeProjection) -> Result<String, Diagnostic> 
     Ok(output)
 }
 
-fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
-    let mut output = String::from(header());
-    if projection.emission().functions().is_empty() {
-        return Ok(output);
-    }
-    output.push_str("use crate::*;\n\n");
-    let mut emitted_inputs = BTreeSet::new();
-    let mut emitted_calls = BTreeSet::new();
-    for id in projection.emission().functions() {
-        let function = projection
-            .functions()
-            .get(id)
-            .ok_or_else(|| facet_error("emission references an absent function"))?;
-        let arguments = tuple_type(
-            function
-                .parameters()
-                .iter()
-                .map(|parameter| projected_type(projection, parameter.type_ref()))
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-        let returns = function_return_type(projection, function.returns())?;
-        let supported_return = required_scalar_result(function.returns());
-        let supported = supported_return.is_some()
-            && function.parameters().iter().all(|parameter| {
-                matches!(
-                    parameter.type_ref(),
-                    ProjectedTypeRef::Model(_) | ProjectedTypeRef::Scalar(_)
-                )
-            });
-        let token_name = if supported {
-            format!("__tb_{}_token", function.target_name().as_str())
-        } else {
-            function.target_name().as_str().to_owned()
-        };
-        if let Some(documentation) = documentation_annotation(function.annotations()) {
-            render_rustdoc(&mut output, documentation);
-        }
-        let _ = writeln!(
-            output,
-            "#[allow(non_upper_case_globals)]\n{}const {token_name}: FunctionToken<AppSchema, {arguments}, {returns}> = FunctionToken::new({}, {});\n",
-            if supported { "" } else { "pub " },
-            rust_literal(function.id().label().as_str()),
-            rust_literal(&canonical_text!(function)),
-        );
-
-        let Some(return_domain) = supported_return.filter(|_| supported) else {
-            continue;
-        };
-
-        let call_domain = scalar_type(return_domain);
-        let call_alias = format!("{}Call", scalar_domain_name(return_domain));
-        let input_domains = function
-            .parameters()
-            .iter()
-            .filter_map(|parameter| match parameter.type_ref() {
-                ProjectedTypeRef::Scalar(domain) => Some(*domain),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-        for domain in input_domains {
-            let alias = format!("{}Input", scalar_domain_name(domain));
-            let scalar = scalar_type(domain);
-            if emitted_inputs.insert(alias.clone()) {
-                let constructor = format!("{}_input", scalar_domain_function_name(domain));
-                let _ = writeln!(
-                    output,
-                    "pub type {alias} = FunctionInput<AppSchema, {scalar}>;\n\npub fn {constructor}<Value, Target: type_bridge::__legacy::query::QueryTarget>(session: &QuerySession<'_, AppSchema, Target>, value: &Value) -> type_bridge::Result<{alias}>\nwhere\n    Value: Model<Schema = AppSchema> + QueryValued<Domain = {scalar}>,\n{{\n    session.__function_input(value)\n}}"
-                );
-            }
-        }
-        if emitted_calls.insert(call_alias.clone()) {
-            let _ = writeln!(
-                output,
-                "pub type {call_alias} = FunctionCall<AppSchema, {call_domain}>;"
-            );
-        }
-
-        let mut generics = vec!["Target: type_bridge::__legacy::query::QueryTarget".to_owned()];
-        let mut parameters = Vec::new();
-        let mut where_bounds = Vec::new();
-        let mut arguments_expr = Vec::new();
-        for (index, parameter) in function.parameters().iter().enumerate() {
-            let parameter_name = parameter.target_name().as_str();
-            match parameter.type_ref() {
-                ProjectedTypeRef::Model(model_use) => {
-                    let model_name = model(projection, model_use.id())?.target_name().as_str();
-                    let model_generic = format!("M{index}");
-                    let mode_generic = format!("Mode{index}");
-                    generics.push(model_generic.clone());
-                    generics.push(mode_generic.clone());
-                    parameters.push(format!(
-                        "{parameter_name}: type_bridge::__legacy::Binding<AppSchema, {model_generic}, {mode_generic}>"
-                    ));
-                    where_bounds.push(format!(
-                        "{model_generic}: ThingModel<Schema = AppSchema> + NominalUpcast<{model_name}>"
-                    ));
-                    where_bounds.push(format!(
-                        "{mode_generic}: type_bridge::__codegen::SelectionMode"
-                    ));
-                    arguments_expr.push(format!("{parameter_name}.__function_argument()"));
-                }
-                ProjectedTypeRef::Scalar(domain) => {
-                    let argument_generic = format!("Argument{index}");
-                    generics.push(argument_generic.clone());
-                    parameters.push(format!("{parameter_name}: &{argument_generic}"));
-                    where_bounds.push(format!(
-                        "{argument_generic}: FunctionScalarArgument<AppSchema, {}>",
-                        scalar_type(*domain)
-                    ));
-                    arguments_expr.push(format!("{parameter_name}.__function_argument()"));
-                }
-                ProjectedTypeRef::Struct(_) => unreachable!("struct parameters were filtered"),
-            }
-        }
-        let generic_clause = if generics.is_empty() {
-            String::new()
-        } else {
-            format!("<{}>", generics.join(", "))
-        };
-        let where_clause = if where_bounds.is_empty() {
-            String::new()
-        } else {
-            format!("\nwhere\n    {},", where_bounds.join(",\n    "))
-        };
-        let _ = writeln!(
-            output,
-            "pub fn {}{generic_clause}(session: &QuerySession<'_, AppSchema, Target>, {}) -> type_bridge::Result<{call_alias}>{where_clause}\n{{\n    session.__call_function({}, [{}])\n}}\n",
-            function.target_name().as_str(),
-            parameters.join(", "),
-            token_name,
-            arguments_expr.join(", "),
-        );
-    }
-    Ok(output)
-}
-
-fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
-    match tag {
-        ValueTypeTag::String => "String",
-        ValueTypeTag::Long => "Integer",
-        ValueTypeTag::Double => "Double",
-        ValueTypeTag::Boolean => "Boolean",
-        ValueTypeTag::Date => "Date",
-        ValueTypeTag::DateTime => "DateTime",
-        ValueTypeTag::DateTimeTz => "DateTimeTz",
-        ValueTypeTag::Decimal => "Decimal",
-        ValueTypeTag::Duration => "Duration",
-        ValueTypeTag::Vector { .. } => {
-            unreachable!("vector function signatures are refused before rendering")
-        }
-    }
-}
-
-fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
-    match tag {
-        ValueTypeTag::String => "string",
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::Double => "double",
-        ValueTypeTag::Boolean => "boolean",
-        ValueTypeTag::Date => "date",
-        ValueTypeTag::DateTime => "date_time",
-        ValueTypeTag::DateTimeTz => "date_time_tz",
-        ValueTypeTag::Decimal => "decimal",
-        ValueTypeTag::Duration => "duration",
-        ValueTypeTag::Vector { .. } => {
-            unreachable!("vector function signatures are refused before rendering")
-        }
-    }
-}
-
 fn render_schema(
     projection: &RuntimeProjection,
     authority: &EmbeddedAuthority,
 ) -> Result<String, Diagnostic> {
     let mut output = String::from(header());
     output.push_str(
-        "use crate::runtime::Cardinality;\n\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct AppSchema;\n\nimpl type_bridge::schema::sealed::Sealed for AppSchema {}\nimpl type_bridge::schema::Schema for AppSchema {}\nimpl type_bridge::__legacy::plan::StageSchema<AppSchema> for AppSchema {}\nimpl type_bridge::schema::PlanSchema for AppSchema {\n  fn package() -> type_bridge::schema::SchemaPackage<Self> { SCHEMA }\n}\n\npub type SchemaMarker = AppSchema;\n\npub const SEMANTIC_SCHEMA_FINGERPRINT_JSON: &str = ",
+        "use crate::runtime::Cardinality;\n\n#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub struct AppSchema;\n\nimpl type_bridge::schema::sealed::Sealed for AppSchema {}\nimpl type_bridge::schema::Schema for AppSchema {}\nimpl type_bridge::schema::PlanSchema for AppSchema {\n  fn package() -> type_bridge::schema::SchemaPackage<Self> { SCHEMA }\n}\n\npub type SchemaMarker = AppSchema;\n\npub const SEMANTIC_SCHEMA_FINGERPRINT_JSON: &str = ",
     );
     output.push_str(&rust_literal(&canonical_text!(
         projection.semantic_fingerprint()
@@ -2614,58 +2360,6 @@ fn nested_union(values: Result<Vec<String>, Diagnostic>) -> Result<String, Diagn
     Ok(output)
 }
 
-fn tuple_type(values: Vec<String>) -> String {
-    match values.as_slice() {
-        [] => "()".to_owned(),
-        [value] => format!("({value},)"),
-        _ => format!("({})", values.join(", ")),
-    }
-}
-
-fn function_return_type(
-    projection: &RuntimeProjection,
-    returns: &FunctionReturnProjection,
-) -> Result<String, Diagnostic> {
-    match returns {
-        FunctionReturnProjection::Scalar(value) => function_element_type(projection, value),
-        FunctionReturnProjection::Tuple(values) => Ok(tuple_type(
-            values
-                .iter()
-                .map(|value| function_element_type(projection, value))
-                .collect::<Result<Vec<_>, _>>()?,
-        )),
-        FunctionReturnProjection::Stream(values) => {
-            let row = tuple_or_scalar(
-                values
-                    .iter()
-                    .map(|value| function_element_type(projection, value))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            Ok(format!("Stream<{row}>"))
-        }
-    }
-}
-
-fn tuple_or_scalar(values: Vec<String>) -> String {
-    if values.len() == 1 {
-        values[0].clone()
-    } else {
-        tuple_type(values)
-    }
-}
-
-fn function_element_type(
-    projection: &RuntimeProjection,
-    value: &FunctionReturnElementProjection,
-) -> Result<String, Diagnostic> {
-    let value_type = projected_type(projection, value.type_ref())?;
-    Ok(if value.optional() {
-        format!("Option<{value_type}>")
-    } else {
-        value_type
-    })
-}
-
 pub(super) fn projected_field_value<'a>(
     model: &'a ModelProjection,
     id: &OwnsFactId,
@@ -2720,6 +2414,23 @@ pub(super) fn role_owner_and_union<'a>(
 
 fn role_union_name(projection: &RuntimeProjection, role: &RoleId) -> Result<String, Diagnostic> {
     role_owner_and_union(projection, role).map(|(_, union)| union.to_owned())
+}
+
+/// The Rust domain a create input holds for `field`: `f64` for a double.
+pub(super) fn field_domain(
+    projection: &RuntimeProjection,
+    field: &OwnsFactId,
+) -> Result<&'static str, Diagnostic> {
+    let id = TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())?;
+    let tag = projection.models()[&id]
+        .declaration()
+        .value_type()
+        .ok_or_else(|| facet_error("create field has no scalar domain"))?;
+    Ok(if tag == ValueTypeTag::Double {
+        "f64"
+    } else {
+        scalar_type(tag)
+    })
 }
 
 pub(super) fn scalar_type(tag: ValueTypeTag) -> &'static str {

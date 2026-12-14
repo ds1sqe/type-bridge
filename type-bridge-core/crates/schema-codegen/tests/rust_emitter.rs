@@ -50,10 +50,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
             "Cargo.toml",
             "src/create.rs",
             "src/declaration.rs",
-            "src/functions.rs",
             "src/lib.rs",
-            "src/plan.rs",
-            "src/query_members.rs",
             "src/read.rs",
             "src/reference.rs",
             "src/runtime.rs",
@@ -296,15 +293,17 @@ fn plan_helper_names_follow_existing_collision_refusal() {
 }
 
 #[test]
-fn reserved_plan_handle_getter_names_escape_before_emission() {
+fn reserved_step_names_escape_before_emission() {
     let source = "format: typebridge.schema/v2\nattributes:\n  where_: { value: string }\nentities:\n  item:\n    owns: { where_: {} }\n";
     let projection = support::rust_projection(source, "plan-name.yaml");
     let package = RustEmitter::new()
         .emit(&projection, &support::authority(source))
         .unwrap();
-    let plan = std::str::from_utf8(package.get("src/plan.rs").unwrap()).unwrap();
-    assert!(plan.contains("pub fn where__"));
-    assert!(plan.contains("pub fn where_<"));
+    let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+    let steps = std::str::from_utf8(package.get("src/steps.rs").unwrap()).unwrap();
+    assert!(read.contains("pub fn where__(&self)"));
+    assert!(steps.contains("pub fn where_(condition"));
+    assert!(steps.contains("fn where__<A: type_bridge::step::Arg<String"));
 }
 
 #[test]

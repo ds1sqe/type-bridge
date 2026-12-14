@@ -1508,8 +1508,8 @@ fn main() {}
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("type_bridge_generated_schema_foreign::PersonRef")
-            && stderr.contains("RoleInput<PersonRef, MembershipBaseParticipantPlayer")
-            && stderr.contains("type_bridge_generated_schema::MembershipNew"),
+            && stderr.contains("type_bridge_generated_schema::PersonRef")
+            && stderr.contains("type_bridge_generated_schema::MembershipNew::participant"),
         "foreign package rejection did not preserve nominal identities:\n{stderr}",
     );
 }

@@ -1,34 +1,14 @@
-//! Render a single model write input with a statically inferred consumer mode.
+//! Render a model's typed create input: one plain struct whose fields hold
+//! domain values and whose roles hold player references.
 use super::*;
 
 struct Slot<'a> {
     member: &'a Member,
     domain: String,
-    players: Option<String>,
+    is_role: bool,
     /// The member's diagnostic path: the model's own type, then the field
     /// or role, as the core names it (`entity:person.person:score`).
     path: String,
-}
-
-impl Slot<'_> {
-    fn input_type(&self, before: &str, after: &str) -> String {
-        match &self.players {
-            Some(players) => format!(
-                "recording::RoleInput<{}, crate::{players}, {before}, {after}>",
-                self.domain
-            ),
-            None => format!("recording::FieldInput<{}, {before}, {after}>", self.domain),
-        }
-    }
-
-    fn map(&self, value: &str, conversion: &str) -> String {
-        match self.member.container {
-            ProjectedContainer::Scalar => format!("{value}.map({conversion})"),
-            ProjectedContainer::Sequence => {
-                format!("{value}.map(|values| values.into_iter().map({conversion}).collect())")
-            }
-        }
-    }
 }
 
 pub(super) fn render(
@@ -43,22 +23,21 @@ pub(super) fn render(
     let mut slots = Vec::with_capacity(members.len());
     let (fields, roles) = members.split_at(model.create().fields().len());
     for (member, field) in fields.iter().zip(model.create().fields()) {
-        let domain = super::super::plan::scalar(projection, field.token())?;
+        let domain = super::field_domain(projection, field.token())?;
         let declared = model.query_tokens().fields()[field.token()].declaring_id();
         slots.push(Slot {
             member,
             domain: domain.to_owned(),
-            players: None,
+            is_role: false,
             path: super::field_path(model.id(), declared),
         });
     }
     for (member, id) in roles.iter().zip(model.create().roles().keys()) {
         let token = &model.query_tokens().roles()[id];
-        let (_, players) = role_owner_and_union(projection, token.role())?;
         slots.push(Slot {
             member,
             domain: member.value.clone(),
-            players: Some(players.to_owned()),
+            is_role: true,
             path: super::role_path(model.id(), token.role()),
         });
     }
@@ -79,115 +58,65 @@ pub(super) fn render(
         || slots.iter().any(|s| {
             s.member.required
                 && s.member.container == ProjectedContainer::Scalar
-                && s.players.is_none()
+                && !s.is_role
                 && !required_domains.insert(s.domain.as_str())
         });
-    writeln!(
-        output,
-        "pub struct {name}<M: recording::WriteMode = recording::ManagerInput> {{"
-    )
-    .unwrap();
+    writeln!(output, "pub struct {name} {{").unwrap();
     for s in &slots {
-        let kind = if s.players.is_some() { "Role" } else { "Field" };
-        let ty = format!("M::{kind}<{}>", s.domain);
         let ty = if s.member.container == ProjectedContainer::Sequence {
-            format!("Vec<{ty}>")
+            format!("Vec<{}>", s.domain)
         } else {
-            ty
+            s.domain.clone()
         };
         writeln!(output, "pub(crate) {}: Option<{ty}>,", s.member.name).unwrap();
     }
-    writeln!(output, "__mode: std::marker::PhantomData<M>,\n}}").unwrap();
-    for mode in ["LiteralInput", "ManagerInput"] {
-        writeln!(output, "impl std::fmt::Debug for {name}<recording::{mode}> {{ fn fmt(&self, f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {{ let mut debug=f.debug_struct({name:?});").unwrap();
-        for slot in &slots {
-            let field = &slot.member.name;
-            writeln!(output, "debug.field({field:?}, &self.{field});").unwrap();
-        }
-        writeln!(output, "debug.finish() }} }}").unwrap();
-
-        writeln!(
-            output,
-            "impl Clone for {name}<recording::{mode}> {{ fn clone(&self) -> Self {{ Self {{"
-        )
-        .unwrap();
-        for s in &slots {
-            let copy = s.member.container == ProjectedContainer::Scalar
-                && (matches!(s.domain.as_str(), "i64" | "bool" | "f64")
-                    || (mode == "LiteralInput" && s.players.is_some()));
-            let clone = if copy { "" } else { ".clone()" };
-            writeln!(output, "{0}:self.{0}{clone},", s.member.name).unwrap();
-        }
-        writeln!(output, "__mode:std::marker::PhantomData }} }} }}").unwrap();
+    writeln!(output, "}}").unwrap();
+    writeln!(output, "impl std::fmt::Debug for {name} {{ fn fmt(&self, f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {{ let mut debug=f.debug_struct({name:?});").unwrap();
+    for slot in &slots {
+        let field = &slot.member.name;
+        writeln!(output, "debug.field({field:?}, &self.{field});").unwrap();
     }
-    for mode in ["RecordingInput", "ManagerInput"] {
-        writeln!(output,"impl From<{name}<recording::LiteralInput>> for {name}<recording::{mode}> {{ fn from(__tb_value:{name}<recording::LiteralInput>)->Self {{ Self {{").unwrap();
-        for s in &slots {
-            let field = &s.member.name;
-            let val = format!("__tb_value.{field}");
-            let val = if s.players.is_some() {
-                s.map(&val, "|never| match never {}")
-            } else if mode == "RecordingInput" {
-                s.map(&val, "recording::Argument::Scalar")
-            } else {
-                val
-            };
-            writeln!(output, "{field}: {val},").unwrap();
-        }
-        writeln!(output, "__mode:std::marker::PhantomData }} }} }}").unwrap();
+    writeln!(output, "debug.finish() }} }}").unwrap();
+    writeln!(
+        output,
+        "impl Clone for {name} {{ fn clone(&self) -> Self {{ Self {{"
+    )
+    .unwrap();
+    for s in &slots {
+        let copy = s.member.container == ProjectedContainer::Scalar
+            && matches!(s.domain.as_str(), "i64" | "bool" | "f64");
+        let clone = if copy { "" } else { ".clone()" };
+        writeln!(output, "{0}:self.{0}{clone},", s.member.name).unwrap();
     }
-    writeln!(output, "impl<M: recording::WriteMode> {name}<M> {{").unwrap();
-    writeln!(output, "pub fn build(self) -> Result<{name},ValidationError> where Self: Into<{name}> {{ let __tb_value: {name} = self.into(); IntoEncodedCreate::into_encoded_create(Clone::clone(&__tb_value))?; Ok(__tb_value) }}").unwrap();
+    writeln!(output, "}} }} }}").unwrap();
+    writeln!(output, "impl {name} {{").unwrap();
+    writeln!(output, "pub fn build(self) -> Result<{name},ValidationError> {{ IntoEncodedCreate::into_encoded_create(Clone::clone(&self))?; Ok(self) }}").unwrap();
     for s in &slots {
         let field = &s.member.name;
-        let input = s.input_type("M", "N");
-        let sequence = s.member.container == ProjectedContainer::Sequence;
-        let param = if sequence {
-            format!("impl IntoIterator<Item=impl recording::WriteInputFor<{input}>>")
+        let domain = &s.domain;
+        if s.member.container == ProjectedContainer::Sequence {
+            writeln!(output,"pub fn {field}(mut self,value:impl IntoIterator<Item=impl Into<{domain}>>)->Self {{ self.{field}=Some(value.into_iter().map(Into::into).collect()); self }}").unwrap();
         } else {
-            format!("impl recording::WriteInputFor<{input}>")
-        };
-        let assign = if sequence {
-            "Some(value.into_iter().map(|v| recording::WriteInputFor::into_write_input(v).0).collect())"
-        } else {
-            "Some(recording::WriteInputFor::into_write_input(value).0)"
-        };
-        writeln!(output,"pub fn {field}<N:recording::WriteMode>(self,value:{param})->{name}<N> where Self:Into<{name}<N>> {{ let mut next=Into::into(self); next.{field}={assign}; next }}").unwrap();
+            writeln!(output,"pub fn {field}(mut self,value:impl Into<{domain}>)->Self {{ self.{field}=Some(value.into()); self }}").unwrap();
+        }
     }
     writeln!(output, "}}").unwrap();
     let required: Vec<_> = slots
         .iter()
         .filter(|s| s.member.required && !named)
         .collect();
-    let mut generics = Vec::new();
     let mut params = Vec::new();
-    let mut bounds = Vec::new();
     let mut body = String::new();
-    let mut before = "recording::LiteralInput".to_owned();
-    for (i, s) in required.iter().enumerate() {
-        let after = format!("M{i}");
-        generics.push(format!("{after}:recording::WriteMode"));
-        bounds.push(format!("{name}<{before}>:Into<{name}<{after}>>"));
-        let input = s.input_type(&before, &after);
+    for s in &required {
         let field = &s.member.name;
+        let domain = &s.domain;
         params.push(if s.member.container == ProjectedContainer::Sequence {
-            format!("{field}:impl IntoIterator<Item=impl recording::WriteInputFor<{input}>>")
+            format!("{field}:impl IntoIterator<Item=impl Into<{domain}>>")
         } else {
-            format!("{field}:impl recording::WriteInputFor<{input}>")
+            format!("{field}:impl Into<{domain}>")
         });
         write!(body, ".{field}({field})").unwrap();
-        before = after;
     }
-    let generics = if generics.is_empty() {
-        String::new()
-    } else {
-        format!("<{}>", generics.join(", "))
-    };
-    let bounds = if bounds.is_empty() {
-        String::new()
-    } else {
-        format!("where {}", bounds.join(", "))
-    };
     let order = required
         .iter()
         .map(|slot| slot.member.name.as_str())
@@ -198,14 +127,13 @@ pub(super) fn render(
     } else {
         format!("Positional parameters in order: {order}.")
     };
-    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new{generics}({})->{name}<{before}> {bounds} {{ {name}::<recording::LiteralInput> {{",params.join(", ")).unwrap();
+    writeln!(output,"impl {owner} {{ #[doc = {doc:?}] #[allow(clippy::new_ret_no_self,clippy::too_many_arguments)] pub fn new({})->{name} {{ {name} {{",params.join(", ")).unwrap();
     for s in &slots {
-        writeln!(output, "{}: Default::default(),", s.member.name).unwrap();
+        writeln!(output, "{}: None,", s.member.name).unwrap();
     }
-    writeln!(output, "__mode:std::marker::PhantomData }}{body} }} }}").unwrap();
+    writeln!(output, "}}{body} }} }}").unwrap();
 
     // Decode and encode through the same checked, schema-derived record used by the codec.
-    writeln!(output,"impl sealed::Sealed for {name}<recording::LiteralInput> {{}} impl IntoEncodedCreate for {name}<recording::LiteralInput> {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{ IntoEncodedCreate::into_encoded_create(<{name} as From<Self>>::from(self)) }} }}").unwrap();
     writeln!(output,"impl sealed::Sealed for {name} {{}}\nimpl IntoEncodedCreate for {name} {{ fn into_encoded_create(self)->Result<EncodedCreate,ValidationError> {{").unwrap();
     let mut arguments = Vec::new();
     for s in &slots {
@@ -214,7 +142,7 @@ pub(super) fn render(
         let mut val = format!("self.{field}");
         let path = &s.path;
         if s.member.required {
-            let code = if s.players.is_some() {
+            let code = if s.is_role {
                 "MISSING_REQUIRED_ROLE"
             } else {
                 "MISSING_REQUIRED_FIELD"
@@ -226,7 +154,7 @@ pub(super) fn render(
         if !s.member.required && s.member.container == ProjectedContainer::Sequence {
             val.push_str(".unwrap_or_default()");
         }
-        if s.players.is_none() {
+        if !s.is_role {
             // A refused value is named at its field, as the core names it.
             let at_field =
                 format!("|e| prefix_validation_path(e, &ValidationPath::root().join({path:?}))");
@@ -270,7 +198,7 @@ pub(super) fn render(
     writeln!(output,"impl MaterializeCreate for {name} {{ type Schema=crate::AppSchema; fn materialize_create(value:&DecodedCreate,path:&ValidationPath)->Result<Self,ValidationError> {{ let __tb_checked={checked}::materialize_create(value,path)?; Ok(Self {{").unwrap();
     for s in &slots {
         let field = &s.member.name;
-        let scalar = if s.players.is_some() {
+        let scalar = if s.is_role {
             "v.clone()"
         } else if s.domain == "f64" {
             "v.value().get()"
@@ -279,7 +207,7 @@ pub(super) fn render(
         } else {
             "v.value().clone()"
         };
-        let val = if s.players.is_some() {
+        let val = if s.is_role {
             if s.member.container == ProjectedContainer::Sequence {
                 format!("Some(__tb_checked.{field}().to_vec())")
             } else if s.member.required {
@@ -301,6 +229,6 @@ pub(super) fn render(
         };
         writeln!(output, "{field}:{val},").unwrap();
     }
-    writeln!(output, "__mode:std::marker::PhantomData }}) }} }}").unwrap();
+    writeln!(output, "}}) }} }}").unwrap();
     Ok(())
 }
