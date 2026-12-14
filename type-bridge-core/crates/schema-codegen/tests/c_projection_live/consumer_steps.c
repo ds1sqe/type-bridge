@@ -1,8 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 
-/* The live consumer's step statements. This unit includes the generated step
- * layer, which the legacy layers of consumer.c replace; both are static
- * inline, so the two units link into one program. */
+/* The generated C live consumer: every lane is a step statement of the
+ * public step API and the generated step layer. */
+#include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -12,17 +12,6 @@
 
 #include <typebridge/type_bridge.h>
 #include <fixture/models.h>
-
-int sdk_queries_step_cardinality(const type_bridge_database_t *database,
-                                 const type_bridge_iid_t *const *people);
-int sdk_steps_temporal_replacement(const type_bridge_database_t *database);
-int sdk_steps_crud_setup(const type_bridge_database_t *database);
-int sdk_steps_queries(const type_bridge_schema_package_t *package);
-int sdk_steps_crud_finish(void);
-#ifdef TYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC
-int sdk_steps_serialization(const type_bridge_schema_package_t *package,
-                            const type_bridge_database_t *database);
-#endif
 
 static void plan_mark(const char *name) {
   const char *path = getenv("TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL");
@@ -54,8 +43,8 @@ static int contains(type_bridge_byte_view_t text, const char *secret) {
 
 /* A step one() over the two people answers two rows. Prints the refusal as
  * the structured_query_diagnostic fact; 1 when it was measured. */
-int sdk_queries_step_cardinality(const type_bridge_database_t *database,
-                                 const type_bridge_iid_t *const *people) {
+static int sdk_queries_step_cardinality(const type_bridge_database_t *database,
+                                        const type_bridge_iid_t *const *people) {
   static const char *const secrets[] = {"query-ada", "query-dana", "localhost", "password"};
   type_bridge_plan_builder_t *plan = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
@@ -569,7 +558,7 @@ static int emit_fact(const char *proof, const char *observation_ref, const char 
 
 /* P4 temporal replacement fidelity: a set of another field keeps the
  * temporal values exactly as written. */
-int sdk_steps_temporal_replacement(const type_bridge_database_t *database) {
+static int sdk_steps_temporal_replacement(const type_bridge_database_t *database) {
   step_live_t storage;
   step_live_t *live = &storage;
   step_iid_t iid = {NULL, {0}};
@@ -711,7 +700,7 @@ static int plan_record(const char *name, const step_iid_t *iid) {
 
 /* Write the people, parties and relations the typed query lanes read; their
  * iids stay valid until sdk_steps_crud_finish. */
-int sdk_steps_crud_setup(const type_bridge_database_t *database) {
+static int sdk_steps_crud_setup(const type_bridge_database_t *database) {
   memset(&crud, 0, sizeof(crud));
   return open_live(database, &crud.live) && crud_setup(&crud.live) &&
          plan_record("query-ada", &crud.ada) && plan_record("query-dana", &crud.dana) &&
@@ -1858,7 +1847,7 @@ static int open_proxy(const type_bridge_schema_package_t *package,
 /* The typed query lanes on the setup's data: on the direct connection,
  * then through a proxy connection to the staged server, whose answers
  * must equal the direct ones. 1 when every lane was measured on both. */
-int sdk_steps_queries(const type_bridge_schema_package_t *package) {
+static int sdk_steps_queries(const type_bridge_schema_package_t *package) {
   const type_bridge_iid_t *both[2];
   type_bridge_proxy_connection_t *proxy = NULL;
   step_live_t remote;
@@ -1984,7 +1973,7 @@ static int crud_finish(step_live_t *live) {
 
 /* Remove what the setup wrote, then run the relation CRUD and the person
  * deletes; 1 when every lane was measured. */
-int sdk_steps_crud_finish(void) {
+static int sdk_steps_crud_finish(void) {
   step_iid_t *const iids[7] = {&crud.ada,        &crud.cara,       &crud.dana,
                                &crud.employee,   &crud.manager,    &crud.membership,
                                &crud.network_link};
@@ -2137,8 +2126,8 @@ static int write_evidence(const char *directory, const char *name,
 
 /* 1 when the snapshots were equal on both connections and written to
  * TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR. */
-int sdk_steps_serialization(const type_bridge_schema_package_t *package,
-                            const type_bridge_database_t *database) {
+static int sdk_steps_serialization(const type_bridge_schema_package_t *package,
+                                   const type_bridge_database_t *database) {
   const char *directory = getenv("TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR");
   type_bridge_canonical_bytes_t *direct[2] = {NULL, NULL};
   type_bridge_canonical_bytes_t *remote[2] = {NULL, NULL};
@@ -2180,3 +2169,111 @@ int sdk_steps_serialization(const type_bridge_schema_package_t *package,
   return 1;
 }
 #endif
+
+/* The program: the CRUD, query and Serialization lanes on one database. */
+#define CHECK(condition)                                                       \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      fprintf(stderr, "generated C entity check failed at line %d\n",         \
+              __LINE__);                                                       \
+      return __LINE__;                                                         \
+    }                                                                          \
+  } while (0)
+
+static int same_text(type_bridge_byte_view_t actual, const char *expected) {
+  const size_t expected_length = strlen(expected);
+  return actual.length == expected_length && actual.data != NULL &&
+         memcmp(actual.data, expected, expected_length) == 0;
+}
+
+static uint32_t required_http_port(void) {
+  const char *text = getenv("TYPEDB_HTTP_PORT");
+  char *end = NULL;
+  unsigned long value;
+  if (text == NULL || text[0] == '\0') {
+    return 0u;
+  }
+  errno = 0;
+  value = strtoul(text, &end, 10);
+  if (errno != 0 || end == text || *end != '\0' || value == 0ul ||
+      value > 65535ul) {
+    return 0u;
+  }
+  return (uint32_t)value;
+}
+
+int main(void) {
+  const char *address = getenv("TYPEDB_ADDRESS");
+  const char *database_name = getenv("TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE");
+  const char *username = getenv("TYPEDB_USERNAME");
+  const char *password = getenv("TYPEDB_PASSWORD");
+  /* The harness selects the server from the SDK profile matrix. */
+  const char *expected_server_version =
+      getenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION");
+  const uint32_t http_port = required_http_port();
+  type_bridge_schema_package_t *package = NULL;
+  type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_runtime_t *runtime = NULL;
+  type_bridge_database_t *database = NULL;
+  type_bridge_byte_view_t version = {NULL, 0u};
+  type_bridge_runtime_config_v1_t runtime_config = {
+      sizeof(type_bridge_runtime_config_v1_t),
+      TYPE_BRIDGE_RUNTIME_CONFIG_VERSION,
+      TYPE_BRIDGE_RUNTIME_WORKER_THREADS_MIN,
+      0u,
+      {0u, 0u, 0u, 0u}};
+  type_bridge_database_config_t database_config;
+
+  CHECK(address != NULL && address[0] != '\0');
+  CHECK(expected_server_version != NULL &&
+        expected_server_version[0] != '\0');
+  CHECK(database_name != NULL && database_name[0] != '\0');
+  CHECK(username != NULL && username[0] != '\0');
+  CHECK(password != NULL);
+  CHECK(http_port != 0u);
+  memset(&database_config, 0, sizeof(database_config));
+  database_config.struct_size = sizeof(database_config);
+  database_config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
+  database_config.address = step_view_of(address);
+  database_config.database = step_view_of(database_name);
+  database_config.username = step_view_of(username);
+  database_config.password = step_view_of(password);
+  database_config.http_port = http_port;
+  database_config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
+
+  CHECK(fixture_schema_package_open(&package, &package_diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(package != NULL && package_diagnostics == NULL);
+  CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_database_open(runtime, package, &database_config, NULL,
+                                     &database, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_database_server_version(database, &version) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(same_text(version, expected_server_version));
+#ifdef TYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC
+  CHECK(sdk_steps_serialization(package, database));
+  CHECK(type_bridge_database_close(&database, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_runtime_close(&runtime, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(database == NULL && runtime == NULL && package == NULL &&
+        diagnostics == NULL);
+  return 0;
+#endif
+  CHECK(sdk_steps_temporal_replacement(database));
+  CHECK(sdk_steps_crud_setup(database));
+  CHECK(sdk_steps_queries(package));
+  CHECK(sdk_steps_crud_finish());
+  CHECK(type_bridge_database_close(&database, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_runtime_close(&runtime, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(database == NULL && runtime == NULL && package == NULL &&
+        diagnostics == NULL);
+  return 0;
+}

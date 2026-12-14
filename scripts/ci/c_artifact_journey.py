@@ -26,8 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "typebridge.c-artifact-clean-consumer/v1"
 DISPOSITION = packages.PUBLICATION_DISPOSITION
 EXPECTED_SERVER_VERSION_ENV = "TYPE_BRIDGE_EXPECTED_SERVER_VERSION"
-FULL_CONSUMER = ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/consumer.c"
-FULL_STEPS = FULL_CONSUMER.with_name("consumer_steps.c")
+FULL_CONSUMER = (
+    ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/consumer_steps.c"
+)
 QUERY_CONSUMER = (
     ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/query_consumer.c"
 )
@@ -44,11 +45,12 @@ PREDECESSOR_CATALOGS = tuple(
 FULL_MARKER_COUNT = 33
 QUERY_MARKER_COUNT = 8
 CODEC_MARKER = "Serialization C live codec direct/remote parity: passed"
-# Until 12.7 rewrites them on steps, the canonical live sources (FULL_CONSUMER,
-# QUERY_CONSUMER and QUERY_PACKAGE) use the C surfaces ABI 3.0 removes, which
-# the shipped runtime archive leaves out. They alone compile with the
-# checkout's type_bridge_legacy.h and link the checkout's legacy-v2 runtime
-# of the same commit; every other check consumes the archive alone.
+# Until 12.7 rewrites them on steps, the canonical live sources (QUERY_CONSUMER
+# and QUERY_PACKAGE) use the C surfaces ABI 3.0 removes, which
+# the shipped runtime archive leaves out. They compile with the checkout's
+# type_bridge_legacy.h and link the checkout's legacy-v2 runtime of the same
+# commit; the full consumer (FULL_CONSUMER) is on steps but is still built
+# with that prefix. Every other check consumes the archive alone.
 RUNTIME_HEADER = ROOT / "type-bridge-core/crates/c/include/typebridge/type_bridge.h"
 LEGACY_HEADER = RUNTIME_HEADER.with_name("type_bridge_legacy.h")
 LEGACY_UNTIL = "12.7"
@@ -98,7 +100,7 @@ def adapted_fixture(path: Path) -> bytes:
     )
     source = source.replace("fixture_", "tb_sdk_")
     source = source.replace("FIXTURE_", "TB_SDK_")
-    if path == FULL_STEPS:
+    if path == FULL_CONSUMER:
         # Models orders aliases and network-link participants; the step
         # setup writes neither list there.
         old_lists = "#define STEP_UNORDERED_LISTS 1"
@@ -332,7 +334,6 @@ def connected(
     runtime_files = packages.safe_archive_files(runtime_archive, packages.RUNTIME_MEMBERS)
     generated_files = packages.safe_archive_files(generated_archive, packages.PACKAGE_MEMBERS)
     full_markers = passed_markers(FULL_CONSUMER, exclude_codec=True)
-    full_markers += passed_markers(FULL_STEPS, exclude_codec=True)
     query_markers = passed_markers(QUERY_CONSUMER)
     if (
         len(set(full_markers)) != len(full_markers)
@@ -386,13 +387,11 @@ def connected(
 
         full_source = root / "full-consumer.c"
         full_source.write_bytes(adapted_fixture(FULL_CONSUMER))
-        steps_source = root / "full-consumer-steps.c"
-        steps_source.write_bytes(adapted_fixture(FULL_STEPS))
         full_executable = root / "full-consumer"
         _compile(
             "cc",
             "-std=c17",
-            [generated_source, full_source, steps_source],
+            [generated_source, full_source],
             full_executable,
             legacy,
             generated,
@@ -404,7 +403,7 @@ def connected(
         _compile(
             "cc",
             "-std=c17",
-            [generated_source, full_source, steps_source],
+            [generated_source, full_source],
             codec_executable,
             legacy,
             generated,
@@ -833,8 +832,6 @@ def provider_free(
         legacy = legacy_prefix(runtime, root)
         full = source / "full.c"
         full.write_bytes(adapted_fixture(FULL_CONSUMER))
-        full_steps = source / "full-steps.c"
-        full_steps.write_bytes(adapted_fixture(FULL_STEPS))
         run(
             [
                 "cc",
@@ -848,7 +845,6 @@ def provider_free(
                 f"-I{generated / 'include'}",
                 "-fsyntax-only",
                 str(full),
-                str(full_steps),
             ]
         )
         query = source / "query.c"

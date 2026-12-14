@@ -37,8 +37,7 @@ const SCHEMA: &str = include_str!("acceptance/schema.yaml");
 const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
 const SETUP: &str = include_str!("c_projection_live/setup.rs");
 const SETUP_LOCK: &[u8] = include_bytes!("../../../../tests/support/provider/Cargo.lock");
-const CONSUMER: &str = include_str!("c_projection_live/consumer.c");
-/// The consumer's step statements: a unit without the legacy layers.
+/// The live consumer: every lane is a step statement.
 const CONSUMER_STEPS: &str = include_str!("c_projection_live/consumer_steps.c");
 const QUERY_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
@@ -495,8 +494,6 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
     assert!(!compilers.is_empty(), "GCC or Clang is required");
     let stage = TempDirectory::new();
     write_package(&emitted_package(), stage.path());
-    let consumer = stage.path().join("consumer.c");
-    fs::write(&consumer, CONSUMER).expect("generated C live consumer is staged");
     let consumer_steps = stage.path().join("consumer_steps.c");
     fs::write(&consumer_steps, CONSUMER_STEPS).expect("generated C step consumer is staged");
     for compiler in compilers {
@@ -515,7 +512,6 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
             .arg("-I")
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
-            .arg(&consumer)
             .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
@@ -539,8 +535,6 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     );
     let stage = TempDirectory::new();
     write_package(&emitted_query_package(support::TEST_PROFILE), stage.path());
-    let full_consumer = stage.path().join("full_consumer.c");
-    fs::write(&full_consumer, CONSUMER).expect("full ordered C consumer is staged");
     let consumer_steps = stage.path().join("consumer_steps.c");
     fs::write(&consumer_steps, CONSUMER_STEPS).expect("full C step consumer is staged");
     for compiler in &c_compilers {
@@ -560,7 +554,6 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
             .arg("-I")
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
-            .arg(&full_consumer)
             .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
@@ -1621,8 +1614,6 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
             emitted_package_authority_and_fingerprints(&profile.semantic_profile)
         };
     write_package(&package, stage.path());
-    let consumer = stage.path().join("consumer.c");
-    fs::write(&consumer, CONSUMER).expect("exact generated C consumer is staged");
     let consumer_steps = stage.path().join("consumer_steps.c");
     fs::write(&consumer_steps, CONSUMER_STEPS).expect("exact generated C step consumer is staged");
     let executable = stage.path().join("generated-c-projected-crud-live");
@@ -1647,7 +1638,6 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .arg("-I")
         .arg(stage.path().join("include"))
         .arg(stage.path().join("src/models.c"))
-        .arg(&consumer)
         .arg(&consumer_steps)
         .arg("-L")
         .arg(native_directory)
@@ -1807,9 +1797,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         stdout,
         String::from_utf8_lossy(&output.stderr),
     );
-    let markers = CONSUMER
+    let markers = CONSUMER_STEPS
         .lines()
-        .chain(CONSUMER_STEPS.lines())
         .filter_map(|line| {
             line.trim()
                 .strip_prefix("puts(\"")
