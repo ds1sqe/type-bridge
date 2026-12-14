@@ -684,6 +684,7 @@ def codec_offline(directory: Path, environment: dict[str, str]) -> None:
 def codec_live(directory: Path, environment: dict[str, str]) -> None:
     python_env = environment | {
         "USE_DOCKER": "false",
+        "TYPEDB_DATABASE": database_name(environment, "serialization", "python"),
         "TYPE_BRIDGE_SDK_SERIALIZATION_PYTHON_EVIDENCE": str(directory / "python-live.json"),
     }
     run(
@@ -701,7 +702,7 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "python-cleanup.json", "python")
     node_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_NODE_EVIDENCE": str(directory / "node-live.json"),
-        "TYPE_BRIDGE_NODE_INTG_DATABASE": f"type_bridge_serialization_node_{os.getpid()}",
+        "TYPE_BRIDGE_NODE_INTG_DATABASE": database_name(environment, "serialization", "node"),
         "TYPEDB_VERSION": typedb_version(environment),
     }
     run(["npm", "run", "typecheck:projection-integration"], cwd=NODE, env=node_env)
@@ -709,7 +710,9 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "node-cleanup.json", "node")
     rust_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_RUST_EVIDENCE": str(directory / "rust-live.json"),
-        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": f"type_bridge_serialization_rust_{os.getpid()}",
+        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": database_name(
+            environment, "serialization", "rust"
+        ),
     }
     run(
         rust_live(
@@ -720,7 +723,7 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "rust-cleanup.json", "rust")
     c_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE": str(directory / "c-live.json"),
-        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": f"type_bridge_serialization_c_{os.getpid()}",
+        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": database_name(environment, "serialization", "c"),
         "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER": "1",
     }
     run(
@@ -1757,15 +1760,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog=(
-            "The writes fixture accepts TB_SDK_WRITES_DATABASE_PREFIX for owned database "
-            "names and TB_STAGED_PROXY_PORT_RANGE=first-last for an inclusive proxy port "
-            "range. Unset variables preserve the default prefix and OS-assigned ports."
+            "Producers name their databases from TB_SDK_DATABASE_PREFIX and the writes "
+            "fixture from TB_SDK_WRITES_DATABASE_PREFIX; --database-prefix sets both. "
+            "TB_STAGED_PROXY_PORT_RANGE=first-last selects an inclusive proxy port range. "
+            "Unset variables preserve the default prefixes and OS-assigned ports."
         ),
     )
     parser.add_argument("suite", choices=(*SUITES, *STAGED_SUITES))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--address", default="127.0.0.1:1729")
     parser.add_argument("--http-port", default="8000")
+    parser.add_argument(
+        "--database-prefix",
+        help=(
+            "name every database the run creates PREFIX_<suite>_... (sets "
+            "TB_SDK_DATABASE_PREFIX, and TB_SDK_WRITES_DATABASE_PREFIX as PREFIX_writes)"
+        ),
+    )
     parser.add_argument(
         "--record-plan-candidates",
         action="store_true",
@@ -1815,6 +1826,12 @@ def main(argv: list[str] | None = None) -> int:
         environment = os.environ.copy()
         if ACCEPTANCE_TARGET_ENV in environment:
             raise RunnerError(f"{ACCEPTANCE_TARGET_ENV} is runner-owned: {ACCEPTANCE_TARGET_HINT}")
+        if arguments.database_prefix is not None:
+            prefix = arguments.database_prefix.rstrip("_")
+            environment["TB_SDK_DATABASE_PREFIX"] = prefix
+            environment["TB_SDK_WRITES_DATABASE_PREFIX"] = f"{prefix}_writes"
+        # A prefix that cannot name a database fails before any work starts.
+        database_name(environment, arguments.suite, BINDINGS[0])
         if arguments.suite in {"queries", "models", "serialization", "writes"}:
             environment.update(
                 {

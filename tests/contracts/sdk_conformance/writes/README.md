@@ -74,7 +74,9 @@ reports and summaries include the server version observed by the fixture.
 purchase.
 
 For a shared local server, `TB_SDK_WRITES_DATABASE_PREFIX` selects the fixture's
-owned database prefix and `TB_STAGED_PROXY_PORT_RANGE=first-last` gives the
+owned database prefix (the runner's `--database-prefix P` sets it to `P_writes`,
+and names every other suite's databases `P_<suite>_...`) and
+`TB_STAGED_PROXY_PORT_RANGE=first-last` gives the
 fixture an inclusive range for its four proxy ports. The fixture drops its
 databases on exit.
 

@@ -136,13 +136,68 @@ def test_cleanup_evidence_is_exact_and_non_inferential(tmp_path: Path) -> None:
     )
 
 
-def test_query_and_model_database_names_can_use_the_assigned_lane_prefix() -> None:
+def test_live_database_names_can_use_the_assigned_lane_prefix() -> None:
     assert RUNNER.database_name({}, "queries", "node").startswith("type_bridge_queries_node_")
-    for suite in ("queries", "models"):
+    for suite in ("queries", "models", "serialization"):
         for binding in RUNNER.BINDINGS:
             assert RUNNER.database_name(
                 {"TB_SDK_DATABASE_PREFIX": "runner_test_"}, suite, binding
-            ).startswith("runner_test_")
+            ).startswith(f"runner_test_{suite}_{binding}_")
+
+
+def test_serialization_producers_name_their_databases_from_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    environments: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        RUNNER, "run", lambda _command, **kwargs: environments.append(kwargs.get("env", {}))
+    )
+    monkeypatch.setattr(RUNNER, "node_live", lambda _pattern, env: environments.append(env))
+    RUNNER.codec_live(
+        tmp_path,
+        {
+            "TB_SDK_DATABASE_PREFIX": "lane_x",
+            RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.13.6/v1",
+            "TYPEDB_VERSION": "3.16.0-rc0",
+        },
+    )
+    names = {
+        name: value
+        for environment in environments
+        for name, value in environment.items()
+        if name.endswith("_DATABASE")
+    }
+    assert sorted(names) == [
+        "TYPEDB_DATABASE",
+        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE",
+        "TYPE_BRIDGE_NODE_INTG_DATABASE",
+        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE",
+    ]
+    assert all(value.startswith("lane_x_serialization_") for value in names.values())
+
+
+def test_database_prefix_option_names_every_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TB_SDK_DATABASE_PREFIX", raising=False)
+    monkeypatch.delenv("TB_SDK_WRITES_DATABASE_PREFIX", raising=False)
+    seen: list[dict[str, str]] = []
+
+    def writes(directory: Path, environment: dict[str, str], *, live: bool) -> dict[str, Path]:
+        seen.append(environment)
+        (directory / "comparison.json").write_text("{}\n")
+        return {"comparison.json": directory / "comparison.json"}
+
+    monkeypatch.setattr(RUNNER, "writes", writes)
+    argv = ["writes", "--offline", "--semantic-profile", "typedb-3.13.6/v1"]
+    output = tmp_path / "published"
+    assert RUNNER.main([*argv, "--database-prefix", "lane_x_", "--output", str(output)]) == 0
+    assert seen[0]["TB_SDK_DATABASE_PREFIX"] == "lane_x"
+    assert seen[0]["TB_SDK_WRITES_DATABASE_PREFIX"] == "lane_x_writes"
+    # A prefix that cannot name a database fails before any work starts.
+    refused = tmp_path / "refused"
+    assert RUNNER.main([*argv, "--database-prefix", "lane-x", "--output", str(refused)]) == 1
+    assert len(seen) == 1 and not refused.exists()
 
 
 def test_assembly_runs_each_real_composer_and_one_fan_in(
