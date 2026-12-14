@@ -67,7 +67,7 @@ def _live_report() -> dict[str, Any]:
                 "runtime": "runtime-id",
             },
             "format": "typebridge.c-artifact-connected-observation/v1",
-            "full-c17-marker-count": 42,
+            "full-c17-marker-count": 50,
             "legacy-v2-canonical-sources": {
                 **JOURNEY.legacy_evidence(),
                 "runtime-sha256": "d" * 64,
@@ -173,7 +173,7 @@ def test_connected_marker_authority_is_exact_and_duplicate_free() -> None:
     full = JOURNEY.passed_markers(JOURNEY.FULL_CONSUMER, exclude_codec=True)
     full += JOURNEY.passed_markers(JOURNEY.FULL_STEPS)
     query = JOURNEY.passed_markers(JOURNEY.QUERY_CONSUMER)
-    assert len(full) == len(set(full)) == JOURNEY.FULL_MARKER_COUNT == 42
+    assert len(full) == len(set(full)) == JOURNEY.FULL_MARKER_COUNT == 50
     assert len(query) == JOURNEY.QUERY_MARKER_COUNT == 8
     JOURNEY.require_markers("\n".join([*full, *query]), [*full, *query], "test")
     with pytest.raises(JOURNEY.JourneyError, match="omitted connected markers"):

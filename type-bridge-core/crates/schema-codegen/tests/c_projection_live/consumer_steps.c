@@ -4,6 +4,7 @@
  * layer, which the legacy layers of consumer.c replace; both are static
  * inline, so the two units link into one program. */
 #include <inttypes.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@ int sdk_steps_temporal_replacement(const type_bridge_database_t *database);
 int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **out_ada,
                          const char **out_dana, const char **out_membership,
                          const char **out_network_link);
+int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity);
 int sdk_steps_crud_finish(void);
 
 static void plan_mark(const char *name) {
@@ -216,6 +218,13 @@ static int same(const char *actual, const char *expected) {
 static int copy_text(const char *text, char *output, size_t capacity) {
   if (text == NULL || !printable(step_view_of(text)) || strlen(text) >= capacity) return 0;
   memcpy(output, text, strlen(text) + 1u);
+  return 1;
+}
+
+static int copy_view(type_bridge_byte_view_t text, char *output, size_t capacity) {
+  if (!printable(text) || text.length >= capacity) return 0;
+  memcpy(output, text.data, text.length);
+  output[text.length] = '\0';
   return 1;
 }
 
@@ -682,6 +691,920 @@ int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **ou
   *out_membership = crud.membership.text;
   *out_network_link = crud.network_link.text;
   return 1;
+}
+
+/* The typed query lanes on the direct connection. Each fact is what step
+ * statements answer over the setup's data; the harness compares it with
+ * the journey less C's recorded gaps (a schema-function call and a group
+ * keyed by a model have no C step spelling). */
+
+#define PERSON_NICKNAME 3u
+#define PERSON_SCORE 4u
+/* Ada's score floor: the journey's comparison operand. */
+#define SCORE_OPERAND 40
+
+typedef struct step_json {
+  char text[2048];
+  size_t length;
+  bool ok;
+} step_json_t;
+
+typedef struct step_keys {
+  char key[4][STEP_KEY_TEXT];
+  size_t count;
+} step_keys_t;
+
+static void json_put(step_json_t *json, const char *format, ...) {
+  va_list arguments;
+  int written;
+  if (!json->ok) return;
+  va_start(arguments, format);
+  written = vsnprintf(json->text + json->length, sizeof(json->text) - json->length, format,
+                      arguments);
+  va_end(arguments);
+  if (written < 0 || (size_t)written >= sizeof(json->text) - json->length) {
+    json->ok = false;
+    return;
+  }
+  json->length += (size_t)written;
+}
+
+static void json_keys(step_json_t *json, const step_keys_t *keys) {
+  size_t index;
+  json_put(json, "[");
+  for (index = 0u; index < keys->count; ++index) {
+    json_put(json, "%s\"%s\"", index ? "," : "", keys->key[index]);
+  }
+  json_put(json, "]");
+}
+
+static int emit_json(const char *observation_ref, const step_json_t *json) {
+  return json->ok && emit_fact(observation_ref, json->text);
+}
+
+/* TypeDB orders no collected list: its members compare as a set. */
+static void sort_keys(step_keys_t *keys) {
+  size_t index;
+  for (index = 1u; index < keys->count; ++index) {
+    size_t at = index;
+    char held[STEP_KEY_TEXT];
+    memcpy(held, keys->key[index], sizeof(held));
+    while (at > 0u && strcmp(keys->key[at - 1u], held) > 0) {
+      memcpy(keys->key[at], keys->key[at - 1u], sizeof(held));
+      --at;
+    }
+    memcpy(keys->key[at], held, sizeof(held));
+  }
+}
+
+/* Ada or Dana, by key: the people the journey reads. */
+static int people(step_live_t *live, fixture_person_handle_t *out) {
+  type_bridge_plan_builder_t *p = live->plan;
+  tb_cond_t either[2];
+  REQUIRE(fixture_person_all(p, out) == TYPE_BRIDGE_STATUS_OK);
+  either[0] = tb_string_eq(fixture_person_plan_identifier(p, *out),
+                           tb_string(step_view_of(query_ada.identifier)));
+  either[1] = tb_string_eq(fixture_person_plan_identifier(p, *out),
+                           tb_string(step_view_of(query_dana.identifier)));
+  REQUIRE(fixture_person_where(p, out, type_bridge_plan_step_any(p, either, 2u)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  return 1;
+}
+
+/* `h`'s rows sorted by identifier. */
+static int by_identifier(step_live_t *live, fixture_person_handle_t h, tb_step_t *out) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t direction = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+  uint32_t key = 0u;
+  REQUIRE(fixture_person_rows(p, h, out) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_string_step_value(p, fixture_person_plan_identifier(p, h), &key) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_sort(p, *out, &key, &direction, 1u, out) ==
+          TYPE_BRIDGE_STATUS_OK);
+  return 1;
+}
+
+/* The identifiers of the people in `column` of the last answer. */
+static int person_keys(step_live_t *live, size_t column, step_keys_t *out) {
+  const fixture_person_plan_view_t *person = NULL;
+  size_t row;
+  memset(out, 0, sizeof(*out));
+  REQUIRE(answered_rows(live, &out->count) && out->count <= 4u);
+  for (row = 0u; row < out->count; ++row) {
+    REQUIRE(fixture_person_at(live->rows, row, column, &person, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            person != NULL && copy_text(person->identifier, out->key[row], STEP_KEY_TEXT));
+  }
+  return 1;
+}
+
+static int read_keys(step_live_t *live, tb_step_t step, uint32_t result, step_keys_t *out) {
+  REQUIRE(fire(live, false, step, result));
+  return person_keys(live, 0u, out);
+}
+
+/* `people` refined by `condition`, read in identifier order. */
+static int people_where(step_live_t *live, tb_cond_t (*condition)(step_live_t *,
+                                                                  fixture_person_handle_t),
+                        step_keys_t *out) {
+  fixture_person_handle_t h;
+  tb_step_t step;
+  REQUIRE(people(live, &h));
+  if (condition != NULL) {
+    REQUIRE(fixture_person_where(live->plan, &h, condition(live, h)) == TYPE_BRIDGE_STATUS_OK);
+  }
+  REQUIRE(by_identifier(live, h, &step));
+  return read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, out);
+}
+
+static tb_cond_t owns_score(step_live_t *live, fixture_person_handle_t h) {
+  return type_bridge_plan_step_has(
+      live->plan, h.binding,
+      type_bridge_plan_builder_model_field(live->plan, h.model_ordinal, PERSON_SCORE), 1u);
+}
+
+static tb_cond_t owns_nickname(step_live_t *live, fixture_person_handle_t h) {
+  return type_bridge_plan_step_has(
+      live->plan, h.binding,
+      type_bridge_plan_builder_model_field(live->plan, h.model_ordinal, PERSON_NICKNAME), 1u);
+}
+
+static tb_cond_t score_at_least_operand(step_live_t *live, fixture_person_handle_t h) {
+  return tb_integer_64_ge(fixture_person_plan_score(live->plan, h), tb_integer_64(SCORE_OPERAND));
+}
+
+static tb_cond_t is_true(step_live_t *live, fixture_person_handle_t h) {
+  return tb_bool_eq(fixture_person_plan_val_bool(live->plan, h), tb_bool(1u));
+}
+
+static tb_cond_t high_and_true(step_live_t *live, fixture_person_handle_t h) {
+  tb_cond_t both[2];
+  both[0] = score_at_least_operand(live, h);
+  both[1] = is_true(live, h);
+  return type_bridge_plan_step_all(live->plan, both, 2u);
+}
+
+static tb_cond_t not_true(step_live_t *live, fixture_person_handle_t h) {
+  return type_bridge_plan_step_not(live->plan, is_true(live, h));
+}
+
+static tb_cond_t score_at_least_floor(step_live_t *live, fixture_person_handle_t h) {
+  return tb_integer_64_ge(fixture_person_plan_score(live->plan, h),
+                          fixture_person_plan_score_zugte(live->plan, h));
+}
+
+/* `[{"key":...,"model":"person"}]` for a membership's members. */
+static int json_members(step_json_t *json, const fixture_membership_plan_exact_view_t *membership) {
+  size_t index;
+  json_put(json, "[");
+  for (index = 0u; index < membership->member_count; ++index) {
+    const fixture_membership_plan_member_player_view_t *member = &membership->member[index];
+    if (member->kind != fixture_person_model.ordinal || !member->value.person.has_identifier ||
+        !printable(step_view_of(member->value.person.identifier))) {
+      return 0;
+    }
+    json_put(json, "%s{\"key\":\"%s\",\"model\":\"person\"}", index ? "," : "",
+             member->value.person.identifier);
+  }
+  json_put(json, "]");
+  return 1;
+}
+
+/* The query membership, read by IID: every row with its members. */
+static int read_membership(step_live_t *live, size_t *out_count) {
+  fixture_membership_handle_t membership;
+  const type_bridge_iid_t *one[1];
+  tb_step_t step;
+  one[0] = crud.membership.typed;
+  REQUIRE(fixture_membership_all(live->plan, &membership) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_membership_where(live->plan, &membership,
+                                   type_bridge_plan_step_iid_in(live->plan, membership.binding,
+                                                                one, 1u)) ==
+              TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_membership_rows(live->plan, membership, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  return answered_rows(live, out_count);
+}
+
+/* Ada read by key, her reference the query membership's member. */
+static int lane_model_values(step_live_t *live) {
+  const fixture_person_plan_view_t *person = NULL;
+  const fixture_membership_plan_view_t *membership = NULL;
+  fixture_person_handle_t ada;
+  step_json_t json = {{0}, 0u, true};
+  step_json_t reference = {{0}, 0u, true};
+  tb_step_t step;
+  double written_double;
+  size_t count = 0u;
+  size_t index;
+  REQUIRE(read_membership(live, &count) && count == 1u);
+  REQUIRE(fixture_membership_at(live->rows, 0u, 0u, &membership, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          membership->kind == fixture_membership_model.ordinal &&
+          membership->value.membership.member_count == 1u);
+  REQUIRE(json_members(&reference, &membership->value.membership) && reference.ok);
+  /* `[{...}]` to `{...}`: the one member is the reference. */
+  reference.text[reference.length - 1u] = '\0';
+
+  REQUIRE(fixture_person_get(live->plan, query_ada.identifier, &ada) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_rows(live->plan, ada, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(fixture_person_at(live->rows, 0u, 0u, &person, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          person != NULL && printable(step_view_of(person->identifier)) &&
+          (!person->has_nickname || printable(step_view_of(person->nickname))));
+  json_put(&json, "{\"aliases\":[");
+  for (index = 0u; index < person->aliases_count; ++index) {
+    REQUIRE(printable(step_view_of(person->aliases[index])));
+    json_put(&json, "%s\"%s\"", index ? "," : "", person->aliases[index]);
+  }
+  json_put(&json, "],\"key\":\"%s\",\"model\":\"person\",\"nickname\":\"%s\",\"reference\":%s,",
+           person->identifier, person->has_nickname ? person->nickname : "",
+           reference.text + 1);
+  /* A scalar domain is listed when its field reads back as written. */
+  memcpy(&written_double, &query_ada.double_bits, sizeof(written_double));
+  {
+    const char *const domains[9] = {"boolean", "date",   "datetime", "datetime_tz", "decimal",
+                                    "double",  "duration", "long",   "string"};
+    const bool kept[9] = {
+        person->val_bool == (query_ada.boolean_value != 0u),
+        same(person->val_date, query_ada.date),
+        same(person->val_datetime, query_ada.datetime),
+        same(person->val_datetime_tz, query_ada.datetime_tz),
+        same(person->val_decimal, query_ada.decimal),
+        memcmp(&person->val_double, &written_double, sizeof(written_double)) == 0,
+        same(person->val_duration, query_ada.duration),
+        person->val_constrained == query_ada.constrained,
+        same(person->identifier, query_ada.identifier)};
+    size_t listed = 0u;
+    json_put(&json, "\"scalar_domains\":[");
+    for (index = 0u; index < 9u; ++index) {
+      if (kept[index]) json_put(&json, "%s\"%s\"", listed++ ? "," : "", domains[index]);
+    }
+    json_put(&json, "]}");
+  }
+  REQUIRE(emit_json("model_values_and_references", &json));
+  puts("C model values and references on steps: passed");
+  return 1;
+}
+
+static int lane_owner_iid_set(step_live_t *live) {
+  const type_bridge_iid_t *both[2];
+  fixture_person_handle_t listed;
+  step_keys_t owners, present, iids;
+  step_json_t json = {{0}, 0u, true};
+  tb_step_t step;
+  both[0] = crud.ada.typed;
+  both[1] = crud.dana.typed;
+  REQUIRE(people_where(live, owns_score, &owners));
+  REQUIRE(people_where(live, owns_nickname, &present));
+  REQUIRE(fixture_person_all(live->plan, &listed) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_person_where(live->plan, &listed,
+                               type_bridge_plan_step_iid_in(live->plan, listed.binding, both,
+                                                            2u)) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(by_identifier(live, listed, &step) &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &iids));
+  json_put(&json, "{\"iid_set_keys\":");
+  json_keys(&json, &iids);
+  json_put(&json, ",\"optional_field\":\"nickname\",\"optional_present_keys\":");
+  json_keys(&json, &present);
+  json_put(&json, ",\"owner_field\":\"score\",\"owner_keys\":");
+  json_keys(&json, &owners);
+  json_put(&json, "}");
+  REQUIRE(emit_json("owner_iid_set", &json));
+  puts("C13 owner/IID-set predicates on steps: passed");
+  return 1;
+}
+
+/* The query employee and manager, exactly employees (exact 1) or with
+ * subtypes, in identifier order, as `[{"key":...,"model":...}]`. */
+static int json_staff(step_live_t *live, uint8_t exact, step_json_t *json) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t direction = TYPE_BRIDGE_PLAN_STEP_ASCENDING;
+  const fixture_employee_plan_view_t *staff = NULL;
+  fixture_employee_handle_t h;
+  tb_cond_t either[2];
+  tb_step_t step;
+  uint32_t key = 0u;
+  size_t count = 0u;
+  size_t row;
+  REQUIRE((exact ? fixture_employee_exact(p, &h) : fixture_employee_all(p, &h)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  either[0] = tb_string_eq(fixture_employee_plan_identifier(p, h),
+                           tb_string(step_view_of("query-employee")));
+  either[1] = tb_string_eq(fixture_employee_plan_identifier(p, h),
+                           tb_string(step_view_of("query-manager")));
+  REQUIRE(fixture_employee_where(p, &h, type_bridge_plan_step_any(p, either, 2u)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_employee_rows(p, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_string_step_value(p, fixture_employee_plan_identifier(p, h), &key) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_sort(p, step, &key, &direction, 1u, &step) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && answered_rows(live, &count));
+  json_put(json, "[");
+  for (row = 0u; row < count; ++row) {
+    const char *identifier = NULL;
+    const char *model = NULL;
+    REQUIRE(fixture_employee_at(live->rows, row, 0u, &staff, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            staff != NULL);
+    if (staff->kind == fixture_employee_model.ordinal) {
+      identifier = staff->value.employee.identifier;
+      model = "employee";
+    } else if (staff->kind == fixture_manager_model.ordinal) {
+      identifier = staff->value.manager.identifier;
+      model = "manager";
+    }
+    REQUIRE(model != NULL && printable(step_view_of(identifier)));
+    json_put(json, "%s{\"key\":\"%s\",\"model\":\"%s\"}", row ? "," : "", identifier, model);
+  }
+  json_put(json, "]");
+  return 1;
+}
+
+static int lane_exact_subtypes(step_live_t *live) {
+  step_json_t json = {{0}, 0u, true};
+  json_put(&json, "{\"declared_model\":\"employee\",\"exact\":");
+  REQUIRE(json_staff(live, 1u, &json));
+  json_put(&json, ",\"subtypes\":");
+  REQUIRE(json_staff(live, 0u, &json));
+  json_put(&json, "}");
+  REQUIRE(emit_json("exact_subtypes", &json));
+  puts("C14 exact/subtype closed union on steps: passed");
+  return 1;
+}
+
+static int lane_scalar_boolean(step_live_t *live) {
+  step_keys_t both, either, negated, compared;
+  step_json_t json = {{0}, 0u, true};
+  REQUIRE(people_where(live, high_and_true, &both));
+  REQUIRE(people_where(live, NULL, &either));
+  REQUIRE(people_where(live, not_true, &negated));
+  REQUIRE(people_where(live, score_at_least_floor, &compared));
+  json_put(&json, "{\"and_keys\":");
+  json_keys(&json, &both);
+  json_put(&json, ",\"field_comparison_keys\":");
+  json_keys(&json, &compared);
+  json_put(&json, ",\"not_keys\":");
+  json_keys(&json, &negated);
+  json_put(&json, ",\"or_keys\":");
+  json_keys(&json, &either);
+  json_put(&json, "}");
+  REQUIRE(emit_json("scalar_boolean", &json));
+  puts("C15 boolean and field-comparison predicates on steps: passed");
+  return 1;
+}
+
+/* The membership's players and the network link's, read by IID and key;
+ * the membership rows are also the hydrated result. */
+static int lane_roles(step_live_t *live) {
+  const fixture_membership_plan_view_t *membership = NULL;
+  const fixture_network_link_plan_view_t *link = NULL;
+  fixture_network_link_handle_t h;
+  step_json_t hydrated = {{0}, 0u, true};
+  step_json_t roles = {{0}, 0u, true};
+  step_keys_t participants;
+  tb_step_t step;
+  size_t count = 0u;
+  size_t row;
+  REQUIRE(read_membership(live, &count));
+  json_put(&hydrated, "{\"rows\":[");
+  for (row = 0u; row < count; ++row) {
+    REQUIRE(fixture_membership_at(live->rows, row, 0u, &membership, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            membership->kind == fixture_membership_model.ordinal);
+    json_put(&hydrated, "%s{\"model\":\"membership\",\"roles\":{\"member\":", row ? "," : "");
+    REQUIRE(json_members(&hydrated, &membership->value.membership));
+    json_put(&hydrated, "}}");
+  }
+  json_put(&hydrated, "]}");
+  REQUIRE(count == 1u);
+  json_put(&roles, "{\"membership\":{\"players\":");
+  REQUIRE(json_members(&roles, &membership->value.membership));
+  json_put(&roles, ",\"relation\":\"membership\",\"role\":\"member\"},");
+
+  REQUIRE(fixture_network_link_get(live->plan, "query-link", &h) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_network_link_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(fixture_network_link_at(live->rows, 0u, 0u, &link, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          link != NULL && link->origin_count == 1u && link->destination_count == 1u &&
+          link->participant_count <= 4u && link->origin[0].has_identifier &&
+          printable(step_view_of(link->origin[0].identifier)) &&
+          link->destination[0].has_identifier &&
+          printable(step_view_of(link->destination[0].identifier)));
+  memset(&participants, 0, sizeof(participants));
+  for (row = 0u; row < link->participant_count; ++row) {
+    REQUIRE(link->participant[row].has_identifier &&
+            copy_text(link->participant[row].identifier, participants.key[row], STEP_KEY_TEXT));
+  }
+  participants.count = link->participant_count;
+  sort_keys(&participants);
+  json_put(&roles, "\"network_link\":{\"destination\":\"%s\",\"origin\":\"%s\",\"participants\":",
+           link->destination[0].identifier, link->origin[0].identifier);
+  json_keys(&roles, &participants);
+  json_put(&roles, ",\"relation\":\"network-link\"}}");
+  REQUIRE(emit_json("roles", &roles) && emit_json("hydrated_result", &hydrated));
+  puts("C16 role players and hydrated relation rows on steps: passed");
+  return 1;
+}
+
+/* Who Ada reaches in one origin-to-destination hop of a network link, and
+ * every pair of the two people, sorted. */
+static int lane_topology(step_live_t *live) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t ordinal = fixture_network_link_model.ordinal;
+  const uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL};
+  const uint32_t directions[2] = {TYPE_BRIDGE_PLAN_STEP_ASCENDING, TYPE_BRIDGE_PLAN_STEP_ASCENDING};
+  fixture_person_handle_t source, target, left, right;
+  step_keys_t from, to;
+  step_json_t json = {{0}, 0u, true};
+  uint32_t link = 0u;
+  uint32_t columns[2];
+  uint32_t keys[2];
+  tb_step_t step;
+  size_t row;
+  REQUIRE(type_of(live, &fixture_network_link_model, &link));
+  REQUIRE(fixture_person_get(p, query_ada.identifier, &source) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_all(p, &target) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_where(p, &target,
+                               tb_string_eq(fixture_person_plan_identifier(p, target),
+                                            tb_string(step_view_of(query_dana.identifier)))) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_where(
+              p, &target,
+              type_bridge_plan_step_reachable(
+                  p, source.binding, target.binding, link,
+                  type_bridge_plan_builder_model_role(p, ordinal, 1u), /* origin */
+                  type_bridge_plan_builder_model_role(p, ordinal, 0u), /* destination */
+                  1u, 1u)) == TYPE_BRIDGE_STATUS_OK);
+  columns[0] = source.binding;
+  columns[1] = target.binding;
+  REQUIRE(type_bridge_plan_step_select(p, kinds, columns, 2u, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  REQUIRE(person_keys(live, 0u, &from) && person_keys(live, 1u, &to));
+  json_put(&json, "{\"cross_join_pairs\":[");
+
+  REQUIRE(people(live, &left) && people(live, &right));
+  REQUIRE(type_bridge_plan_step_cross(p, left.binding, right.binding, &step) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_string_step_value(p, fixture_person_plan_identifier(p, left),
+                                             &keys[0]) == TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_plan_string_step_value(p, fixture_person_plan_identifier(p, right),
+                                             &keys[1]) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_sort(p, step, keys, directions, 2u, &step) ==
+          TYPE_BRIDGE_STATUS_OK);
+  {
+    step_keys_t lefts, rights;
+    REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
+    REQUIRE(person_keys(live, 0u, &lefts) && person_keys(live, 1u, &rights));
+    for (row = 0u; row < lefts.count; ++row) {
+      json_put(&json, "%s[\"%s\",\"%s\"]", row ? "," : "", lefts.key[row], rights.key[row]);
+    }
+  }
+  json_put(&json, "],\"reachable\":[");
+  for (row = 0u; row < from.count; ++row) {
+    json_put(&json, "%s{\"from\":\"%s\",\"max_hops\":1,\"to\":\"%s\"}", row ? "," : "",
+             from.key[row], to.key[row]);
+  }
+  json_put(&json, "]}");
+  REQUIRE(emit_json("topology", &json));
+  puts("C17 bounded reachability and sorted cross join on steps: passed");
+  return 1;
+}
+
+/* The network link's origin with its participants collected: the role
+ * condition is stated on the collected participant. */
+static int lane_selection_shapes(step_live_t *live) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL,
+                             TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
+  const type_bridge_iid_t *one[1];
+  fixture_network_link_handle_t link;
+  fixture_person_handle_t origin, participant;
+  fixture_network_link_plan_origin_match_t origin_match;
+  step_json_t json = {{0}, 0u, true};
+  step_keys_t origins, members;
+  char iids[4][STEP_IID_TEXT];
+  bool distinct = true;
+  uint32_t columns[2];
+  tb_step_t steps[2];
+  size_t index;
+  size_t other;
+  one[0] = crud.network_link.typed;
+  REQUIRE(fixture_network_link_all(p, &link) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_network_link_where(
+              p, &link, type_bridge_plan_step_iid_in(p, link.binding, one, 1u)) ==
+              TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_all(p, &origin) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_person_all(p, &participant) == TYPE_BRIDGE_STATUS_OK);
+  memset(&origin_match, 0, sizeof(origin_match));
+  origin_match.person = origin;
+  REQUIRE(fixture_network_link_where(p, &link,
+                                     fixture_network_link_links_origin(p, link, origin_match)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  /* The raw links condition: under Models, participant is an ordered role
+   * with no generated links helper. */
+  REQUIRE(fixture_person_where(
+              p, &participant,
+              type_bridge_plan_step_links(
+                  p, link.binding,
+                  type_bridge_plan_builder_model_role(p, fixture_network_link_model.ordinal,
+                                                      2u), /* participant */
+                  participant.binding)) == TYPE_BRIDGE_STATUS_OK);
+  columns[0] = origin.binding;
+  columns[1] = participant.binding;
+  REQUIRE(fixture_network_link_rows(p, link, &steps[0]) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_select(p, kinds, columns, 2u, &steps[1]) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire_steps(live, false, steps, 2u, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  /* Under Models the setup writes no participants (STEP_UNORDERED_LISTS). */
+  REQUIRE(person_keys(live, 0u, &origins) && origins.count <= 1u);
+  memset(&members, 0, sizeof(members));
+  REQUIRE(origins.count == 0u ||
+          (type_bridge_rows_result_collect_count(live->rows, 0u, 1u, &members.count,
+                                                 &live->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           members.count <= 4u));
+  for (index = 0u; index < members.count; ++index) {
+    const fixture_person_plan_view_t *member = NULL;
+    REQUIRE(fixture_person_collect_at(live->rows, 0u, 1u, index, &member, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            member != NULL && copy_text(member->identifier, members.key[index], STEP_KEY_TEXT) &&
+            copy_text(member->iid, iids[index], STEP_IID_TEXT));
+    for (other = 0u; other < index; ++other) {
+      distinct = distinct && strcmp(iids[other], iids[index]) != 0;
+    }
+  }
+  sort_keys(&members);
+  json_put(&json, "{\"collected_distinct\":%s,\"positional\":[\"%s\",",
+           distinct ? "true" : "false", origins.key[0]);
+  json_keys(&json, &members);
+  json_put(&json, "]}");
+  REQUIRE(emit_json("selection_shapes", &json));
+  puts("C18 positional one+collect shape on steps: passed");
+  return 1;
+}
+
+static int lane_terminals(step_live_t *live) {
+  const uint64_t offset = 0u;
+  const uint64_t limit = 1u;
+  fixture_person_handle_t h;
+  step_keys_t one, first, rows, page;
+  step_json_t json = {{0}, 0u, true};
+  tb_step_t step;
+  int64_t count = -1;
+  bool exists = false;
+  REQUIRE(fixture_person_all(live->plan, &h) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_person_where(live->plan, &h,
+                               tb_string_eq(fixture_person_plan_identifier(live->plan, h),
+                                            tb_string(step_view_of(query_dana.identifier)))) ==
+              TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ONE, &one) && one.count == 1u);
+  REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_FIRST, &first) && first.count == 1u);
+  REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
+          type_bridge_plan_step_limit(live->plan, step, 2u, &step) == TYPE_BRIDGE_STATUS_OK &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows));
+  REQUIRE(people(live, &h) && by_identifier(live, h, &step) &&
+          type_bridge_plan_step_offset(live->plan, step, offset, &step) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_plan_step_limit(live->plan, step, limit, &step) == TYPE_BRIDGE_STATUS_OK &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &page));
+  REQUIRE(people(live, &h) && fixture_person_rows(live->plan, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_COUNT) && answered_integer(live, &count));
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_EXISTS) &&
+          type_bridge_rows_result_bool(live->rows, 0u, 0u, &exists, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+  json_put(&json, "{\"count\":%" PRId64 ",\"exists\":%s,\"first\":\"%s\",\"one\":\"%s\","
+                  "\"page\":{\"items\":",
+           count, exists ? "true" : "false", first.key[0], one.key[0]);
+  json_keys(&json, &page);
+  json_put(&json, ",\"limit\":%" PRIu64 ",\"offset\":%" PRIu64 "},\"rows\":", limit, offset);
+  json_keys(&json, &rows);
+  json_put(&json, "}");
+  REQUIRE(emit_json("terminals", &json));
+  puts("C19 one/first/rows/page/count/exists on steps: passed");
+  return 1;
+}
+
+/* Count rows grouped by `group_count` integer fields of the people, as
+ * `[{"count":n,"key":k}]` (one field) or `"key":[a,b]` (two), by key. */
+static int json_field_groups(step_live_t *live, size_t group_count, step_json_t *json) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t reducer = TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT;
+  const uint32_t no_value = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
+  fixture_person_handle_t h;
+  uint32_t groups[2];
+  int64_t found[4][3];
+  tb_step_t step;
+  size_t count = 0u;
+  size_t row;
+  size_t column;
+  REQUIRE(people(live, &h) && fixture_person_rows(p, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_integer_64_step_value(p, fixture_person_plan_score(p, h),
+                                                 &groups[0]) == TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_plan_integer_64_step_value(p, fixture_person_plan_score_zugte(p, h),
+                                                 &groups[1]) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_reduce(p, step, groups, group_count, &reducer, &no_value, 1u,
+                                       &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) && answered_rows(live, &count) &&
+          count <= 4u);
+  /* A row holds the groups, then the count. */
+  for (row = 0u; row < count; ++row) {
+    for (column = 0u; column <= group_count; ++column) {
+      REQUIRE(type_bridge_rows_result_integer_64(live->rows, row, column, &found[row][column],
+                                                 &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    }
+  }
+  for (row = 1u; row < count; ++row) {
+    size_t at = row;
+    int64_t held[3];
+    memcpy(held, found[row], sizeof(held));
+    while (at > 0u && found[at - 1u][0] > held[0]) {
+      memcpy(found[at], found[at - 1u], sizeof(held));
+      --at;
+    }
+    memcpy(found[at], held, sizeof(held));
+  }
+  json_put(json, "[");
+  for (row = 0u; row < count; ++row) {
+    if (group_count == 1u) {
+      json_put(json, "%s{\"count\":%" PRId64 ",\"key\":%" PRId64 "}", row ? "," : "",
+               found[row][1], found[row][0]);
+    } else {
+      json_put(json, "%s{\"count\":%" PRId64 ",\"key\":[%" PRId64 ",%" PRId64 "]}",
+               row ? "," : "", found[row][2], found[row][0], found[row][1]);
+    }
+  }
+  json_put(json, "]");
+  return 1;
+}
+
+/* Every reducer over the people's scores, then counts grouped by score
+ * and by score and floor. Grouping by a person is a C gap: reduce groups
+ * by step values, and C has no step value for a thing. */
+static int lane_grouped_reducer(step_live_t *live) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t reducers[7] = {
+      TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT, TYPE_BRIDGE_PLAN_STEP_REDUCE_SUM,
+      TYPE_BRIDGE_PLAN_STEP_REDUCE_MIN,   TYPE_BRIDGE_PLAN_STEP_REDUCE_MAX,
+      TYPE_BRIDGE_PLAN_STEP_REDUCE_MEAN,  TYPE_BRIDGE_PLAN_STEP_REDUCE_MEDIAN,
+      TYPE_BRIDGE_PLAN_STEP_REDUCE_STD};
+  fixture_person_handle_t h;
+  step_json_t json = {{0}, 0u, true};
+  uint32_t values[7];
+  int64_t integers[4];
+  double doubles[3];
+  uint64_t bits[3];
+  tb_step_t step;
+  size_t index;
+  REQUIRE(people(live, &h) && fixture_person_rows(p, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  values[0] = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
+  REQUIRE(type_bridge_plan_integer_64_step_value(p, fixture_person_plan_score(p, h),
+                                                 &values[1]) == TYPE_BRIDGE_STATUS_OK);
+  for (index = 2u; index < 7u; ++index) values[index] = values[1];
+  REQUIRE(type_bridge_plan_step_reduce(p, step, NULL, 0u, reducers, values, 7u, &step) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  for (index = 0u; index < 4u; ++index) {
+    REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, index, &integers[index],
+                                               &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  }
+  for (index = 0u; index < 3u; ++index) {
+    REQUIRE(type_bridge_rows_result_double_64(live->rows, 0u, 4u + index, &doubles[index],
+                                              &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    memcpy(&bits[index], &doubles[index], sizeof(bits[index]));
+  }
+  json_put(&json, "{\"groups\":{\"field\":");
+  REQUIRE(json_field_groups(live, 1u, &json));
+  json_put(&json, ",\"field_tuple\":");
+  REQUIRE(json_field_groups(live, 2u, &json));
+  json_put(&json,
+           "},\"reducers\":{\"count\":%" PRId64 ",\"max\":%" PRId64 ",\"mean_bits\":\"%016" PRIx64
+           "\",\"median_bits\":\"%016" PRIx64 "\",\"min\":%" PRId64 ",\"std_bits\":\"%016" PRIx64
+           "\",\"sum\":%" PRId64 "}}",
+           integers[0], integers[3], bits[0], bits[1], integers[2], bits[2], integers[1]);
+  REQUIRE(emit_json("grouped_reducer", &json));
+  puts("C20 reducers and field groups on steps: passed");
+  return 1;
+}
+
+static int lane_scalar_domain(step_live_t *live) {
+  step_keys_t keys;
+  step_json_t json = {{0}, 0u, true};
+  REQUIRE(people_where(live, score_at_least_operand, &keys));
+  json_put(&json, "{\"domain\":\"long\",\"keys\":");
+  json_keys(&json, &keys);
+  json_put(&json, ",\"operand\":%d,\"operator\":\"gte\"}", SCORE_OPERAND);
+  REQUIRE(emit_json("scalar_domain", &json));
+  puts("C28 scalar-domain comparison on steps: passed");
+  return 1;
+}
+
+/* Fire `step` as a read on `database`: the status, with live->rows and
+ * live->diagnostics holding the answer or the refusal. */
+static type_bridge_status_t attempt(step_live_t *live, const type_bridge_database_t *database,
+                                    tb_step_t step) {
+  type_bridge_rows_result_free(&live->rows);
+  type_bridge_execution_diagnostics_close(&live->diagnostics);
+  return type_bridge_database_read(database, live->plan, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                   &live->rows, &live->diagnostics);
+}
+
+/* Whether the last attempt was refused in `category`, without rows. */
+static bool refused_as(step_live_t *live, type_bridge_status_t status,
+                       type_bridge_execution_diagnostic_category_t category) {
+  type_bridge_execution_diagnostic_view_v1_t item;
+  return status != TYPE_BRIDGE_STATUS_OK && live->rows == NULL &&
+         type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
+             TYPE_BRIDGE_STATUS_OK &&
+         item.category == category;
+}
+
+/* Fire `step` on the lane's connection narrowed to `limits`. */
+static type_bridge_status_t attempt_under(step_live_t *live,
+                                          const type_bridge_query_execution_limits_v1_t *limits,
+                                          tb_step_t step) {
+  type_bridge_database_t *limited = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_status_t status;
+  if (type_bridge_database_with_limits(live->database, limits, &limited, &diagnostics) !=
+      TYPE_BRIDGE_STATUS_OK) {
+    step_report(diagnostics);
+    type_bridge_execution_diagnostics_close(&diagnostics);
+    return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+  }
+  status = attempt(live, limited, step);
+  if (type_bridge_database_close(&limited, &diagnostics) != TYPE_BRIDGE_STATUS_OK) {
+    status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+  }
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  return status;
+}
+
+/* G05/G06: a requested cancellation stops a step read before it is sent;
+ * a zero ceiling of each dimension refuses a read that needs it, an
+ * unbounded timeout answers; a raised dimension answers; a statement
+ * count past its maximum is refused. The JSON goes to `out` too. */
+static int lane_resource_limits(step_live_t *live, char *out, size_t capacity) {
+  /* The frozen 30 s policy the journey replays; the current default is 60 s. */
+  type_bridge_query_execution_limits_v1_t policy = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
+  type_bridge_query_execution_limits_v1_t limits;
+  type_bridge_execution_diagnostic_view_v1_t item;
+  type_bridge_cancellation_t *cancellation = NULL;
+  type_bridge_database_t *derived = NULL;
+  fixture_membership_handle_t membership;
+  fixture_person_handle_t h;
+  step_json_t json = {{0}, 0u, true};
+  const type_bridge_iid_t *one[1];
+  char code[STEP_KEY_TEXT] = {0};
+  bool zero_tightening_all = true;
+  bool plus_one_kept_all = true;
+  bool past_maximum_refused;
+  bool no_partial_result = false;
+  bool cancelled;
+  tb_step_t people_rows;
+  tb_step_t member_rows;
+  type_bridge_status_t status;
+  size_t count = 0u;
+  size_t index;
+  policy.timeout_milliseconds = 30000;
+  one[0] = crud.membership.typed;
+  REQUIRE(people(live, &h) && by_identifier(live, h, &people_rows));
+  REQUIRE(fixture_membership_all(live->plan, &membership) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_membership_where(live->plan, &membership,
+                                   type_bridge_plan_step_iid_in(live->plan, membership.binding,
+                                                                one, 1u)) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          fixture_membership_rows(live->plan, membership, &member_rows) ==
+              TYPE_BRIDGE_STATUS_OK);
+
+  REQUIRE(type_bridge_cancellation_open(&cancellation) == TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_cancellation_request(cancellation) == TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_database_with_cancellation(live->database, cancellation, &derived,
+                                                 &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  status = attempt(live, derived, people_rows);
+  cancelled = status == TYPE_BRIDGE_STATUS_CANCELLED &&
+              refused_as(live, status, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CANCELLED) &&
+              type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
+                  TYPE_BRIDGE_STATUS_OK &&
+              item.code.length == strlen("provider_cancelled") &&
+              memcmp(item.code.data, "provider_cancelled", item.code.length) == 0;
+  REQUIRE(type_bridge_database_close(&derived, &live->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+          type_bridge_cancellation_close(&cancellation) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(cancelled);
+  puts("G05 pre-dispatch cancellation of a step read: passed");
+
+  /* Zero: dimension 0 is the timeout, which zero unbounds; 6, role
+   * players, is read through the membership, which answers its member. */
+  for (index = 0u; index < 8u; ++index) {
+    bool kept;
+    limits = policy;
+    switch (index) {
+      case 0u: limits.timeout_milliseconds = 0; break;
+      case 1u: limits.items = 0u; break;
+      case 2u: limits.bytes = 0u; break;
+      case 3u: limits.graph_nodes = 0u; break;
+      case 4u: limits.attribute_values = 0u; break;
+      case 5u: limits.collection_members = 0u; break;
+      case 6u: limits.role_players = 0u; break;
+      default: limits.statements = 0u; break;
+    }
+    status = attempt_under(live, &limits, index == 6u ? member_rows : people_rows);
+    if (index == 0u) {
+      kept = status == TYPE_BRIDGE_STATUS_OK && answered_rows(live, &count) && count == 2u;
+    } else {
+      kept = refused_as(live, status, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT);
+    }
+    if (index == 6u && kept) {
+      REQUIRE(type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
+                  TYPE_BRIDGE_STATUS_OK &&
+              copy_view(item.code, code, sizeof(code)));
+      no_partial_result = live->rows == NULL;
+    }
+    if (!kept) {
+      fprintf(stderr, "zero limit dimension %zu answered status %d\n", index, (int)status);
+      step_report(live->diagnostics);
+    }
+    zero_tightening_all = zero_tightening_all && kept;
+  }
+
+  /* Plus one: every dimension but the statement count raised past its
+   * default is kept, and the read answers. */
+  for (index = 0u; index < 7u; ++index) {
+    bool kept;
+    limits = policy;
+    switch (index) {
+      case 0u: limits.timeout_milliseconds += 1; break;
+      case 1u: limits.items += 1u; break;
+      case 2u: limits.bytes += 1u; break;
+      case 3u: limits.graph_nodes += 1u; break;
+      case 4u: limits.attribute_values += 1u; break;
+      case 5u: limits.collection_members += 1u; break;
+      default: limits.role_players += 1u; break;
+    }
+    status = attempt_under(live, &limits, index == 6u ? member_rows : people_rows);
+    kept = status == TYPE_BRIDGE_STATUS_OK && answered_rows(live, &count) &&
+           count == (index == 6u ? 1u : 2u);
+    if (!kept) {
+      fprintf(stderr, "raised limit dimension %zu answered status %d\n", index, (int)status);
+      step_report(live->diagnostics);
+    }
+    plus_one_kept_all = plus_one_kept_all && kept;
+  }
+
+  /* Past maximum: more than 4,096 statements is refused by name. */
+  limits = policy;
+  limits.statements = 4097u;
+  type_bridge_execution_diagnostics_close(&live->diagnostics);
+  status = type_bridge_database_with_limits(live->database, &limits, &derived, &live->diagnostics);
+  past_maximum_refused =
+      status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && derived == NULL &&
+      type_bridge_execution_diagnostics_get_v1(live->diagnostics, 0u, &item) ==
+          TYPE_BRIDGE_STATUS_OK &&
+      item.code.length == strlen("c_query_execution_limits_invalid") &&
+      memcmp(item.code.data, "c_query_execution_limits_invalid", item.code.length) == 0;
+  if (derived != NULL) {
+    REQUIRE(type_bridge_database_close(&derived, &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  }
+  type_bridge_execution_diagnostics_close(&live->diagnostics);
+
+  json_put(&json,
+           "{\"defaults\":{\"attribute_values\":%" PRIu64 ",\"bytes\":%" PRIu64
+           ",\"collection_members\":%" PRIu64 ",\"graph_nodes\":%" PRIu64 ",\"items\":%" PRIu64
+           ",\"role_players\":%" PRIu64 ",\"statements\":%u,\"timeout_milliseconds\":%" PRId64
+           "},\"enforced\":{\"category\":\"resource_limit\",\"code\":\"%s\","
+           "\"dimension\":\"role_players\",\"no_partial_result\":%s},"
+           "\"past_maximum_refused\":%s,\"plus_one_kept_all\":%s,\"zero_tightening_all\":%s}",
+           policy.attribute_values, policy.bytes, policy.collection_members, policy.graph_nodes,
+           policy.items, policy.role_players, policy.statements, policy.timeout_milliseconds,
+           code, no_partial_result ? "true" : "false", past_maximum_refused ? "true" : "false",
+           plus_one_kept_all ? "true" : "false", zero_tightening_all ? "true" : "false");
+  REQUIRE(emit_json("resource_limits", &json) && json.length < capacity);
+  memcpy(out, json.text, json.length + 1u);
+  puts("G06 step limits: zero ceilings, raised limits, past-maximum refusal: passed");
+  return 1;
+}
+
+/* The direct halves of the typed query lanes, on the setup's data. The
+ * resource-limit fact also goes to `out_resource_limits` (the remote lane
+ * reports it until it moves to steps). 1 when every lane was measured. */
+int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity) {
+  step_live_t *live = &crud.live;
+  const type_bridge_iid_t *both[2];
+  both[0] = crud.ada.typed;
+  both[1] = crud.dana.typed;
+  if (!sdk_queries_step_cardinality(live->database, both)) return 0;
+  puts("C structured cardinality failure of a step one(): passed");
+  /* schema_function: C steps have no schema-function call (a C gap), so
+   * the lane reports nothing. */
+  return lane_model_values(live) && lane_owner_iid_set(live) && lane_exact_subtypes(live) &&
+         lane_scalar_boolean(live) && lane_roles(live) && lane_topology(live) &&
+         lane_selection_shapes(live) && lane_terminals(live) && lane_grouped_reducer(live) &&
+         lane_scalar_domain(live) && emit_fact("schema_function", "{}") &&
+         lane_resource_limits(live, out_resource_limits, capacity);
 }
 
 /* P5: a membership's insert, read, count, member change (an unlink and a

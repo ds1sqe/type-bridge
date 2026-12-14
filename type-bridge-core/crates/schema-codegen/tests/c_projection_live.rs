@@ -828,12 +828,47 @@ fn parse_sdk_queries_live_facts(
     observations
 }
 
-/// The journey's expected observations.
+/// The journey's expected observations, less the fields C records as gaps.
 fn sdk_queries_expected_observations(journey: &Value) -> serde_json::Map<String, Value> {
-    journey["expected_observations"]
+    let mut expected = journey["expected_observations"]
         .as_object()
         .expect("queries expected observations are an object")
-        .clone()
+        .clone();
+    for gap in journey["binding_gaps"]
+        .as_array()
+        .expect("queries binding gaps are an array")
+    {
+        if !gap["bindings"]
+            .as_array()
+            .expect("gap bindings are an array")
+            .iter()
+            .any(|binding| binding == "c")
+        {
+            continue;
+        }
+        let observation = expected
+            .get_mut(
+                gap["observation_ref"]
+                    .as_str()
+                    .expect("gap observation is text"),
+            )
+            .expect("a gap names a journey observation");
+        match gap["path"]
+            .as_str()
+            .expect("gap path is text")
+            .rsplit_once('/')
+        {
+            None => *observation = json!({}),
+            Some((parent, field)) => {
+                observation
+                    .pointer_mut(parent)
+                    .and_then(Value::as_object_mut)
+                    .and_then(|owner| owner.remove(field))
+                    .expect("a gap names a journey field");
+            }
+        }
+    }
+    expected
 }
 
 fn assert_sdk_queries_observations_match_journey(
@@ -1792,7 +1827,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         if sdk_serialization_evidence.is_some() {
             1
         } else {
-            42
+            50
         },
         "live C marker inventory drifted"
     );

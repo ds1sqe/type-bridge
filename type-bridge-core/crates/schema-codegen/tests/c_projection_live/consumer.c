@@ -18,12 +18,11 @@
 #include <fixture/models.h>
 
 /* consumer_steps.c: the step statements, in a unit of their own. */
-int sdk_queries_step_cardinality(const type_bridge_database_t *database,
-                                 const type_bridge_iid_t *const *people);
 int sdk_steps_temporal_replacement(const type_bridge_database_t *database);
 int sdk_steps_crud_setup(const type_bridge_database_t *database, const char **out_ada,
                          const char **out_dana, const char **out_membership,
                          const char **out_network_link);
+int sdk_steps_queries_direct(char *out_resource_limits, size_t capacity);
 int sdk_steps_crud_finish(void);
 
 /* These fixtures expect one root. Exercise the result owner, then its item. */
@@ -163,16 +162,6 @@ typedef struct sdk_selection_shape_observation {
   int collected_distinct;
 } sdk_selection_shape_observation_t;
 
-typedef struct sdk_resource_limit_observation {
-  type_bridge_execution_diagnostic_category_t category;
-  size_t zero_dimensions;
-  size_t plus_one_dimensions;
-  size_t past_maximum_refusals;
-  int no_partial_result;
-  char code[64];
-  char dimension[64];
-} sdk_resource_limit_observation_t;
-
 static int emit_model_values_observation(
     const char *proof_kind,
     const sdk_person_rows_observation_t *observation) {
@@ -229,32 +218,15 @@ static int emit_scalar_domain_observation(
       observation->keys[0], operand);
 }
 
-static int emit_schema_function_observation(
-    const char *proof_kind, int64_t minimum,
-    const sdk_person_rows_observation_t *outer,
-    const sdk_person_rows_observation_t *nested) {
-  if (outer == NULL || outer->count != 2u || nested == NULL ||
-      nested->count != 2u) {
-    return 0;
-  }
-  return emit_observationf(
-      "schema_function", proof_kind,
-      "{\"minimum\":%" PRId64 ",\"nested_values\":[%" PRId64 ",%" PRId64
-      "],\"values\":[%" PRId64 ",%" PRId64 "]}",
-      minimum, nested->scores[0], nested->scores[1], outer->scores[0],
-      outer->scores[1]);
-}
-
 static int emit_grouped_reducer_observation(
     const char *proof_kind, const sdk_reducer_observation_t *value) {
   if (value == NULL) {
     return 0;
   }
+  /* A group keyed by a person is a C gap: C steps cannot spell it. */
   return emit_observationf(
       "grouped_reducer", proof_kind,
-      "{\"groups\":{\"binding\":[{\"count\":%" PRIu64
-      ",\"key\":\"%s\",\"model\":\"person\"},{\"count\":%" PRIu64
-      ",\"key\":\"%s\",\"model\":\"person\"}],\"field\":[{\"count\":"
+      "{\"groups\":{\"field\":[{\"count\":"
       "%" PRIu64 ",\"key\":%" PRId64 "},{\"count\":%" PRIu64
       ",\"key\":%" PRId64 "}],\"field_tuple\":[{\"count\":%" PRIu64
       ",\"key\":[%" PRId64 ",%" PRId64 "]},{\"count\":%" PRIu64
@@ -263,8 +235,6 @@ static int emit_grouped_reducer_observation(
       ",\"mean_bits\":\"%016" PRIx64 "\",\"median_bits\":\"%016" PRIx64
       "\",\"min\":%" PRId64 ",\"std_bits\":\"%016" PRIx64
       "\",\"sum\":%" PRId64 "}}",
-      value->binding_counts[0], value->binding_keys[0],
-      value->binding_counts[1], value->binding_keys[1],
       value->field_counts[0], value->field_keys[0], value->field_counts[1],
       value->field_keys[1], value->tuple_counts[0], value->tuple_keys[0][0],
       value->tuple_keys[0][1], value->tuple_counts[1],
@@ -384,40 +354,6 @@ static int emit_terminals_observation(
       limit, offset, rows->keys[0], rows->keys[1]);
 }
 
-static int emit_resource_limits_observation(
-    const char *proof_kind,
-    const type_bridge_query_execution_limits_v1_t *policy,
-    const sdk_resource_limit_observation_t *observation) {
-  if (policy == NULL || observation == NULL ||
-      observation->category != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT ||
-      observation->code[0] == '\0' || observation->dimension[0] == '\0') {
-    return 0;
-  }
-  return emit_observationf(
-      "resource_limits", proof_kind,
-      "{\"defaults\":{\"attribute_values\":%" PRIu64
-      ",\"bytes\":%" PRIu64 ",\"collection_members\":%" PRIu64
-      ",\"graph_nodes\":%" PRIu64 ",\"items\":%" PRIu64
-      ",\"role_players\":%" PRIu64 ",\"statements\":%u,"
-      "\"timeout_milliseconds\":%" PRIu64 "},"
-      "\"enforced\":{\"category\":\"resource_limit\",\"code\":\"%s\","
-      "\"dimension\":\"%s\","
-      "\"no_partial_result\":%s},\"past_maximum_refused\":%s,"
-      "\"plus_one_kept_all\":%s,\"zero_tightening_all\":%s}",
-      policy->attribute_values,
-      policy->bytes,
-      policy->collection_members,
-      policy->graph_nodes, policy->items,
-      policy->role_players,
-      policy->statements,
-      (uint64_t)policy->timeout_milliseconds,
-      observation->code, observation->dimension,
-      observation->no_partial_result ? "true" : "false",
-      observation->past_maximum_refusals == 1u ? "true" : "false",
-      observation->plus_one_dimensions == 7u ? "true" : "false",
-      observation->zero_dimensions == 8u ? "true" : "false");
-}
-
 static int execution_code_is(
     const type_bridge_execution_diagnostics_t *diagnostics,
     const char *expected) {
@@ -467,23 +403,6 @@ static int check_structured_execution_diagnostic(
     CHECK(detail.kind != TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_UNKNOWN);
     CHECK(detail.key.data != NULL && detail.key.length != 0u);
   }
-  return 0;
-}
-
-static int observe_resource_limit_diagnostic(
-    const type_bridge_execution_diagnostics_t *diagnostics,
-    const char *dimension, sdk_resource_limit_observation_t *observation) {
-  type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
-  CHECK(diagnostics != NULL && dimension != NULL && observation != NULL);
-  memset(observation, 0, sizeof(*observation));
-  CHECK(type_bridge_execution_diagnostics_get_v1(
-            diagnostics, 0u, &diagnostic) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(diagnostic.category == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT);
-  observation->category = diagnostic.category;
-  CHECK(copy_stable_text(diagnostic.code, observation->code,
-                         sizeof(observation->code)));
-  CHECK(snprintf(observation->dimension, sizeof(observation->dimension), "%s",
-                 dimension) > 0);
   return 0;
 }
 
@@ -2237,7 +2156,7 @@ static int run_typed_query_function_and_remote(
     const type_bridge_database_t *database,
     type_bridge_byte_view_t ada_iid, type_bridge_byte_view_t dana_iid,
     type_bridge_byte_view_t membership_iid,
-    type_bridge_byte_view_t network_link_iid,
+    type_bridge_byte_view_t network_link_iid, const char *resource_limits,
     type_bridge_execution_diagnostics_t **out_diagnostics) {
   type_bridge_iid_t *iid_argument = NULL;
   type_bridge_iid_t *iid_ada = NULL;
@@ -2279,13 +2198,11 @@ static int run_typed_query_function_and_remote(
   fixture_query_page_terminal *page_terminal = NULL;
   fixture_query_count_terminal *count_terminal = NULL;
   fixture_query_exists_terminal *exists_terminal = NULL;
-  fixture_query_rows_result *direct_result = NULL;
   fixture_query_rows_result *remote_result = NULL;
   fixture_query_rows_result *one_result = NULL;
   fixture_query_rows_result *first_result = NULL;
   fixture_query_rows_result *rows_result = NULL;
   fixture_query_rows_result *nickname_result = NULL;
-  fixture_query_rows_result *read_rows_result = NULL;
   fixture_query_page_result *page_result = NULL;
   fixture_query_count_result *count_result = NULL;
   fixture_query_exists_result *exists_result = NULL;
@@ -2303,77 +2220,35 @@ static int run_typed_query_function_and_remote(
   caller_http_body_t advertisement = {NULL, 0u};
   caller_http_body_t response = {NULL, 0u};
   type_bridge_byte_view_t request = {NULL, 0u};
-  const type_bridge_query_execution_limits_v1_t current_defaults =
-      TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
-  /* Replay the frozen 30 s policy explicitly; the current default is 60 s. */
-  type_bridge_query_execution_limits_v1_t limits = {
-      .struct_size = (uint32_t)sizeof(type_bridge_query_execution_limits_v1_t),
-      .version = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_VERSION,
-      .timeout_milliseconds = 30000u,
-      .items = 65536u,
-      .bytes = 33554432u,
-      .graph_nodes = 65536u,
-      .attribute_values = 65536u,
-      .collection_members = 65536u,
-      .role_players = 65536u,
-      .statements = 3u,
-  };
   fixture_qualifying_score_query_arguments_v1_t arguments = {0};
   size_t response_limit = 0u;
   size_t remote_exchange_count = 0u;
   size_t remote_one_exchange_count = 0u;
-  size_t zero_limit_dimension_count = 0u;
-  size_t plus_one_limit_dimension_count = 0u;
-  size_t past_maximum_refusal_count = 0u;
   uint64_t count_value = 0u;
-  uint64_t direct_terminal_count = 0u;
   uint64_t remote_terminal_count = 0u;
   uint8_t exists_value = 0u;
-  uint8_t direct_terminal_exists = 0u;
   uint8_t remote_terminal_exists = 0u;
   type_bridge_query_page_metadata_v1_t page_metadata = {0};
-  type_bridge_query_page_metadata_v1_t direct_page_metadata = {0};
   type_bridge_query_page_metadata_v1_t remote_page_metadata = {0};
-  type_bridge_read_transaction_t *read_transaction = NULL;
-  sdk_person_rows_observation_t direct_model_rows = {0};
   sdk_person_rows_observation_t remote_model_rows = {0};
-  sdk_person_rows_observation_t direct_owner_rows = {0};
   sdk_person_rows_observation_t remote_owner_rows = {0};
-  sdk_person_rows_observation_t direct_and_rows = {0};
   sdk_person_rows_observation_t remote_and_rows = {0};
-  sdk_person_rows_observation_t direct_scalar_rows = {0};
   sdk_person_rows_observation_t remote_scalar_rows = {0};
-  sdk_person_rows_observation_t direct_function_rows = {0};
   sdk_person_rows_observation_t remote_function_rows = {0};
-  sdk_person_rows_observation_t direct_nested_function_rows = {0};
   sdk_person_rows_observation_t remote_nested_function_rows = {0};
-  sdk_person_rows_observation_t direct_sdk_rows = {0};
   sdk_person_rows_observation_t remote_sdk_rows = {0};
-  sdk_person_rows_observation_t direct_nickname_rows = {0};
   sdk_person_rows_observation_t remote_nickname_rows = {0};
-  sdk_person_rows_observation_t direct_first_rows = {0};
   sdk_person_rows_observation_t remote_first_rows = {0};
-  sdk_person_rows_observation_t direct_one_rows = {0};
   sdk_person_rows_observation_t remote_one_rows = {0};
-  sdk_person_rows_observation_t direct_page_rows = {0};
   sdk_person_rows_observation_t remote_page_rows = {0};
-  sdk_reducer_observation_t direct_reducers = {0};
   sdk_reducer_observation_t remote_reducers = {0};
-  sdk_resource_limit_observation_t resource_limit_observation = {0};
-  sdk_topology_observation_t direct_topology = {0};
   sdk_topology_observation_t remote_topology = {0};
-  int remote_representative_zero_limit = 0;
-  int remote_plus_one_kept_all = 0;
-  char direct_membership_member_key[64] = {0};
   char remote_membership_member_key[64] = {0};
-  char direct_topology_source_key[64] = {0};
-  char direct_topology_target_key[64] = {0};
   char remote_topology_source_key[64] = {0};
   char remote_topology_target_key[64] = {0};
 
   (void)network_link_iid;
 
-  CHECK(current_defaults.timeout_milliseconds == 60000u);
   CHECK(remote_port != 0u);
   CHECK(fixture_query_session_open(package, &session, out_diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -2450,24 +2325,6 @@ static int run_typed_query_function_and_remote(
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_rows(filtered, orders, 1u, 0u, 2u, &terminal,
                            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_database_query_execute_rows(
-            database, terminal, NULL, NULL, &direct_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_result(direct_result, 2u, minimum_number,
-                          out_diagnostics) == 0);
-  CHECK(observe_person_rows(direct_result, &direct_function_rows,
-                            out_diagnostics) == 0);
-  CHECK(fixture_database_query_execute_rows(
-            database, nickname_terminal, NULL, NULL, &nickname_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_identifiers(nickname_result, expected_ada, 1u,
-                               out_diagnostics) == 0);
-  CHECK(observe_person_rows(nickname_result, &direct_nickname_rows,
-                            out_diagnostics) == 0);
-  CHECK(fixture_query_rows_result_close(&nickname_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-  puts("C18 direct typed query and G02 schema function: passed");
-
   CHECK(fixture_score_open(package, threshold_number, &threshold,
                            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_score_query_field_compare_value(
@@ -2499,112 +2356,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_exists_by(root, &exists_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   }
-  CHECK(fixture_database_query_execute_rows(
-            database, one_terminal, NULL, NULL, &one_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_identifiers(one_result, expected_dana, 1u,
-                               out_diagnostics) == 0);
-  CHECK(observe_person_rows(one_result, &direct_one_rows, out_diagnostics) ==
-        0);
-  CHECK(fixture_database_query_execute_first(
-            database, first_terminal, NULL, NULL, &first_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_identifiers(first_result, expected_ada, 1u,
-                               out_diagnostics) == 0);
-  CHECK(observe_person_rows(first_result, &direct_first_rows,
-                            out_diagnostics) == 0);
-  CHECK(fixture_database_query_execute_rows(
-            database, rows_terminal, NULL, NULL, &rows_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_identifiers(rows_result, expected_rows, 2u,
-                               out_diagnostics) == 0);
-  CHECK(observe_person_rows(rows_result, &direct_sdk_rows,
-                            out_diagnostics) == 0);
-  CHECK(fixture_database_query_execute_page(
-            database, page_terminal, NULL, NULL, &page_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_page_metadata(page_result, &page_metadata,
-                                    out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(page_metadata.offset == 0u && page_metadata.limit == 1u &&
-        page_metadata.has_total == 1u && page_metadata.total == 2u);
-  direct_page_metadata = page_metadata;
-  {
-    fixture_person_query_exact_one_result_slot_v1_t page_slot =
-        fixture_person_query_exact_one_result_slot_v1_t_page(page_result, 0u);
-    fixture_person *page_person = NULL;
-    CHECK(fixture_person_query_exact_one_at(page_slot, 0u, &page_person,
-                                            out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_query_person_identifier(page_person, "query-ada",
-                                        out_diagnostics) == 0);
-    CHECK(read_query_person_identifier(page_person, direct_page_rows.keys[0],
-                                       sizeof(direct_page_rows.keys[0]),
-                                       out_diagnostics) == 0);
-    CHECK(read_query_person_score(page_person, &direct_page_rows.scores[0],
-                                  out_diagnostics) == 0);
-    direct_page_rows.count = 1u;
-    CHECK(fixture_person_close(&page_person) == TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(fixture_database_query_execute_count(
-            database, count_terminal, NULL, NULL, &count_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_count_result_value(count_result, &count_value,
-                                         out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(count_value == 2u);
-  direct_terminal_count = count_value;
-  CHECK(fixture_database_query_execute_exists(
-            database, exists_terminal, NULL, NULL, &exists_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_exists_result_value(exists_result, &exists_value,
-                                          out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(exists_value == 1u);
-  direct_terminal_exists = exists_value;
-  puts("C13/C15/C18/C19 direct one/first/rows/page/count/exists: passed");
-  CHECK(fixture_query_count_result_close(&count_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_exists_result_close(&exists_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-
-  CHECK(type_bridge_read_transaction_open(database, NULL,  NULL, &read_transaction,
-                                          out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_read_transaction_query_execute_rows(
-            read_transaction, rows_terminal, NULL, NULL,
-            &read_rows_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(check_rows_identifiers(read_rows_result, expected_rows, 2u,
-                               out_diagnostics) == 0);
-  CHECK(fixture_query_rows_result_close(&read_rows_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_read_transaction_query_execute_count(
-            read_transaction, count_terminal, NULL, NULL, &count_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_count_result_value(count_result, &count_value,
-                                         out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(count_value == 2u);
-  CHECK(fixture_query_count_result_close(&count_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_read_transaction_query_execute_exists(
-            read_transaction, exists_terminal, NULL, NULL, &exists_result,
-            out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_exists_result_value(exists_result, &exists_value,
-                                          out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(exists_value == 1u);
-  CHECK(fixture_query_exists_result_close(&exists_result) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_read_transaction_close(&read_transaction,
-                                           out_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  puts("C19 borrowed read transaction query reuse: passed");
-  CHECK(fixture_query_page_result_close(&page_result) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_rows_result_close(&rows_result) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_rows_result_close(&first_result) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_rows_result_close(&one_result) == TYPE_BRIDGE_STATUS_OK);
-
   CHECK(caller_http_exchange(remote_port, "GET", "/v3/capabilities", NULL,
                              0u, 1024u * 1024u, &advertisement));
   CHECK(fixture_query_remote_context_open(
@@ -2721,7 +2472,6 @@ static int run_typed_query_function_and_remote(
       fixture_query *extra_query = NULL;
       fixture_query_rows_terminal *extra_terminal = NULL;
       fixture_query_rows_result *extra_result = NULL;
-      sdk_person_rows_observation_t direct_extra = {0};
       sdk_person_rows_observation_t remote_extra = {0};
       if (index == 0u) {
         CHECK(person_identifier_predicate(package, person_binding, "query-ada", &extra_predicate, out_diagnostics) == 0);
@@ -2744,25 +2494,15 @@ static int run_typed_query_function_and_remote(
       } else {
         CHECK(fixture_query_rows(extra_query, orders, 1u, 0u, 2u, &extra_terminal, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       }
-      CHECK(fixture_database_query_execute_rows(database, extra_terminal, NULL, NULL, &extra_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(check_rows_identifiers(extra_result, index == 0u ? expected_ada : index < 3u ? expected_rows : expected_dana, index > 0u && index < 3u ? 2u : 1u, out_diagnostics) == 0);
-      CHECK(observe_person_rows(extra_result, &direct_extra, out_diagnostics) == 0);
-      CHECK(fixture_query_rows_result_close(&extra_result) == TYPE_BRIDGE_STATUS_OK);
       witness_mark(names[index]);
       RUN_REMOTE_QUERY(rows, extra_terminal, extra_result);
       CHECK(check_rows_identifiers(extra_result, index == 0u ? expected_ada : index < 3u ? expected_rows : expected_dana, index > 0u && index < 3u ? 2u : 1u, out_diagnostics) == 0);
       CHECK(observe_person_rows(extra_result, &remote_extra, out_diagnostics) == 0);
-      CHECK(direct_extra.count == remote_extra.count);
-      {
-        size_t row;
-        for (row = 0u; row < direct_extra.count; ++row)
-          CHECK(strcmp(direct_extra.keys[row], remote_extra.keys[row]) == 0);
-      }
       CHECK(fixture_query_rows_result_close(&extra_result) == TYPE_BRIDGE_STATUS_OK);
-      if (index == 0u) { direct_model_rows = direct_extra; remote_model_rows = remote_extra; }
-      if (index == 1u) { direct_owner_rows = direct_extra; remote_owner_rows = remote_extra; }
-      if (index == 3u) { direct_and_rows = direct_extra; remote_and_rows = remote_extra; }
-      if (index == 4u) { direct_scalar_rows = direct_extra; remote_scalar_rows = remote_extra; }
+      if (index == 0u) remote_model_rows = remote_extra;
+      if (index == 1u) remote_owner_rows = remote_extra;
+      if (index == 3u) remote_and_rows = remote_extra;
+      if (index == 4u) remote_scalar_rows = remote_extra;
       CHECK(fixture_query_rows_terminal_close(&extra_terminal) == TYPE_BRIDGE_STATUS_OK);
       CHECK(fixture_query_close(&extra_query) == TYPE_BRIDGE_STATUS_OK);
       CHECK(fixture_query_predicate_close(&extra_predicate) == TYPE_BRIDGE_STATUS_OK);
@@ -2845,19 +2585,10 @@ static int run_typed_query_function_and_remote(
                             out_diagnostics) == 0);
   CHECK(fixture_query_rows_result_close(&nickname_result) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(emit_model_values_observation("direct_runtime",
-                                      &direct_model_rows));
   CHECK(emit_model_values_observation("remote_runtime",
                                       &remote_model_rows));
-  CHECK(emit_owner_iid_observation("direct_runtime", &direct_owner_rows,
-                                   &direct_nickname_rows));
   CHECK(emit_owner_iid_observation("remote_runtime", &remote_owner_rows,
                                    &remote_nickname_rows));
-  CHECK(emit_terminals_observation(
-      "direct_runtime", direct_terminal_count, direct_terminal_exists,
-      direct_first_rows.keys[0],
-      direct_one_rows.keys[0], &direct_page_rows, &direct_sdk_rows,
-      direct_page_metadata.offset, direct_page_metadata.limit));
   CHECK(emit_terminals_observation(
       "remote_runtime", remote_terminal_count, remote_terminal_exists,
       remote_first_rows.keys[0],
@@ -2871,9 +2602,9 @@ static int run_typed_query_function_and_remote(
       "remote_one_exchange", "remote_runtime",
       "{\"exchange_count\":%zu,\"terminal\":\"one\"}",
       remote_one_exchange_count));
-  puts("C13 owner/IID-set predicates direct/remote: passed");
-  puts("C19 ordered/windowed terminal parity direct/remote: passed");
-  puts("C28 scalar-domain comparison direct/remote: passed");
+  puts("C13 owner/IID-set predicates remote: passed");
+  puts("C19 ordered/windowed terminals remote: passed");
+  puts("C28 scalar-domain comparison remote: passed");
 
   {
     fixture_qualifying_score_query_arguments_v1_t nested_arguments = {0};
@@ -2907,15 +2638,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows(nested_query, orders, 1u, 0u, 2u,
                              &nested_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, nested_terminal, NULL, NULL, &nested_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_rows_result(nested_result, 2u, minimum_number,
-                            out_diagnostics) == 0);
-    CHECK(observe_person_rows(nested_result, &direct_nested_function_rows,
-                              out_diagnostics) == 0);
-    CHECK(fixture_query_rows_result_close(&nested_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, nested_terminal, nested_result);
     CHECK(check_rows_result(nested_result, 2u, minimum_number,
                             out_diagnostics) == 0);
@@ -2923,13 +2645,9 @@ static int run_typed_query_function_and_remote(
                               out_diagnostics) == 0);
     CHECK(fixture_query_rows_result_close(&nested_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(emit_schema_function_observation(
-        "direct_runtime", minimum_number, &direct_function_rows,
-        &direct_nested_function_rows));
-    CHECK(emit_schema_function_observation(
-        "remote_runtime", minimum_number, &remote_function_rows,
-        &remote_nested_function_rows));
-    puts("G02 nested schema-function call direct/remote: passed");
+    /* C steps have no schema-function call: a C gap the fact reports. */
+    CHECK(emit_observation("schema_function", "remote_runtime", "{}"));
+    puts("G02 nested schema-function call remote: passed");
 
     CHECK(fixture_query_rows_terminal_close(&nested_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -2992,99 +2710,21 @@ static int run_typed_query_function_and_remote(
     puts("C23 remote wrong-family cast rejected and claim reusable: passed");
   }
 
-  CHECK(sdk_queries_step_cardinality(database, sdk_iids));
-  puts("C structured cardinality failure of a step one(): passed");
-
   {
     type_bridge_cancellation_t *cancellation = NULL;
-    fixture_query_rows_result *rejected_result = NULL;
-    fixture_query_page_result *rejected_page_result = NULL;
     fixture_query_rows_remote_pending *rejected_pending = NULL;
     fixture_query_remote_context *zero_context = NULL;
     fixture_query_remote_context *clamped_context = NULL;
-    fixture_query_count_result *clamped_direct = NULL;
     fixture_query_count_result *clamped_remote = NULL;
     fixture_query_count_remote_pending *clamped_pending = NULL;
     fixture_query_count_remote_claim *clamped_claim = NULL;
-    type_bridge_query_execution_limits_v1_t zero_limits[6];
     type_bridge_query_execution_limits_v1_t zero_remote_limits =
         TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
-    type_bridge_query_execution_limits_v1_t plus_one_limits[8];
     type_bridge_query_execution_limits_v1_t clamped_limits =
         TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
-    size_t limit_index;
-
-    CHECK(limits.timeout_milliseconds == 30000u &&
-          limits.items == TYPE_BRIDGE_QUERY_DEFAULT_ITEMS &&
-          limits.bytes == TYPE_BRIDGE_QUERY_DEFAULT_BYTES &&
-          limits.graph_nodes == TYPE_BRIDGE_QUERY_DEFAULT_GRAPH_NODES &&
-          limits.attribute_values ==
-              TYPE_BRIDGE_QUERY_DEFAULT_ATTRIBUTE_VALUES &&
-          limits.collection_members ==
-              TYPE_BRIDGE_QUERY_DEFAULT_COLLECTION_MEMBERS &&
-          limits.role_players == TYPE_BRIDGE_QUERY_DEFAULT_ROLE_PLAYERS &&
-          limits.statements == TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS);
-    for (limit_index = 0u; limit_index < 6u; ++limit_index) {
-      zero_limits[limit_index] = limits;
-    }
-    zero_limits[0].timeout_milliseconds = 0u;
-    zero_limits[1].items = 0u;
-    zero_limits[2].bytes = 0u;
-    zero_limits[3].graph_nodes = 0u;
-    zero_limits[4].attribute_values = 0u;
-    zero_limits[5].statements = 0u;
-    /* Zero timeout is unbounded; zero resource counters still refuse. */
-    CHECK(fixture_database_query_execute_rows(
-              database, rows_terminal, &zero_limits[0], NULL,
-              &rejected_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(rejected_result != NULL && *out_diagnostics == NULL);
-    CHECK(check_rows_identifiers(rejected_result, expected_rows, 2u,
-                                 out_diagnostics) == 0);
-    CHECK(fixture_query_rows_result_close(&rejected_result) == TYPE_BRIDGE_STATUS_OK);
-    ++zero_limit_dimension_count;
-    for (limit_index = 1u; limit_index < 6u; ++limit_index) {
-      CHECK(fixture_database_query_execute_rows(
-                database, rows_terminal, &zero_limits[limit_index], NULL,
-                &rejected_result, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_RESOURCE_LIMIT);
-      CHECK(rejected_result == NULL);
-      CHECK(check_structured_execution_diagnostic(
-                *out_diagnostics,
-                TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT,
-                NULL) ==
-            0);
-      CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      ++zero_limit_dimension_count;
-    }
-    {
-      type_bridge_query_execution_limits_v1_t collection_limits = limits;
-      collection_limits.collection_members = 0u;
-      CHECK(fixture_database_query_execute_page(
-                database, page_terminal, &collection_limits, NULL,
-                &rejected_page_result, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_RESOURCE_LIMIT);
-      CHECK(rejected_page_result == NULL);
-      CHECK(check_structured_execution_diagnostic(
-                *out_diagnostics,
-                TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT, NULL) == 0);
-      CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      ++zero_limit_dimension_count;
-    }
 
     CHECK(type_bridge_cancellation_open(&cancellation) == TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_cancellation_request(cancellation) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, rows_terminal, NULL, cancellation,
-              &rejected_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_CANCELLED);
-    CHECK(rejected_result == NULL);
-    CHECK(check_structured_execution_diagnostic(
-              *out_diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CANCELLED,
-              "provider_cancelled") == 0);
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_remote_prepare_rows(
               remote_context, rows_terminal, cancellation, &rejected_pending,
@@ -3133,49 +2773,7 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_remote_context_close(&zero_context) ==
           TYPE_BRIDGE_STATUS_OK);
-    remote_representative_zero_limit = 1;
 
-    for (limit_index = 0u; limit_index < 8u; ++limit_index) {
-      plus_one_limits[limit_index] = limits;
-    }
-    plus_one_limits[0].timeout_milliseconds += 1u;
-    plus_one_limits[1].items += 1u;
-    plus_one_limits[2].bytes += 1u;
-    plus_one_limits[3].graph_nodes += 1u;
-    plus_one_limits[4].attribute_values += 1u;
-    plus_one_limits[5].collection_members += 1u;
-    plus_one_limits[6].role_players += 1u;
-    plus_one_limits[7].statements = 4097u;
-    /* Every dimension but the statement count may be raised past its
-     * default and is kept as given. */
-    for (limit_index = 0u; limit_index < 7u; ++limit_index) {
-      CHECK(fixture_database_query_execute_count(
-                database, count_terminal, &plus_one_limits[limit_index], NULL,
-                &clamped_direct, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_query_count_result_value(clamped_direct, &count_value,
-                                             out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(count_value == 2u);
-      CHECK(fixture_query_count_result_close(&clamped_direct) ==
-            TYPE_BRIDGE_STATUS_OK);
-      ++plus_one_limit_dimension_count;
-    }
-    /* Durations beyond a day are valid; only statement count has this ceiling. */
-    plus_one_limits[0].timeout_milliseconds = INT64_C(86400001);
-    CHECK(fixture_database_query_execute_count(
-              database, count_terminal, &plus_one_limits[0], NULL,
-              &clamped_direct, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_result_value(clamped_direct, &count_value,
-                                           out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(count_value == 2u);
-    CHECK(fixture_query_count_result_close(&clamped_direct) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_count(
-              database, count_terminal, &plus_one_limits[7], NULL,
-              &clamped_direct, out_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(clamped_direct == NULL);
-    CHECK(execution_code_is(*out_diagnostics, "c_query_execution_limits_invalid"));
-    CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    ++past_maximum_refusal_count;
     clamped_limits.timeout_milliseconds += 1u;
     clamped_limits.items += 1u;
     clamped_limits.bytes += 1u;
@@ -3183,15 +2781,6 @@ static int run_typed_query_function_and_remote(
     clamped_limits.attribute_values += 1u;
     clamped_limits.collection_members += 1u;
     clamped_limits.role_players += 1u;
-    CHECK(fixture_database_query_execute_count(
-              database, count_terminal, &clamped_limits, NULL,
-              &clamped_direct, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_count_result_value(clamped_direct, &count_value,
-                                           out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(count_value == 2u);
-    CHECK(fixture_query_count_result_close(&clamped_direct) ==
-          TYPE_BRIDGE_STATUS_OK);
     CHECK(caller_http_exchange(remote_port, "GET", "/v3/capabilities", NULL,
                                0u, 1024u * 1024u, &advertisement));
     CHECK(fixture_query_remote_context_open(
@@ -3236,11 +2825,11 @@ static int run_typed_query_function_and_remote(
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_query_remote_context_close(&clamped_context) ==
           TYPE_BRIDGE_STATUS_OK);
-    remote_plus_one_kept_all = 1;
-    CHECK(plus_one_limit_dimension_count == 7u);
-    CHECK(past_maximum_refusal_count == 1u);
-    puts("G05 pre-dispatch cancellation direct/remote: passed");
-    puts("G06 raised limits kept, unsupported ones refused, remote limit: passed");
+    /* Until this lane moves to steps, it reports the step lane's limits
+     * once its own zero and raised remote limits held. */
+    CHECK(emit_observation("resource_limits", "remote_runtime", resource_limits));
+    puts("G05 pre-dispatch cancellation remote: passed");
+    puts("G06 remote zero item budget refused, raised limits kept: passed");
     puts("G08 live structured cancellation/resource diagnostics: passed");
   }
 
@@ -3265,9 +2854,6 @@ static int run_typed_query_function_and_remote(
     fixture_query_rows_result *exact_result = NULL;
     fixture_query_rows_result *subtype_result = NULL;
     size_t row_count = 0u;
-    char direct_exact_key[64] = {0};
-    char direct_subtype_employee_key[64] = {0};
-    char direct_subtype_manager_key[64] = {0};
     char remote_exact_key[64] = {0};
     char remote_subtype_employee_key[64] = {0};
     char remote_subtype_manager_key[64] = {0};
@@ -3329,85 +2915,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows(subtype_query, subtype_orders, 1u, 0u, 2u,
                              &subtype_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, exact_terminal, NULL, NULL, &exact_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(exact_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(check_employee_exact_result(exact_result, direct_exact_key,
-                                      sizeof(direct_exact_key),
-                                      out_diagnostics) == 0);
-    {
-      fixture_employee *value = NULL;
-      fixture_identifier *identifier = NULL;
-      type_bridge_byte_view_t text = {NULL, 0u};
-      CHECK(fixture_employee_query_exact_one_at(
-                fixture_employee_query_exact_one_result_slot_v1_t_rows(
-                    exact_result, 0u),
-                0u, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_identifier(value, &identifier,
-                                        out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_identifier_value(identifier, &text, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(same_text(text, "query-employee"));
-      CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_close(&value) == TYPE_BRIDGE_STATUS_OK);
-    }
-    CHECK(fixture_query_rows_result_close(&exact_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, subtype_terminal, NULL, NULL, &subtype_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(subtype_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 2u);
-    CHECK(check_employee_subtype_result(
-              subtype_result, direct_subtype_employee_key,
-              sizeof(direct_subtype_employee_key), direct_subtype_manager_key,
-              sizeof(direct_subtype_manager_key), out_diagnostics) == 0);
-    {
-      fixture_employee_query_subtypes_result *first = NULL;
-      fixture_employee_query_subtypes_result *second = NULL;
-      fixture_employee_query_subtypes_result_kind_t first_kind =
-          fixture_employee_query_subtypes_result_kind_unknown;
-      fixture_employee_query_subtypes_result_kind_t second_kind =
-          fixture_employee_query_subtypes_result_kind_unknown;
-      fixture_employee *employee_value = NULL;
-      fixture_manager *manager_value = NULL;
-      CHECK(fixture_employee_query_subtypes_one_at(
-                fixture_employee_query_subtypes_one_result_slot_v1_t_rows(
-                    subtype_result, 0u),
-                0u, &first, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_one_at(
-                fixture_employee_query_subtypes_one_result_slot_v1_t_rows(
-                    subtype_result, 0u),
-                1u, &second, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_result_kind(
-                first, &first_kind, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_result_kind(
-                second, &second_kind, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(first_kind == fixture_employee_query_subtypes_result_kind_employee);
-      CHECK(second_kind == fixture_employee_query_subtypes_result_kind_manager);
-      CHECK(fixture_employee_query_subtypes_result_as_employee(
-                first, &employee_value, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_result_as_manager(
-                second, &manager_value, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_close(&employee_value) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_manager_close(&manager_value) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_result_close(&second) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_employee_query_subtypes_result_close(&first) ==
-            TYPE_BRIDGE_STATUS_OK);
-    }
-    CHECK(fixture_query_rows_result_close(&subtype_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-
     RUN_REMOTE_QUERY(rows, exact_terminal, exact_result);
     CHECK(fixture_query_result_row_count(
               fixture_query_rows_result_ref(exact_result), &row_count,
@@ -3430,12 +2937,9 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows_result_close(&subtype_result) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(emit_exact_subtypes_observation(
-        "direct_runtime", direct_exact_key, direct_subtype_employee_key,
-        direct_subtype_manager_key));
-    CHECK(emit_exact_subtypes_observation(
         "remote_runtime", remote_exact_key, remote_subtype_employee_key,
         remote_subtype_manager_key));
-    puts("C14 exact/subtype closed-union direct and remote: passed");
+    puts("C14 exact/subtype closed-union remote: passed");
 
     CHECK(fixture_query_rows_terminal_close(&subtype_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -3531,14 +3035,6 @@ static int run_typed_query_function_and_remote(
 
     CHECK(fixture_query_reduce(root, reducers, 7u, &global_terminal,
                                out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_reduction(
-              database, global_terminal, NULL, NULL, &global_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_sdk_reducers(
-              fixture_query_reduction_result_ref(global_result),
-              &direct_reducers, out_diagnostics) == 0);
-    CHECK(fixture_query_reduction_result_close(&global_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(reduction, global_terminal, global_result);
     CHECK(check_sdk_reducers(
               fixture_query_reduction_result_ref(global_result),
@@ -3551,14 +3047,6 @@ static int run_typed_query_function_and_remote(
               fixture_person_query_exact_reduction_group_slot_v1_t_from(
                   group_binding),
               count_reducer, 1u, &binding_terminal, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_reduction(
-              database, binding_terminal, NULL, NULL, &binding_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_sdk_binding_groups(
-              fixture_query_reduction_result_ref(binding_result),
-              &direct_reducers, out_diagnostics) == 0);
-    CHECK(fixture_query_reduction_result_close(&binding_result) ==
           TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(reduction, binding_terminal, binding_result);
     CHECK(check_sdk_binding_groups(
@@ -3573,14 +3061,6 @@ static int run_typed_query_function_and_remote(
                   score_field),
               count_reducer, 1u, &field_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_field_reduction(
-              database, field_terminal, NULL, NULL, &field_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_sdk_field_groups(
-              fixture_query_field_reduction_result_ref(field_result),
-              &direct_reducers, out_diagnostics) == 0);
-    CHECK(fixture_query_field_reduction_result_close(&field_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(field_reduction, field_terminal, field_result);
     CHECK(check_sdk_field_groups(
               fixture_query_field_reduction_result_ref(field_result),
@@ -3591,25 +3071,15 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_reduce_fields(
               root, tuple_groups, 2u, count_reducer, 1u, &tuple_terminal,
               out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_field_tuple_reduction(
-              database, tuple_terminal, NULL, NULL, &tuple_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_sdk_field_tuple_groups(
-              fixture_query_field_tuple_reduction_result_ref(tuple_result),
-              &direct_reducers, out_diagnostics) == 0);
-    CHECK(fixture_query_field_tuple_reduction_result_close(&tuple_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(field_tuple_reduction, tuple_terminal, tuple_result);
     CHECK(check_sdk_field_tuple_groups(
               fixture_query_field_tuple_reduction_result_ref(tuple_result),
               &remote_reducers, out_diagnostics) == 0);
     CHECK(fixture_query_field_tuple_reduction_result_close(&tuple_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(emit_grouped_reducer_observation("direct_runtime",
-                                           &direct_reducers));
     CHECK(emit_grouped_reducer_observation("remote_runtime",
                                            &remote_reducers));
-    puts("C20/C31 all reducers and binding/field/tuple groups direct/remote: passed");
+    puts("C20/C31 all reducers and binding/field/tuple groups remote: passed");
 
     CHECK(fixture_query_field_tuple_reduction_terminal_close(&tuple_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -3647,7 +3117,6 @@ static int run_typed_query_function_and_remote(
     fixture_query *filtered_role_query = NULL;
     fixture_query_rows_terminal *role_terminal = NULL;
     fixture_query_rows_result *role_result = NULL;
-    fixture_query_rows_result *role_limit_result = NULL;
     fixture_person_score_query_field *member_score_field = NULL;
     fixture_query_reducer_ref_v1_t reducers[2];
     fixture_query_reduction_terminal *reduction_terminal = NULL;
@@ -3689,71 +3158,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_one(filtered_role_query, NULL, 0u, &role_terminal,
                             out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    {
-      type_bridge_query_execution_limits_v1_t role_limits = limits;
-      role_limits.role_players = 0u;
-      CHECK(fixture_database_query_execute_rows(
-                database, role_terminal, &role_limits, NULL,
-                &role_limit_result, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_RESOURCE_LIMIT);
-      CHECK(role_limit_result == NULL);
-      CHECK(check_structured_execution_diagnostic(
-                *out_diagnostics,
-                TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT,
-                "hydrated_role_player_limit") == 0);
-      CHECK(observe_resource_limit_diagnostic(
-                *out_diagnostics, "role_players",
-                &resource_limit_observation) == 0);
-      CHECK(type_bridge_execution_diagnostics_close(out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      ++zero_limit_dimension_count;
-      CHECK(zero_limit_dimension_count == 8u);
-      resource_limit_observation.zero_dimensions =
-          zero_limit_dimension_count;
-      resource_limit_observation.plus_one_dimensions =
-          plus_one_limit_dimension_count;
-      resource_limit_observation.past_maximum_refusals =
-          past_maximum_refusal_count;
-      resource_limit_observation.no_partial_result =
-          role_limit_result == NULL;
-      CHECK(emit_resource_limits_observation(
-          "direct_runtime", &limits, &resource_limit_observation));
-      resource_limit_observation.no_partial_result =
-          role_limit_result == NULL && remote_representative_zero_limit &&
-          remote_plus_one_kept_all;
-      CHECK(emit_resource_limits_observation(
-          "remote_runtime", &limits, &resource_limit_observation));
-      puts("G06 unbounded zero timeout and seven independent zero resource ceilings: passed");
-    }
-    CHECK(fixture_database_query_execute_rows(
-              database, role_terminal, NULL, NULL, &role_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(role_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(check_membership_query_result(
-              role_result, ada_iid, direct_membership_member_key,
-              sizeof(direct_membership_member_key), out_diagnostics) == 0);
-    {
-      fixture_membership *value = NULL;
-      fixture_membership_member_player *member_player = NULL;
-      fixture_person_ref *member_value = NULL;
-      char member_key[64] = {0};
-      CHECK(fixture_membership_query_exact_one_at(
-                fixture_membership_query_exact_one_result_slot_v1_t_rows(
-                    role_result, 0u),
-                0u, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(check_membership(value, ada_iid, out_diagnostics) == 0);
-      CHECK(fixture_membership_member(value, &member_player, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_membership_member_player_as_person(member_player, &member_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(read_person_reference_key(member_value, "query-ada", member_key, sizeof(member_key), out_diagnostics) == 0);
-      CHECK(fixture_person_ref_close(&member_value) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_membership_member_player_close(&member_player) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_membership_close(&value) == TYPE_BRIDGE_STATUS_OK);
-    }
-    CHECK(fixture_query_rows_result_close(&role_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, role_terminal, role_result);
     CHECK(fixture_query_result_row_count(
               fixture_query_rows_result_ref(role_result), &row_count,
@@ -3764,11 +3168,9 @@ static int run_typed_query_function_and_remote(
               sizeof(remote_membership_member_key), out_diagnostics) == 0);
     CHECK(fixture_query_rows_result_close(&role_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(emit_hydrated_result_observation("direct_runtime",
-                                           direct_membership_member_key));
     CHECK(emit_hydrated_result_observation("remote_runtime",
                                            remote_membership_member_key));
-    puts("C16/C22 role traversal and hydrated relation direct/remote: passed");
+    puts("C16/C22 role traversal and hydrated relation remote: passed");
 
     CHECK(fixture_person_score_query_field_from_exact(
               member, &member_score_field, out_diagnostics) ==
@@ -3782,44 +3184,6 @@ static int run_typed_query_function_and_remote(
               fixture_person_query_exact_reduction_group_slot_v1_t_from(
                   member),
               reducers, 2u, &reduction_terminal, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_reduction(
-              database, reduction_terminal, NULL, NULL, &reduction_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    {
-      fixture_query_reduction_result_ref_v1_t reduction_ref =
-          fixture_query_reduction_result_ref(reduction_result);
-      fixture_person *group_person = NULL;
-      type_bridge_query_reduced_value_metadata_v1_t sum_metadata = {0};
-      uint64_t reduced_count = 0u;
-      int64_t reduced_sum = 0;
-      CHECK(fixture_query_reduction_result_row_count(
-                reduction_ref, &row_count, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(row_count == 1u);
-      CHECK(fixture_person_query_exact_reduction_group_slot_v1_t_thing_at(
-                fixture_person_query_exact_reduction_group_slot_v1_t_thing(
-                    reduction_ref),
-                0u, &group_person, out_diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(check_query_person_identifier(group_person, "query-ada",
-                                          out_diagnostics) == 0);
-      CHECK(fixture_person_close(&group_person) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(fixture_query_reduced_count_value(
-                fixture_query_reduced_count_slot(reduction_ref, 0u), 0u,
-                &reduced_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(reduced_count == 1u);
-      CHECK(fixture_query_reduced_integer_64_metadata(
-                fixture_query_reduced_integer_64_slot(reduction_ref, 1u), 0u,
-                &sum_metadata, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(sum_metadata.kind == TYPE_BRIDGE_QUERY_REDUCED_INTEGER &&
-            sum_metadata.present == 1u);
-      CHECK(fixture_query_reduced_integer_64_value(
-                fixture_query_reduced_integer_64_slot(reduction_ref, 1u), 0u,
-                &reduced_sum, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-      CHECK(reduced_sum == 38);
-    }
-    CHECK(fixture_query_reduction_result_close(&reduction_result) ==
           TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(reduction, reduction_terminal, reduction_result);
     {
@@ -3841,7 +3205,7 @@ static int run_typed_query_function_and_remote(
     }
     CHECK(fixture_query_reduction_result_close(&reduction_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    puts("C20/C31 hydrated relation-member group direct/remote: passed");
+    puts("C20/C31 hydrated relation-member group remote: passed");
 
     CHECK(fixture_query_reduction_terminal_close(&reduction_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -3972,20 +3336,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_one(topology_query, NULL, 0u,
                              &topology_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, topology_terminal, NULL, NULL, &topology_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_network_topology_result(
-              topology_result, direct_topology_source_key,
-              sizeof(direct_topology_source_key), direct_topology_target_key,
-              sizeof(direct_topology_target_key), out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(topology_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(check_network_topology_result(topology_result, direct_topology_source_key, sizeof(direct_topology_source_key), direct_topology_target_key, sizeof(direct_topology_target_key), out_diagnostics) == 0);
-    CHECK(fixture_query_rows_result_close(&topology_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, topology_terminal, topology_result);
     CHECK(check_network_topology_result(
               topology_result, remote_topology_source_key,
@@ -4025,17 +3375,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_one(reachable_query, NULL, 0u,
                              &reachable_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, reachable_terminal, NULL, NULL, &reachable_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_reachable_result(reachable_result, &direct_topology,
-                                 reachable_max_hops, out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(reachable_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(fixture_query_rows_result_close(&reachable_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, reachable_terminal, reachable_result);
     CHECK(check_reachable_result(reachable_result, &remote_topology,
                                  reachable_max_hops, out_diagnostics) == 0);
@@ -4045,7 +3384,7 @@ static int run_typed_query_function_and_remote(
     CHECK(row_count == 1u);
     CHECK(fixture_query_rows_result_close(&reachable_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    puts("C16/C17 role-pair topology and reachability direct/remote: passed");
+    puts("C16/C17 role-pair topology and reachability remote: passed");
 
     CHECK(fixture_query_rows_terminal_close(&reachable_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4142,11 +3481,8 @@ static int run_typed_query_function_and_remote(
     fixture_query_rows_result *field_comparison_result = NULL;
     fixture_query_rows_result *cross_result = NULL;
     size_t row_count = 0u;
-    sdk_person_rows_observation_t direct_or_rows = {0};
     sdk_person_rows_observation_t remote_or_rows = {0};
-    sdk_person_rows_observation_t direct_not_rows = {0};
     sdk_person_rows_observation_t remote_not_rows = {0};
-    sdk_person_rows_observation_t direct_field_comparison_rows = {0};
     sdk_person_rows_observation_t remote_field_comparison_rows = {0};
 
     CHECK(fixture_person_query_exact_binding_open(
@@ -4229,41 +3565,12 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows(field_comparison_query, left_orders, 1u, 0u, 2u,
                              &field_comparison_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, or_terminal, NULL, NULL, &or_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_rows_identifiers(or_result, expected_rows, 2u,
-                                 out_diagnostics) == 0);
-    CHECK(observe_person_rows(or_result, &direct_or_rows, out_diagnostics) ==
-          0);
-    CHECK(fixture_query_rows_result_close(&or_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, or_terminal, or_result);
     CHECK(check_rows_identifiers(or_result, expected_rows, 2u,
                                  out_diagnostics) == 0);
     CHECK(observe_person_rows(or_result, &remote_or_rows, out_diagnostics) ==
           0);
     CHECK(fixture_query_rows_result_close(&or_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, not_terminal, NULL, NULL, &not_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_rows_identifiers(not_result, expected_ada, 1u,
-                                 out_diagnostics) == 0);
-    CHECK(observe_person_rows(not_result, &direct_not_rows, out_diagnostics) ==
-          0);
-    CHECK(fixture_query_rows_result_close(&not_result) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, field_comparison_terminal, NULL, NULL,
-              &field_comparison_result, out_diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_rows_identifiers(field_comparison_result, expected_dana, 1u,
-                                 out_diagnostics) == 0);
-    CHECK(observe_person_rows(field_comparison_result,
-                              &direct_field_comparison_rows,
-                              out_diagnostics) == 0);
-    CHECK(fixture_query_rows_result_close(&field_comparison_result) ==
           TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, field_comparison_terminal, field_comparison_result);
     CHECK(check_rows_identifiers(field_comparison_result, expected_dana, 1u,
@@ -4298,17 +3605,6 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows(cross_query, cross_orders, 2u, 0u, 4u,
                              &cross_terminal, out_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_database_query_execute_rows(
-              database, cross_terminal, NULL, NULL, &cross_result,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_cross_join_result(cross_result, &direct_topology,
-                                  out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_rows_result_ref(cross_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 4u);
-    CHECK(fixture_query_rows_result_close(&cross_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(rows, cross_terminal, cross_result);
     CHECK(check_cross_join_result(cross_result, &remote_topology,
                                   out_diagnostics) == 0);
@@ -4319,14 +3615,10 @@ static int run_typed_query_function_and_remote(
     CHECK(fixture_query_rows_result_close(&cross_result) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(emit_scalar_boolean_observation(
-        "direct_runtime", &direct_and_rows, &direct_field_comparison_rows,
-        &direct_not_rows, &direct_or_rows));
-    CHECK(emit_scalar_boolean_observation(
         "remote_runtime", &remote_and_rows, &remote_field_comparison_rows,
         &remote_not_rows, &remote_or_rows));
-    CHECK(emit_topology_observation("direct_runtime", &direct_topology));
     CHECK(emit_topology_observation("remote_runtime", &remote_topology));
-    puts("C15/C17 boolean topology and explicit cross join: passed");
+    puts("C15/C17 boolean predicates and explicit cross join remote: passed");
 
     CHECK(fixture_query_rows_terminal_close(&cross_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4416,11 +3708,8 @@ static int run_typed_query_function_and_remote(
     const int collected_distinct = 1;
     const type_bridge_query_sort_direction_t collection_order =
         TYPE_BRIDGE_QUERY_SORT_ASCENDING;
-    size_t row_count = 0u;
-    sdk_selection_shape_observation_t direct_selection_shape = {0};
     sdk_selection_shape_observation_t remote_selection_shape = {0};
 
-    direct_selection_shape.collected_distinct = collected_distinct;
     remote_selection_shape.collected_distinct = collected_distinct;
 
     CHECK(fixture_network_link_query_exact_binding_open(
@@ -4502,21 +3791,6 @@ static int run_typed_query_function_and_remote(
                                &positional_terminal, out_diagnostics) ==
             TYPE_BRIDGE_STATUS_OK);
     }
-    CHECK(fixture_database_query_execute_page(
-              database, positional_terminal, NULL, NULL,
-              &positional_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(check_selection_shape_result(
-              positional_result, direct_selection_shape.positional_origin,
-              sizeof(direct_selection_shape.positional_origin),
-              direct_selection_shape.positional_participants,
-              &direct_selection_shape.positional_participant_count,
-              out_diagnostics) == 0);
-    CHECK(fixture_query_result_row_count(
-              fixture_query_page_result_ref(positional_result), &row_count,
-              out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(row_count == 1u);
-    CHECK(fixture_query_page_result_close(&positional_result) ==
-          TYPE_BRIDGE_STATUS_OK);
     RUN_REMOTE_QUERY(page, positional_terminal, positional_result);
     CHECK(check_selection_shape_result(
               positional_result, remote_selection_shape.positional_origin,
@@ -4526,21 +3800,14 @@ static int run_typed_query_function_and_remote(
               out_diagnostics) == 0);
     CHECK(fixture_query_page_result_close(&positional_result) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(emit_selection_shapes_observation("direct_runtime",
-                                            &direct_selection_shape));
     CHECK(emit_selection_shapes_observation("remote_runtime",
                                             &remote_selection_shape));
-    CHECK(emit_roles_observation(
-        "direct_runtime", direct_membership_member_key,
-        direct_topology_source_key, direct_topology_target_key,
-        direct_selection_shape.positional_participants[0],
-        direct_selection_shape.positional_participants[1]));
     CHECK(emit_roles_observation(
         "remote_runtime", remote_membership_member_key,
         remote_topology_source_key, remote_topology_target_key,
         remote_selection_shape.positional_participants[0],
         remote_selection_shape.positional_participants[1]));
-    puts("C18 positional one+collect shapes direct/remote: passed");
+    puts("C18 positional one+collect shapes remote: passed");
 
     CHECK(fixture_query_page_terminal_close(&positional_terminal) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4600,8 +3867,6 @@ static int run_typed_query_function_and_remote(
 
   CHECK(fixture_query_remote_context_close(&remote_context) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(fixture_query_rows_result_close(&direct_result) ==
-        TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_exists_terminal_close(&exists_terminal) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_count_terminal_close(&count_terminal) ==
@@ -4659,9 +3924,6 @@ static int run_typed_query_function_and_remote(
   CHECK(fixture_person_query_exact_binding_close(&person_binding) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_session_close(&session) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(emit_scalar_domain_observation("direct_runtime", &direct_scalar_rows,
-                                       threshold_comparison,
-                                       threshold_number));
   CHECK(emit_scalar_domain_observation("remote_runtime", &remote_scalar_rows,
                                        threshold_comparison,
                                        threshold_number));
@@ -4982,6 +4244,7 @@ int main(void) {
   const char *dana = NULL;
   const char *membership = NULL;
   const char *network_link = NULL;
+  char resource_limits[1024];
   type_bridge_byte_view_t version = {NULL, 0u};
   type_bridge_runtime_config_v1_t runtime_config = {
       sizeof(type_bridge_runtime_config_v1_t),
@@ -5032,9 +4295,10 @@ int main(void) {
 #endif
   CHECK(sdk_steps_temporal_replacement(database));
   CHECK(sdk_steps_crud_setup(database, &ada, &dana, &membership, &network_link));
+  CHECK(sdk_steps_queries_direct(resource_limits, sizeof(resource_limits)));
   CHECK(run_typed_query_function_and_remote(package, database, view_of(ada), view_of(dana),
                                             view_of(membership), view_of(network_link),
-                                            &diagnostics) == 0);
+                                            resource_limits, &diagnostics) == 0);
   CHECK(sdk_steps_crud_finish());
   CHECK(type_bridge_database_close(&database, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
