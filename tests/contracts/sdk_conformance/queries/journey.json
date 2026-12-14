@@ -315,12 +315,6 @@
       "reason": "Node steps have no bounded reachability: the generated package exports no reachable, while TypeDB answers a bounded path match."
     },
     {
-      "observation_ref": "topology",
-      "path": "/cross_join_pairs",
-      "bindings": ["rust"],
-      "reason": "Rust step cross rows have no sort: Binding::sort orders one binding by its own fields, while TypeDB sorts the pairs by both variables. The unsorted pairs are measured."
-    },
-    {
       "observation_ref": "selection_shapes",
       "path": "",
       "bindings": ["rust"],

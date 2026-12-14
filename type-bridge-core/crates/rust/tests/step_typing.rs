@@ -102,6 +102,13 @@ fn every_result_type_fits_what_the_core_records() {
     check!(select((&buyer, optional(&lines))) => Vec<(Account, Option<Purchase>)>, "Rows");
     check!(select((&buyer, collect(&lines))) => Vec<(Account, Vec<Purchase>)>, "Rows");
     check!(cross((&Account::all(), &Item::all())).limit(10) => Vec<(Account, Item)>, "Rows");
+    // Cross rows sort by values of both bindings, as TypeQL's `sort $a, $b;`.
+    let (left, right) = (Account::all(), Item::all());
+    check!(
+        cross((&left, &right)).sort((left.balance(), right.item_id().desc())).limit(10)
+            => Vec<(Account, Item)>,
+        "Rows"
+    );
     // An item one purchase away from its buyer, TypeQL's hop chain.
     let (buyers, bought) = (Account::all(), Item::all());
     let hop = reachable(&buyers, &bought, Purchase::BUYER, Purchase::ITEM, 1..=1);

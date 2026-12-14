@@ -1144,19 +1144,20 @@ async fn sdk_queries_observe(
         "max_hops": 1,
     }]);
 
-    // Cross rows have no sort in Rust steps, which the journey records as a
-    // Rust gap. The pairs themselves are what TypeDB answers.
     let (left, right) = (Person::where_(ada_or_dana()), Person::where_(ada_or_dana()));
-    let mut pairs = sdk_queries_read(db, None, cross((&left, &right)))
-        .await
-        .iter()
-        .map(|(a, b)| json!([a.identifier().value(), b.identifier().value()]))
-        .collect::<Vec<_>>();
-    pairs.sort_by_key(Value::to_string);
-    let every_pair = [(&ada_key, &ada_key), (&ada_key, &dana_key), (&dana_key, &ada_key), (&dana_key, &dana_key)]
-        .map(|(a, b)| json!([a, b]));
-    assert_eq!(pairs, every_pair, "queries cross answers every pair");
-    observed.insert("topology".to_owned(), json!({"reachable": reachable_pairs}));
+    let pairs = sdk_queries_read(
+        db,
+        None,
+        cross((&left, &right)).sort((left.identifier(), right.identifier())),
+    )
+    .await
+    .iter()
+    .map(|(a, b)| json!([a.identifier().value(), b.identifier().value()]))
+    .collect::<Vec<_>>();
+    observed.insert(
+        "topology".to_owned(),
+        json!({"reachable": reachable_pairs, "cross_join_pairs": pairs}),
+    );
 
     // Rust cannot collect a relation's players: a role condition belongs to
     // the relation, so the collected participant is joined outside its own

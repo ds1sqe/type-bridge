@@ -1209,6 +1209,77 @@ impl<R, K, S> Rows<R, K, S> {
     }
 }
 
+impl<R, K, S> Rows<R, K, S> {
+    /// Order the rows by `terms`: values of any binding in the plan, such
+    /// as `l.identifier()` and `r.identifier().desc()` for the pairs of
+    /// [`cross`]. The first term sorts first.
+    #[must_use]
+    pub fn sort(self, terms: impl SortTerms<S>) -> Self {
+        let mut fault = self.fault.clone();
+        let terms = terms
+            .__terms()
+            .into_iter()
+            .map(|term| {
+                fault = fault.clone().and(&term.fault);
+                (term.value, term.direction)
+            })
+            .collect();
+        Self::new(self.step.sort(terms), fault)
+    }
+}
+
+/// One sort term of [`Rows::sort`]: a value, ascending, or its
+/// [`Expr::desc`].
+pub struct SortTerm<S> {
+    value: Value,
+    fault: Fault,
+    direction: OrderDirection,
+    marker: PhantomData<fn() -> S>,
+}
+
+impl<D, S> From<Expr<D, S>> for SortTerm<S> {
+    fn from(expr: Expr<D, S>) -> Self {
+        SortTerm {
+            value: expr.value,
+            fault: expr.fault,
+            direction: OrderDirection::Ascending,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<D, S> Expr<D, S> {
+    /// Sort by this value, largest first.
+    #[must_use]
+    pub fn desc(self) -> SortTerm<S> {
+        SortTerm {
+            direction: OrderDirection::Descending,
+            ..self.into()
+        }
+    }
+}
+
+/// Sort terms: one term, or a tuple of up to four, the first sorting first.
+pub trait SortTerms<S> {
+    #[doc(hidden)]
+    fn __terms(self) -> Vec<SortTerm<S>>;
+}
+impl<S, T: Into<SortTerm<S>>> SortTerms<S> for T {
+    fn __terms(self) -> Vec<SortTerm<S>> {
+        vec![self.into()]
+    }
+}
+macro_rules! sort_terms {
+    ($($t:ident $i:tt),+) => {
+        impl<S, $($t: Into<SortTerm<S>>),+> SortTerms<S> for ($($t,)+) {
+            fn __terms(self) -> Vec<SortTerm<S>> { vec![$(self.$i.into()),+] }
+        }
+    };
+}
+sort_terms!(A 0, B 1);
+sort_terms!(A 0, B 1, C 2);
+sort_terms!(A 0, B 1, C 2, D 3);
+
 impl<R, K, S> Clone for Rows<R, K, S> {
     fn clone(&self) -> Self {
         Self::new(self.step.clone(), self.fault.clone())
