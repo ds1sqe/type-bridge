@@ -1969,6 +1969,217 @@ pub(crate) mod tests {
         assert_eq!(fixture.state.query_count(), 0);
     }
 
+    /// An employment with its employee and employer read as three models:
+    /// the root statement and one fetch per model column, four in all.
+    const EMPLOYMENT: &str = r#"format: typebridge.schema/v2
+attributes:
+  identifier: { value: string }
+entities:
+  person:
+    owns:
+      identifier: { key: true }
+  company:
+    owns:
+      identifier: { key: true }
+relations:
+  employment:
+    relates:
+      employee: { card: 1 }
+      employer: { card: 1 }
+plays:
+  person:
+    employment: [employee]
+  company:
+    employment: [employer]
+"#;
+
+    fn employments_with_players(
+        package: &crate::abi::TypeBridgeSchemaPackage,
+    ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
+        let mut b = Box::new(TypeBridgePlanBuilder::new());
+        b.package = Some(Arc::clone(package.state()));
+        let person = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".to_owned()));
+        let company = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("company".to_owned()));
+        let employment = b.register_type(
+            TYPE_BRIDGE_PLAN_THING_RELATION,
+            Some("employment".to_owned()),
+        );
+        let employee = b.register_role(employment, Some("employee".to_owned()));
+        let employer = b.register_role(employment, Some("employer".to_owned()));
+        let (mut worker, mut firm, mut job) = (u32::MAX, u32::MAX, u32::MAX);
+        let mut rows = TypeBridgePlanStep::default();
+        // SAFETY: a live builder and one writable slot per call.
+        unsafe {
+            for (type_id, thing) in [
+                (person, &mut worker),
+                (company, &mut firm),
+                (employment, &mut job),
+            ] {
+                assert_eq!(
+                    type_bridge_plan_step_thing(
+                        &mut *b,
+                        TYPE_BRIDGE_PLAN_STEP_SUBTYPES,
+                        type_id,
+                        thing
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+            }
+            for (role, player) in [(employee, worker), (employer, firm)] {
+                let linked = type_bridge_plan_step_links(&mut *b, job, role, player);
+                assert_eq!(
+                    type_bridge_plan_step_thing_and(&mut *b, job, linked, &mut job),
+                    TypeBridgeStatus::Ok
+                );
+            }
+            let kinds = [TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL; 3];
+            let columns = [job, worker, firm];
+            assert_eq!(
+                type_bridge_plan_step_select(
+                    &mut *b,
+                    kinds.as_ptr(),
+                    columns.as_ptr(),
+                    3,
+                    &mut rows
+                ),
+                TypeBridgeStatus::Ok
+            );
+        }
+        (b, rows)
+    }
+
+    /// The default limits initializer leaves the statement ceiling unset, as
+    /// an omitted one is in the other SDKs: a handle derived with it reads
+    /// an employment with its two players, four statements. An explicit
+    /// ceiling of three refuses that read when it is staged, and zero stays
+    /// a zero ceiling; neither sends anything.
+    #[test]
+    fn the_default_descriptor_reads_a_relation_with_its_players_and_zero_still_refuses() {
+        use crate::policy::QUERY_STATEMENTS_UNSET;
+        use crate::query::TypeBridgeQueryExecutionLimitsV1;
+        use crate::runtime::{type_bridge_database_close, type_bridge_database_with_limits};
+        let default = TypeBridgeQueryExecutionLimitsV1 {
+            struct_size: size_of::<TypeBridgeQueryExecutionLimitsV1>() as u32,
+            version: 1,
+            timeout_milliseconds: type_bridge_orm::DEFAULT_PROXY_QUERY_TIMEOUT_MILLISECONDS as i64,
+            items: type_bridge_orm::DEFAULT_PROXY_QUERY_ITEMS,
+            bytes: type_bridge_orm::DEFAULT_PROXY_QUERY_BYTES,
+            graph_nodes: type_bridge_orm::DEFAULT_PROXY_QUERY_GRAPH_NODES,
+            attribute_values: type_bridge_orm::DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES,
+            collection_members: type_bridge_orm::DEFAULT_PROXY_QUERY_COLLECTION_MEMBERS,
+            role_players: type_bridge_orm::DEFAULT_PROXY_QUERY_ROLE_PLAYERS,
+            statements: QUERY_STATEMENTS_UNSET,
+            collect_phase_timestamps: 0,
+            reserved: [0; 4],
+        };
+        for (statements, refused) in [
+            (QUERY_STATEMENTS_UNSET, false),
+            (type_bridge_orm::DEFAULT_DIRECT_QUERY_STATEMENTS, true),
+            (0, true),
+        ] {
+            // No employment matches; the fetches answer nothing.
+            let none = || crate::entity_crud::tests::documents(vec![]);
+            let fixture = crate::entity_crud::tests::fixture_from_source(
+                EMPLOYMENT,
+                vec![
+                    crate::entity_crud::tests::Response::Result(
+                        type_bridge_orm::session::backend::QueryResult::Rows(vec![]),
+                    ),
+                    none(),
+                    none(),
+                    none(),
+                ],
+                COMMIT_SUCCESS,
+            );
+            let (mut builder, rows) = employments_with_players(&fixture.package);
+            let limits = TypeBridgeQueryExecutionLimitsV1 {
+                statements,
+                ..default
+            };
+            let (mut limited, mut tx, mut staged, mut answer, mut diagnostics) = (
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+            // SAFETY: live handles and distinct writable slots; each owner
+            // is released here.
+            unsafe {
+                let mut explanation = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_plan_step_explain(
+                        &mut *builder,
+                        &rows,
+                        1,
+                        TYPE_BRIDGE_PLAN_STEP_ROWS,
+                        &mut explanation,
+                        &mut diagnostics,
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                let text = String::from_utf8((*explanation).bytes.clone()).unwrap();
+                crate::canonical_archive::type_bridge_canonical_bytes_close(&mut explanation);
+                assert_eq!(text.split("\n\n").count(), 4, "{text}");
+                assert_eq!(
+                    type_bridge_database_with_limits(
+                        &*fixture.database,
+                        &limits,
+                        &mut limited,
+                        &mut diagnostics,
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                assert_eq!(
+                    crate::staged::type_bridge_database_transaction(
+                        limited,
+                        crate::staged::TYPE_BRIDGE_TRANSACTION_READ,
+                        &mut tx,
+                        &mut diagnostics,
+                    ),
+                    TypeBridgeStatus::Ok
+                );
+                let stage = type_bridge_staged_transaction_stage_step(
+                    tx,
+                    &mut *builder,
+                    &rows,
+                    1,
+                    TYPE_BRIDGE_PLAN_STEP_ROWS,
+                    &mut staged,
+                    &mut diagnostics,
+                );
+                if refused {
+                    assert_eq!(stage, TypeBridgeStatus::ResourceLimit, "{statements}");
+                    assert_eq!(code(diagnostics), "statement_count_limit");
+                } else {
+                    assert_eq!(stage, TypeBridgeStatus::Ok);
+                    assert_eq!(
+                        crate::staged::type_bridge_staged_transaction_commit(tx, &mut diagnostics),
+                        TypeBridgeStatus::Ok
+                    );
+                    assert_eq!(
+                        type_bridge_staged_step_rows(staged, &mut answer, &mut diagnostics),
+                        TypeBridgeStatus::Ok
+                    );
+                    crate::plan_results::rows::type_bridge_rows_result_free(&mut answer);
+                }
+                type_bridge_staged_step_free(&mut staged);
+                crate::staged::type_bridge_staged_transaction_close(&mut tx);
+                let mut diagnostics = ptr::null_mut();
+                assert_eq!(
+                    type_bridge_database_close(&mut limited, &mut diagnostics),
+                    TypeBridgeStatus::Ok
+                );
+            }
+            assert_eq!(
+                fixture.state.query_count() == 0,
+                refused,
+                "{statements}: {:?}",
+                fixture.state.query_texts()
+            );
+        }
+    }
+
     /// The code and the path, one `kind:text/text` per segment, of the
     /// first diagnostic; closes the handle.
     fn refusal(mut diagnostics: *mut TypeBridgeExecutionDiagnostics) -> (String, Vec<String>) {

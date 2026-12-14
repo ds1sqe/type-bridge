@@ -842,20 +842,10 @@ int main(void) {
                                          &database_config, &limits) == 0);
   puts("ABI 1.6 database and transaction policy entries: passed");
   /* The Models lanes run on step statements (query_steps.c), before the
-   * query-target person exists, on a handle without an answer ceiling, as
-   * the other C step consumers open theirs: a read of a link with its two
-   * players sends four statements, past this handle's ceiling of three. */
-  {
-    type_bridge_database_config_t steps_config = database_config;
-    type_bridge_database_t *steps_database = NULL;
-    memset(&steps_config.answer_limits, 0, sizeof(steps_config.answer_limits));
-    CHECK(type_bridge_database_open(runtime, package, &steps_config, NULL,
-                                       &steps_database,
-                                       &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(sdk_models_step_lanes(steps_database) == 0);
-    CHECK(type_bridge_database_close(&steps_database, &diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-  }
+   * query-target person exists. The default limits leave the statement
+   * ceiling unset, so a read of a link with its two players (four
+   * statements) runs on this handle. */
+  CHECK(sdk_models_step_lanes(database) == 0);
   puts("Models runtime lanes on step statements: passed");
 
   CHECK(open_person_create(package, "query-target", 0, &person_create,

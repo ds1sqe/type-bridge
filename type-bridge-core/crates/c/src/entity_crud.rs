@@ -511,7 +511,30 @@ functions:
         commit: u8,
         answer_ceiling: Option<type_bridge_orm::QueryExecutionResourceLimits>,
     ) -> Fixture {
-        let package = package("entitycrud");
+        fixture_on_package(package("entitycrud"), responses, commit, answer_ceiling)
+    }
+
+    /// A fixture over the schema `source`, which declares the `person`
+    /// entity with its `identifier` key.
+    pub(crate) fn fixture_from_source(
+        source: &str,
+        responses: Vec<Response>,
+        commit: u8,
+    ) -> Fixture {
+        fixture_on_package(
+            package_from_source("entitycrudsource", source),
+            responses,
+            commit,
+            None,
+        )
+    }
+
+    fn fixture_on_package(
+        package: TypeBridgeSchemaPackage,
+        responses: Vec<Response>,
+        commit: u8,
+        answer_ceiling: Option<type_bridge_orm::QueryExecutionResourceLimits>,
+    ) -> Fixture {
         let token = model_token(&package, TypeId::new(TypeKind::Entity, "person").unwrap());
         let create = person_create(&package);
         let state = FakeState::new(responses, commit);

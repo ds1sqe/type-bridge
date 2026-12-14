@@ -95,7 +95,7 @@ pub use generated_preflight::{
     TypeBridgeGeneratedCreateHandleChunkV1, TypeBridgeGeneratedCreateMemberV1,
     TypeBridgeGeneratedOpaqueInputV1, TypeBridgeGeneratedOutputRangeV1,
 };
-pub use policy::TypeBridgeDatabaseConfig;
+pub use policy::{QUERY_STATEMENTS_UNSET, TypeBridgeDatabaseConfig};
 pub use projected_create_builder::TypeBridgeProjectedCreateBuilder;
 pub use projected_model::{
     TypeBridgeProjectedCreate, TypeBridgeProjectedCreateDescriptorV1,

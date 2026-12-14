@@ -8,7 +8,7 @@
       "source_commit": "5ec1ec836efbcca75a789b7777aeef8ea4753b40",
       "authorities": [
         {"path": "tests/contracts/sdk_conformance/queries/catalog.json", "sha256": "e2478153d1fe8b2cb2b0d66b171cf616652863c0fbc54cf424671f241995a7d4"},
-        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "51aaa4df69605c7c2ba28f6936c68b56851e6e55e5ecf35ef580eca3277b7487"}
+        {"path": "tests/contracts/sdk_conformance/queries/journey.json", "sha256": "186b439b939e0eeb9e632efad9788d4a79629afee79cd743417b58a60e962fe3"}
       ]
     },
     "data-model": {
@@ -36,7 +36,7 @@
       "source_commit": "177ce24ac182b94269561c8622e5533d29891a44",
       "authorities": [
         {"path": "tests/contracts/c-artifact-journey-v1.json", "sha256": "76e7057180129fd5e0e7d47a314cb6059c4fc69f99d59942b690e99331b5270f"},
-        {"path": "tests/contracts/c-distribution-v1.json", "sha256": "d87371d7b5a0b3e36130d0aeb9325756a0f7293865d942c3a74ebb734085fe9f"}
+        {"path": "tests/contracts/c-distribution-v1.json", "sha256": "7cd6c882a46970ce60f1c67ec3998b35002a2c043772e06fd631ca8eca68484a"}
       ]
     }
   },

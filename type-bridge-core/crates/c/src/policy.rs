@@ -13,6 +13,11 @@ use crate::query::TypeBridgeQueryExecutionLimitsV1;
 
 const LIMITS_VERSION: u32 = 1;
 
+/// `TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`: a `statements` value that leaves the
+/// ceiling unset, as an omitted one does in the other SDKs. Zero stays a zero
+/// ceiling.
+pub const QUERY_STATEMENTS_UNSET: u32 = u32::MAX;
+
 /// Frozen database configuration V2 descriptor version.
 pub const DATABASE_CONFIG_VERSION: u32 = 2;
 /// Frozen maximum copied custom-root PEM input length.
@@ -111,7 +116,7 @@ pub(crate) fn parse_common_limits(
         attribute_values: value.attribute_values,
         collection_members: value.collection_members,
         role_players: value.role_players,
-        statements: Some(value.statements),
+        statements: (value.statements != QUERY_STATEMENTS_UNSET).then_some(value.statements),
     }
     .validate()
     .map_err(|_| invalid_limits())

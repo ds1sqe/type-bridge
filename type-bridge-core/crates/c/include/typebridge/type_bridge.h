@@ -189,6 +189,14 @@ typedef struct type_bridge_cancellation type_bridge_cancellation_t;
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_COLLECTION_MEMBERS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ROLE_PLAYERS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_STATEMENTS 3u
+/*
+ * A `statements` value that leaves the statement ceiling unset, as an
+ * omitted ceiling does in the other SDKs: a typed read or write may send the
+ * statements its program needs (at least TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS),
+ * and a user-authored plan runs under TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS.
+ * Zero stays a zero ceiling.
+ */
+#define TYPE_BRIDGE_QUERY_STATEMENTS_UNSET UINT32_C(0xFFFFFFFF)
 
 /*
  * ABI 1.7: one named override of a canonical query limit. `name` is
@@ -224,10 +232,12 @@ typedef struct type_bridge_query_execution_limits_v1 {
  * database, transaction, or call takes TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_*,
  * a proxy connection or remote context TYPE_BRIDGE_QUERY_PROXY_DEFAULT_*
  * (what one remote envelope carries). TYPE_BRIDGE_QUERY_DEFAULT_* and this
- * initializer keep their 2.2 values, which are the proxy defaults. A
- * non-NULL descriptor's values are kept as given, never clamped: a
- * dimension may tighten or raise its default, and a value past its
- * supported maximum (more than 4,096 statements) is
+ * initializer keep their 2.2 values, which are the proxy defaults, except
+ * that the initializer leaves the statement ceiling unset
+ * (TYPE_BRIDGE_QUERY_STATEMENTS_UNSET). A non-NULL descriptor's values are
+ * kept as given, never clamped: a dimension may tighten or raise its
+ * default, and a value past its supported maximum (more than 4,096
+ * statements, other than TYPE_BRIDGE_QUERY_STATEMENTS_UNSET) is
  * refused. A connection's answer limits are a ceiling every call on it is
  * constrained by. Timeout zero or negative means no deadline; other zero
  * resource fields are actual zero ceilings, never requests for defaults.
@@ -246,7 +256,7 @@ typedef struct type_bridge_query_execution_limits_v1 {
         TYPE_BRIDGE_QUERY_DEFAULT_ATTRIBUTE_VALUES,                            \
         TYPE_BRIDGE_QUERY_DEFAULT_COLLECTION_MEMBERS,                          \
         TYPE_BRIDGE_QUERY_DEFAULT_ROLE_PLAYERS,                                \
-        TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS, 0u, {0u, 0u, 0u, 0u}            \
+        TYPE_BRIDGE_QUERY_STATEMENTS_UNSET, 0u, {0u, 0u, 0u, 0u}              \
   }
 
 typedef struct type_bridge_runtime_config_v1 {

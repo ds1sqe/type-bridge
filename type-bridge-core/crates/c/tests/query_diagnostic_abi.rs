@@ -4,10 +4,11 @@ use std::path::Path;
 use std::process::Command;
 
 use type_bridge_c::{
-    TypeBridgeExecutionDiagnosticDetailKind, TypeBridgeExecutionDiagnosticDetailViewV1,
-    TypeBridgeExecutionDiagnosticPathKind, TypeBridgeExecutionDiagnosticPathViewV1,
-    TypeBridgeExecutionDiagnosticViewV1, TypeBridgeExecutionPhaseViewV1,
-    TypeBridgeExecutionTimelineViewV1, TypeBridgeQueryExecutionLimitsV1,
+    QUERY_STATEMENTS_UNSET, TypeBridgeExecutionDiagnosticDetailKind,
+    TypeBridgeExecutionDiagnosticDetailViewV1, TypeBridgeExecutionDiagnosticPathKind,
+    TypeBridgeExecutionDiagnosticPathViewV1, TypeBridgeExecutionDiagnosticViewV1,
+    TypeBridgeExecutionPhaseViewV1, TypeBridgeExecutionTimelineViewV1,
+    TypeBridgeQueryExecutionLimitsV1,
 };
 
 #[path = "support/temp.rs"]
@@ -32,6 +33,9 @@ fn expected_layout() -> Vec<usize> {
         60_000, 65_536, 33_554_432, 65_536, 65_536, 65_536, 65_536, 3,
     ];
     values.extend([
+        // The unset statement ceiling, which the default initializer uses.
+        QUERY_STATEMENTS_UNSET as usize,
+        QUERY_STATEMENTS_UNSET as usize,
         size_of::<TypeBridgeExecutionTimelineViewV1>(),
         align_of::<TypeBridgeExecutionTimelineViewV1>(),
         offset_of!(TypeBridgeExecutionTimelineViewV1, struct_size),
@@ -351,6 +355,12 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_COLLECTION_MEMBERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ROLE_PLAYERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_STATEMENTS);
+  PRINT_VALUE(TYPE_BRIDGE_QUERY_STATEMENTS_UNSET);
+  {
+    const type_bridge_query_execution_limits_v1_t initializer =
+        TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
+    PRINT_VALUE(initializer.statements);
+  }
   PRINT_VALUE(sizeof(type_bridge_execution_timeline_view_v1_t));
   PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_execution_timeline_view_v1_t));
   PRINT_VALUE(offsetof(type_bridge_execution_timeline_view_v1_t, struct_size));

@@ -983,6 +983,11 @@ Also changed:
 - A handle derived with `*_with_limits` runs its statements and
   transactions under limits clamped, dimension by dimension, to its
   parent's; it never widens them.
+- `TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT` leaves the statement
+  ceiling unset (`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`), as an omitted
+  ceiling is in the other SDKs: a read of a relation with its players runs
+  on limits started from it. To keep a ceiling of three, set `statements`
+  to `TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS`; zero stays a zero ceiling.
 - Schema tokens are header-local `static const` values: each translation
   unit holds its own copy, and the runtime compares them by content. Take a
   token's address only to pass it to the runtime.

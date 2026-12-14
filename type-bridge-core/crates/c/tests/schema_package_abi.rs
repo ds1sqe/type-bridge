@@ -788,6 +788,7 @@ fn rust_abi_layout() -> Vec<usize> {
         65_536,
         65_536,
         3,
+        type_bridge_c::QUERY_STATEMENTS_UNSET as usize,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput as usize,
         TypeBridgeExecutionDiagnosticCategory::UnsupportedCapability as usize,
         TypeBridgeExecutionDiagnosticCategory::ResourceLimit as usize,
@@ -1674,6 +1675,7 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_COLLECTION_MEMBERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ROLE_PLAYERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_STATEMENTS);
+  PRINT_VALUE(TYPE_BRIDGE_QUERY_STATEMENTS_UNSET);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_UNSUPPORTED_CAPABILITY);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT);

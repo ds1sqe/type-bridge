@@ -457,6 +457,13 @@ PEM bundle. An empty `pinned_advertisement` fetches the server's capability
 advertisement during open, bounded by `connection_limits`; a nonempty one is
 used as is. Limit values are kept or refused, never clamped.
 
+`TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT` holds the proxy defaults
+and leaves the statement ceiling unset: its `statements` is
+`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`, so each statement of steps may send
+the provider statements its program needs, as in the other SDKs. A
+`statements` of 3 refuses a read of a relation with two players (four
+statements); zero refuses every statement.
+
 For tighter limits on some statements, derive a handle over the same
 connection with `type_bridge_database_with_limits(db, &limits, &derived,
 &diagnostics)` or `type_bridge_proxy_connection_with_limits`. Its statements
