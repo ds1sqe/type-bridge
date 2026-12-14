@@ -1175,6 +1175,48 @@ fn a_reduce_can_group_by_multi_valued_fields() {
         keys.sort();
         assert_eq!(groups, Some(keys));
     }
+
+    // An item with three prices contributes three prices to both the sum
+    // and the count. Two independent `has` patterns would give nine pairs.
+    let prices = item.step().reduce(
+        vec![item.field(attribute("item-id"))],
+        vec![
+            (Reducer::Sum, Some(item.field(attribute("price")))),
+            (Reducer::Count, Some(item.field(attribute("price")))),
+        ],
+    );
+    for step in [prices.clone(), prices.limit(1)] {
+        let plan = step
+            .record()
+            .unwrap()
+            .builder
+            .build(&declared, semantics())
+            .unwrap();
+        let inputs: Vec<_> = patterns(&plan)
+            .into_iter()
+            .filter_map(|(depth, pattern)| match pattern {
+                QueryPattern::Has {
+                    attribute_id,
+                    attribute: binding,
+                    ..
+                } if attribute_id == attribute("price") => Some((depth, binding)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 1, "sum and count read the same price");
+        let (depth, price) = inputs[0];
+        assert_eq!(depth, 1);
+        let assignments = plan
+            .pipeline()
+            .iter()
+            .find_map(|stage| match stage {
+                Stage::Reduce { assignments, .. } => Some(assignments),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(assignments.len(), 2);
+        assert!(assignments.iter().all(|term| term.input() == Some(price)));
+    }
 }
 
 #[test]

@@ -555,7 +555,7 @@ impl Reduce {
         reads.values.extend(
             self.inputs()
                 .cloned()
-                .map(|value| (value, FieldRead::Value)),
+                .map(|value| (value, FieldRead::ReducerInput)),
         );
     }
 }
@@ -881,6 +881,8 @@ impl Step {
     }
 
     /// Reduce the rows: one row without `groups`, one per group with them.
+    /// Reducers reading the same field of one thing for the first time
+    /// share one `has`, so each value contributes once per incoming row.
     /// A group is a value, or a thing as [`Value::thing`]. As the last
     /// step it answers the groups and the reducers' outputs. Before another
     /// step it is TypeQL's `reduce` stage: the rows after it are its groups
@@ -3844,19 +3846,14 @@ impl Flatten {
         Ok((groups, outputs))
     }
 
-    /// A reduce stage: its group keys are read as a stage reads, its inputs
-    /// each in a `try`, as a reducer's input is. After it only its groups
+    /// A reduce stage: its group keys are read as a stage reads, its input
+    /// fields in a `try` each. After it only its groups
     /// and outputs are in scope, as in TypeQL: every other handle ends, and
     /// each output is a live handle bound to its variable.
     fn reduce_stage(&mut self, reduce: &Reduce) -> Result<(), Diagnostic> {
-        for group in &reduce.groups {
-            if !matches!(group.0.as_ref(), ValueNode::Thing(_)) {
-                self.read_operand(group, FieldRead::GroupKey)?;
-            }
-        }
-        for value in reduce.inputs() {
-            self.read_operand(value, FieldRead::Value)?;
-        }
+        let mut reads = Reads::default();
+        reduce.reads(&mut reads);
+        self.read_operands(&reads)?;
         let (groups, outputs) = self.reduce(reduce)?;
         self.drop_things(|binding| groups.contains(&binding));
         self.end_handles(|handle| {
@@ -3882,8 +3879,29 @@ impl Flatten {
         if !self.things.is_empty() || !self.handles.is_empty() {
             self.close_match();
         }
-        for (value, usage) in reads.values {
-            self.read_operand(&value, usage)?;
+        self.read_operands(&reads)
+    }
+
+    fn read_operands(&mut self, reads: &Reads) -> Result<(), Diagnostic> {
+        // Two fresh reads of one field for the same reduce would match
+        // every pair of its values. Keep existing variables independent.
+        let mut inputs = BTreeMap::<_, QueryOperand>::new();
+        for (value, usage) in &reads.values {
+            if *usage == FieldRead::ReducerInput
+                && let ValueNode::Field {
+                    thing, attribute, ..
+                } = value.0.as_ref()
+                && !self.live(value)
+            {
+                let key = (identity(thing), attribute);
+                if let Some(operand) = inputs.get(&key) {
+                    self.keep(value, operand.clone());
+                } else {
+                    inputs.insert(key, self.read_operand(value, *usage)?);
+                }
+            } else {
+                self.read_operand(value, *usage)?;
+            }
         }
         Ok(())
     }

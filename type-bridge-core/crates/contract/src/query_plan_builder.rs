@@ -44,6 +44,7 @@ mod canonical;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldRead {
     GroupKey,
+    ReducerInput,
     Value,
 }
 
