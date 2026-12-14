@@ -111,7 +111,8 @@ impl<S: PlanSchema, K> Transaction<S, K> {
     }
 
     /// Run every staged plan in order as one provider transaction and
-    /// resolve their results; a read transaction is closed instead.
+    /// resolve their results. The transaction stays open for more
+    /// statements, a read one included, as TypeDB's does, until closed.
     ///
     /// # Errors
     ///
