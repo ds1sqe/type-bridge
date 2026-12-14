@@ -1147,7 +1147,7 @@ async fn sdk_queries_observe(
         .where_(NetworkLink::ORIGIN.eq(&origin))
         .where_(NetworkLink::PARTICIPANT.eq(&participant));
     let refused = db
-        .write(plan((linked, select((&origin, collect(&participant))))))
+        .read(plan((linked, select((&origin, collect(&participant))))))
         .await
         .expect_err("queries collect of a relation's players is refused");
     assert_eq!(refused.code(), "query_plan_step_collect_scope");

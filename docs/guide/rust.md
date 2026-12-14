@@ -288,9 +288,10 @@ as a player. Both models are read back in the same transaction.
 
 `plan((..))` joins up to eight steps into one statement that runs in one
 TypeDB transaction: its steps run in order and the last one's rows are the
-answer. A binding and its conditions are matched where a step first
-mentions them, so a condition first mentioned after a write does not gate
-that write ([Rows](../reference/query-plan.md#stages-run-in-order)). With
+answer. A plan whose steps all read is a read plan, fired with `db.read`;
+one write step makes the whole plan a write. A binding and its conditions
+are matched where a step first mentions them, so a condition first
+mentioned after a write does not gate that write ([Rows](../reference/query-plan.md#stages-run-in-order)). With
 every check in a step before the first write, the plan writes all or
 nothing. Which writes make it race-safe is in
 [Concurrency and conditional writes](concurrency.md).

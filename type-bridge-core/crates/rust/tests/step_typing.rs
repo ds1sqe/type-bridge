@@ -123,6 +123,30 @@ fn a_write_selects_the_inserted_purchase_and_its_item() {
     check!(pairs.one() => (Purchase, Item), "One");
 }
 
+fn kind<P: IntoPlan>(_: &P) -> PhantomData<P::Kind> {
+    PhantomData
+}
+
+/// A joined plan runs as TypeDB runs its pipeline: in a read transaction
+/// when every stage reads, in a write one when any stage writes.
+#[test]
+fn a_joined_plan_reads_only_when_every_step_reads() {
+    use type_bridge::step::{Read, Write};
+
+    let buyer = Account::all();
+    let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
+    let _: PhantomData<Read> = kind(&plan((lines.clone(), select((&buyer, collect(&lines))))));
+    let _: PhantomData<Read> = kind(&plan((lines.clone(), buyer.clone())));
+    let _: PhantomData<Read> = kind(&plan((
+        lines.clone(),
+        buyer.clone().group_by(Account::BALANCE).reduce((count(),)),
+    )));
+    let _: PhantomData<Write> = kind(&plan((buyer.set(Account::BALANCE, 0), lines.clone())));
+    let _: PhantomData<Write> = kind(&plan((lines.clone(), buyer.delete())));
+    let order = Purchase::insert().buyer(&buyer).item(&Item::get("I1"));
+    let _: PhantomData<Write> = kind(&plan((&order, select((&order, &buyer)))));
+}
+
 #[test]
 fn a_literal_outside_its_domain_fails_when_the_plan_is_explained() {
     let oversize = "x".repeat(2 * 1024 * 1024);

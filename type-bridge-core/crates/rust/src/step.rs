@@ -72,6 +72,9 @@ mod sealed {
     pub trait PlanKind: Sealed {
         /// The joined kind.
         type Max<O>;
+        /// The kind of a joined plan that ends here: a selection of an
+        /// insert needs that insert earlier in the plan, which writes.
+        type Settled;
     }
 
     // A clear is a set input, but cannot be an Arg in a downstream package.
@@ -238,12 +241,15 @@ impl AllowedIn<Write> for Write {}
 
 impl PlanKind for Read {
     type Max<O> = O;
+    type Settled = Read;
 }
 impl PlanKind for Write {
     type Max<O> = Write;
+    type Settled = Write;
 }
 impl PlanKind for sealed::NeedsPriorInsert {
     type Max<O> = Self;
+    type Settled = Write;
 }
 type Max<A, B> = <A as PlanKind>::Max<B>;
 
@@ -1057,6 +1063,8 @@ impl<M: Model, D> Grouped<M, D> {
 pub trait Stage: sealed::Sealed {
     /// The generated package of the models the step mentions.
     type Schema: crate::schema::Schema;
+    /// [`Read`] or [`Write`]: a [`plan`] reads only if every step reads.
+    type Kind;
     #[doc(hidden)]
     fn __step(&self) -> (Step, Fault);
 }
@@ -1070,8 +1078,6 @@ pub trait Stage: sealed::Sealed {
 pub trait RowStage: Stage + Sized {
     /// One row of the result.
     type Row;
-    /// [`Read`] or [`Write`].
-    type Kind;
 
     /// At most one row.
     #[must_use]
@@ -1121,13 +1127,13 @@ pub trait RowStage: Stage + Sized {
 
 impl<M: Model> Stage for Binding<M> {
     type Schema = M::Schema;
+    type Kind = Read;
     fn __step(&self) -> (Step, Fault) {
         (self.thing.step(), self.fault.clone())
     }
 }
 impl<M: Model> RowStage for Binding<M> {
     type Row = M;
-    type Kind = Read;
 }
 
 /// Rows of `R` from a plan of kind `K` and package `S`.
@@ -1156,13 +1162,13 @@ impl<R, K, S> Clone for Rows<R, K, S> {
 
 impl<R, K, S: crate::schema::Schema> Stage for Rows<R, K, S> {
     type Schema = S;
+    type Kind = K;
     fn __step(&self) -> (Step, Fault) {
         (self.step.clone(), self.fault.clone())
     }
 }
 impl<R, K, S: crate::schema::Schema> RowStage for Rows<R, K, S> {
     type Row = R;
-    type Kind = K;
 }
 
 /// A finished plan that answers `T`. A grouped reduction can end [`plan`].
@@ -1305,6 +1311,7 @@ impl<M: Model> Set<M> {
 
 impl<M: Model> Stage for Set<M> {
     type Schema = M::Schema;
+    type Kind = Write;
     fn __step(&self) -> (Step, Fault) {
         let mut step = self.thing.step();
         if !self.fields.is_empty() {
@@ -1318,7 +1325,6 @@ impl<M: Model> Stage for Set<M> {
 }
 impl<M: Model> RowStage for Set<M> {
     type Row = M;
-    type Kind = Write;
 }
 
 /// An insert, TypeQL `insert`.
@@ -1604,17 +1610,18 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
 
 impl<M: ThingModel, C, V, R: Complete> Stage for Insert<M, C, V, R> {
     type Schema = M::Schema;
+    type Kind = Write;
     fn __step(&self) -> (Step, Fault) {
         (self.created.0.clone(), self.fault())
     }
 }
 impl<M: ThingModel, C, V, R: Complete> RowStage for Insert<M, C, V, R> {
     type Row = M;
-    type Kind = Write;
 }
 
 impl<T: Stage> Stage for &T {
     type Schema = T::Schema;
+    type Kind = T::Kind;
     fn __step(&self) -> (Step, Fault) {
         (**self).__step()
     }
@@ -1633,32 +1640,36 @@ pub trait Last: sealed::Sealed {
     type Row;
     /// The generated package of the step.
     type Schema: crate::schema::Schema;
-    /// A plan that ends in this step: it ends the same way.
-    type Joined;
+    /// [`Read`] or [`Write`], as a plan that ends here runs.
+    type Kind;
+    /// A plan of kind `K` that ends in this step: it ends the same way.
+    type Joined<K>;
     #[doc(hidden)]
     fn __last(&self) -> (Step, Fault);
     #[doc(hidden)]
-    fn __joined(step: Step, fault: Fault) -> Self::Joined;
+    fn __joined<K>(step: Step, fault: Fault) -> Self::Joined<K>;
 }
 impl<T: RowStage> Last for T {
     type Row = T::Row;
     type Schema = T::Schema;
-    type Joined = Rows<T::Row, Write, T::Schema>;
+    type Kind = <T as Stage>::Kind;
+    type Joined<K> = Rows<T::Row, K, T::Schema>;
     fn __last(&self) -> (Step, Fault) {
         self.__step()
     }
-    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+    fn __joined<K>(step: Step, fault: Fault) -> Self::Joined<K> {
         Rows::new(step, fault)
     }
 }
-impl<R, K, S: crate::schema::Schema> Last for Selected<R, K, S> {
+impl<R, K: PlanKind, S: crate::schema::Schema> Last for Selected<R, K, S> {
     type Row = R;
     type Schema = S;
-    type Joined = Selected<R, Write, S>;
+    type Kind = K::Settled;
+    type Joined<J> = Selected<R, J, S>;
     fn __last(&self) -> (Step, Fault) {
         (self.step.clone(), self.fault.clone())
     }
-    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+    fn __joined<J>(step: Step, fault: Fault) -> Self::Joined<J> {
         Selected::new(step, fault)
     }
 }
@@ -1666,11 +1677,12 @@ impl<R, K, S: crate::schema::Schema> Last for Selected<R, K, S> {
 impl<D, R, K, S: crate::schema::Schema> Last for Plan<Vec<(D, R)>, K, S> {
     type Row = (D, R);
     type Schema = S;
-    type Joined = Plan<Vec<(D, R)>, Write, S>;
+    type Kind = K;
+    type Joined<J> = Plan<Vec<(D, R)>, J, S>;
     fn __last(&self) -> (Step, Fault) {
         (self.step.clone(), self.fault.clone())
     }
-    fn __joined(step: Step, fault: Fault) -> Self::Joined {
+    fn __joined<J>(step: Step, fault: Fault) -> Self::Joined<J> {
         Plan::new(step, fault)
     }
 }
@@ -1691,13 +1703,18 @@ pub trait Stages: sealed::Sealed {
     fn __joined(step: Step, fault: Fault) -> Self::Joined;
 }
 
+macro_rules! max_kind {
+    ($last:ident) => { $last::Kind };
+    ($first:ident, $($rest:ident),+) => { Max<$first::Kind, max_kind!($($rest),+)> };
+}
+
 macro_rules! stages {
     ($($s:ident $i:tt),*; $last:ident $l:tt) => {
         impl<$($s: Stage,)* $last: Last> Stages for ($($s,)* $last,)
         where
-            $($s::Schema: OfSchema<$last::Schema>,)*
+            $($s::Schema: OfSchema<$last::Schema>, $s::Kind: PlanKind,)*
         {
-            type Joined = $last::Joined;
+            type Joined = $last::Joined<max_kind!($($s,)* $last)>;
             fn __joined(step: Step, fault: Fault) -> Self::Joined {
                 $last::__joined(step, fault)
             }
@@ -1727,8 +1744,9 @@ stages!(A 0, B 1, C 2, D 3, E 4, F 5; L 6);
 stages!(A 0, B 1, C 2, D 3, E 4, F 5, G 6; L 7);
 
 /// Join steps into one statement: their stages run in order and the last
-/// step's rows are the result. A joined plan always writes; nest `plan(..)`
-/// for more than 8 steps.
+/// step's rows are the result. The joined plan reads, and runs in a read
+/// transaction, when every step reads; one write step makes it write.
+/// Nest `plan(..)` for more than 8 steps.
 #[must_use]
 pub fn plan<S: Stages>(steps: S) -> S::Joined {
     let (steps, fault) = steps.__steps();
@@ -1884,11 +1902,6 @@ where
         let (column, fault) = self.0.__column();
         (vec![column], fault)
     }
-}
-
-macro_rules! max_kind {
-    ($last:ident) => { $last::Kind };
-    ($first:ident, $($rest:ident),+) => { Max<$first::Kind, max_kind!($($rest),+)> };
 }
 
 // Choose the nullable tuple once, even when several models are optional.
