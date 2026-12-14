@@ -18,9 +18,7 @@ use type_bridge::step::{
     RowStage as _, collect, count, cross, max, mean, median, min, plan, reachable, select, std, sum,
 };
 use type_bridge_generated_schema::*;
-use type_bridge::__legacy::ProjectedManagerComparison;
 use type_bridge_generated_schema::{Actor, Aliases, AppSchema, CanonicalDouble, Container, Contractor, Counter, Date, DateTime, DateTimeTz, Decimal, Duration, Employee, EmployeeFamily, Employment, Event, FooBar, Identifier, Interaction, Manager, ManagerNote, Membership, MembershipFamily, MembershipMemberPlayer, NetworkLink, Nickname, PROJECTION_FINGERPRINT_JSON, Party, PartyFamily, PartyName, Person, PlainActivity, Rank, Robot, RobotId, SCHEMA, SEMANTIC_SCHEMA_FINGERPRINT_JSON, Score, ScoreGte, ValBool, ValConstrained, ValDate, ValDatetime, ValDatetimeTz, ValDecimal, ValDouble, ValDuration, plays_event_container_item};
-use type_bridge_generated_schema::{MembershipMemberRef, NetworkLinkNew, PersonNew};
 
 /// A step insert of a person with every required member set.
 macro_rules! person_insert {
@@ -37,11 +35,6 @@ macro_rules! person_insert {
             .val_double(8.14)
             .val_duration(Duration::try_new("P6D").unwrap())
     };
-}
-
-fn one_written<T>(result: type_bridge::__legacy::WriteResult<T>) -> T {
-    assert_eq!(result.count(), 1, "this fixture writes exactly one root");
-    result.into_items().pop().expect("one written root")
 }
 
 /// An HTTP exchange that counts its `/v3/staged` requests, for journeys that
@@ -301,34 +294,6 @@ fn sdk_aliases(fields: &Value) -> Vec<String> {
             sdk_string(&value["value"], "sdk alias value").to_owned()
         })
         .collect()
-}
-
-fn sdk_person_fields(fields: &Value) -> PersonNew {
-    Person::new()
-        .aliases(sdk_aliases(fields))
-        .identifier(sdk_field_string(fields, "identifier", "string"))
-        .score(sdk_field_long(fields, "score"))
-        .score__gte(sdk_field_long(fields, "score__gte"))
-        .val_bool(
-            sdk_typed_field(fields, "val_bool", "boolean")["value"]
-                .as_bool()
-                .unwrap(),
-        )
-        .val_constrained(sdk_field_long(fields, "val_constrained"))
-        .val_date(Date::try_new(sdk_field_string(fields, "val_date", "date")).unwrap())
-        .val_datetime(
-            DateTime::try_new(sdk_field_string(fields, "val_datetime", "datetime")).unwrap(),
-        )
-        .val_datetime_tz(
-            DateTimeTz::try_new(sdk_field_string(fields, "val_datetime_tz", "datetime_tz"))
-                .unwrap(),
-        )
-        .val_decimal(Decimal::try_new(sdk_field_string(fields, "val_decimal", "decimal")).unwrap())
-        .val_double(sdk_field_double(fields, "val_double"))
-        .val_duration(
-            Duration::try_new(sdk_field_string(fields, "val_duration", "duration")).unwrap(),
-        )
-        .into()
 }
 
 fn sdk_sha256(bytes: &[u8]) -> String {
@@ -2671,305 +2636,377 @@ fn model_plan_identity(name: &str, iid: &str) {
     }
 }
 
-async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
-    if env::var_os("TYPE_BRIDGE_TEST_PLAN_CAPTURE").is_some() {
-        drop(type_bridge::__legacy::plan::PlanBuilder::<AppSchema>::new());
-    }
-    let manager = db.entities::<Counter>();
-    let before = manager.count().await.unwrap();
-    model_plan_mark("insert");
-    let values = manager
-        .insert_many(vec![
-            Counter::new(1),
-            Counter::new(2),
-        ])
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    assert_eq!(values.len(), 2);
-    let ids = values
-        .iter()
-        .map(|value| value.iid().as_str().to_owned())
-        .collect::<Vec<_>>();
-    for (name, iid) in ["counter-left", "counter-right"].into_iter().zip(&ids) {
-        model_plan_identity(name, iid);
-    }
-    assert_eq!(manager.count().await.unwrap(), before + 2);
-    model_plan_mark("entity_batch_update_delete_atomic.update");
-    let updated_many = manager
-        .update_many(typed_update_inputs(vec![
-            (
-                ids[0].clone(),
-                Counter::new(11).into(),
-            ),
-            (
-                ids[1].clone(),
-                Counter::new(2).into(),
-            ),
-        ]))
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    assert_eq!(
-        updated_many
-            .iter()
-            .map(|value| value.iid().as_str())
-            .collect::<Vec<_>>(),
-        ids.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    model_plan_mark("delete");
-    manager.delete_many(&typed_iids(&ids)).await.unwrap();
-    model_plan_mark("");
-    assert_eq!(manager.count().await.unwrap(), before);
-    let returned = manager
-        .insert_many(vec![
-            Counter::new(1),
-            Counter::new(2),
-        ])
-        .await
-        .unwrap()
-        .into_items();
-    for (name, value) in ["counter-left", "counter-right"].into_iter().zip(&returned) {
-        model_plan_identity(name, value.iid().as_str());
-    }
-    let snapshot = one_written(manager.delete_returning(returned[0].iid()).await.unwrap());
-    model_plan_mark("");
-    assert_eq!(*snapshot.counter_value().value(), 1);
-    let snapshots = manager
-        .delete_many_returning(&typed_iids(&returned
-                .iter()
-                .map(|value| value.iid().as_str().to_owned())
-                .collect::<Vec<_>>(),))
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    assert_eq!(snapshots.len(), 1);
-    assert_eq!(*snapshots[0].counter_value().value(), 2);
-    assert_eq!(manager.count().await.unwrap(), before);
+/// The models lanes' person: the same fields in every SDK, so the plan
+/// twins agree.
+macro_rules! models_person {
+    ($verb:ident, $identifier:expr) => {
+        Person::$verb()
+            .identifier($identifier)
+            .score(30)
+            .val_bool(true)
+            .val_constrained(20)
+            .val_date(Date::try_new("2026-08-14").unwrap())
+            .val_datetime(DateTime::try_new("2026-08-14T12:34:56").unwrap())
+            .val_datetime_tz(DateTimeTz::try_new("2026-08-14T12:34:56Z").unwrap())
+            .val_decimal(Decimal::try_new("3.5").unwrap())
+            .val_double(3.5)
+            .val_duration(Duration::try_new("PT3S").unwrap())
+    };
 }
 
-async fn sdk_models_empty_ordered_lifecycle(db: &Database<AppSchema>) {
-    let person = |nonempty, identifier: &str| {
-        Person::new()
-            .aliases(if nonempty {
-                vec![Aliases::new("unsupported").unwrap()]
-            } else {
-                vec![]
-            })
-            .identifier(Identifier::new(identifier).unwrap())
-            .score(Score::new(30).unwrap())
-            .val_bool(ValBool::new(true).unwrap())
-            .val_constrained(ValConstrained::new(30).unwrap())
-            .val_date(ValDate::new(Date::try_new("2026-08-14").unwrap()).unwrap())
-            .val_datetime(
-                ValDatetime::new(DateTime::try_new("2026-08-14T09:30:00").unwrap()).unwrap(),
-            )
-            .val_datetime_tz(
-                ValDatetimeTz::new(DateTimeTz::try_new("2026-08-14T09:30:00Z").unwrap()).unwrap(),
-            )
-            .val_decimal(ValDecimal::new(Decimal::try_new("30.5").unwrap()).unwrap())
-            .val_double(ValDouble::new(CanonicalDouble::try_new(30.5).unwrap()).unwrap())
-            .val_duration(ValDuration::new(Duration::try_new("PT30S").unwrap()).unwrap())
-    };
-    let people = db.entities::<Person>();
-    model_plan_mark("ordered_distinct_collections.entity_insert");
-    let ada = one_written(people.insert(person(false, "data-ada")).await.unwrap());
-    model_plan_mark("");
-    model_plan_identity("data-ada", ada.iid().as_str());
-    assert!(ada.aliases().is_empty());
-    model_plan_mark("ordered_distinct_collections.entity_put");
-    assert_eq!(
-        one_written(people.put(person(false, "data-ada")).await.unwrap()).iid().as_str(),
-        ada.iid().as_str()
-    );
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.entity_count");
-    assert_eq!(people.count().await.unwrap(), 1);
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.entity_update");
-    one_written(
-        people
-            .update(ada.iid(), person(false, "data-ada"))
-            .await
-            .unwrap(),
-    );
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.entity_read");
-    assert!(
-        people
-            .get_by_iid(ada.iid())
-            .await
-            .unwrap()
-            .unwrap()
-            .aliases()
-            .is_empty()
-    );
-    model_plan_mark("");
-    let links = db.relations::<NetworkLink>();
-    let link_input = |nonempty| {
-        NetworkLink::new().identifier(Identifier::new("data-link-forward").unwrap()).destination(ada.reference()).origin(ada.reference())
-        .participant(if nonempty {
-                vec![ada.reference()]
-            } else {
-                vec![]
-        })
-    };
-    model_plan_mark("ordered_distinct_collections.role_insert");
-    let link = one_written(links.insert(link_input(false)).await.unwrap());
-    model_plan_mark("");
-    model_plan_identity("link-forward", link.iid().as_str());
-    assert!(link.participant().is_empty());
-    model_plan_mark("ordered_distinct_collections.role_put");
-    assert_eq!(
-        one_written(links.put(link_input(false)).await.unwrap()).iid().as_str(),
-        link.iid().as_str()
-    );
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.role_count");
-    assert_eq!(links.count().await.unwrap(), 1);
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.role_update");
-    one_written(links.update(link.iid(), link_input(false)).await.unwrap());
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.role_read");
-    assert!(
-        links
-            .get_by_iid(link.iid())
-            .await
-            .unwrap()
-            .unwrap()
-            .participant()
-            .is_empty()
-    );
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.refused_nonempty");
-    let error = people.insert(person(true, "data-ada")).await.unwrap_err();
-    assert_eq!(
-        error.code(),
-        "query_plan_ordered_collection_unsupported"
-    );
-    let error = links.insert(link_input(true)).await.unwrap_err();
-    assert_eq!(
-        error.code(),
-        "query_plan_ordered_collection_unsupported"
-    );
-    model_plan_mark("");
-    model_plan_mark("ordered_distinct_collections.role_delete");
-    links.delete(link.iid()).await.unwrap();
-    model_plan_mark("");
-    assert_eq!(links.count().await.unwrap(), 0);
-    model_plan_mark("entity_batch_insert_put.put");
-    let put_people = people
-        .put_many(vec![person(false, "data-ada"), person(false, "data-dana")])
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    assert_eq!(put_people[0].iid().as_str(), ada.iid().as_str());
-    model_plan_identity("data-dana", put_people[1].iid().as_str());
-    people.delete(put_people[1].iid()).await.unwrap();
-    let batch_input = |identifier: &str| {
-        NetworkLink::new().identifier(Identifier::new(identifier).unwrap()).destination(ada.reference()).origin(ada.reference())
-    };
-    model_plan_mark("relation_batch_insert_put.put");
-    let put_links = links
-        .put_many(vec![
-            batch_input("data-link-forward"),
-            batch_input("data-link-return"),
-        ])
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    for (name, value) in ["link-forward", "link-return"].into_iter().zip(&put_links) {
-        model_plan_identity(name, value.iid().as_str());
-    }
-    links
-        .delete_many(&typed_iids(&put_links
-                .iter()
-                .map(|value| value.iid().as_str().to_owned())
-                .collect::<Vec<_>>(),))
-        .await
-        .unwrap();
-    model_plan_mark("relation_batch_insert_put.insert");
-    let batch_links = links
-        .insert_many(vec![
-            batch_input("data-link-forward"),
-            batch_input("data-link-return"),
-        ])
-        .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    for (name, value) in ["link-forward", "link-return"]
+fn models_cause(error: &Error) -> Value {
+    json!({"category": error.category().as_str(), "code": error.code().as_str()})
+}
+
+/// The refs of `rows`' IIDs in `refs`, sorted: TypeDB orders no match.
+fn models_answered<'a, M: 'a>(
+    rows: impl IntoIterator<Item = &'a M>,
+    iid: fn(&M) -> &type_bridge::Iid,
+    refs: &[(&str, type_bridge::Iid)],
+) -> Vec<String> {
+    let mut answered = rows
         .into_iter()
-        .zip(&batch_links)
-    {
-        model_plan_identity(name, value.iid().as_str());
+        .map(|row| {
+            refs.iter()
+                .find(|(_, value)| value == iid(row))
+                .map_or("unrequested", |(name, _)| name)
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    answered.sort();
+    answered
+}
+
+/// Persons written in one write, one statement each: Person owns an
+/// ordered list, which no SDK writes as one batch statement.
+async fn models_person_rows(
+    db: &Database<AppSchema>,
+    put: bool,
+    keys: &[&str],
+) -> Result<Vec<Person>, Error> {
+    let mut write = db.write_transaction().await?;
+    let mut staged = Vec::new();
+    for key in keys {
+        staged.push(if put {
+            write.stage(models_person!(put, *key))?
+        } else {
+            write.stage(models_person!(insert, *key))?
+        });
     }
-    model_plan_mark("relation_batch_update_delete_atomic.update");
-    let updated = links
-        .update_many(typed_update_inputs(vec![
-            (
-                batch_links[0].iid().as_str().into(),
-                batch_input("data-link-forward"),
-            ),
-            (batch_links[1].iid().as_str().into(), batch_input("data-link-return")),
+    write.commit().await?;
+    let mut rows = Vec::new();
+    for pending in staged {
+        rows.extend(pending.result()?);
+    }
+    Ok(rows)
+}
+
+/// Ada and Dana written in one write, one statement each.
+async fn sdk_models_entity_batch(db: &Database<AppSchema>) -> Value {
+    let refs = ["data-ada", "data-dana"];
+    let stored = async |keys: &[&str]| {
+        let mut present = Vec::new();
+        for key in keys {
+            if db.read(Person::get(*key).exists()).await.expect("person read") {
+                present.push((*key).to_owned());
+            }
+        }
+        present
+    };
+    let keys = |rows: &[Person]| rows.iter().map(|row| row.identifier().value().clone()).collect::<Vec<_>>();
+    let empty = models_person_rows(db, false, &[]).await.expect("an empty write commits");
+    // Two rows with one key: TypeDB refuses the commit and keeps neither.
+    let duplicate = models_person_rows(db, false, &["data-ada", "data-ada"])
+        .await
+        .expect_err("a repeated key fails the commit");
+    let duplicate_kept = stored(&["data-ada"]).await;
+    let inserted = models_person_rows(db, false, &refs).await.expect("persons insert");
+    db.write(Person::all().where_iid(inserted[1].iid()).delete())
+        .await
+        .expect("Dana delete");
+    // Put matches Ada as stored and inserts Dana.
+    let put = models_person_rows(db, true, &refs).await.expect("persons put");
+    models_person_rows(db, false, &["data-prefix", "data-ada"])
+        .await
+        .expect_err("a stored key fails the commit");
+    json!({
+        "empty": {"result_count": empty.len()},
+        "insert": {
+            "input_order": refs,
+            "result_order": keys(&inserted),
+            "persisted_keys": stored(&refs).await,
+        },
+        "duplicate_key": {
+            "key": "data-ada",
+            "category": duplicate.category().as_str(),
+            "code": duplicate.code().as_str(),
+            "persisted_keys": duplicate_kept,
+        },
+        "put": {
+            "input_order": refs,
+            "result_order": keys(&put),
+            "stored_keys": stored(&refs).await,
+            "existing_iid_kept": put[0].iid() == inserted[0].iid(),
+        },
+        "late_failure": {"persisted_keys": stored(&["data-prefix"]).await},
+    })
+}
+
+/// Every link's key with its origin's and destination's keys, read
+/// through player columns.
+async fn sdk_models_link_players(db: &Database<AppSchema>) -> Vec<[String; 3]> {
+    let (origin, destination) = (Person::all(), Person::all());
+    let linked = NetworkLink::all()
+        .where_(NetworkLink::ORIGIN.eq(&origin))
+        .where_(NetworkLink::DESTINATION.eq(&destination));
+    let mut players = db
+        .read(select((&linked, &origin, &destination)))
+        .await
+        .expect("link players read")
+        .into_iter()
+        .map(|(link, start, end)| {
+            [link.identifier().value().clone(), start.identifier().value().clone(), end.identifier().value().clone()]
+        })
+        .collect::<Vec<_>>();
+    players.sort();
+    players
+}
+
+/// Two links between Ada and Dana in one statement, then updated and
+/// deleted by IID.
+async fn sdk_models_relation_batch(db: &Database<AppSchema>) -> (Value, Value) {
+    let (ada, dana) = (Person::get("data-ada"), Person::get("data-dana"));
+    let refs = ["link-forward", "link-return"];
+    let keys = ["data-link-forward", "data-link-return"];
+    let link = |key: &str, origin: &_, destination: &_| {
+        NetworkLink::insert().identifier(key).origin(origin).destination(destination)
+    };
+    let put_link = |key: &str, origin: &_, destination: &_| {
+        NetworkLink::put().identifier(key).origin(origin).destination(destination)
+    };
+    let stored = async |wanted: &[&str]| {
+        let mut present = Vec::new();
+        for key in wanted {
+            if db.read(NetworkLink::get(*key).exists()).await.expect("link read") {
+                present.push((*key).to_owned());
+            }
+        }
+        present
+    };
+    let named = |rows: &[NetworkLink]| {
+        rows.iter()
+            .map(|row| refs[keys.iter().position(|key| key == row.identifier().value()).expect("a requested key")])
+            .collect::<Vec<_>>()
+    };
+    let empty = db
+        .write(NetworkLink::insert_many(Vec::new()))
+        .await
+        .expect("an empty insert answers no rows");
+    let duplicate = db
+        .write(NetworkLink::insert_many([
+            link("data-link-forward", &ada, &dana),
+            link("data-link-forward", &dana, &ada),
         ]))
         .await
-        .unwrap()
-        .into_items();
-    model_plan_mark("");
-    assert_eq!(
-        updated.iter().map(|value| value.iid().as_str()).collect::<Vec<_>>(),
-        batch_links
-            .iter()
-            .map(|value| value.iid().as_str())
-            .collect::<Vec<_>>()
-    );
-    model_plan_mark("relation_batch_update_delete_atomic.delete");
-    links
-        .delete_many(&typed_iids(&batch_links
-                .iter()
-                .map(|value| value.iid().as_str().to_owned())
-                .collect::<Vec<_>>(),))
+        .expect_err("a repeated key fails the write");
+    let duplicate_kept = stored(&["data-link-forward"]).await;
+    model_plan_mark("relation_batch_insert_put.insert");
+    let inserted = db
+        .write(NetworkLink::insert_many([
+            link("data-link-forward", &ada, &dana),
+            link("data-link-return", &dana, &ada),
+        ]))
         .await
-        .unwrap();
+        .expect("links insert");
     model_plan_mark("");
-    let returned = links
-        .insert_many(vec![
-            batch_input("data-link-forward"),
-            batch_input("data-link-return"),
-        ])
-        .await
-        .unwrap()
-        .into_items();
-    for (name, value) in ["link-forward", "link-return"].into_iter().zip(&returned) {
-        model_plan_identity(name, value.iid().as_str());
+    for (name, row) in refs.iter().zip(&inserted) {
+        model_plan_identity(name, row.iid().as_str());
     }
-    let snapshot = one_written(links.delete_returning(returned[0].iid()).await.unwrap());
-    model_plan_mark("");
-    assert_eq!(snapshot.identifier().value(), "data-link-forward");
-    assert_eq!(snapshot.origin().iid().as_str(), ada.iid().as_str());
-    let snapshots = links
-        .delete_many_returning(&typed_iids(&returned
-                .iter()
-                .map(|value| value.iid().as_str().to_owned())
-                .collect::<Vec<_>>(),))
+    let persisted = stored(&keys).await;
+    db.write(NetworkLink::all().where_iid(inserted[1].iid()).delete())
         .await
-        .unwrap()
-        .into_items();
+        .expect("return link delete");
+    // Put matches the forward link as stored and inserts the return link.
+    model_plan_mark("relation_batch_insert_put.put");
+    let put = db
+        .write(NetworkLink::put_many([
+            put_link("data-link-forward", &ada, &dana),
+            put_link("data-link-return", &dana, &ada),
+        ]))
+        .await
+        .expect("links put");
     model_plan_mark("");
-    assert_eq!(snapshots.len(), 1);
-    assert_eq!(snapshots[0].identifier().value(), "data-link-return");
-    assert_eq!(snapshots[0].origin().iid().as_str(), ada.iid().as_str());
+    for (name, row) in refs.iter().zip(&put) {
+        model_plan_identity(name, row.iid().as_str());
+    }
+    let players = sdk_models_link_players(db).await;
+    db.write(NetworkLink::insert_many([
+        link("data-link-prefix", &ada, &dana),
+        link("data-link-forward", &dana, &ada),
+    ]))
+    .await
+    .expect_err("a stored key fails the write");
+    let insert_put = json!({
+        "empty": {"result_count": empty.len()},
+        "insert": {"input_order": refs, "result_order": named(&inserted), "persisted_keys": persisted},
+        "duplicate_key": {
+            "key": "data-link-forward",
+            "category": duplicate.category().as_str(),
+            "code": duplicate.code().as_str(),
+            "persisted_keys": duplicate_kept,
+        },
+        "put": {
+            "input_order": refs,
+            "result_order": named(&put),
+            "stored_keys": stored(&keys).await,
+            "existing_iid_kept": put[0].iid() == inserted[0].iid(),
+            "roles_preserved": players == [
+                ["data-link-forward", "data-ada", "data-dana"].map(str::to_owned),
+                ["data-link-return", "data-dana", "data-ada"].map(str::to_owned),
+            ],
+        },
+        "late_failure": {"persisted_keys": stored(&["data-link-prefix"]).await},
+    });
+
+    let iids = [(refs[0], put[0].iid().clone()), (refs[1], put[1].iid().clone())];
+    let targets = || NetworkLink::all().where_iids([&iids[0].1, &iids[1].1]);
+    model_plan_mark("relation_batch_update_delete_atomic.update");
+    let updated = db
+        .write(targets().set(NetworkLink::NICKNAME, "Ada"))
+        .await
+        .expect("links update");
+    model_plan_mark("");
+    let after = db.read(targets()).await.expect("updated links read");
+    let update = json!({
+        "identity_kind": "iid",
+        "requested": refs,
+        "answered": models_answered(&updated, NetworkLink::iid, &iids),
+        "replacement_complete": after.len() == 2
+            && after.iter().all(|row| row.nickname().map(|value| value.value().as_str()) == Some("Ada")),
+        "roles_preserved": sdk_models_link_players(db).await == players,
+    });
+    model_plan_mark("relation_batch_update_delete_atomic.delete");
+    let deleted = db.write(targets().delete()).await.expect("links delete");
+    model_plan_mark("");
+    let delete = json!({
+        "requested": refs,
+        "answered": models_answered(&deleted, NetworkLink::iid, &iids),
+        "all_targets_absent": db.read(targets()).await.expect("deleted links read").is_empty(),
+        "missing_identity_noop": db.write(targets().delete()).await.expect("missing links delete").is_empty(),
+    });
+    (insert_put, json!({"update": update, "delete_success": delete}))
+}
+
+/// Two counters updated and deleted by IID, each in one statement.
+async fn sdk_models_counter_batch(db: &Database<AppSchema>) -> Value {
+    let refs = ["counter-left", "counter-right"];
+    model_plan_mark("insert");
+    let counters = db
+        .write(Counter::insert_many([Counter::insert(1), Counter::insert(2)]))
+        .await
+        .expect("counters insert");
+    model_plan_mark("");
+    let iids = [(refs[0], counters[0].iid().clone()), (refs[1], counters[1].iid().clone())];
+    for (name, iid) in &iids {
+        model_plan_identity(name, iid.as_str());
+    }
+    let targets = || Counter::all().where_iids([&iids[0].1, &iids[1].1]);
+    model_plan_mark("entity_batch_update_delete_atomic.update");
+    let updated = db
+        .write(targets().set(Counter::COUNTER_VALUE, 22))
+        .await
+        .expect("counters update");
+    model_plan_mark("");
+    let after = db.read(targets()).await.expect("updated counters read");
+    let update = json!({
+        "identity_kind": "iid",
+        "requested": refs,
+        "answered": models_answered(&updated, Counter::iid, &iids),
+        "replacement_complete": after.len() == 2 && after.iter().all(|row| *row.counter_value().value() == 22),
+    });
+    model_plan_mark("delete");
+    let deleted = db.write(targets().delete()).await.expect("counters delete");
+    model_plan_mark("");
+    let delete = json!({
+        "requested": refs,
+        "answered": models_answered(&deleted, Counter::iid, &iids),
+        "all_targets_absent": db.read(targets()).await.expect("deleted counters read").is_empty(),
+        "missing_identity_noop": db.write(targets().delete()).await.expect("missing counters delete").is_empty(),
+    });
+    json!({"update": update, "delete_success": delete})
+}
+
+/// Plan twins of a person and a link whose ordered list and role stay
+/// empty; steps refuse a non-empty one.
+async fn sdk_models_empty_ordered_plans(db: &Database<AppSchema>) {
+    model_plan_mark("ordered_distinct_collections.entity_insert");
+    let [ada] = <[Person; 1]>::try_from(db.write(models_person!(insert, "data-ada")).await.expect("person insert"))
+        .expect("one person");
+    model_plan_mark("");
+    model_plan_identity("data-ada", ada.iid().as_str());
+    let person = || Person::all().where_iid(ada.iid());
+    model_plan_mark("ordered_distinct_collections.entity_put");
+    let put = db.write(models_person!(put, "data-ada")).await.expect("person put");
+    model_plan_mark("");
+    assert_eq!(model_iids(&put, Person::iid), [ada.iid().as_str()]);
+    model_plan_mark("ordered_distinct_collections.entity_count");
+    assert_eq!(db.read(Person::all().count()).await.expect("person count"), 1);
+    model_plan_mark("");
+    model_plan_mark("ordered_distinct_collections.entity_update");
+    db.write(person().set(Person::SCORE, 30)).await.expect("person update");
+    model_plan_mark("");
+    model_plan_mark("ordered_distinct_collections.entity_read");
+    let read = db.read(person().one()).await.expect("person read");
+    model_plan_mark("");
+    assert!(read.aliases().is_empty());
+    let holder = Person::get("data-ada");
+    let link = || NetworkLink::insert().identifier("data-link-forward").origin(&holder).destination(&holder);
+    model_plan_mark("ordered_distinct_collections.role_insert");
+    let [inserted] = <[NetworkLink; 1]>::try_from(db.write(link()).await.expect("link insert"))
+        .expect("one link");
+    model_plan_mark("");
+    model_plan_identity("link-forward", inserted.iid().as_str());
+    let linked = || NetworkLink::all().where_iid(inserted.iid());
+    model_plan_mark("ordered_distinct_collections.role_put");
+    let put = db
+        .write(NetworkLink::put().identifier("data-link-forward").origin(&holder).destination(&holder))
+        .await
+        .expect("link put");
+    model_plan_mark("");
+    assert_eq!(model_iids(&put, NetworkLink::iid), [inserted.iid().as_str()]);
+    model_plan_mark("ordered_distinct_collections.role_count");
+    assert_eq!(db.read(NetworkLink::all().count()).await.expect("link count"), 1);
+    model_plan_mark("");
+    model_plan_mark("ordered_distinct_collections.role_update");
+    db.write(linked().set(NetworkLink::NICKNAME, "Ada")).await.expect("link update");
+    model_plan_mark("");
+    model_plan_mark("ordered_distinct_collections.role_read");
+    let read = db.read(linked().one()).await.expect("link read");
+    model_plan_mark("");
+    assert!(read.participant().is_empty());
+    model_plan_mark("ordered_distinct_collections.refused_nonempty");
+    let refused = [
+        db.write(models_person!(insert, "data-ordered").aliases(["unsupported"]))
+            .await
+            .expect_err("a non-empty ordered list is refused"),
+        db.write(NetworkLink::insert().identifier("data-link-ordered").origin(&holder).destination(&holder).participant(&holder))
+            .await
+            .expect_err("a non-empty ordered role is refused"),
+    ];
+    model_plan_mark("");
+    for error in &refused {
+        assert_eq!(
+            models_cause(error),
+            json!({"category": "unsupported_capability", "code": "query_plan_ordered_collection_unsupported"})
+        );
+    }
+    model_plan_mark("ordered_distinct_collections.role_delete");
+    db.write(linked().delete()).await.expect("link delete");
+    model_plan_mark("");
     model_plan_mark("ordered_distinct_collections.entity_delete");
-    people.delete(ada.iid()).await.unwrap();
+    db.write(person().delete()).await.expect("person delete");
     model_plan_mark("");
-    assert_eq!(people.count().await.unwrap(), 0);
+    assert_eq!(db.read(Person::all().count()).await.expect("person count"), 0);
 }
 
 /// The IIDs of `rows`, in order.
@@ -3201,478 +3238,21 @@ async fn sdk_models_data_model_runtime_live() {
     let entry = sdk_matrix_entry("models");
     require_sdk_server_version(&entry).await;
     let db = database().await;
-    sdk_models_counter_plan_lifecycle(&db).await;
-    sdk_models_empty_ordered_lifecycle(&db).await;
-
-    let (entity_batch_insert_put, entity_batch_update_delete_atomic, entity_observation) = async {
-    let person_baseline = db.entities::<Person>().count().await.expect("person count");
-    let empty_people = db
-        .entities::<Person>()
-        .insert_many(Vec::<PersonNew>::new())
-        .await
-        .expect("empty entity insert batch").into_items();
-    assert!(empty_people.is_empty());
-    let inserted_people = db
-        .entities::<Person>()
-        .insert_many(vec![
-            ownership_edge_person_input("data-ada", &[], None),
-            ownership_edge_person_input("data-dana", &[], None),
-        ])
-        .await
-        .expect("Models entity batch insert").into_items();
-    let inserted_keys = inserted_people
-        .iter()
-        .map(|person| person.identifier().value().clone())
-        .collect::<Vec<_>>();
-    assert_eq!(inserted_keys, ["data-ada", "data-dana"]);
-    let duplicate_key = db
-        .entities::<Person>()
-        .insert_many(vec![
-            ownership_edge_person_input("data-ada", &[], None),
-            ownership_edge_person_input("data-ada", &[], None),
-        ])
-        .await
-        .expect_err("duplicate entity batch key is rejected");
-    assert_eq!(duplicate_key.category(), ErrorCategory::InvalidInput);
-    assert_eq!(duplicate_key.code(), "duplicate_batch_key");
-    assert!(matches!(duplicate_key.path(), [
-            ErrorPathSegment::Argument(argument),
-            ErrorPathSegment::Index(1),
-            ErrorPathSegment::Identifier(field),
-        ] if argument == "rows" && field == "person:identifier"
-    ));
-    assert_eq!(
-        duplicate_key
-            .details().get("first_conflicting_index"),
-        Some(&ErrorDetail::Long(0))
-    );
-    for person in &inserted_people {
-        db.entities::<Person>()
-            .delete(person.iid())
-            .await
-            .expect("insert batch cleanup");
-    }
-    let original_ada = one_written(db
-        .entities::<Person>()
-        .insert(ownership_edge_person_input("data-ada", &[], None))
-        .await
-        .expect("put replacement seed"));
-    let put_people = db
-        .entities::<Person>()
-        .put_many(vec![
-            ownership_edge_person_input("data-ada", &[], None),
-            ownership_edge_person_input("data-dana", &[], None),
-        ])
-        .await
-        .expect("Models entity batch put").into_items();
-    let put_keys = put_people
-        .iter()
-        .map(|person| person.identifier().value().clone())
-        .collect::<Vec<_>>();
-    assert_eq!(put_keys, ["data-ada", "data-dana"]);
-    assert_eq!(put_people[0].iid().as_str(), original_ada.iid().as_str());
-    for person in &put_people {
-        db.entities::<Person>()
-            .delete(person.iid())
-            .await
-            .expect("put batch cleanup");
-    }
-    let conflict = one_written(db
-        .entities::<Person>()
-        .insert(ownership_edge_person_input("data-conflict", &[], None))
-        .await
-        .expect("late-failure conflict seed"));
-    let late_failure = db
-        .entities::<Person>()
-        .insert_many(vec![
-            ownership_edge_person_input("data-prefix", &[], None),
-            ownership_edge_person_input("data-conflict", &[], None),
-        ])
-        .await;
-    assert!(late_failure.is_err());
-    let prefix_persisted = db
-        .entities::<Person>()
-        .all()
-        .await
-        .expect("late-failure entity read")
-        .into_iter()
-        .any(|person| person.identifier().value() == "data-prefix");
-    assert!(!prefix_persisted);
-    db.entities::<Person>()
-        .delete(conflict.iid())
-        .await
-        .expect("late-failure seed cleanup");
-    assert_eq!(
-        db.entities::<Person>().count().await.unwrap(),
-        person_baseline
-    );
-    let entity_batch_insert_put = json!({
-        "empty": {"result_count": empty_people.len(), "provider_calls": 0},
-        "insert": {
-            "input_order": ["data-ada", "data-dana"],
-            "result_order": inserted_keys,
-            "persisted_keys": ["data-ada", "data-dana"],
-        },
-        "duplicate_key": {
-            "key": "data-ada",
-            "category": "invalid_input",
-            "code": duplicate_key.code().as_str(),
-            "path": [
-                {"kind": "argument", "value": "rows"},
-                {"kind": "index", "value": 1},
-                {"kind": "field", "value": "person:identifier"},
-            ],
-            "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-            "rejected_before_provider_io": true,
-        },
-        "put": {
-            "input_order": ["data-ada", "data-dana"],
-            "result_order": put_keys,
-            "replaced_keys": ["data-ada"],
-            "inserted_keys": ["data-dana"],
-        },
-        "late_failure": {"persisted_keys": []},
-    });
-
-    let batch_counter_baseline = db
-        .entities::<Counter>()
-        .count()
-        .await
-        .expect("batch counter baseline");
-    let batch_counters = db
-        .entities::<Counter>()
-        .insert_many(vec![
-            Counter::new(1),
-            Counter::new(2),
-        ])
-        .await
-        .expect("counter update batch seed").into_items();
-    let batch_left_iid = batch_counters[0].iid().as_str().to_owned();
-    let batch_right_iid = batch_counters[1].iid().as_str().to_owned();
-    let updated_counters = db
-        .entities::<Counter>()
-        .update_many(typed_update_inputs(vec![
-            (
-                batch_left_iid.clone(),
-                Counter::new(11).into(),
-            ),
-            (
-                batch_right_iid.clone(),
-                Counter::new(22).into(),
-            ),
-        ]))
-        .await
-        .expect("counter update batch").into_items();
-    assert_eq!(updated_counters[0].iid().as_str(), batch_left_iid);
-    assert_eq!(updated_counters[1].iid().as_str(), batch_right_iid);
-    assert_eq!(updated_counters[0].counter_value().value(), &11);
-    assert_eq!(updated_counters[1].counter_value().value(), &22);
-    db.entities::<Counter>()
-        .delete_many(&typed_iids(&[batch_left_iid.clone(), batch_right_iid.clone()]))
-        .await
-        .expect("counter delete batch");
-    let all_targets_absent = db
-        .entities::<Counter>()
-        .get_by_iid(&type_bridge::Iid::new(&batch_left_iid).unwrap())
-        .await
-        .expect("deleted left counter read")
-        .is_none()
-        && db
-            .entities::<Counter>()
-            .get_by_iid(&type_bridge::Iid::new(&batch_right_iid).unwrap())
-            .await
-            .expect("deleted right counter read")
-            .is_none();
-    db.entities::<Counter>()
-        .delete_many(&typed_iids(&[batch_left_iid, batch_right_iid]))
-        .await
-        .expect("missing counter delete batch is idempotent");
-    assert_eq!(
-        db.entities::<Counter>().count().await.unwrap(),
-        batch_counter_baseline
-    );
-    let entity_batch_update_delete_atomic = json!({
-        "update": {
-            "identity_kind": "iid",
-            "input_order": ["counter-left", "counter-right"],
-            "result_order": ["counter-left", "counter-right"],
-            "identity_preserved": [true, true],
-            "replacement_complete": true,
-        },
-        "delete_success": {
-            "requested": ["counter-left", "counter-right"],
-            "outcome": "unit",
-            "affected_count_exposed": false,
-            "all_targets_absent": all_targets_absent,
-            "missing_identity_noop": true,
-        },
-    });
-
+    let entity_batch_insert_put = sdk_models_entity_batch(&db).await;
+    let (relation_batch_insert_put, relation_batch_update_delete_atomic) =
+        sdk_models_relation_batch(&db).await;
+    let entity_batch_update_delete_atomic = sdk_models_counter_batch(&db).await;
     let entity_observation = sdk_models_unkeyed_counter(&db).await;
-
-        (entity_batch_insert_put, entity_batch_update_delete_atomic, entity_observation)
-    }.await;
-
-    let (relation_batch_insert_put, relation_batch_update_delete_atomic, relation_observation) = async {
-    let person_baseline = db.entities::<Person>().count().await.expect("person count");
-    let robot_baseline = db.entities::<Robot>().count().await.expect("robot count");
-    let membership_baseline = db
-        .relations::<Membership>()
-        .count()
+    db.write(Robot::insert().robot_id(-7).val_constrained(20))
         .await
-        .expect("membership count");
-    let people = db
-        .entities::<Person>()
-        .insert_many(vec![
-            ownership_edge_person_input("data-ada", &[], None),
-            ownership_edge_person_input("data-dana", &[], None),
-        ])
-        .await
-        .expect("Models membership people").into_items();
-    let robot = one_written(db
-        .entities::<Robot>()
-        .insert(
-            Robot::new().robot_id(RobotId::new(-7).expect("robot key")).val_constrained(ValConstrained::new(20).expect("robot value")),
-        )
-        .await
-        .expect("Models membership robot"));
-
-    let network_baseline = db
-        .relations::<NetworkLink>()
-        .count()
-        .await
-        .expect("network-link count");
-    let network_input = |identifier: &str, reverse: bool| {
-        let (origin, destination) = if reverse {
-            (people[1].reference(), people[0].reference())
-        } else {
-            (people[0].reference(), people[1].reference())
-        };
-        NetworkLink::new().identifier(Identifier::new(identifier).expect("network-link key")).destination(destination).origin(origin)
-    };
-    let empty_networks = db
-        .relations::<NetworkLink>()
-        .insert_many(Vec::<NetworkLinkNew>::new())
-        .await
-        .expect("empty relation insert batch").into_items();
-    let inserted_networks = db
-        .relations::<NetworkLink>()
-        .insert_many(vec![
-            network_input("data-link-forward", false),
-            network_input("data-link-return", true),
-        ])
-        .await
-        .expect("network-link insert batch").into_items();
-    let inserted_network_keys = inserted_networks
-        .iter()
-        .map(|relation| relation.identifier().value().clone())
-        .collect::<Vec<_>>();
-    let duplicate_network_key = db
-        .relations::<NetworkLink>()
-        .insert_many(vec![
-            network_input("data-link-forward", false),
-            network_input("data-link-forward", true),
-        ])
-        .await
-        .expect_err("duplicate relation key is rejected");
-    assert_eq!(duplicate_network_key.code(), "duplicate_batch_key");
-    for relation in &inserted_networks {
-        db.relations::<NetworkLink>()
-            .delete(relation.iid())
-            .await
-            .expect("network-link insert cleanup");
-    }
-    let original_forward = one_written(db
-        .relations::<NetworkLink>()
-        .insert(network_input("data-link-forward", false))
-        .await
-        .expect("network-link put seed"));
-    let put_networks = db
-        .relations::<NetworkLink>()
-        .put_many(vec![
-            network_input("data-link-forward", true),
-            network_input("data-link-return", false),
-        ])
-        .await
-        .expect("network-link put batch").into_items();
-    assert_eq!(put_networks[0].iid().as_str(), original_forward.iid().as_str());
-    let put_network_keys = put_networks
-        .iter()
-        .map(|relation| relation.identifier().value().clone())
-        .collect::<Vec<_>>();
-    assert_eq!(put_network_keys, ["data-link-forward", "data-link-return"]);
-    let roles_preserved = put_networks.iter().all(|relation| {
-        !relation.iid().as_str().is_empty()
-            && relation.participant().is_empty()
-            && !relation.origin().iid().as_str().is_empty()
-            && !relation.destination().iid().as_str().is_empty()
-    });
-    for relation in &put_networks {
-        db.relations::<NetworkLink>()
-            .delete(relation.iid())
-            .await
-            .expect("network-link put cleanup");
-    }
-    let network_conflict = one_written(db
-        .relations::<NetworkLink>()
-        .insert(network_input("data-link-conflict", false))
-        .await
-        .expect("network-link conflict seed"));
-    let network_late_failure = db
-        .relations::<NetworkLink>()
-        .insert_many(vec![
-            network_input("data-link-prefix", false),
-            network_input("data-link-conflict", true),
-        ])
-        .await;
-    assert!(network_late_failure.is_err());
-    let network_prefix_persisted = db
-        .relations::<NetworkLink>()
-        .where_(
-            NetworkLink::IDENTIFIER,
-            ProjectedManagerComparison::Eq,
-            &Identifier::new("data-link-prefix").expect("network-link prefix key"),
-        )
-        .expect("network-link late-failure filter")
-        .exists()
-        .await
-        .expect("network-link late-failure existence check");
-    assert!(!network_prefix_persisted);
-    db.relations::<NetworkLink>()
-        .delete(network_conflict.iid())
-        .await
-        .expect("network-link conflict cleanup");
-    assert_eq!(
-        db.relations::<NetworkLink>().count().await.unwrap(),
-        network_baseline
-    );
-    let relation_batch_insert_put = json!({
-        "empty": {"result_count": empty_networks.len(), "provider_calls": 0},
-        "insert": {
-            "input_order": ["link-forward", "link-return"],
-            "result_order": ["link-forward", "link-return"],
-            "persisted_keys": inserted_network_keys,
-        },
-        "duplicate_key": {
-            "key": "data-link-forward",
-            "category": "invalid_input",
-            "code": duplicate_network_key.code().as_str(),
-            "path": [
-                {"kind": "argument", "value": "rows"},
-                {"kind": "index", "value": 1},
-                {"kind": "field", "value": "network-link:identifier"},
-            ],
-            "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-            "rejected_before_provider_io": true,
-        },
-        "put": {
-            "input_order": ["link-forward", "link-return"],
-            "result_order": ["link-forward", "link-return"],
-            "replaced_keys": ["data-link-forward"],
-            "inserted_keys": ["data-link-return"],
-            "roles_preserved": roles_preserved,
-        },
-        "late_failure": {"persisted_keys": []},
-    });
-
-    let memberships = db
-        .relations::<Membership>()
-        .insert_many(vec![
-            Membership::new(MembershipMemberRef::Person(people[0].reference())),
-            Membership::new(MembershipMemberRef::Robot(robot.reference())),
-        ])
-        .await
-        .expect("Models membership insert").into_items();
-    let membership_ada_iid = memberships[0].iid().as_str().to_owned();
-    let membership_robot_iid = memberships[1].iid().as_str().to_owned();
-    let updated_memberships = db
-        .relations::<Membership>()
-        .update_many(typed_update_inputs(vec![
-            (
-                membership_ada_iid.clone(),
-                Membership::new(MembershipMemberRef::Person(people[1].reference())),
-            ),
-            (
-                membership_robot_iid.clone(),
-                Membership::new(MembershipMemberRef::Person(people[0].reference())),
-            ),
-        ]))
-        .await
-        .expect("membership update batch").into_items();
-    let membership_identities_preserved = [
-        updated_memberships[0].iid().as_str() == membership_ada_iid,
-        updated_memberships[1].iid().as_str() == membership_robot_iid,
-    ];
-    let membership_roles_preserved = updated_memberships
-        .iter()
-        .all(|membership| matches!(membership.member(), MembershipMemberPlayer::Person(_)));
-    db.relations::<Membership>()
-        .delete_many(&typed_iids(&[membership_ada_iid.clone(), membership_robot_iid.clone()]))
-        .await
-        .expect("membership delete batch");
-    let membership_targets_absent = db
-        .relations::<Membership>()
-        .get_by_iid(&type_bridge::Iid::new(&membership_ada_iid).unwrap())
-        .await
-        .expect("deleted Ada membership read")
-        .is_none()
-        && db
-            .relations::<Membership>()
-            .get_by_iid(&type_bridge::Iid::new(&membership_robot_iid).unwrap())
-            .await
-            .expect("deleted robot membership read")
-            .is_none();
-    db.relations::<Membership>()
-        .delete_many(&typed_iids(&[membership_ada_iid, membership_robot_iid]))
-        .await
-        .expect("missing membership delete batch is idempotent");
-    let relation_batch_update_delete_atomic = json!({
-        "update": {
-            "identity_kind": "iid",
-            "input_order": ["membership-ada", "membership-robot"],
-            "result_order": ["membership-ada", "membership-robot"],
-            "identity_preserved": membership_identities_preserved,
-            "roles_preserved": membership_roles_preserved,
-            "replacement_complete": true,
-        },
-        "delete_success": {
-            "requested": ["membership-ada", "membership-robot"],
-            "outcome": "unit",
-            "affected_count_exposed": false,
-            "all_targets_absent": membership_targets_absent,
-            "missing_identity_noop": true,
-        },
-    });
+        .expect("membership robot insert");
     let relation_observation = sdk_models_unkeyed_membership(&db).await;
-    db.entities::<Robot>()
-        .delete(robot.iid())
-        .await
-        .expect("robot cleanup");
-    for person in &people {
-        db.entities::<Person>()
-            .delete(person.iid())
-            .await
-            .expect("person cleanup");
-    }
-    let membership_count_after_cleanup = db
-        .relations::<Membership>()
-        .count()
-        .await
-        .expect("membership count");
-    assert_eq!(membership_count_after_cleanup, membership_baseline);
-    assert_eq!(
-        db.entities::<Person>().count().await.unwrap(),
-        person_baseline
-    );
-    assert_eq!(
-        db.entities::<Robot>().count().await.unwrap(),
-        robot_baseline
-    );
-
-        (relation_batch_insert_put, relation_batch_update_delete_atomic, relation_observation)
-    }.await;
-
     let borrowed_transaction_lifecycle = sdk_models_step_transactions(&db).await;
+    db.write(Robot::get(-7).delete().count()).await.expect("robot cleanup");
+    for key in ["data-ada", "data-dana"] {
+        db.write(Person::get(key).delete().count()).await.expect("person cleanup");
+    }
+    sdk_models_empty_ordered_plans(&db).await;
 
     let journey_bytes = fs::read(sdk_env_path("TYPE_BRIDGE_SDK_MODELS_JOURNEY"))
         .expect("Models journey is readable");
@@ -3757,37 +3337,6 @@ async fn sdk_models_data_model_runtime_live() {
         supplement,
     );
     println!("generated Models Rust live supplement: passed");
-}
-
-fn ownership_edge_person_input(
-    identifier: &str,
-    aliases: &[&str],
-    nickname: Option<&str>,
-) -> PersonNew {
-    let mut input = Person::new()
-        .aliases(aliases.iter().copied())
-        .identifier(identifier)
-        .score(70)
-        .val_bool(true)
-        .val_constrained(55)
-        .val_date(Date::try_new("2026-08-03").unwrap())
-        .val_datetime(DateTime::try_new("2026-08-03T03:55:00").unwrap())
-        .val_datetime_tz(DateTimeTz::try_new("2026-08-03T03:55:00Z").unwrap())
-        .val_decimal(Decimal::try_new("128.45").unwrap())
-        .val_double(8.14)
-        .val_duration(Duration::try_new("P6D").unwrap());
-    if let Some(nickname) = nickname {
-        input = input.nickname(nickname);
-    }
-    input.into()
-}
-
-fn typed_iids(iids: &[String]) -> Vec<type_bridge::Iid> {
-    iids.iter().map(|iid| type_bridge::Iid::new(iid.as_str()).unwrap()).collect()
-}
-
-fn typed_update_inputs<T>(inputs: Vec<(String, T)>) -> Vec<(type_bridge::Iid, T)> {
-    inputs.into_iter().map(|(iid, input)| (type_bridge::Iid::new(iid).unwrap(), input)).collect()
 }
 
 #[tokio::test]

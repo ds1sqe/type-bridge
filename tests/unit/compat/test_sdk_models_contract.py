@@ -606,20 +606,22 @@ def test_sdk_models_journey_freezes_20_complete_observation_shapes() -> None:
     assert constraints["representative_diagnostic"]["path"]
     assert constraints["representative_diagnostic"]["details"]
 
+    # TypeDB refuses a repeated key at commit and keeps no row; put keeps
+    # the stored row's identity.
     for name in ("entity_batch_insert_put", "relation_batch_insert_put"):
         batch = observations[name]
-        assert batch["duplicate_key"]["code"] == "duplicate_batch_key"
-        assert batch["duplicate_key"]["rejected_before_provider_io"] is True
-        assert batch["put"]["inserted_keys"]
-        assert batch["put"]["replaced_keys"]
+        assert batch["duplicate_key"]["code"] == "provider_operation_failed"
+        assert batch["duplicate_key"]["persisted_keys"] == []
+        assert batch["put"]["stored_keys"] == batch["insert"]["persisted_keys"]
+        assert batch["put"]["existing_iid_kept"] is True
         assert batch["empty"] == {"result_count": 0, "provider_calls": 0}
         assert batch["late_failure"] == {"persisted_keys": []}
+    # An update or delete by IID answers the rows it matched.
     for name in ("entity_batch_update_delete_atomic", "relation_batch_update_delete_atomic"):
         batch = observations[name]
         assert batch["update"]["identity_kind"] == "iid"
-        assert batch["update"]["identity_preserved"] == [True, True]
-        assert batch["delete_success"]["outcome"] == "unit"
-        assert batch["delete_success"]["affected_count_exposed"] is False
+        assert batch["update"]["answered"] == batch["update"]["requested"]
+        assert batch["delete_success"]["answered"] == batch["delete_success"]["requested"]
 
     transaction = observations["borrowed_transaction_lifecycle"]
     assert transaction["commit_visibility"]["before_commit"]["outside_transaction_visible"] is False

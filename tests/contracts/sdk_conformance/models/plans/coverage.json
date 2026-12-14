@@ -38,13 +38,22 @@
       "reason": "Existing setup, cleanup, lifecycle, budget, diagnostic or additional CRUD probes remain required by the journey and frozen-answer gate; the selected native recipes have their own call twins."
     },
     "entity_batch_insert_put": {
+      "bindings": [
+        "python",
+        "node",
+        "rust"
+      ],
       "calls": [
-        "unkeyed_entity_iid_lifecycle.insert",
-        "entity_batch_insert_put.put"
+        "unkeyed_entity_iid_lifecycle.insert"
       ],
       "kind": "native"
     },
     "entity_batch_update_delete_atomic": {
+      "bindings": [
+        "python",
+        "node",
+        "rust"
+      ],
       "calls": [
         "entity_batch_update_delete_atomic.update",
         "unkeyed_entity_iid_lifecycle.delete"
@@ -69,8 +78,7 @@
     "ordered_distinct_collections": {
       "bindings": [
         "node",
-        "rust",
-        "c"
+        "rust"
       ],
       "calls": [
         "ordered_distinct_collections.entity_insert",
@@ -99,6 +107,11 @@
       "reason": "Generated values, validation or package publication have no selected provider plan; the existing journey and frozen answers remain required."
     },
     "relation_batch_insert_put": {
+      "bindings": [
+        "python",
+        "node",
+        "rust"
+      ],
       "calls": [
         "relation_batch_insert_put.insert",
         "relation_batch_insert_put.put"
@@ -106,6 +119,11 @@
       "kind": "native"
     },
     "relation_batch_update_delete_atomic": {
+      "bindings": [
+        "python",
+        "node",
+        "rust"
+      ],
       "calls": [
         "relation_batch_update_delete_atomic.update",
         "relation_batch_update_delete_atomic.delete"

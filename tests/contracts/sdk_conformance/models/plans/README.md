@@ -1,35 +1,31 @@
 # Model plan twins
 
-Model manager calls run through the existing direct manager journey. The
-private conformance build records their actual native plan lowerings behind
-the existing plan trace hook. Ordinary builds compile out the sink. It adds
-no public option and emits no caller values to ordinary diagnostic logs.
+The models journey's step statements run on the direct route. The private
+conformance build records their actual native plan lowerings behind the
+existing plan trace hook. Ordinary builds compile out the sink. It adds no
+public option and emits no caller values to ordinary diagnostic logs.
 Selected fixture calls write a label file; the sink retains each lowered
 plan under that label in order, and blank labels select no calls.
 
-The four SDKs run the same Counter lifecycle: it inserts values `[1, 2]`,
-records the returned IIDs as `counter-left` and `counter-right`, reads and
-counts them, updates the left value to `11`, updates both, and deletes both.
-A staged typed count
-also proves that a pending result becomes available after transaction
-commit, even after its query session closes.
+Python, Node and Rust run the same Counter lanes: they insert values
+`[1, 2]`, record the returned IIDs as `counter-left` and `counter-right`,
+count them, set the left value to `11`, read it, and stage a count in a
+read block; the batch lane sets both values to `22` by IID and deletes
+both. The NetworkLink lane inserts and puts `data-link-forward` and
+`data-link-return` between Ada and Dana by key, then sets both nicknames
+and deletes both by IID. Node and Rust also capture one Person and one
+NetworkLink whose ordered list and ordered role stay empty: insert, put,
+count, set, read and delete.
 
-The shared Person and NetworkLink lifecycle captures single insert, put,
-update, read, count and delete, with empty ordered fields and roles. Batch
-put, insert, update and delete use the same named input records in every
-SDK. Returning-delete manager calls capture entity and relation single and
-batch snapshots in Python, Node and Rust. C manager returning-delete exports
-are part of the ABI 3.0 migration; the coverage entries explicitly name the
-three exposed SDKs until that migration adds the fourth twin.
+Person owns an ordered list, so every SDK writes its rows one statement
+each; a write of two persons lowers to two plans and has no twin. C copies
+the journey and records no twin until its models lanes move to steps.
 
-Twins retain every selected native plan, including given rows. Each selected
-call must execute exactly one plan. Returning-delete plans lower to a
-snapshot statement followed by deletion in the same transaction. The
-comparison and allowed binding renaming/IID substitution follow the query
-twins' rules in [queries/plans](../../queries/plans/README.md).
+Twins retain every selected native plan, including given rows. Each
+selected call must execute exactly one plan. The comparison and allowed
+binding renaming/IID substitution follow the query twins' rules in
+[queries/plans](../../queries/plans/README.md).
 
-`coverage.json` annotates every unchanged journey observation. Its 30
-selected native call names must match the actual witnesses for their
-specified SDKs exactly. Existing additional CRUD, validation, lifecycle and
-resource-policy probes continue to run, and the frozen oracle answer comparison
-remains required.
+`coverage.json` annotates every journey observation. Its selected native
+call names must match the actual witnesses for their specified SDKs
+exactly. The frozen oracle answer comparison remains required.

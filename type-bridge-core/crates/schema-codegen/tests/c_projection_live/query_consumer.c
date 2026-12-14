@@ -316,34 +316,6 @@ open_interaction_create(const type_bridge_schema_package_t *package,
   return 0;
 }
 
-static void model_plan_mark(const char *name) {
-#ifndef __cplusplus
-  const char *path = getenv("TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL");
-  if (path != NULL) {
-    FILE *file = fopen(path, "w");
-    if (file == NULL) abort();
-    if (*name != '\0' && strchr(name, '.') == NULL) fputs("unkeyed_entity_iid_lifecycle.", file);
-    if (fputs(name, file) < 0 || fclose(file) != 0) abort();
-  }
-#else
-  (void)name;
-#endif
-}
-
-static void model_plan_identity(const char *name, type_bridge_byte_view_t iid) {
-#ifndef __cplusplus
-  const char *path = getenv("TYPE_BRIDGE_TEST_PLAN_CAPTURE_RECORDS");
-  if (path != NULL) {
-    FILE *file = fopen(path, "a");
-    if (file == NULL || fprintf(file, "[\"%s\",\"%.*s\"]\n", name,
-        (int)iid.length, (const char *)iid.data) < 0 || fclose(file) != 0) abort();
-  }
-#else
-  (void)name;
-  (void)iid;
-#endif
-}
-
 static int run_staged_counter_count(
     const type_bridge_schema_package_t *package,
     const type_bridge_database_t *database, uint64_t expected,
@@ -426,9 +398,7 @@ static int run_counter_plan_lifecycle(
     CHECK(fixture_counter_insert_batch_builder_add(insert_builder, inputs[index], out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(fixture_counter_insert_batch_builder_finish(&insert_builder, &insert_batch, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("insert");
   CHECK(fixture_counter_database_insert_batch_execute(database, insert_batch, limits, NULL, &insert_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_counter_insert_batch_result_count(insert_result, &result_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && result_count == 2u);
   for (index = 0u; index < 2u; ++index) {
     CHECK(fixture_counter_insert_batch_result_thing_at(insert_result, index, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -436,7 +406,6 @@ static int run_counter_plan_lifecycle(
     CHECK(copy_iid(borrowed, iid_storage[index], sizeof(iid_storage[index]), &iid_lengths[index]));
     ids[index].data = iid_storage[index];
     ids[index].length = iid_lengths[index];
-    model_plan_identity(index == 0u ? "counter-left" : "counter-right", ids[index]);
     CHECK(fixture_counter_counter_value(value, &counter_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_counter_value_value(counter_value, &scalar, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && scalar == (int64_t)index + 1);
     CHECK(fixture_counter_value_close(&counter_value) == TYPE_BRIDGE_STATUS_OK);
@@ -462,9 +431,7 @@ static int run_counter_plan_lifecycle(
   CHECK(fixture_counter_update_batch_builder_add(update_builder, checked_iid(ids[0], &iid_argument), replacement, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_update_batch_builder_add(update_builder, checked_iid(ids[1], &iid_argument), inputs[1], out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_update_batch_builder_finish(&update_builder, &update_batch, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("entity_batch_update_delete_atomic.update");
   CHECK(fixture_counter_database_update_batch_execute(database, update_batch, limits, NULL, &update_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_counter_update_batch_result_count(update_result, &result_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && result_count == 2u);
   for (index=0u; index<2u; ++index) {
     CHECK(fixture_counter_update_batch_result_thing_at(update_result, index, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -477,9 +444,7 @@ static int run_counter_plan_lifecycle(
   for (index = 0u; index < 2u; ++index)
     CHECK(fixture_counter_delete_batch_builder_add(delete_builder, checked_iid(ids[index], &iid_argument), out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_delete_batch_builder_finish(&delete_builder, &delete_batch, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("delete");
   CHECK(fixture_counter_database_delete_batch_execute(database, delete_batch, limits, NULL, &delete_result, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_counter_delete_batch_result_count(delete_result, &result_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && result_count == 2u);
   CHECK(fixture_counter_delete_batch_result_close(&delete_result) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_delete_batch_close(&delete_batch) == TYPE_BRIDGE_STATUS_OK);
@@ -502,7 +467,6 @@ static int run_counter_plan_lifecycle(
     CHECK(fixture_counter_iid(snapshot, &borrowed, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_iid_open(borrowed, &owned_iids[index]) == TYPE_BRIDGE_STATUS_OK);
       typed_iids[index] = owned_iids[index];
-      model_plan_identity(index == 0u ? "counter-left" : "counter-right", borrowed);
     CHECK(fixture_counter_close(&snapshot) == TYPE_BRIDGE_STATUS_OK);
     }
     CHECK(fixture_counter_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
@@ -513,7 +477,6 @@ static int run_counter_plan_lifecycle(
       } else {
     CHECK(fixture_counter_manager_database_delete_many_returning(database, &manager, typed_iids, 2u, limits, NULL, &returned, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
       }
-      model_plan_mark("");
     CHECK(fixture_counter_delete_returning_batch_result_count(returned, &returned_count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && returned_count == 1u);
     CHECK(fixture_counter_delete_returning_batch_result_item(returned, &snapshot, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && snapshot != NULL);
     CHECK(fixture_counter_delete_returning_batch_result_close(&returned) == TYPE_BRIDGE_STATUS_OK);
@@ -619,9 +582,7 @@ static int run_manager_batch_lifecycle(
   CHECK(fixture_person_put_batch_builder_open(package, limits, NULL, &people_builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_person_put_batch_builder_add(people_builder, people[index], diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_put_batch_builder_finish(&people_builder, &people_batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("entity_batch_insert_put.put");
   CHECK(fixture_person_database_put_batch_execute(database, people_batch, limits, NULL, &people_result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_person_put_batch_result_count(people_result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 2u);
   for (index=0u; index<2u; ++index) {
     CHECK(fixture_person_put_batch_result_thing_at(people_result, index, &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -631,7 +592,6 @@ static int run_manager_batch_lifecycle(
     CHECK(fixture_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
   }
   dana_iid.data = person_storage; dana_iid.length = person_length;
-  model_plan_identity("data-dana", dana_iid);
   CHECK(fixture_person_put_batch_result_close(&people_result) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_put_batch_close(&people_batch) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_person_create_close(&people[index]) == TYPE_BRIDGE_STATUS_OK);
@@ -641,16 +601,13 @@ static int run_manager_batch_lifecycle(
   CHECK(fixture_network_link_put_batch_builder_open(package, limits, NULL, &put_builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_network_link_put_batch_builder_add(put_builder, links[index], diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_put_batch_builder_finish(&put_builder, &put_batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("relation_batch_insert_put.put");
   CHECK(fixture_network_link_database_put_batch_execute(database, put_batch, limits, NULL, &put_result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_put_batch_result_count(put_result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 2u);
   for (index=0u; index<2u; ++index) {
     CHECK(fixture_network_link_put_batch_result_thing_at(put_result, index, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_network_link_iid(link, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(copy_iid(borrowed, link_storage[index], sizeof(link_storage[index]), &lengths[index]));
     ids[index].data = link_storage[index]; ids[index].length = lengths[index];
-    model_plan_identity(index==0u ? "link-forward" : "link-return", ids[index]);
     CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(fixture_network_link_put_batch_result_close(&put_result) == TYPE_BRIDGE_STATUS_OK);
@@ -664,16 +621,13 @@ static int run_manager_batch_lifecycle(
   CHECK(fixture_network_link_insert_batch_builder_open(package, limits, NULL, &insert_builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_network_link_insert_batch_builder_add(insert_builder, links[index], diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_insert_batch_builder_finish(&insert_builder, &insert_batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("relation_batch_insert_put.insert");
   CHECK(fixture_network_link_database_insert_batch_execute(database, insert_batch, limits, NULL, &insert_result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_insert_batch_result_count(insert_result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 2u);
   for (index=0u; index<2u; ++index) {
     CHECK(fixture_network_link_insert_batch_result_thing_at(insert_result, index, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_network_link_iid(link, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(copy_iid(borrowed, link_storage[index], sizeof(link_storage[index]), &lengths[index]));
     ids[index].data = link_storage[index]; ids[index].length = lengths[index];
-    model_plan_identity(index==0u ? "link-forward" : "link-return", ids[index]);
     CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(fixture_network_link_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
@@ -681,9 +635,7 @@ static int run_manager_batch_lifecycle(
   CHECK(fixture_network_link_update_batch_builder_open(package, limits, NULL, &update_builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_network_link_update_batch_builder_add(update_builder, checked_iid(ids[index], &iid_argument), links[index], diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_update_batch_builder_finish(&update_builder, &update_batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("relation_batch_update_delete_atomic.update");
   CHECK(fixture_network_link_database_update_batch_execute(database, update_batch, limits, NULL, &update_result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_update_batch_result_count(update_result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 2u);
   for (index=0u; index<2u; ++index) {
     CHECK(fixture_network_link_update_batch_result_thing_at(update_result, index, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
@@ -695,9 +647,7 @@ static int run_manager_batch_lifecycle(
   CHECK(fixture_network_link_delete_batch_builder_open(package, limits, NULL, &delete_builder, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   for (index=0u; index<2u; ++index) CHECK(fixture_network_link_delete_batch_builder_add(delete_builder, checked_iid(ids[index], &iid_argument), diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_delete_batch_builder_finish(&delete_builder, &delete_batch, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("relation_batch_update_delete_atomic.delete");
   CHECK(fixture_network_link_database_delete_batch_execute(database, delete_batch, limits, NULL, &delete_result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_delete_batch_result_count(delete_result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 2u);
   CHECK(fixture_network_link_delete_batch_result_close(&delete_result) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_delete_batch_close(&delete_batch) == TYPE_BRIDGE_STATUS_OK);
@@ -720,7 +670,6 @@ static int run_manager_batch_lifecycle(
     CHECK(fixture_network_link_iid(snapshot, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_iid_open(borrowed, &owned_iids[index]) == TYPE_BRIDGE_STATUS_OK);
       typed_iids[index] = owned_iids[index];
-      model_plan_identity(index == 0u ? "link-forward" : "link-return", borrowed);
     CHECK(fixture_network_link_close(&snapshot) == TYPE_BRIDGE_STATUS_OK);
     }
     CHECK(fixture_network_link_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
@@ -731,7 +680,6 @@ static int run_manager_batch_lifecycle(
       } else {
     CHECK(fixture_network_link_manager_database_delete_many_returning(database, &manager, typed_iids, 2u, limits, NULL, &returned, diagnostics) == TYPE_BRIDGE_STATUS_OK);
       }
-      model_plan_mark("");
     CHECK(fixture_network_link_delete_returning_batch_result_count(returned, &returned_count, diagnostics) == TYPE_BRIDGE_STATUS_OK && returned_count == 1u);
     CHECK(fixture_network_link_delete_returning_batch_result_item(returned, &snapshot, diagnostics) == TYPE_BRIDGE_STATUS_OK && snapshot != NULL);
     CHECK(fixture_network_link_delete_returning_batch_result_close(&returned) == TYPE_BRIDGE_STATUS_OK);
@@ -777,84 +725,54 @@ static int run_empty_ordered_lifecycle(
   size_t person_length = 0u, link_length = 0u, count = 0u;
   type_bridge_byte_view_t person_iid, link_iid, borrowed;
   CHECK(open_person_create(package, "data-ada", 0, &input, diagnostics) == 0);
-  model_plan_mark("ordered_distinct_collections.entity_insert");
   CHECK(TEST_SINGLE_WRITE(fixture_person, insert, fixture_person_database_insert(database, input, limits, NULL,&fixture_person_insert_result, diagnostics), &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_person_iid(person, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(copy_iid(borrowed, person_storage, sizeof(person_storage), &person_length));
   person_iid.data = person_storage; person_iid.length = person_length;
-  model_plan_identity("data-ada", person_iid);
   CHECK(fixture_person_aliases_count(person, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
   CHECK(fixture_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.entity_put");
   CHECK(TEST_SINGLE_WRITE(fixture_person, put, fixture_person_database_put(database, input, limits, NULL,&fixture_person_put_result, diagnostics), &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_person_iid(person, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(borrowed.length == person_iid.length && memcmp(borrowed.data, person_iid.data, borrowed.length) == 0);
   CHECK(fixture_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.entity_count");
   /* The Query consumer already owns its query-target person. */
   CHECK(fixture_person_database_count(database, limits, NULL, &total, diagnostics) == TYPE_BRIDGE_STATUS_OK && total == 2u);
-  model_plan_mark("");
-  model_plan_mark("ordered_distinct_collections.entity_update");
   CHECK(TEST_SINGLE_WRITE(fixture_person, update, fixture_person_database_update(database, checked_iid(person_iid, &iid_argument), input, limits, NULL,&fixture_person_update_result, diagnostics), &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.entity_read");
   CHECK(fixture_person_database_get_by_iid(database, checked_iid(person_iid, &iid_argument), limits, NULL, &person, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_person_aliases_count(person, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
   CHECK(fixture_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
   CHECK(open_empty_ordered_link(package, person_iid, "data-link-forward", 0, &link_input, diagnostics) == 0);
-  model_plan_mark("ordered_distinct_collections.role_insert");
   CHECK(TEST_SINGLE_WRITE(fixture_network_link, insert, fixture_network_link_database_insert(database, link_input, limits, NULL,&fixture_network_link_insert_result, diagnostics), &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_iid(link, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(copy_iid(borrowed, link_storage, sizeof(link_storage), &link_length));
   link_iid.data = link_storage; link_iid.length = link_length;
-  model_plan_identity("link-forward", link_iid);
   CHECK(fixture_network_link_participant_count(link, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
   CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.role_put");
   CHECK(TEST_SINGLE_WRITE(fixture_network_link, put, fixture_network_link_database_put(database, link_input, limits, NULL,&fixture_network_link_put_result, diagnostics), &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_iid(link, &borrowed, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(borrowed.length == link_iid.length && memcmp(borrowed.data, link_iid.data, borrowed.length) == 0);
   CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.role_count");
   CHECK(fixture_network_link_database_count(database, limits, NULL, &total, diagnostics) == TYPE_BRIDGE_STATUS_OK && total == 1u);
-  model_plan_mark("");
-  model_plan_mark("ordered_distinct_collections.role_update");
   CHECK(TEST_SINGLE_WRITE(fixture_network_link, update, fixture_network_link_database_update(database, checked_iid(link_iid, &iid_argument), link_input, limits, NULL,&fixture_network_link_update_result, diagnostics), &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_participant_count(link, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
   CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.role_read");
   CHECK(fixture_network_link_database_get_by_iid(database, checked_iid(link_iid, &iid_argument), limits, NULL, &link, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_network_link_participant_count(link, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == 0u);
   CHECK(fixture_network_link_close(&link) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_person_create_close(&input) == TYPE_BRIDGE_STATUS_OK);
   CHECK(open_person_create(package, "data-ada", 1, &input, diagnostics) == 0);
-  model_plan_mark("ordered_distinct_collections.refused_nonempty");
   CHECK(TEST_SINGLE_WRITE(fixture_person, insert, fixture_person_database_insert(database, input, limits, NULL,&fixture_person_insert_result, diagnostics), &person, diagnostics) == TYPE_BRIDGE_STATUS_UNSUPPORTED);
   CHECK(person == NULL && check_ordered_refusal(diagnostics) == 0);
-  model_plan_mark("");
   CHECK(fixture_person_create_close(&input) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_network_link_create_close(&link_input) == TYPE_BRIDGE_STATUS_OK);
   CHECK(open_empty_ordered_link(package, person_iid, "data-link-forward", 1, &link_input, diagnostics) == 0);
-  model_plan_mark("ordered_distinct_collections.refused_nonempty");
   CHECK(TEST_SINGLE_WRITE(fixture_network_link, insert, fixture_network_link_database_insert(database, link_input, limits, NULL,&fixture_network_link_insert_result, diagnostics), &link, diagnostics) == TYPE_BRIDGE_STATUS_UNSUPPORTED);
   CHECK(link == NULL && check_ordered_refusal(diagnostics) == 0);
-  model_plan_mark("");
   CHECK(fixture_network_link_create_close(&link_input) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("ordered_distinct_collections.role_delete");
   CHECK(fixture_network_link_database_delete_by_iid(database, checked_iid(link_iid, &iid_argument), limits, NULL, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(run_manager_batch_lifecycle(package, database, person_iid, limits, diagnostics) == 0);
-  model_plan_mark("ordered_distinct_collections.entity_delete");
   CHECK(fixture_person_database_delete_by_iid(database, checked_iid(person_iid, &iid_argument), limits, NULL, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(type_bridge_iid_close(&iid_argument) == TYPE_BRIDGE_STATUS_OK);
   return 0;
 }

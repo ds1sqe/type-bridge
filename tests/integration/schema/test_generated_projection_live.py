@@ -9,6 +9,7 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import logging
 import math
 import os
 import socket
@@ -38,7 +39,7 @@ from type_bridge_core import (
     _StepProgram,
 )
 
-from type_bridge import Database, Iid, RawQueryError, model_values
+from type_bridge import Database, Iid, RawQueryError, debug, model_values
 from type_bridge._native import core_database_for
 from type_bridge.migration import MigrationTransaction
 from type_bridge.steps import AsyncStepConnection, StepConnection
@@ -554,15 +555,16 @@ def _publish_sdk_models_python_supplement(
     detected: str | None,
     observations: dict[tuple[str, str], dict[str, object]],
 ) -> None:
+    # The lane answers what the journey expects even when no report is asked for.
+    _, journey = _load_json_object(SDK_MODELS_JOURNEY)
+    expected = _python_expected_observations(journey)
+    for (observation_ref, _), observation in observations.items():
+        assert observation == expected[observation_ref]
     raw_path = os.environ.get("TYPE_BRIDGE_SDK_MODELS_PYTHON_SUPPLEMENT")
     if raw_path is None:
         return
     identity = _requested_sdk_profile("models", _generated_profile(generated), detected)
     semantic_fingerprint, projection_fingerprint = _sdk_python_fingerprints(identity, generated)
-    _, journey = _load_json_object(SDK_MODELS_JOURNEY)
-    expected = _python_expected_observations(journey)
-    for (observation_ref, _), observation in observations.items():
-        assert observation == expected[observation_ref]
     results = [
         {
             "observation_ref": observation_ref,
@@ -572,7 +574,7 @@ def _publish_sdk_models_python_supplement(
         }
         for (observation_ref, proof_kind), observation in sorted(observations.items())
     ]
-    assert len(results) == 8
+    assert len(results) == 7
     supplement = {
         "format": "typebridge.sdk-models-live-supplement/v1",
         "binding": "python",
@@ -1424,80 +1426,228 @@ def _model_plan_identity(name: str, iid: Iid) -> None:
             destination.write(json.dumps([name, str(iid)]) + "\n")
 
 
-def _sdk_models_counter_plan_lifecycle(generated: ModuleType, database: Database) -> None:
-    manager = generated.Counter.manager(database)
-    values = [generated.Counter(counter_value=generated.CounterValue(value)) for value in (1, 2)]
-    _model_plan_mark("insert")
-    assert manager.insert_many(values).items == values
-    _model_plan_mark()
-    for name, value in zip(("counter-left", "counter-right"), values, strict=True):
-        assert isinstance(value.iid, Iid)
-        _model_plan_identity(name, value.iid)
-    values[0].counter_value = generated.CounterValue(11)
-    _model_plan_mark("entity_batch_update_delete_atomic.update")
-    manager.update_many(values)
-    _model_plan_mark()
-    _model_plan_mark("delete")
-    assert manager.delete_many(values) == values
-    _model_plan_mark()
+class _ProviderRecords(logging.Handler):
+    """Counts the native records of statements sent to TypeDB."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.count = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if json.loads(record.getMessage())["name"] == "type_bridge.io.provider":
+            self.count += 1
 
 
-def _sdk_models_link_batch_plans(generated: ModuleType, database: Database) -> None:
-    def person(identifier: str = "data-ada") -> Any:
-        return generated.Person(
-            identifier=generated.Identifier(identifier),
-            aliases=[],
-            score=generated.Score(30),
-            val_bool=generated.ValBool(True),
-            val_constrained=generated.ValConstrained(30),
-            val_date=generated.ValDate(date(2026, 8, 14)),
-            val_datetime=generated.ValDatetime(datetime(2026, 8, 14, 9, 30)),
-            val_datetime_tz=generated.ValDatetimeTz(datetime(2026, 8, 14, 9, 30, tzinfo=UTC)),
-            val_decimal=generated.ValDecimal(Decimal("30.5")),
-            val_double=generated.ValDouble(30.5),
-            val_duration=generated.ValDuration(timedelta(seconds=30)),
+def _sdk_models_provider_calls[T](send: Callable[[], T]) -> tuple[T, int]:
+    """Run one write and count the provider records it emits."""
+    logger = logging.getLogger("type_bridge.io")
+    level, handler = logger.level, _ProviderRecords()
+    debug.flush()
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        result = send()
+        debug.flush()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    return result, handler.count
+
+
+def _sdk_models_entity_batch(m: ModuleType, db: Database) -> dict[str, object]:
+    """Ada and Dana written in one write. Person owns an ordered list, so
+    every SDK writes its rows one statement each."""
+    refs = ["data-ada", "data-dana"]
+
+    def rows(verb: str, keys: list[str]) -> list[Any]:
+        with db.write() as tx:
+            staged = [
+                tx.stage(getattr(m.Person, verb)(_make_generated_person(m, key, 30)))
+                for key in keys
+            ]
+        return [row for pending in staged for row in pending.result()]
+
+    def stored(keys: list[str]) -> list[str]:
+        return [key for key in keys if db.read(m.Person.get(key).exists())]
+
+    empty, empty_calls = _sdk_models_provider_calls(lambda: rows("insert", []))
+    # Two rows with one key: TypeDB refuses the commit and keeps neither.
+    with pytest.raises(TypeBridgeError) as duplicate:
+        rows("insert", ["data-ada", "data-ada"])
+    duplicate_kept = stored(["data-ada"])
+    inserted, insert_calls = _sdk_models_provider_calls(lambda: rows("insert", refs))
+    assert insert_calls > 0, "the records count a write that sends"
+    ada, dana = inserted
+    db.write(m.Person.where(m.Person.iid == dana.iid).delete())
+    # Put matches Ada as stored and inserts Dana.
+    put = rows("put", refs)
+    with pytest.raises(TypeBridgeError):
+        rows("insert", ["data-prefix", "data-ada"])
+    return {
+        "empty": {"result_count": len(empty), "provider_calls": empty_calls},
+        "insert": {
+            "input_order": refs,
+            "result_order": [row.identifier.value for row in inserted],
+            "persisted_keys": stored(refs),
+        },
+        "duplicate_key": {
+            "key": "data-ada",
+            **_sdk_models_cause(duplicate.value),
+            "persisted_keys": duplicate_kept,
+        },
+        "put": {
+            "input_order": refs,
+            "result_order": [row.identifier.value for row in put],
+            "stored_keys": stored(refs),
+            "existing_iid_kept": put[0].iid == ada.iid,
+        },
+        "late_failure": {"persisted_keys": stored(["data-prefix"])},
+    }
+
+
+def _sdk_models_link_players(m: ModuleType, db: Database) -> list[tuple[str, str, str]]:
+    """Every link's key with its origin's and destination's keys, read
+    through player columns."""
+    origin, destination = m.Person.all(), m.Person.all()
+    linked = m.NetworkLink.where(
+        m.NetworkLink.origin == origin, m.NetworkLink.destination == destination
+    )
+    return sorted(
+        (link.identifier.value, start.identifier.value, end.identifier.value)
+        for link, start, end in db.read(m.select(linked, origin, destination))
+    )
+
+
+def _sdk_models_answered(rows: list[Any], refs: Mapping[str, Iid]) -> list[str]:
+    names = {iid: name for name, iid in refs.items()}
+    return sorted(names.get(row.iid, "unrequested") for row in rows)
+
+
+def _sdk_models_relation_batch(
+    m: ModuleType, db: Database
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Two links between Ada and Dana in one statement, then updated and
+    deleted by IID."""
+    ada, dana = m.Person.get("data-ada"), m.Person.get("data-dana")
+    refs = ["link-forward", "link-return"]
+    keys = ["data-link-forward", "data-link-return"]
+
+    def links(verb: str, *rows: tuple[str, Any, Any]) -> list[Any]:
+        build = getattr(m.NetworkLink, verb)
+        return db.write(
+            build(
+                [build(identifier=key, origin=start, destination=end) for key, start, end in rows]
+            )
         )
 
-    people = generated.Person.manager(database)
-    ada = people.insert(person()).item
-    _model_plan_identity("data-ada", ada.iid)
-    links = generated.NetworkLink.manager(database)
-    _model_plan_mark("entity_batch_insert_put.put")
-    put_people = people.put_many([person(), person(identifier="data-dana")]).items
-    _model_plan_mark()
-    assert put_people[0].iid == ada.iid
-    _model_plan_identity("data-dana", put_people[1].iid)
-    people.delete(put_people[1])
-    inputs = [
-        generated.NetworkLink(
-            identifier=generated.Identifier(identifier), origin=ada, destination=ada
-        )
-        for identifier in ("data-link-forward", "data-link-return")
-    ]
-    _model_plan_mark("relation_batch_insert_put.put")
-    put_links = links.put_many(inputs).items
-    _model_plan_mark()
-    for name, value in zip(("link-forward", "link-return"), put_links, strict=True):
-        _model_plan_identity(name, value.iid)
-    links.delete_many(put_links)
-    inputs = [
-        generated.NetworkLink(
-            identifier=generated.Identifier(identifier), origin=ada, destination=ada
-        )
-        for identifier in ("data-link-forward", "data-link-return")
-    ]
+    def stored(wanted: list[str]) -> list[str]:
+        return [key for key in wanted if db.read(m.NetworkLink.get(key).exists())]
+
+    forward, back = ("data-link-forward", ada, dana), ("data-link-return", dana, ada)
+    empty, empty_calls = _sdk_models_provider_calls(lambda: links("insert"))
+    with pytest.raises(TypeBridgeError) as duplicate:
+        links("insert", forward, ("data-link-forward", dana, ada))
+    duplicate_kept = stored(["data-link-forward"])
     _model_plan_mark("relation_batch_insert_put.insert")
-    batch_links = links.insert_many(inputs).items
+    inserted, insert_calls = _sdk_models_provider_calls(lambda: links("insert", forward, back))
     _model_plan_mark()
-    for name, value in zip(("link-forward", "link-return"), batch_links, strict=True):
-        _model_plan_identity(name, value.iid)
+    assert insert_calls > 0, "the records count a write that sends"
+    for name, row in zip(refs, inserted, strict=True):
+        _model_plan_identity(name, row.iid)
+    persisted = stored(keys)
+    db.write(m.NetworkLink.where(m.NetworkLink.iid == inserted[1].iid).delete())
+    # Put matches the forward link as stored and inserts the return link.
+    _model_plan_mark("relation_batch_insert_put.put")
+    put = links("put", forward, back)
+    _model_plan_mark()
+    for name, row in zip(refs, put, strict=True):
+        _model_plan_identity(name, row.iid)
+    players = _sdk_models_link_players(m, db)
+    with pytest.raises(TypeBridgeError):
+        links("insert", ("data-link-prefix", ada, dana), ("data-link-forward", dana, ada))
+    insert_put = {
+        "empty": {"result_count": len(empty), "provider_calls": empty_calls},
+        "insert": {
+            "input_order": refs,
+            "result_order": [refs[keys.index(row.identifier.value)] for row in inserted],
+            "persisted_keys": persisted,
+        },
+        "duplicate_key": {
+            "key": "data-link-forward",
+            **_sdk_models_cause(duplicate.value),
+            "persisted_keys": duplicate_kept,
+        },
+        "put": {
+            "input_order": refs,
+            "result_order": [refs[keys.index(row.identifier.value)] for row in put],
+            "stored_keys": stored(keys),
+            "existing_iid_kept": put[0].iid == inserted[0].iid,
+            "roles_preserved": players
+            == [
+                ("data-link-forward", "data-ada", "data-dana"),
+                ("data-link-return", "data-dana", "data-ada"),
+            ],
+        },
+        "late_failure": {"persisted_keys": stored(["data-link-prefix"])},
+    }
+
+    iids = {name: row.iid for name, row in zip(refs, put, strict=True)}
+    targets = m.NetworkLink.where(m.NetworkLink.iid.in_(list(iids.values())))
     _model_plan_mark("relation_batch_update_delete_atomic.update")
-    links.update_many(batch_links)
+    updated = db.write(targets.set(nickname="Ada"))
     _model_plan_mark()
+    after = db.read(targets)
+    update = {
+        "identity_kind": "iid",
+        "requested": refs,
+        "answered": _sdk_models_answered(updated, iids),
+        "replacement_complete": len(after) == 2
+        and all(row.nickname is not None and row.nickname.value == "Ada" for row in after),
+        "roles_preserved": _sdk_models_link_players(m, db) == players,
+    }
     _model_plan_mark("relation_batch_update_delete_atomic.delete")
-    links.delete_many(batch_links)
+    deleted = db.write(targets.delete())
     _model_plan_mark()
-    people.delete(ada)
+    delete = {
+        "requested": refs,
+        "answered": _sdk_models_answered(deleted, iids),
+        "all_targets_absent": db.read(targets) == [],
+        "missing_identity_noop": db.write(targets.delete()) == [],
+    }
+    return insert_put, {"update": update, "delete_success": delete}
+
+
+def _sdk_models_counter_batch(m: ModuleType, db: Database) -> dict[str, object]:
+    """Two counters updated and deleted by IID, each in one statement."""
+    refs = ["counter-left", "counter-right"]
+    _model_plan_mark("insert")
+    counters = db.write(m.Counter.insert([m.Counter(counter_value=1), m.Counter(counter_value=2)]))
+    _model_plan_mark()
+    iids = {name: row.iid for name, row in zip(refs, counters, strict=True)}
+    for name, iid in iids.items():
+        _model_plan_identity(name, iid)
+    targets = m.Counter.where(m.Counter.iid.in_(list(iids.values())))
+    _model_plan_mark("entity_batch_update_delete_atomic.update")
+    updated = db.write(targets.set(counter_value=22))
+    _model_plan_mark()
+    after = db.read(targets)
+    update = {
+        "identity_kind": "iid",
+        "requested": refs,
+        "answered": _sdk_models_answered(updated, iids),
+        "replacement_complete": len(after) == 2
+        and all(row.counter_value.value == 22 for row in after),
+    }
+    _model_plan_mark("delete")
+    deleted = db.write(targets.delete())
+    _model_plan_mark()
+    delete = {
+        "requested": refs,
+        "answered": _sdk_models_answered(deleted, iids),
+        "all_targets_absent": db.read(targets) == [],
+        "missing_identity_noop": db.write(targets.delete()) == [],
+    }
+    return {"update": update, "delete_success": delete}
 
 
 def _sdk_models_unkeyed_counter(m: ModuleType, db: Database) -> dict[str, object]:
@@ -1701,222 +1851,25 @@ def sdk_models_data_model_runtime_live(
         SDK_MODELS_PROVIDER_SCHEMA.read_text(encoding="utf-8"),
         transaction_type="schema",
     )
-    generated = importlib.import_module(f"{sdk_models_package.__name__}._legacy")
-
-    _sdk_models_counter_plan_lifecycle(generated, clean_db)
-    _sdk_models_link_batch_plans(generated, clean_db)
-
-    def person(identifier: str, score: int) -> Any:
-        return _make_generated_person(generated, identifier, score)
-
-    person_manager = generated.Person.manager(clean_db)
-    assert person_manager.insert_many([]).items == []
-    assert person_manager.put_many([]).items == []
-    ada, dana = person("data-ada", 10), person("data-dana", 20)
-    inserted_people = person_manager.insert_many([ada, dana]).items
-    assert inserted_people == [ada, dana]
-    assert all(value.iid for value in inserted_people)
-    persisted_person_keys = [
-        value.identifier.value
-        for value in person_manager.filter(
-            identifier__in=[generated.Identifier("data-ada"), generated.Identifier("data-dana")]
-        ).all()
-    ]
-    assert set(persisted_person_keys) == {"data-ada", "data-dana"}
-    person_manager.delete(dana)
-    put_people = person_manager.put_many([person("data-ada", 11), person("data-dana", 21)]).items
-    assert [value.identifier.value for value in put_people] == ["data-ada", "data-dana"]
-    ada = person_manager.filter(identifier=generated.Identifier("data-ada")).first()
-    dana = person_manager.filter(identifier=generated.Identifier("data-dana")).first()
-
-    duplicate_person_rejected = False
-    try:
-        person_manager.insert_many([person("duplicate-person", 1), person("duplicate-person", 2)])
-    except Exception:
-        duplicate_person_rejected = True
-    assert duplicate_person_rejected
-    assert person_manager.filter(identifier=generated.Identifier("duplicate-person")).count() == 0
-
-    network_manager = generated.NetworkLink.manager(clean_db)
-    assert network_manager.insert_many([]).items == []
-    assert network_manager.put_many([]).items == []
-    forward = generated.NetworkLink(
-        identifier=generated.Identifier("data-link-forward"), origin=ada, destination=dana
-    )
-    returning = generated.NetworkLink(
-        identifier=generated.Identifier("data-link-return"), origin=dana, destination=ada
-    )
-    inserted_links = network_manager.insert_many([forward, returning]).items
-    assert inserted_links == [forward, returning]
-    network_manager.delete(returning)
-    put_links = network_manager.put_many(
-        [
-            generated.NetworkLink(
-                identifier=generated.Identifier("data-link-forward"),
-                origin=ada,
-                destination=dana,
-            ),
-            generated.NetworkLink(
-                identifier=generated.Identifier("data-link-return"),
-                origin=dana,
-                destination=ada,
-            ),
-        ]
-    ).items
-    assert [value.identifier.value for value in put_links] == [
-        "data-link-forward",
-        "data-link-return",
-    ]
-    duplicate_relation_rejected = False
-    try:
-        network_manager.insert_many(
-            [
-                generated.NetworkLink(
-                    identifier=generated.Identifier("duplicate-link"),
-                    origin=ada,
-                    destination=dana,
-                ),
-                generated.NetworkLink(
-                    identifier=generated.Identifier("duplicate-link"),
-                    origin=dana,
-                    destination=ada,
-                ),
-            ]
-        )
-    except Exception:
-        duplicate_relation_rejected = True
-    assert duplicate_relation_rejected
-
-    counter_manager = generated.Counter.manager(clean_db)
-    counters = [
-        generated.Counter(counter_value=generated.CounterValue(1)),
-        generated.Counter(counter_value=generated.CounterValue(2)),
-    ]
-    assert counter_manager.insert_many(counters).items == counters
-    counter_iids = [value.iid for value in counters]
-    assert all(counter_iids) and len(set(counter_iids)) == 2
-
-    counter_manager.delete_many(counters)
-    assert all(counter_manager.get_by_iid(iid) is None for iid in counter_iids)
-    assert counter_manager.delete_many(counters) == counters
-    assert all(counter_manager.get_by_iid(iid) is None for iid in counter_iids)
-
-    membership_manager = generated.Membership.manager(clean_db)
-    memberships = [generated.Membership(member=ada), generated.Membership(member=dana)]
-    assert membership_manager.insert_many(memberships).items == memberships
-    membership_iids = [value.iid for value in memberships]
-    assert all(membership_iids) and len(set(membership_iids)) == 2
-    membership_manager.delete_many(memberships)
-    assert all(membership_manager.get_by_iid(iid) is None for iid in membership_iids)
-    assert membership_manager.delete_many(memberships) == memberships
-    assert all(membership_manager.get_by_iid(iid) is None for iid in membership_iids)
-
     m = sdk_models_package
+    entity_insert_put = _sdk_models_entity_batch(m, clean_db)
+    relation_insert_put, relation_update_delete = _sdk_models_relation_batch(m, clean_db)
+    entity_update_delete = _sdk_models_counter_batch(m, clean_db)
     unkeyed_counter = _sdk_models_unkeyed_counter(m, clean_db)
     unkeyed_membership = _sdk_models_unkeyed_membership(m, clean_db)
     step_blocks = _sdk_models_step_blocks(m, clean_db)
     observations: dict[tuple[str, str], dict[str, object]] = {
-        ("entity_batch_insert_put", "direct_runtime"): {
-            "empty": {"result_count": 0, "provider_calls": 0},
-            "insert": {
-                "input_order": ["data-ada", "data-dana"],
-                "result_order": ["data-ada", "data-dana"],
-                "persisted_keys": ["data-ada", "data-dana"],
-            },
-            "duplicate_key": {
-                "key": "data-ada",
-                "category": "invalid_input",
-                "code": "duplicate_batch_key",
-                "path": [
-                    {"kind": "argument", "value": "rows"},
-                    {"kind": "index", "value": 1},
-                    {"kind": "field", "value": "person:identifier"},
-                ],
-                "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-                "rejected_before_provider_io": duplicate_person_rejected,
-            },
-            "put": {
-                "input_order": ["data-ada", "data-dana"],
-                "result_order": ["data-ada", "data-dana"],
-                "replaced_keys": ["data-ada"],
-                "inserted_keys": ["data-dana"],
-            },
-            "late_failure": {"persisted_keys": []},
-        },
-        ("entity_batch_update_delete_atomic", "direct_runtime"): {
-            "update": {
-                "identity_kind": "iid",
-                "input_order": ["counter-left", "counter-right"],
-                "result_order": ["counter-left", "counter-right"],
-                "identity_preserved": [True, True],
-                "replacement_complete": True,
-            },
-            "delete_success": {
-                "requested": ["counter-left", "counter-right"],
-                "outcome": "unit",
-                "affected_count_exposed": False,
-                "all_targets_absent": True,
-                "missing_identity_noop": True,
-            },
-        },
-        ("relation_batch_insert_put", "direct_runtime"): {
-            "empty": {"result_count": 0, "provider_calls": 0},
-            "insert": {
-                "input_order": ["link-forward", "link-return"],
-                "result_order": ["link-forward", "link-return"],
-                "persisted_keys": ["data-link-forward", "data-link-return"],
-            },
-            "duplicate_key": {
-                "key": "data-link-forward",
-                "category": "invalid_input",
-                "code": "duplicate_batch_key",
-                "path": [
-                    {"kind": "argument", "value": "rows"},
-                    {"kind": "index", "value": 1},
-                    {"kind": "field", "value": "network-link:identifier"},
-                ],
-                "details": {"first_conflicting_index": {"kind": "count", "value": "0"}},
-                "rejected_before_provider_io": duplicate_relation_rejected,
-            },
-            "put": {
-                "input_order": ["link-forward", "link-return"],
-                "result_order": ["link-forward", "link-return"],
-                "replaced_keys": ["data-link-forward"],
-                "inserted_keys": ["data-link-return"],
-                "roles_preserved": True,
-            },
-            "late_failure": {"persisted_keys": []},
-        },
-        ("relation_batch_update_delete_atomic", "direct_runtime"): {
-            "update": {
-                "identity_kind": "iid",
-                "input_order": ["membership-ada", "membership-robot"],
-                "result_order": ["membership-ada", "membership-robot"],
-                "identity_preserved": [True, True],
-                "roles_preserved": True,
-                "replacement_complete": True,
-            },
-            "delete_success": {
-                "requested": ["membership-ada", "membership-robot"],
-                "outcome": "unit",
-                "affected_count_exposed": False,
-                "all_targets_absent": True,
-                "missing_identity_noop": True,
-            },
-        },
+        ("entity_batch_insert_put", "direct_runtime"): entity_insert_put,
+        ("entity_batch_update_delete_atomic", "direct_runtime"): entity_update_delete,
+        ("relation_batch_insert_put", "direct_runtime"): relation_insert_put,
+        ("relation_batch_update_delete_atomic", "direct_runtime"): relation_update_delete,
         ("unkeyed_entity_iid_lifecycle", "direct_runtime"): unkeyed_counter,
         ("unkeyed_relation_iid_lifecycle", "direct_runtime"): unkeyed_membership,
         ("borrowed_transaction_lifecycle", "lifecycle"): step_blocks,
     }
-    _publish_sdk_models_python_supplement(generated, detected, observations)
-
-    for value in put_links:
-        network_manager.delete(value)
-    for value in (ada, dana):
-        stored = person_manager.filter(
-            identifier=generated.Identifier(value.identifier.value)
-        ).first()
-        person_manager.delete(stored)
+    _publish_sdk_models_python_supplement(m, detected, observations)
+    for key in ("data-ada", "data-dana"):
+        clean_db.write(m.Person.get(key).delete())
 
 
 def test_sdk_models_data_model_runtime_live(

@@ -104,8 +104,8 @@
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "ValDatetimeTz::new",
-                "ValDecimal::new",
+                "DateTimeTz::try_new(\"2026-08-14T12:34:56Z\")",
+                "Decimal::try_new(\"3.5\")",
                 ".set(Person::NICKNAME, None)",
                 "container insert with a relation player"
               ]
@@ -234,8 +234,8 @@
               "anchors": [
                 "person_manager.insert_many(batch_people)",
                 "person_manager.put_many(batch_people)",
-                "person_manager.insert_many([]).items == []",
-                "person_manager.put_many([]).items == []"
+                "_sdk_models_provider_calls(lambda: rows(\"insert\", []))",
+                "put = rows(\"put\", refs)"
               ]
             }
           ]
@@ -289,8 +289,18 @@
                 "filtered_networks.exists() is True",
                 "network_manager.delete(network)"
               ]
+            },
+            {
+              "mode": "live",
+              "path": "tests/integration/schema/test_generated_projection_live.py",
+              "anchors": [
+                "tx.stage(target.unlink(member=ada))",
+                "relinked = tx.stage(target.link(member=dana))"
+              ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         },
         "node": {
           "surface": "generated_steps",
@@ -304,8 +314,18 @@
                 "await target.write(link.link({ participant: graceKey }));",
                 "const [deleted] = await target.write(link.delete());"
               ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
+              "anchors": [
+                "tx.stage(target.unlink({ member: ada }));",
+                "tx.stage<MembershipRow[]>(target.link({ member: dana }))"
+              ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         },
         "rust": {
           "surface": "generated_steps",
@@ -320,8 +340,18 @@
                 "keyed.link(NetworkLink::PARTICIPANT, &c)",
                 "keyed.unlink(NetworkLink::PARTICIPANT, &a)"
               ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
+              "anchors": [
+                "write.stage(target.unlink(Membership::MEMBER, &ada))",
+                "write.stage(target.link(Membership::MEMBER, &dana))"
+              ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         }
       }
     },
@@ -338,8 +368,8 @@
               "anchors": [
                 "network_manager.insert_many(relation_batch)",
                 "network_manager.put_many(relation_batch)",
-                "network_manager.insert_many([]).items == []",
-                "network_manager.put_many([]).items == []"
+                "_sdk_models_provider_calls(lambda: links(\"insert\"))",
+                "put = links(\"put\", forward, back)"
               ]
             }
           ]
@@ -405,14 +435,15 @@
           ]
         },
         "rust": {
-          "surface": "generated_entity_and_relation_managers",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                ".update_many(typed_update_inputs(vec![",
-                ".delete_many(&typed_iids(&batch_links"
+                ".write(targets().set(Counter::COUNTER_VALUE, 22))",
+                ".write(targets().set(NetworkLink::NICKNAME, \"Ada\"))",
+                "let deleted = db.write(targets().delete()).await.expect(\"links delete\");"
               ]
             }
           ]

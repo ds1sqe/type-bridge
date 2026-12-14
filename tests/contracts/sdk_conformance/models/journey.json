@@ -793,29 +793,9 @@
       },
       "duplicate_key": {
         "key": "data-ada",
-        "category": "invalid_input",
-        "code": "duplicate_batch_key",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "field",
-            "value": "person:identifier"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
+        "category": "provider",
+        "code": "provider_operation_failed",
+        "persisted_keys": []
       },
       "put": {
         "input_order": [
@@ -826,12 +806,11 @@
           "data-ada",
           "data-dana"
         ],
-        "replaced_keys": [
-          "data-ada"
-        ],
-        "inserted_keys": [
+        "stored_keys": [
+          "data-ada",
           "data-dana"
-        ]
+        ],
+        "existing_iid_kept": true
       },
       "late_failure": {
         "persisted_keys": []
@@ -840,17 +819,13 @@
     "entity_batch_update_delete_atomic": {
       "update": {
         "identity_kind": "iid",
-        "input_order": [
+        "requested": [
           "counter-left",
           "counter-right"
         ],
-        "result_order": [
+        "answered": [
           "counter-left",
           "counter-right"
-        ],
-        "identity_preserved": [
-          true,
-          true
         ],
         "replacement_complete": true
       },
@@ -859,8 +834,10 @@
           "counter-left",
           "counter-right"
         ],
-        "outcome": "unit",
-        "affected_count_exposed": false,
+        "answered": [
+          "counter-left",
+          "counter-right"
+        ],
         "all_targets_absent": true,
         "missing_identity_noop": true
       }
@@ -1228,29 +1205,9 @@
       },
       "duplicate_key": {
         "key": "data-link-forward",
-        "category": "invalid_input",
-        "code": "duplicate_batch_key",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "field",
-            "value": "network-link:identifier"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
+        "category": "provider",
+        "code": "provider_operation_failed",
+        "persisted_keys": []
       },
       "put": {
         "input_order": [
@@ -1261,12 +1218,11 @@
           "link-forward",
           "link-return"
         ],
-        "replaced_keys": [
-          "data-link-forward"
-        ],
-        "inserted_keys": [
+        "stored_keys": [
+          "data-link-forward",
           "data-link-return"
         ],
+        "existing_iid_kept": true,
         "roles_preserved": true
       },
       "late_failure": {
@@ -1276,28 +1232,26 @@
     "relation_batch_update_delete_atomic": {
       "update": {
         "identity_kind": "iid",
-        "input_order": [
-          "membership-ada",
-          "membership-robot"
+        "requested": [
+          "link-forward",
+          "link-return"
         ],
-        "result_order": [
-          "membership-ada",
-          "membership-robot"
+        "answered": [
+          "link-forward",
+          "link-return"
         ],
-        "identity_preserved": [
-          true,
-          true
-        ],
-        "roles_preserved": true,
-        "replacement_complete": true
+        "replacement_complete": true,
+        "roles_preserved": true
       },
       "delete_success": {
         "requested": [
-          "membership-ada",
-          "membership-robot"
+          "link-forward",
+          "link-return"
         ],
-        "outcome": "unit",
-        "affected_count_exposed": false,
+        "answered": [
+          "link-forward",
+          "link-return"
+        ],
         "all_targets_absent": true,
         "missing_identity_noop": true
       }
@@ -1432,6 +1386,22 @@
         "node"
       ],
       "reason": "Node stages inside a synchronous block and resolves the block's results only after its commit. A block that throws, or whose commit fails, rejects with that cause, so no staged result exists to read."
+    },
+    {
+      "observation_ref": "entity_batch_insert_put",
+      "path": "/empty/provider_calls",
+      "bindings": [
+        "rust"
+      ],
+      "reason": "The Rust consumer is a program on the public API without a tracing subscriber of its own, so it has no listener to count the statements a write sends."
+    },
+    {
+      "observation_ref": "relation_batch_insert_put",
+      "path": "/empty/provider_calls",
+      "bindings": [
+        "rust"
+      ],
+      "reason": "The Rust consumer is a program on the public API without a tracing subscriber of its own, so it has no listener to count the statements a write sends."
     }
   ]
 }

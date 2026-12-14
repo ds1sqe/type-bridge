@@ -212,12 +212,11 @@ function sdkResults(
 async function sdkModelsSupplementObservations(generated: any, db: ModelsDatabase) {
   const { Person, Robot } = generated;
   assert.equal("close" in Person.all(), false);
+  const entityInsertPut = await sdkModelsEntityBatch(generated, db);
+  const [relationInsertPut, relationUpdateDelete] = await sdkModelsRelationBatch(generated, db);
+  const entityUpdateDelete = await sdkModelsCounterBatch(generated, db);
   const counter = await sdkModelsUnkeyedCounter(generated, db);
-  await db.write((tx) => [
-    tx.stage(sdkModelsPerson(Person, "data-ada")),
-    tx.stage(sdkModelsPerson(Person, "data-dana")),
-    tx.stage(Robot.insert({ robotId: 7n, valConstrained: 7n })),
-  ]);
+  await db.write(Robot.insert({ robotId: 7n, valConstrained: 7n }));
   const membership = await sdkModelsUnkeyedMembership(generated, db);
   const blocks = await sdkModelsStepBlocks(generated, db);
   await db.write((tx) => [
@@ -227,28 +226,10 @@ async function sdkModelsSupplementObservations(generated: any, db: ModelsDatabas
   ]);
 
   return new Map<string, Record<string, unknown>>([
-    [observationKey("entity_batch_insert_put", "direct_runtime"), {
-      empty: { result_count: 0, provider_calls: 0 },
-      insert: { input_order: ["data-ada", "data-dana"], result_order: ["data-ada", "data-dana"], persisted_keys: ["data-ada", "data-dana"] },
-      duplicate_key: { key: "data-ada", category: "invalid_input", code: "duplicate_batch_key", path: [{ kind: "argument", value: "rows" }, { kind: "index", value: 1 }, { kind: "field", value: "person:identifier" }], details: { first_conflicting_index: { kind: "count", value: "0" } }, rejected_before_provider_io: true },
-      put: { input_order: ["data-ada", "data-dana"], result_order: ["data-ada", "data-dana"], replaced_keys: ["data-ada"], inserted_keys: ["data-dana"] },
-      late_failure: { persisted_keys: [] },
-    }],
-    [observationKey("entity_batch_update_delete_atomic", "direct_runtime"), {
-      update: { identity_kind: "iid", input_order: ["counter-left", "counter-right"], result_order: ["counter-left", "counter-right"], identity_preserved: [true, true], replacement_complete: true },
-      delete_success: { requested: ["counter-left", "counter-right"], outcome: "unit", affected_count_exposed: false, all_targets_absent: true, missing_identity_noop: true },
-    }],
-    [observationKey("relation_batch_insert_put", "direct_runtime"), {
-      empty: { result_count: 0, provider_calls: 0 },
-      insert: { input_order: ["link-forward", "link-return"], result_order: ["link-forward", "link-return"], persisted_keys: ["data-link-forward", "data-link-return"] },
-      duplicate_key: { key: "data-link-forward", category: "invalid_input", code: "duplicate_batch_key", path: [{ kind: "argument", value: "rows" }, { kind: "index", value: 1 }, { kind: "field", value: "network-link:identifier" }], details: { first_conflicting_index: { kind: "count", value: "0" } }, rejected_before_provider_io: true },
-      put: { input_order: ["link-forward", "link-return"], result_order: ["link-forward", "link-return"], replaced_keys: ["data-link-forward"], inserted_keys: ["data-link-return"], roles_preserved: true },
-      late_failure: { persisted_keys: [] },
-    }],
-    [observationKey("relation_batch_update_delete_atomic", "direct_runtime"), {
-      update: { identity_kind: "iid", input_order: ["membership-ada", "membership-robot"], result_order: ["membership-ada", "membership-robot"], identity_preserved: [true, true], roles_preserved: true, replacement_complete: true },
-      delete_success: { requested: ["membership-ada", "membership-robot"], outcome: "unit", affected_count_exposed: false, all_targets_absent: true, missing_identity_noop: true },
-    }],
+    [observationKey("entity_batch_insert_put", "direct_runtime"), entityInsertPut],
+    [observationKey("entity_batch_update_delete_atomic", "direct_runtime"), entityUpdateDelete],
+    [observationKey("relation_batch_insert_put", "direct_runtime"), relationInsertPut],
+    [observationKey("relation_batch_update_delete_atomic", "direct_runtime"), relationUpdateDelete],
     [observationKey("unkeyed_entity_iid_lifecycle", "direct_runtime"), counter],
     [observationKey("unkeyed_relation_iid_lifecycle", "direct_runtime"), membership],
     [observationKey("borrowed_transaction_lifecycle", "lifecycle"), blocks],
@@ -1027,13 +1008,191 @@ async function sdkModelsUnkeyedMembership({ Person, Robot, Membership }: any, db
   };
 }
 
-function sdkModelsPerson(Person: any, identifier: string) {
-  return Person.insert({
+function sdkModelsPersonFields(identifier: string) {
+  return {
     identifier, score: 30n, valBool: true, valConstrained: 20n,
     valDate: new Date("2026-08-14T00:00:00Z"), valDatetime: new Date("2026-08-14T12:34:56Z"),
     valDatetimeTz: new Date("2026-08-14T12:34:56Z"), valDecimal: "3.5", valDouble: 3.5, valDuration: "PT3S",
-  });
+  };
 }
+
+function sdkModelsPerson(Person: any, identifier: string, verb: "insert" | "put" = "insert") {
+  return Person[verb](sdkModelsPersonFields(identifier));
+}
+
+/** Run one write and count the provider records it emits. */
+async function sdkModelsProviderCalls<T>(send: () => Promise<T>): Promise<[T, number]> {
+  const { debug, setDebugListener } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
+  let calls = 0;
+  setDebugListener((event: { name: string }) => {
+    if (event.name === "type_bridge.io.provider") calls += 1;
+  });
+  try {
+    const result = await send();
+    await debug.flush();
+    return [result, calls];
+  } finally {
+    setDebugListener(null);
+  }
+}
+
+async function sdkModelsCause(write: Promise<unknown>): Promise<Record<string, unknown>> {
+  let cause: Record<string, unknown> | undefined;
+  await assert.rejects(write, (error: any) => {
+    cause = { category: error.category, code: error.code };
+    return true;
+  });
+  return cause!;
+}
+
+function sdkModelsAnswered(rows: readonly StoredRow[], refs: ReadonlyMap<string, IidValue>): string[] {
+  return rows.map(({ iid }) => [...refs].find(([, value]) => value.equals(iid))?.[0] ?? "unrequested").sort(compareText);
+}
+
+/** Ada and Dana written in one write. Person owns an ordered list, so every SDK writes its rows one statement each. */
+async function sdkModelsEntityBatch({ Person }: any, db: ModelsDatabase) {
+  type PersonRow = StoredRow & { readonly identifier: { readonly value: string } };
+  const refs = ["data-ada", "data-dana"];
+  const rows = async (verb: "insert" | "put", keys: readonly string[]) =>
+    ((await db.write((tx) => keys.map((key) => tx.stage<PersonRow[]>(sdkModelsPerson(Person, key, verb))))) as PersonRow[][]).flat();
+  const stored = async (keys: readonly string[]) => {
+    const present = [];
+    for (const key of keys) if (await db.read<boolean>(Person.get(key).exists())) present.push(key);
+    return present;
+  };
+  const [empty, emptyCalls] = await sdkModelsProviderCalls(() => rows("insert", []));
+  // Two rows with one key: TypeDB refuses the commit and keeps neither.
+  const duplicate = await sdkModelsCause(rows("insert", ["data-ada", "data-ada"]));
+  const duplicateKept = await stored(["data-ada"]);
+  const [inserted, insertCalls] = await sdkModelsProviderCalls(() => rows("insert", refs));
+  assert.ok(insertCalls > 0, "the records count a write that sends");
+  const [ada, dana] = inserted;
+  await db.write(Person.where(Person.iid.eq(dana.iid)).delete());
+  // Put matches Ada as stored and inserts Dana.
+  const put = await rows("put", refs);
+  await sdkModelsCause(rows("insert", ["data-prefix", "data-ada"]));
+  return {
+    empty: { result_count: empty.length, provider_calls: emptyCalls },
+    insert: { input_order: refs, result_order: inserted.map((row) => row.identifier.value), persisted_keys: await stored(refs) },
+    duplicate_key: { key: "data-ada", ...duplicate, persisted_keys: duplicateKept },
+    put: {
+      input_order: refs, result_order: put.map((row) => row.identifier.value),
+      stored_keys: await stored(refs), existing_iid_kept: put[0].iid.equals(ada.iid),
+    },
+    late_failure: { persisted_keys: await stored(["data-prefix"]) },
+  };
+}
+
+/** Every link's key with its origin's and destination's keys, read through player columns. */
+async function sdkModelsLinkPlayers({ Person, NetworkLink, select }: any, db: ModelsDatabase): Promise<string[][]> {
+  type Keyed = { readonly identifier: { readonly value: string } };
+  const origin = Person.all();
+  const destination = Person.all();
+  const linked = NetworkLink.where(NetworkLink.origin.eq(origin), NetworkLink.destination.eq(destination));
+  const rows = await db.read<[Keyed, Keyed, Keyed][]>(select(linked, origin, destination));
+  return rows.map((row) => row.map((value) => value.identifier.value)).sort((left, right) => compareText(left[0], right[0]));
+}
+
+/** Two links between Ada and Dana in one statement, then updated and deleted by IID. */
+async function sdkModelsRelationBatch(generated: any, db: ModelsDatabase) {
+  type LinkRow = StoredRow & { readonly identifier: { readonly value: string }; readonly nickname: { readonly value: string } | null };
+  const { Person, NetworkLink } = generated;
+  const ada = Person.get("data-ada");
+  const dana = Person.get("data-dana");
+  const refs = ["link-forward", "link-return"];
+  const keys = ["data-link-forward", "data-link-return"];
+  const links = (verb: "insert" | "put", ...rows: [string, unknown, unknown][]) =>
+    db.write<LinkRow[]>(NetworkLink[verb](rows.map(([identifier, origin, destination]) => ({ identifier, origin, destination }))));
+  const stored = async (wanted: readonly string[]) => {
+    const present = [];
+    for (const key of wanted) if (await db.read<boolean>(NetworkLink.get(key).exists())) present.push(key);
+    return present;
+  };
+  const ref = (row: LinkRow) => refs[keys.indexOf(row.identifier.value)];
+  const forward: [string, unknown, unknown] = ["data-link-forward", ada, dana];
+  const back: [string, unknown, unknown] = ["data-link-return", dana, ada];
+  const [empty, emptyCalls] = await sdkModelsProviderCalls(() => links("insert"));
+  const duplicate = await sdkModelsCause(links("insert", forward, ["data-link-forward", dana, ada]));
+  const duplicateKept = await stored(["data-link-forward"]);
+  modelPlanMark("relation_batch_insert_put.insert");
+  const [inserted, insertCalls] = await sdkModelsProviderCalls(() => links("insert", forward, back));
+  modelPlanMark();
+  assert.ok(insertCalls > 0, "the records count a write that sends");
+  inserted.forEach((row, index) => modelPlanIdentity(refs[index], row.iid));
+  const persisted = await stored(keys);
+  await db.write(NetworkLink.where(NetworkLink.iid.eq(inserted[1].iid)).delete());
+  // Put matches the forward link as stored and inserts the return link.
+  modelPlanMark("relation_batch_insert_put.put");
+  const put = await links("put", forward, back);
+  modelPlanMark();
+  put.forEach((row, index) => modelPlanIdentity(refs[index], row.iid));
+  const players = await sdkModelsLinkPlayers(generated, db);
+  await sdkModelsCause(links("insert", ["data-link-prefix", ada, dana], ["data-link-forward", dana, ada]));
+  const insertPut = {
+    empty: { result_count: empty.length, provider_calls: emptyCalls },
+    insert: { input_order: refs, result_order: inserted.map(ref), persisted_keys: persisted },
+    duplicate_key: { key: "data-link-forward", ...duplicate, persisted_keys: duplicateKept },
+    put: {
+      input_order: refs, result_order: put.map(ref), stored_keys: await stored(keys),
+      existing_iid_kept: put[0].iid.equals(inserted[0].iid),
+      roles_preserved: JSON.stringify(players) === JSON.stringify([
+        ["data-link-forward", "data-ada", "data-dana"], ["data-link-return", "data-dana", "data-ada"],
+      ]),
+    },
+    late_failure: { persisted_keys: await stored(["data-link-prefix"]) },
+  };
+
+  const iids = new Map(put.map((row, index) => [refs[index], row.iid]));
+  const targets = NetworkLink.where(NetworkLink.iid.in([...iids.values()]));
+  modelPlanMark("relation_batch_update_delete_atomic.update");
+  const updated = await db.write<LinkRow[]>(targets.set({ nickname: "Ada" }));
+  modelPlanMark();
+  const after = await db.read<LinkRow[]>(targets);
+  const update = {
+    identity_kind: "iid", requested: refs, answered: sdkModelsAnswered(updated, iids),
+    replacement_complete: after.length === 2 && after.every((row) => row.nickname?.value === "Ada"),
+    roles_preserved: JSON.stringify(await sdkModelsLinkPlayers(generated, db)) === JSON.stringify(players),
+  };
+  modelPlanMark("relation_batch_update_delete_atomic.delete");
+  const deleted = await db.write<LinkRow[]>(targets.delete());
+  modelPlanMark();
+  const deletion = {
+    requested: refs, answered: sdkModelsAnswered(deleted, iids),
+    all_targets_absent: (await db.read<LinkRow[]>(targets)).length === 0,
+    missing_identity_noop: (await db.write<LinkRow[]>(targets.delete())).length === 0,
+  };
+  return [insertPut, { update, delete_success: deletion }] as const;
+}
+
+/** Two counters updated and deleted by IID, each in one statement. */
+async function sdkModelsCounterBatch({ Counter }: any, db: ModelsDatabase) {
+  type CounterRow = StoredRow & { readonly counterValue: { readonly value: bigint } };
+  const refs = ["counter-left", "counter-right"];
+  modelPlanMark("insert");
+  const counters = await db.write<CounterRow[]>(Counter.insert([{ counterValue: 1n }, { counterValue: 2n }]));
+  modelPlanMark();
+  const iids = new Map(counters.map((row, index) => [refs[index], row.iid]));
+  for (const [name, iid] of iids) modelPlanIdentity(name, iid);
+  const targets = Counter.where(Counter.iid.in([...iids.values()]));
+  modelPlanMark("entity_batch_update_delete_atomic.update");
+  const updated = await db.write<CounterRow[]>(targets.set({ counterValue: 22n }));
+  modelPlanMark();
+  const after = await db.read<CounterRow[]>(targets);
+  const update = {
+    identity_kind: "iid", requested: refs, answered: sdkModelsAnswered(updated, iids),
+    replacement_complete: after.length === 2 && after.every((row) => row.counterValue.value === 22n),
+  };
+  modelPlanMark("delete");
+  const deleted = await db.write<CounterRow[]>(targets.delete());
+  modelPlanMark();
+  const deletion = {
+    requested: refs, answered: sdkModelsAnswered(deleted, iids),
+    all_targets_absent: (await db.read<CounterRow[]>(targets)).length === 0,
+    missing_identity_noop: (await db.write<CounterRow[]>(targets.delete())).length === 0,
+  };
+  return { update, delete_success: deletion };
+}
+
 
 async function sdkModelsStepBlocks({ Person }: any, db: ModelsDatabase) {
   const visible = (key: string) => db.read<boolean>(Person.get(key).exists());
@@ -1086,122 +1245,45 @@ async function sdkModelsStepBlocks({ Person }: any, db: ModelsDatabase) {
   };
 }
 
-function sdkModelsCounterPlanLifecycle(generated: any, database: any): void {
-  const manager = generated.Counter.manager(database);
-  modelPlanMark("insert");
-  const values = manager.insertMany([1n, 2n].map((value) => generated.Counter.create({
-    counterValue: generated.CounterValue.create(value),
-  }))).items;
-  modelPlanMark();
-  assert.equal(values.length, 2);
-  values.forEach((value: any, index: number) => {
-    assertIid(value.iid);
-    modelPlanIdentity(index === 0 ? "counter-left" : "counter-right", value.iid);
-  });
-  modelPlanMark("entity_batch_update_delete_atomic.update");
-  const updatedMany = manager.updateMany(values.map((value: any, index: number) => [value.iid, generated.Counter.create({ counterValue: generated.CounterValue.create(index === 0 ? 11n : 2n) })])).items;
-  modelPlanMark();
-  assertIidsEqual(updatedMany.map((value: any) => value.iid), values.map((value: any) => value.iid));
-  modelPlanMark("delete");
-  manager.deleteMany(values.map((value: any) => value.iid));
-  modelPlanMark();
-}
-
-function sdkModelsEmptyOrderedLifecycle(g: any, database: any): void {
-  const person = (nonempty = false, identifier = "data-ada") => g.Person.create({
-    identifier: g.Identifier.create(identifier),
-    aliases: nonempty ? [g.Aliases.create("unsupported")] : [],
-    score: g.Score.create(30n), valBool: g.ValBool.create(true),
-    valConstrained: g.ValConstrained.create(30n),
-    valDate: g.ValDate.create(new Date("2026-08-14T00:00:00Z")),
-    valDatetime: g.ValDatetime.create(new Date("2026-08-14T09:30:00Z")),
-    valDatetimeTz: g.ValDatetimeTz.create(new Date("2026-08-14T09:30:00Z")),
-    valDecimal: g.ValDecimal.create("30.5"), valDouble: g.ValDouble.create(30.5),
-    valDuration: g.ValDuration.create("PT30S"),
-  });
-  const people = g.Person.manager(database);
-  modelPlanMark("ordered_distinct_collections.entity_insert");
-  const ada = oneWritten(people.insert(person()));
-  modelPlanMark();
+/** Plan twins of a person and a link whose ordered list and role stay empty. */
+async function sdkModelsEmptyOrderedPlans({ Person, NetworkLink }: any, db: ModelsDatabase): Promise<void> {
+  type Row = StoredRow & { readonly aliases?: readonly unknown[]; readonly participant?: readonly unknown[] };
+  const traced = async <T>(call: string, send: () => Promise<T>): Promise<T> => {
+    modelPlanMark(`ordered_distinct_collections.${call}`);
+    try {
+      return await send();
+    } finally {
+      modelPlanMark();
+    }
+  };
+  const [ada] = await traced("entity_insert", () => db.write<Row[]>(sdkModelsPerson(Person, "data-ada")));
   modelPlanIdentity("data-ada", ada.iid);
-  assert.deepEqual(ada.aliases, []);
-  modelPlanMark("ordered_distinct_collections.entity_put");
-  assertIidsEqual(oneWritten(people.put(person())).iid, ada.iid);
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.entity_count");
-  assert.equal(people.count(), 1n);
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.entity_update");
-  oneWritten(people.update(ada.iid, person()));
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.entity_read");
-  assertIidsEqual(people.getByIid(ada.iid).aliases, []);
-  modelPlanMark();
-  const links = g.NetworkLink.manager(database);
-  const linkInput = (nonempty = false) => g.NetworkLink.create({
-    identifier: g.Identifier.create("data-link-forward"), origin: ada, destination: ada,
-    participant: nonempty ? [ada] : [],
-  });
-  modelPlanMark("ordered_distinct_collections.role_insert");
-  const link = oneWritten(links.insert(linkInput()));
-  modelPlanMark();
+  const person = Person.where(Person.iid.eq(ada.iid));
+  const [putPerson] = await traced("entity_put", () => db.write<Row[]>(sdkModelsPerson(Person, "data-ada", "put")));
+  assert.ok(putPerson.iid.equals(ada.iid));
+  assert.equal(await traced("entity_count", () => db.read<bigint>(Person.all().count())), 1n);
+  await traced("entity_update", () => db.write(person.set({ score: 30n })));
+  assert.deepEqual((await traced("entity_read", () => db.read<Row>(person.one()))).aliases, []);
+  const linkRow = { identifier: "data-link-forward", origin: Person.get("data-ada"), destination: Person.get("data-ada") };
+  const [link] = await traced("role_insert", () => db.write<Row[]>(NetworkLink.insert(linkRow)));
   modelPlanIdentity("link-forward", link.iid);
-  assert.deepEqual(link.participant, []);
-  modelPlanMark("ordered_distinct_collections.role_put");
-  assertIidsEqual(oneWritten(links.put(linkInput())).iid, link.iid);
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.role_count");
-  assert.equal(links.count(), 1n);
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.role_update");
-  oneWritten(links.update(link.iid, linkInput()));
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.role_read");
-  assertIidsEqual(links.getByIid(link.iid).participant, []);
-  modelPlanMark();
-  for (const [manager, value] of [[people, person(true)], [links, linkInput(true)]]) {
-    modelPlanMark("ordered_distinct_collections.refused_nonempty");
-    assert.throws(() => oneWritten(manager.insert(value)), (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.name, "TypeBridgeError");
-      const diagnostic = error as TypeBridgeError;
-      assert.equal(diagnostic.code, "query_plan_ordered_collection_unsupported");
-      assert.equal(diagnostic.category, "unsupported_capability");
-      return true;
-    });
-    modelPlanMark();
+  const linked = NetworkLink.where(NetworkLink.iid.eq(link.iid));
+  const [putLink] = await traced("role_put", () => db.write<Row[]>(NetworkLink.put(linkRow)));
+  assert.ok(putLink.iid.equals(link.iid));
+  assert.equal(await traced("role_count", () => db.read<bigint>(NetworkLink.all().count())), 1n);
+  await traced("role_update", () => db.write(linked.set({ nickname: "Ada" })));
+  assert.deepEqual((await traced("role_read", () => db.read<Row>(linked.one()))).participant, []);
+  // Steps refuse a non-empty ordered list or role.
+  for (const refused of [
+    () => db.write(Person.insert({ ...sdkModelsPersonFields("data-ordered"), aliases: ["unsupported"] })),
+    () => db.write(NetworkLink.insert({ ...linkRow, identifier: "data-link-ordered", participant: Person.get("data-ada") })),
+  ]) {
+    const cause = await traced("refused_nonempty", () => sdkModelsCause(refused()));
+    assert.deepEqual(cause, { category: "unsupported_capability", code: "query_plan_ordered_collection_unsupported" });
   }
-  modelPlanMark("ordered_distinct_collections.role_delete");
-  links.delete(link.iid);
-  modelPlanMark();
-  assert.equal(links.count(), 0n);
-  modelPlanMark("entity_batch_insert_put.put");
-  const putPeople = people.putMany([person(), person(false, "data-dana")]).items;
-  modelPlanMark();
-  assertIidsEqual(putPeople[0].iid, ada.iid);
-  modelPlanIdentity("data-dana", putPeople[1].iid);
-  people.delete(putPeople[1].iid);
-  const inputs = ["data-link-forward", "data-link-return"].map((identifier) => g.NetworkLink.create({ identifier: g.Identifier.create(identifier), origin: ada, destination: ada }));
-  modelPlanMark("relation_batch_insert_put.put");
-  const putLinks = links.putMany(inputs).items;
-  modelPlanMark();
-  putLinks.forEach((value: any,index: number) => modelPlanIdentity(index === 0 ? "link-forward" : "link-return", value.iid));
-  links.deleteMany(putLinks.map((value: any) => value.iid));
-  modelPlanMark("relation_batch_insert_put.insert");
-  const batchLinks = links.insertMany(inputs).items;
-  modelPlanMark();
-  batchLinks.forEach((value: any,index: number) => modelPlanIdentity(index === 0 ? "link-forward" : "link-return", value.iid));
-  modelPlanMark("relation_batch_update_delete_atomic.update");
-  const updatedLinks = links.updateMany(batchLinks.map((value: any,index: number) => [value.iid,inputs[index]])).items;
-  modelPlanMark();
-  assertIidsEqual(updatedLinks.map((value: any) => value.iid), batchLinks.map((value: any) => value.iid));
-  modelPlanMark("relation_batch_update_delete_atomic.delete");
-  links.deleteMany(batchLinks.map((value: any) => value.iid));
-  modelPlanMark();
-  modelPlanMark("ordered_distinct_collections.entity_delete");
-  people.delete(ada.iid);
-  modelPlanMark();
-  assert.equal(people.count(), 0n);
+  await traced("role_delete", () => db.write(linked.delete()));
+  await traced("entity_delete", () => db.write(person.delete()));
+  assert.equal(await db.read<bigint>(Person.all().count()), 0n);
 }
 
 function run(command: string, args: readonly string[], cwd: string): void {
@@ -2609,292 +2691,7 @@ test(
         assert.deepEqual(observation, expected[key.split("\u0000")[0]], key);
       }
 
-      // Batch and ordered-collection calls still use the legacy managers.
-      const generated = await import(
-        pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
-      );
-      const {
-        Counter,
-        CounterValue,
-        Identifier,
-        Membership,
-        NetworkLink,
-        Person,
-        Score,
-        ValBool,
-        ValConstrained,
-        ValDate,
-        ValDatetime,
-        ValDatetimeTz,
-        ValDecimal,
-        ValDouble,
-        ValDuration,
-      } = generated;
-
-      sdkModelsCounterPlanLifecycle(generated, database);
-      sdkModelsEmptyOrderedLifecycle(generated, database);
-
-      const personInput = (identifierValue: string, scoreValue: bigint) => Person.create({
-        identifier: Identifier.create(identifierValue),
-        score: Score.create(scoreValue),
-        valBool: ValBool.create(true),
-        valConstrained: ValConstrained.create(20n),
-        valDate: ValDate.create(new Date("2026-08-14T00:00:00.000Z")),
-        valDatetime: ValDatetime.create(new Date("2026-08-14T12:34:56.000Z")),
-        valDatetimeTz: ValDatetimeTz.create(new Date("2026-08-14T12:34:56.000Z")),
-        valDecimal: ValDecimal.create("3.5"),
-        valDouble: ValDouble.create(3.5),
-        valDuration: ValDuration.create("PT3S"),
-      });
-      const frozenBatch = (value: unknown): void => {
-        assert.equal(Array.isArray(value), true);
-        assert.equal(Object.isFrozen(value), true);
-      };
-      const nonce = randomUUID();
-      const personKeys = [
-        `ordered-person-a-${nonce}`,
-        `ordered-person-b-${nonce}`,
-      ] as const;
-      const networkKeys = [
-        `ordered-network-a-${nonce}`,
-        `ordered-network-b-${nonce}`,
-      ] as const;
-
-      const personManager = Person.manager(database);
-      for (const empty of [
-        personManager.insertMany([]).items,
-        personManager.putMany([]).items,
-        personManager.updateMany([]).items,
-      ]) {
-        assert.deepEqual(empty, []);
-        frozenBatch(empty);
-      }
-      assert.equal(personManager.deleteMany([]), undefined);
-      assert.equal(typeof personManager.updateMany, "function");
-      assert.equal(typeof personManager.deleteMany, "function");
-
-      const insertedPeople = personManager.insertMany([
-        personInput(personKeys[0], 1n),
-        personInput(personKeys[1], 2n),
-      ]).items;
-      frozenBatch(insertedPeople);
-      assert.deepEqual(
-        insertedPeople.map((person: { identifier: { value: string } }) => person.identifier.value),
-        personKeys,
-      );
-      assert.ok(insertedPeople.every((person: unknown) => Object.isFrozen(person)));
-      const personIids = insertedPeople.map((person: { iid: IidValue | null }) => {
-        assertIid(person.iid);
-        return person.iid;
-      });
-
-      assert.throws(
-        () => personManager.insertMany([
-          personInput(`duplicate-person-${nonce}`, 3n),
-          personInput(`duplicate-person-${nonce}`, 4n),
-        ]).items,
-      );
-      assert.equal(
-        personManager.filter({ identifier: Identifier.create(`duplicate-person-${nonce}`) }).count(),
-        0n,
-      );
-      personManager.deleteMany([personIids[1]]);
-      const putPeople = personManager.putMany(insertedPeople).items;
-      frozenBatch(putPeople);
-      assertIidsEqual(putPeople[0].iid, personIids[0]);
-      assertIid(putPeople[1].iid);
-      assert.notEqual(putPeople[1].iid.toString(), personIids[1].toString());
-      personIids[1] = putPeople[1].iid;
-      const updatedPeople = personManager.updateMany([
-        [personIids[1], personInput(personKeys[1], 12n)],
-        [personIids[0], personInput(personKeys[0], 11n)],
-      ]).items;
-      frozenBatch(updatedPeople);
-      assert.deepEqual(
-        updatedPeople.map((person: { identifier: { value: string } }) => person.identifier.value),
-        [personKeys[1], personKeys[0]],
-      );
-      assert.deepEqual(
-        updatedPeople.map((person: { score: { value: bigint } }) => person.score.value),
-        [12n, 11n],
-      );
-      const personB = updatedPeople[0];
-      const personA = updatedPeople[1];
-
-      assert.throws(
-        () => personManager.updateMany([
-          [personIids[0], personInput(personKeys[0], 31n)],
-          [personIids[0], personInput(personKeys[0], 32n)],
-        ]).items,
-      );
-
-      const counterManager = Counter.manager(database);
-      const insertedCounters = counterManager.insertMany([
-        Counter.create({ counterValue: CounterValue.create(1n) }),
-        Counter.create({ counterValue: CounterValue.create(2n) }),
-      ]).items;
-      const counterIids = insertedCounters.map((counter: { iid: IidValue | null }) => {
-        assertIid(counter.iid);
-        return counter.iid;
-      });
-      assert.equal(insertedCounters[0].counterValue.value, 1n);
-      const updatedCounters = counterManager.updateMany([
-        [counterIids[0], Counter.create({ counterValue: CounterValue.create(11n) })],
-        [counterIids[1], Counter.create({ counterValue: CounterValue.create(12n) })],
-      ]).items;
-      assertIidsEqual(updatedCounters.map(modelIid), counterIids);
-      assert.throws(() => counterManager.updateMany([
-        [counterIids[0], Counter.create({ counterValue: CounterValue.create(13n) })],
-        [counterIids[0], Counter.create({ counterValue: CounterValue.create(14n) })],
-      ]).items);
-
-      const membershipManager = Membership.manager(database);
-      const insertedMemberships = membershipManager.insertMany([
-        Membership.create({ member: personA }),
-        Membership.create({ member: personB }),
-      ]).items;
-      const membershipIids = insertedMemberships.map((membership: { iid: IidValue | null }) => {
-        assertIid(membership.iid);
-        return membership.iid;
-      });
-      assertIidsEqual(membershipManager.getByIid(membershipIids[0])?.member.iid, personA.iid);
-      const updatedMemberships = membershipManager.updateMany([
-        [membershipIids[0], Membership.create({ member: personB })],
-        [membershipIids[1], Membership.create({ member: personA })],
-      ]).items;
-      assertIidsEqual(updatedMemberships.map(modelIid), membershipIids);
-      assertIidsEqual(membershipManager.getByIid(membershipIids[0])?.member.iid, personB.iid);
-      assert.throws(() => membershipManager.updateMany([
-        [membershipIids[0], Membership.create({ member: personA })],
-        [membershipIids[0], Membership.create({ member: personB })],
-      ]).items);
-
-      const networkManager = NetworkLink.manager(database);
-      for (const empty of [
-        networkManager.insertMany([]).items,
-        networkManager.putMany([]).items,
-        networkManager.updateMany([]).items,
-      ]) {
-        assert.deepEqual(empty, []);
-        frozenBatch(empty);
-      }
-      assert.equal(networkManager.deleteMany([]), undefined);
-      const insertedNetworks = networkManager.insertMany([
-        NetworkLink.create({
-          destination: personB,
-          identifier: Identifier.create(networkKeys[0]),
-          origin: personA,
-        }),
-        NetworkLink.create({
-          destination: personA,
-          identifier: Identifier.create(networkKeys[1]),
-          origin: personB,
-        }),
-      ]).items;
-      frozenBatch(insertedNetworks);
-      assert.deepEqual(
-        insertedNetworks.map((network: { identifier: { value: string } }) => network.identifier.value),
-        networkKeys,
-      );
-      const networkIids = insertedNetworks.map((network: { iid: IidValue | null }) => {
-        assertIid(network.iid);
-        return network.iid;
-      });
-      assert.throws(() => networkManager.insertMany([
-        NetworkLink.create({ destination: personB, identifier: Identifier.create(`duplicate-network-${nonce}`), origin: personA }),
-        NetworkLink.create({ destination: personA, identifier: Identifier.create(`duplicate-network-${nonce}`), origin: personB }),
-      ]).items);
-      networkManager.deleteMany([networkIids[1]]);
-      const putNetworks = networkManager.putMany(insertedNetworks).items;
-      frozenBatch(putNetworks);
-      assertIidsEqual(putNetworks[0].iid, networkIids[0]);
-      assertIid(putNetworks[1].iid);
-      assert.notEqual(putNetworks[1].iid.toString(), networkIids[1].toString());
-      networkIids[1] = putNetworks[1].iid;
-      const updatedNetworks = networkManager.updateMany([
-        [networkIids[1], NetworkLink.create({
-          destination: personB,
-          identifier: Identifier.create(networkKeys[1]),
-          origin: personA,
-        })],
-        [networkIids[0], NetworkLink.create({
-          destination: personA,
-          identifier: Identifier.create(networkKeys[0]),
-          origin: personB,
-        })],
-      ]).items;
-      frozenBatch(updatedNetworks);
-      assert.deepEqual(
-        updatedNetworks.map((network: { identifier: { value: string } }) => network.identifier.value),
-        [networkKeys[1], networkKeys[0]],
-      );
-      assertIidsEqual(
-        networkManager.getByIid(networkIids[1])?.origin.identifier.value,
-        personKeys[0],
-      );
-      assertIidsEqual(networkManager.deleteMany(networkIids), undefined);
-      assert.ok(networkIids.every((iid: IidValue) => networkManager.getByIid(iid) === null));
-      assertIidsEqual(membershipManager.deleteMany(membershipIids), undefined);
-      assert.ok(membershipIids.every((iid: IidValue) => membershipManager.getByIid(iid) === null));
-      assertIidsEqual(counterManager.deleteMany(counterIids), undefined);
-      assert.equal(await database.read(steps.Counter.where(steps.Counter.iid.in(counterIids)).exists()), false);
-      assertIidsEqual(personManager.deleteMany(personIids), undefined);
-      assert.ok(personIids.every((iid: IidValue) => personManager.getByIid(iid) === null));
-
-      const transactionPersonKeys = [
-        `ordered-transaction-person-a-${nonce}`,
-        `ordered-transaction-person-b-${nonce}`,
-      ] as const;
-      const transactionNetworkKey = `ordered-transaction-network-${nonce}`;
-      const transaction = eagerTransaction(database, "write");
-      let transactionPeople: readonly any[] = [];
-      let transactionNetworks: readonly any[] = [];
-      try {
-        const transactionPersonManager = Person.manager(transaction);
-        transactionPeople = transactionPersonManager.insertMany([
-          personInput(transactionPersonKeys[0], 21n),
-          personInput(transactionPersonKeys[1], 22n),
-        ]).items;
-        frozenBatch(transactionPeople);
-        const transactionNetworkManager = NetworkLink.manager(transaction);
-        transactionNetworks = transactionNetworkManager.insertMany([
-          NetworkLink.create({
-            destination: transactionPeople[1],
-            identifier: Identifier.create(transactionNetworkKey),
-            origin: transactionPeople[0],
-          }),
-        ]).items;
-        frozenBatch(transactionNetworks);
-        assertIidsEqual(
-          transactionNetworkManager.putMany(transactionNetworks).items.map(
-            modelIid,
-          ),
-          transactionNetworks.map((network) => network.iid),
-        );
-        transaction.commit();
-      } catch (error) {
-        try {
-          transaction.rollback();
-        } catch {
-          // Preserve the operation or commit failure.
-        }
-        throw error;
-      }
-
-      const transactionPersonIids = transactionPeople.map((person) => {
-        assertIid(person.iid);
-        assertIidsEqual(personManager.getByIid(person.iid)?.iid, person.iid);
-        return person.iid;
-      });
-      const transactionNetworkIids = transactionNetworks.map((network) => {
-        assertIid(network.iid);
-        assertIidsEqual(networkManager.getByIid(network.iid)?.iid, network.iid);
-        return network.iid;
-      });
-      assert.equal(networkManager.deleteMany(transactionNetworkIids), undefined);
-      assert.equal(personManager.deleteMany(transactionPersonIids), undefined);
-      assert.equal(networkManager.count(), 0n);
-      assert.equal(personManager.count(), 0n);
+      await sdkModelsEmptyOrderedPlans(steps, database);
 
       const supplementPath = process.env.TYPE_BRIDGE_SDK_MODELS_NODE_SUPPLEMENT;
       if (supplementPath !== undefined) {
@@ -2905,8 +2702,8 @@ test(
         );
         requireSdkFingerprints(
           identity,
-          JSON.parse(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON),
-          JSON.parse(generated.PROJECTION_FINGERPRINT_JSON),
+          JSON.parse(steps.SEMANTIC_SCHEMA_FINGERPRINT_JSON),
+          JSON.parse(steps.PROJECTION_FINGERPRINT_JSON),
         );
         const results = [...observations.entries()].map(([key, observation]) => {
           const [observationRef, proofKind] = key.split("\u0000");
