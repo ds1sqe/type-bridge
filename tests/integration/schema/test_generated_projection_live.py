@@ -697,13 +697,13 @@ def _sdk_queries_observe(
     def read(call: str | None, query: Any) -> Any:
         """Read ``query``; on the direct connection the capture build records
         the plans it sends as the twin call ``call``."""
-        traced = call is not None and requests is None
-        if traced:
-            _model_plan_mark(call)
+        label = call if requests is None else None
+        if label is not None:
+            _model_plan_mark(label)
         try:
             return db.read(query)
         finally:
-            if traced:
+            if label is not None:
                 _model_plan_mark()
 
     def keys(call: str, query: Any) -> list[str]:
