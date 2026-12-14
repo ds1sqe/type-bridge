@@ -7,7 +7,7 @@ mod roles;
 mod steps;
 mod terminals;
 mod views;
-use type_bridge_contract::projection::FieldTokenProjection;
+use type_bridge_contract::projection::{CreateFieldProjection, FieldTokenProjection};
 
 fn models(projection: &RuntimeProjection) -> impl Iterator<Item = &ModelProjection> {
     projection
@@ -76,6 +76,15 @@ fn has_values(model: &ModelProjection) -> bool {
 fn has_insert(model: &ModelProjection) -> bool {
     crate::supports_scalar_plan_writes(model)
 }
+/// The create fields a values struct carries: every unordered one. Steps
+/// write no ordered list, so an ordered field has no member.
+fn value_fields(model: &ModelProjection) -> impl Iterator<Item = &CreateFieldProjection> {
+    model
+        .create()
+        .fields()
+        .iter()
+        .filter(|field| field.multiplicity().collection_mode().is_unordered())
+}
 fn render_owned_members(
     output: &mut String,
     projection: &RuntimeProjection,
@@ -83,7 +92,7 @@ fn render_owned_members(
     prefix: &str,
     members: &mut BTreeSet<String>,
 ) -> Result<(), Diagnostic> {
-    for create in model.create().fields() {
+    for create in value_fields(model) {
         let field = &model.query_tokens().fields()[create.token()];
         let member = member(prefix, field)?;
         if !members.insert(member.clone()) {
@@ -92,7 +101,19 @@ fn render_owned_members(
                 "generated C struct members collide",
             ));
         }
-        let _ = writeln!(output, "{} {member};", host_type(projection, field)?);
+        let host = host_type(projection, field)?;
+        if create.multiplicity().container() == ProjectedContainer::Sequence {
+            // A multi-valued field: `{member}_count` values, borrowed for the call.
+            if !members.insert(format!("{member}_count")) {
+                return Err(Diagnostic::new(
+                    ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
+                    "generated C struct members collide",
+                ));
+            }
+            let _ = writeln!(output, "{host} const *{member}; size_t {member}_count;");
+            continue;
+        }
+        let _ = writeln!(output, "{host} {member};");
         if !create.multiplicity().required() {
             let presence = bounded_generated_identifier(&format!("has_{member}"))?;
             if !members.insert(presence.clone()) {

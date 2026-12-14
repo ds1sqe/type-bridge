@@ -285,25 +285,44 @@ fn wide_model_handles_have_the_same_pinned_layout() {
     }
 }
 
+/// Ordered models get the step layer's single writes like every other
+/// constructible model, with no member for the ordered list or role (steps
+/// write none); the legacy recording layer keeps no constructor for them.
 #[test]
-fn ordered_ownerships_and_roles_omit_unsupported_authoring_constructors() {
-    for (source, forbidden) in [
+fn ordered_models_insert_on_steps_without_their_ordered_members() {
+    for (source, steps, legacy, ordered) in [
         (
             include_str!("acceptance/schema-plan-ordered-roles.yaml"),
+            &[
+                "acme_team_insert(",
+                "acme_team_put(",
+                "acme_team_insert_many(",
+                "acme_team_put_many(",
+            ][..],
             &[
                 "acme_team_insert_t",
                 "acme_team_link_t",
                 "acme_team_unlink_t",
             ][..],
+            &[("acme_team_values_t", "member")][..],
         ),
         (
             include_str!("acceptance/schema-ordered.yaml"),
             &[
-                "acme_person_values_t",
+                "acme_person_insert(",
+                "acme_person_put(",
+                "acme_membership_insert(",
+                "acme_membership_put(",
+            ][..],
+            &[
                 "acme_person_insert_t",
                 "acme_person_plan_bind_rows",
                 "acme_membership_insert_t",
                 "acme_membership_link_t",
+            ][..],
+            &[
+                ("acme_person_values_t", "tag"),
+                ("acme_membership_values_t", "member"),
             ][..],
         ),
     ] {
@@ -313,10 +332,24 @@ fn ordered_ownerships_and_roles_omit_unsupported_authoring_constructors() {
         )
         .unwrap();
         let header = &header_text(&generated, "acme");
-        for symbol in forbidden {
+        for symbol in steps {
+            assert!(header.contains(symbol), "missing step write: {symbol}");
+        }
+        for symbol in legacy {
             assert!(
                 !header.contains(symbol),
-                "unsupported ordered authoring helper: {symbol}"
+                "legacy ordered constructor: {symbol}"
+            );
+        }
+        for (values, member) in ordered {
+            let body = header
+                .split(&format!("typedef struct {values} {{"))
+                .nth(1)
+                .and_then(|rest| rest.split('}').next())
+                .unwrap_or_else(|| panic!("{values} is emitted"));
+            assert!(
+                !body.contains(member),
+                "{values} carries ordered {member}: {body}"
             );
         }
     }

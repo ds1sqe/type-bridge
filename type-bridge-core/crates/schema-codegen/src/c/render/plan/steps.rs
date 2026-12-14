@@ -11,16 +11,29 @@ use crate::RoleUse;
 use crate::c::render::CProjection;
 use type_bridge_contract::projection::FunctionProjection;
 
-/// A relation's create roles are named one player each. Until the values
-/// struct takes player arrays, a multi-player create role uses the generic
-/// `type_bridge_plan_step_insert`.
-fn scalar_roles(model: &ModelProjection) -> bool {
+/// Every constructible model has `insert` and `put`, as in the other
+/// bindings; ordered members have no member (steps write no ordered list).
+fn has_step_insert(model: &ModelProjection) -> bool {
+    !model.declaration().is_abstract() && model.create().enabled()
+}
+/// The create roles a values struct carries: every unordered one.
+fn create_roles(model: &ModelProjection) -> Vec<(usize, &RoleTokenProjection)> {
     roles::roles(model)
         .filter(|(_, role)| model.create().roles().contains_key(role.role()))
-        .all(|(_, role)| role.multiplicity().container() == ProjectedContainer::Scalar)
+        .collect()
 }
-fn has_step_insert(model: &ModelProjection) -> bool {
-    has_insert(model) && scalar_roles(model)
+/// `insert_many` and `put_many` take rows of one value and one player per
+/// member: an entity of scalar fields, or a relation whose members are all
+/// single.
+fn has_step_bulk(model: &ModelProjection) -> bool {
+    has_values(model)
+        || (model.id().kind() == TypeKind::Relation
+            && has_step_insert(model)
+            && value_fields(model)
+                .all(|field| field.multiplicity().container() == ProjectedContainer::Scalar)
+            && create_roles(model)
+                .iter()
+                .all(|(_, role)| role.multiplicity().container() == ProjectedContainer::Scalar))
 }
 /// Each projected field is owned by the model itself or inherited from an ancestor.
 fn key<'a>(
@@ -105,17 +118,13 @@ pub(super) fn symbols(
         if has_step_insert(model) {
             symbols.push(name(model, "insert")?);
             symbols.push(name(model, "put")?);
-            if has_values(model) {
-                for suffix in ["insert_many", "put_many"] {
-                    symbols.push(name(model, suffix)?);
-                }
-            } else {
+            if !has_values(model) {
                 symbols.push(name(model, "values_t")?);
-                if model.id().kind() == TypeKind::Relation {
-                    for suffix in ["insert_many", "put_many"] {
-                        symbols.push(name(model, suffix)?);
-                    }
-                }
+            }
+        }
+        if has_step_bulk(model) {
+            for suffix in ["insert_many", "put_many"] {
+                symbols.push(name(model, suffix)?);
             }
         }
         for field in model.query_tokens().fields().values() {
@@ -427,7 +436,7 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
         if has_step_insert(model) {
             for put in [false, true] {
                 render_create(output, projection, model, prefix, &opened, put)?;
-                if has_values(model) || model.id().kind() == TypeKind::Relation {
+                if has_step_bulk(model) {
                     render_bulk(output, projection, model, prefix, &opened, put)?;
                 }
             }
@@ -567,7 +576,8 @@ return type_bridge_plan_step_link(p, h.binding, type_bridge_plan_builder_model_r
     Ok(())
 }
 
-/// Fence the strings the generated write will borrow before it clears its outputs.
+/// Fence the strings the generated write will borrow before it clears its
+/// outputs; a multi-valued field's strings are fenced by `sequence_text_inputs`.
 fn create_text_inputs(
     projection: &RuntimeProjection,
     model: &ModelProjection,
@@ -576,9 +586,12 @@ fn create_text_inputs(
     row: &str,
 ) -> Result<String, Diagnostic> {
     let mut inputs = String::new();
-    for create_field in model.create().fields() {
+    for create_field in value_fields(model) {
         let field = &model.query_tokens().fields()[create_field.token()];
         let member = member(prefix, field)?;
+        if create_field.multiplicity().container() == ProjectedContainer::Sequence {
+            continue;
+        }
         let present = if create_field.multiplicity().required() {
             "true".to_owned()
         } else {
@@ -598,7 +611,7 @@ fn create_text_inputs(
         }
         let _ = writeln!(
             inputs,
-            "if ({present}) {{ if ({row}{member} == NULL) valid_text = false;
+            "if ({present}) {{ if ({row}{member} == NULL) valid_input = false;
 else {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {row}{member}, strlen({row}{member}) + 1u); }}"
         );
     }
@@ -625,37 +638,127 @@ fn render_create(
     };
     let put = u8::from(put);
     let fields = model.query_tokens().fields();
-    let create_fields = model.create().fields();
-    let create_roles: Vec<_> = roles::roles(model)
-        .filter(|(_, role)| model.create().roles().contains_key(role.role()))
-        .collect();
-    let field_capacity = create_fields.len().max(1);
-    let role_capacity = create_roles.len().max(1);
-    let capacity = 2 + create_fields.len();
+    let create_fields: Vec<_> = value_fields(model).collect();
+    let create_roles = create_roles(model);
+    let is_sequence = |container| container == ProjectedContainer::Sequence;
+    // The members holding arrays, by struct member name.
+    let mut sequence_fields = Vec::new();
+    for create_field in &create_fields {
+        if is_sequence(create_field.multiplicity().container()) {
+            sequence_fields.push(member(prefix, &fields[create_field.token()])?);
+        }
+    }
+    let mut sequence_roles = Vec::new();
+    for (_, role) in &create_roles {
+        if is_sequence(role.multiplicity().container()) {
+            sequence_roles.push(roles::escaped_member(prefix, role.target_name())?);
+        }
+    }
+    let single_fields = create_fields.len() - sequence_fields.len();
+    let single_roles = create_roles.len() - sequence_roles.len();
+    let dynamic = !sequence_fields.is_empty() || !sequence_roles.is_empty();
+    let arrays = if dynamic {
+        "uint32_t *fields = NULL, *ids = NULL, *roles = NULL, *players = NULL;".to_owned()
+    } else {
+        let field_capacity = create_fields.len().max(1);
+        let role_capacity = create_roles.len().max(1);
+        format!(
+            "uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}];"
+        )
+    };
+    let capacity = 2 + create_fields.len() + sequence_roles.len();
     let _ = writeln!(output, "/* {comment} */\nstatic inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *values, tb_step_t *out_step, {handle} *out_created) {{
 type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
-uint32_t fields[{field_capacity}], ids[{field_capacity}], roles[{role_capacity}], players[{role_capacity}]; size_t n = 0u, r = 0u; {handle} h; bool valid_text = true;
+{arrays} size_t n = 0u, r = 0u; {handle} h; bool valid_input = true;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values, sizeof(*values));
 if (values != NULL) {{");
     output.push_str(&create_text_inputs(
         projection, model, prefix, &add, "values->",
     )?);
+    // An array is fenced whole; its strings and vectors one by one below.
+    for member in sequence_fields.iter().chain(&sequence_roles) {
+        let _ = writeln!(output, "if (values->{member}_count > SIZE_MAX / sizeof(*values->{member}) || (values->{member}_count != 0u && values->{member} == NULL)) valid_input = false;
+else if (values->{member}_count != 0u) {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, values->{member}, values->{member}_count * sizeof(*values->{member}));");
+    }
     let _ = writeln!(output, "}}
-status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
-if (out_step != NULL) memset(out_step, 0, sizeof(*out_step));
+status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status;");
+    for create_field in &create_fields {
+        if !is_sequence(create_field.multiplicity().container()) {
+            continue;
+        }
+        let field = &fields[create_field.token()];
+        let member = member(prefix, field)?;
+        let element = format!("values->{member}[index]");
+        let fence = if vector(projection, field)? {
+            format!(
+                "{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {element}.data, {});",
+                float_bytes(&element)
+            )
+        } else if textual(projection, field)? {
+            format!(
+                "if ({element} == NULL) valid_input = false; else {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {element}, strlen({element}) + 1u);"
+            )
+        } else {
+            continue;
+        };
+        let _ = writeln!(output, "if (values != NULL && valid_input) {{ size_t index; for (index = 0u; index < values->{member}_count; ++index) {{ count = 0u; {fence}
+if (count != 0u) {{ status = {preflight}(inputs, count, out_step, out_step == NULL ? 0u : sizeof(*out_step), out_created, out_created == NULL ? 0u : sizeof(*out_created)); if (status != TYPE_BRIDGE_STATUS_OK) return status; }} }} }}");
+    }
+    let _ = writeln!(output, "if (out_step != NULL) memset(out_step, 0, sizeof(*out_step));
 if (out_created != NULL) memset(out_created, 0, sizeof(*out_created));
-if (p == NULL || values == NULL || out_step == NULL || !valid_text) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
-memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+if (p == NULL || values == NULL || out_step == NULL || !valid_input) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;");
+    let frees = if dynamic {
+        let _ = writeln!(
+            output,
+            "{{ size_t field_total = {single_fields}u, player_total = {single_roles}u;"
+        );
+        for (members, total) in [
+            (&sequence_fields, "field_total"),
+            (&sequence_roles, "player_total"),
+        ] {
+            for member in members {
+                let _ = writeln!(
+                    output,
+                    "if (values->{member}_count > SIZE_MAX / sizeof(uint32_t) - {total}) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n{total} += values->{member}_count;"
+                );
+            }
+        }
+        output.push_str("fields = (uint32_t *)malloc((field_total == 0u ? 1u : field_total) * sizeof(uint32_t)); ids = (uint32_t *)malloc((field_total == 0u ? 1u : field_total) * sizeof(uint32_t));
+roles = (uint32_t *)malloc((player_total == 0u ? 1u : player_total) * sizeof(uint32_t)); players = (uint32_t *)malloc((player_total == 0u ? 1u : player_total) * sizeof(uint32_t)); }
+if (fields == NULL || ids == NULL || roles == NULL || players == NULL) { free(fields); free(ids); free(roles); free(players); return TYPE_BRIDGE_STATUS_RESOURCE_LIMIT; }\n");
+        "free(fields); free(ids); free(roles); free(players);\n"
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        output,
+        "memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+do {{
 {opened}
-if (status != TYPE_BRIDGE_STATUS_OK) return status;");
-    for create_field in create_fields {
+if (status != TYPE_BRIDGE_STATUS_OK) break;"
+    );
+    for create_field in &create_fields {
         let field = &fields[create_field.token()];
         let member = member(prefix, field)?;
         let index = fields
             .keys()
             .position(|id| id == create_field.token())
             .expect("create field is a query token");
+        if is_sequence(create_field.multiplicity().container()) {
+            let lowered = lower(
+                projection,
+                field,
+                &format!("values->{member}[index]"),
+                "&ids[n]",
+            )?;
+            let _ = writeln!(
+                output,
+                "{{ size_t index; for (index = 0u; index < values->{member}_count; ++index) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); {lowered} if (status != TYPE_BRIDGE_STATUS_OK) break; ++n; }} }}
+if (status != TYPE_BRIDGE_STATUS_OK) break;"
+            );
+            continue;
+        }
         let present = if create_field.multiplicity().required() {
             "true".to_owned()
         } else {
@@ -664,25 +767,33 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
         let lowered = lower(projection, field, &format!("values->{member}"), "&ids[n]")?;
         let _ = writeln!(
             output,
-            "if ({present}) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); {lowered} if (status != TYPE_BRIDGE_STATUS_OK) return status; ++n; }}"
+            "if ({present}) {{ fields[n] = type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u); {lowered} if (status != TYPE_BRIDGE_STATUS_OK) break; ++n; }}"
         );
     }
     for (index, role) in &create_roles {
         let member = roles::escaped_member(prefix, role.target_name())?;
-        let (player, accepted) = roles::player_handle(
-            projection,
-            role,
-            prefix,
-            &format!("values->{member}"),
-            RoleUse::Write,
-        )?;
-        let _ = writeln!(output, "if ({player}.recording != NULL) {{
-            if ({player}.recording != p || !({accepted})) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+        let sequence = is_sequence(role.multiplicity().container());
+        let value = if sequence {
+            format!("values->{member}[slot]")
+        } else {
+            format!("values->{member}")
+        };
+        let (player, accepted) =
+            roles::player_handle(projection, role, prefix, &value, RoleUse::Write)?;
+        let assign = format!("if ({player}.recording != NULL) {{
+            if ({player}.recording != p || !({accepted})) {{ status = TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; break; }}
             roles[r] = type_bridge_plan_builder_model_role(p, h.model_ordinal, {index}u); players[r] = {player}.binding; ++r; }}");
+        if sequence {
+            let _ = writeln!(output, "{{ size_t slot; for (slot = 0u; slot < values->{member}_count; ++slot) {{ {assign} }} }}
+if (status != TYPE_BRIDGE_STATUS_OK) break;");
+        } else {
+            let _ = writeln!(output, "{assign}");
+        }
     }
     let _ = writeln!(output, "(void)r;
 status = type_bridge_plan_step_insert(p, type, {put}u, fields, ids, n, roles, players, r, out_step, &h.binding);
-if (status == TYPE_BRIDGE_STATUS_OK && out_created != NULL) memcpy(out_created, &h, sizeof(h));
+}} while (0);
+{frees}if (status == TYPE_BRIDGE_STATUS_OK && out_created != NULL) memcpy(out_created, &h, sizeof(h));
 return status;
 }}");
     Ok(())
@@ -703,12 +814,12 @@ fn render_bulk(
     let values = name(model, "values_t")?;
     let token = model_token_symbol(projection, model.id())?;
     let fields = model.query_tokens().fields();
-    let width = model.create().fields().len();
+    let width = value_fields(model).count();
     let text_inputs = create_text_inputs(projection, model, prefix, &add, "rows[i].")?;
     let capacity = width.max(2);
     let _ = writeln!(output, "static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, const {values} *rows, size_t n, tb_step_t *out_step) {{
 type_bridge_generated_opaque_input_v1_t inputs[{capacity}]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u;
-bool valid_text = true; const bool valid_count = n <= SIZE_MAX / sizeof(*rows);
+bool valid_input = true; const bool valid_count = n <= SIZE_MAX / sizeof(*rows);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, rows, valid_count ? n * sizeof(*rows) : sizeof(*rows));
 status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;");
@@ -721,13 +832,11 @@ status = {preflight}(inputs, count, out_step, sizeof(*out_step), NULL, 0u); if (
 }}");
     }
     let _ = writeln!(output, "memset(out_step, 0, sizeof(*out_step));
-if (p == NULL || (rows == NULL && n != 0u) || !valid_count || !valid_text) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+if (p == NULL || (rows == NULL && n != 0u) || !valid_count || !valid_input) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     // Each row's player handles, as the single insert takes them.
-    let create_roles: Vec<_> = roles::roles(model)
-        .filter(|(_, role)| model.create().roles().contains_key(role.role()))
-        .collect();
+    let create_roles = create_roles(model);
     let seats = create_roles.len();
     let _ = writeln!(
         output,
@@ -750,7 +859,7 @@ if (n > SIZE_MAX / ({}u * sizeof(uint32_t))) return TYPE_BRIDGE_STATUS_INVALID_A
         );
     }
     let mut cells = String::new();
-    for (column, create) in model.create().fields().iter().enumerate() {
+    for (column, create) in value_fields(model).enumerate() {
         let index = fields
             .keys()
             .position(|id| id == create.token())

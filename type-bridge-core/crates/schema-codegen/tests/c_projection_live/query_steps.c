@@ -214,74 +214,83 @@ static int read_flag(type_bridge_rows_result_t **rows, bool *out) {
   return 0;
 }
 
-/* Person owns an ordered list, so the generated wrappers spell no insert or
- * put for it; the generic insert step does, with the list left empty unless
- * `aliased`, which steps refuse. The models lanes' person: the same fields
- * in every SDK, so the plan twins agree. Field indexes follow
- * fixture_person_plan_<field>. */
+/* The models lanes' person: the same fields in every SDK, so the plan twins
+ * agree. Its ordered `aliases` has no member: steps write no ordered list. */
 static int person_write(type_bridge_plan_builder_t *p, const char *key,
-                        uint8_t put_row, int aliased, tb_step_t *step) {
-  uint32_t type = 0u, thing = 0u, fields[11], values[11], roles[1], players[1];
-  size_t count = 0u;
-  const uint32_t model = fixture_person_model.ordinal;
-#define PERSON_FIELD(INDEX, DOMAIN, VALUE)                                     \
-  do {                                                                         \
-    fields[count] = type_bridge_plan_builder_model_field(p, model, INDEX);     \
-    OK(type_bridge_plan_##DOMAIN##_step_value(p, VALUE, &values[count]));      \
-    ++count;                                                                   \
-  } while (0)
-  OK(type_bridge_plan_builder_type_token(p, &fixture_person_model,
-                                         view_of("fixture_plan_open"), &type));
-  if (aliased) PERSON_FIELD(0u, string, tb_string(view_of("unsupported")));
-  PERSON_FIELD(2u, string, tb_string(view_of(key)));
-  PERSON_FIELD(4u, integer_64, tb_integer_64(30));
-  PERSON_FIELD(6u, bool, tb_bool(1u));
-  PERSON_FIELD(7u, integer_64, tb_integer_64(20));
-  PERSON_FIELD(8u, date, tb_date(view_of("2026-08-14")));
-  PERSON_FIELD(9u, datetime, tb_datetime(view_of("2026-08-14T12:34:56")));
-  PERSON_FIELD(10u, datetime_tz, tb_datetime_tz(view_of("2026-08-14T12:34:56Z")));
-  PERSON_FIELD(11u, decimal, tb_decimal(view_of("3.5")));
-  PERSON_FIELD(12u, double_64, tb_double_64(3.5));
-  PERSON_FIELD(13u, duration, tb_duration(view_of("PT3S")));
-#undef PERSON_FIELD
-  OK(type_bridge_plan_step_insert(p, type, put_row, fields, values, count, roles,
-                                  players, 0u, step, &thing));
+                        uint8_t put_row, tb_step_t *step) {
+  fixture_person_values_t person;
+  memset(&person, 0, sizeof(person));
+  person.identifier = key;
+  person.score = 30;
+  person.val_bool = true;
+  person.val_constrained = 20;
+  person.val_date = "2026-08-14";
+  person.val_datetime = "2026-08-14T12:34:56";
+  person.val_datetime_tz = "2026-08-14T12:34:56Z";
+  person.val_decimal = "3.5";
+  person.val_double = 3.5;
+  person.val_duration = "PT3S";
+  OK(put_row ? fixture_person_put(p, &person, step, NULL)
+             : fixture_person_insert(p, &person, step, NULL));
   return 0;
 }
 
-/* NetworkLink plays an ordered role, so the generic steps spell its writes
- * too: `count` links in one statement (insert_rows, as insert_many and
- * put_many lower), each from origins[i] to destinations[i]. */
+/* A person with one alias, which only the generic insert step can spell:
+ * steps refuse a non-empty ordered list when the write is sent. */
+static int person_aliased(type_bridge_plan_builder_t *p, const char *key,
+                          tb_step_t *step) {
+  uint32_t type = 0u, thing = 0u, fields[2], values[2];
+  const uint32_t model = fixture_person_model.ordinal;
+  OK(type_bridge_plan_builder_type_token(p, &fixture_person_model,
+                                         view_of("fixture_plan_open"), &type));
+  fields[0] = type_bridge_plan_builder_model_field(p, model, 0u); /* aliases */
+  OK(type_bridge_plan_string_step_value(p, tb_string(view_of("unsupported")), &values[0]));
+  fields[1] = type_bridge_plan_builder_model_field(p, model, 2u); /* identifier */
+  OK(type_bridge_plan_string_step_value(p, tb_string(view_of(key)), &values[1]));
+  OK(type_bridge_plan_step_insert(p, type, 0u, fields, values, 2u, NULL, NULL, 0u,
+                                  step, &thing));
+  return 0;
+}
+
+/* `count` links in one statement, each from origins[i] to
+ * destinations[i]. */
 static int link_rows(type_bridge_plan_builder_t *p, uint8_t put_rows,
                      const char *const *keys,
                      const fixture_person_handle_t *origins,
                      const fixture_person_handle_t *destinations, size_t count,
                      tb_step_t *step) {
-  uint32_t type = 0u, fields[1], values[2], roles[2], players[4];
-  const uint32_t model = fixture_network_link_model.ordinal;
+  fixture_network_link_values_t rows[2];
   size_t index;
   CHECK(count <= 2u);
-  OK(type_bridge_plan_builder_type_token(p, &fixture_network_link_model,
-                                         view_of("fixture_plan_open"), &type));
-  fields[0] = type_bridge_plan_builder_model_field(p, model, 0u);
-  roles[0] = type_bridge_plan_builder_model_role(p, model, 0u); /* destination */
-  roles[1] = type_bridge_plan_builder_model_role(p, model, 1u); /* origin */
+  memset(rows, 0, sizeof(rows));
   for (index = 0u; index < count; ++index) {
-    OK(type_bridge_plan_string_step_value(p, tb_string(view_of(keys[index])),
-                                          &values[index]));
-    players[index * 2u] = destinations[index].binding;
-    players[index * 2u + 1u] = origins[index].binding;
+    rows[index].identifier = keys[index];
+    rows[index].origin = origins[index];
+    rows[index].destination = destinations[index];
   }
-  OK(type_bridge_plan_step_insert_rows(p, type, put_rows, fields, 1u, values,
-                                       roles, 2u, players, count, step));
+  OK(put_rows ? fixture_network_link_put_many(p, rows, count, step)
+              : fixture_network_link_insert_many(p, rows, count, step));
   return 0;
 }
 
-/* One link from `holder` to itself, as the ordered twins write it; with
- * `participant`, the holder also plays the ordered role, which steps refuse. */
+/* One link from `holder` to itself, as the ordered twins write it. */
 static int link_write(type_bridge_plan_builder_t *p, const char *key,
                       uint8_t put_row, fixture_person_handle_t holder,
-                      int participant, tb_step_t *step) {
+                      tb_step_t *step) {
+  fixture_network_link_values_t link;
+  memset(&link, 0, sizeof(link));
+  link.identifier = key;
+  link.origin = holder;
+  link.destination = holder;
+  OK(put_row ? fixture_network_link_put(p, &link, step, NULL)
+             : fixture_network_link_insert(p, &link, step, NULL));
+  return 0;
+}
+
+/* That link with the holder also in the ordered `participant` role, which
+ * only the generic insert step can spell and steps refuse when sent. */
+static int link_participant(type_bridge_plan_builder_t *p, const char *key,
+                            fixture_person_handle_t holder, tb_step_t *step) {
   uint32_t type = 0u, thing = 0u, fields[1], values[1], roles[3], players[3];
   const uint32_t model = fixture_network_link_model.ordinal;
   size_t index;
@@ -293,8 +302,8 @@ static int link_write(type_bridge_plan_builder_t *p, const char *key,
     roles[index] = type_bridge_plan_builder_model_role(p, model, (uint32_t)index);
     players[index] = holder.binding;
   }
-  OK(type_bridge_plan_step_insert(p, type, put_row, fields, values, 1u, roles,
-                                  players, participant ? 3u : 2u, step, &thing));
+  OK(type_bridge_plan_step_insert(p, type, 0u, fields, values, 1u, roles, players,
+                                  3u, step, &thing));
   return 0;
 }
 
@@ -351,7 +360,7 @@ static int person_rows(const type_bridge_database_t *database, uint8_t put_rows,
   OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
                                       &transaction, &diagnostics));
   for (index = 0u; index < count; ++index) {
-    LANE(person_write(p, keys[index], put_rows, 0, &step));
+    LANE(person_write(p, keys[index], put_rows, &step));
     OK(type_bridge_staged_transaction_stage_step(transaction, p, &step, 1u,
                                                  TYPE_BRIDGE_PLAN_STEP_ROWS,
                                                  &staged[index], &diagnostics));
@@ -1255,7 +1264,7 @@ static int stage_pair(const type_bridge_database_t *database, type_bridge_plan_b
   type_bridge_staged_step_t *first = NULL;
   OK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, transaction,
                                       &diagnostics));
-  LANE(person_write(p, key, 0u, 0, &step));
+  LANE(person_write(p, key, 0u, &step));
   OK(type_bridge_staged_transaction_stage_step(*transaction, p, &step, 1u,
                                                TYPE_BRIDGE_PLAN_STEP_ROWS, &first, &diagnostics));
   type_bridge_staged_step_free(&first);
@@ -1263,7 +1272,7 @@ static int stage_pair(const type_bridge_database_t *database, type_bridge_plan_b
     OK(fixture_person_get(p, key, &person));
     OK(fixture_person_rows(p, person, &step));
   } else {
-    LANE(person_write(p, later, 0u, 0, &step));
+    LANE(person_write(p, later, 0u, &step));
   }
   OK(type_bridge_staged_transaction_stage_step(*transaction, p, &step, 1u, later_result, staged,
                                                &diagnostics));
@@ -1320,7 +1329,7 @@ static int step_transactions(const type_bridge_database_t *database) {
   /* A duplicate key fails the commit with the provider's failure, and the
    * statement after it is not sent. */
   OK(fixture_plan_open(NULL, &p, &diagnostics));
-  LANE(person_write(p, "data-poison-conflict", 0u, 0, &step));
+  LANE(person_write(p, "data-poison-conflict", 0u, &step));
   LANE(fire(database, 1, p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows));
   type_bridge_rows_result_free(&rows);
   type_bridge_plan_builder_free(&p);
@@ -1379,9 +1388,9 @@ static int ordered_call(const type_bridge_database_t *database, enum ordered_ste
   int write = 1;
   OK(fixture_plan_open(NULL, &p, &diagnostics));
   switch (call) {
-  case ENTITY_INSERT: LANE(person_write(p, "data-ada", 0u, 0, &step)); break;
-  case ENTITY_PUT: LANE(person_write(p, "data-ada", 1u, 0, &step)); break;
-  case ENTITY_ALIASED: LANE(person_write(p, "data-ordered", 0u, 1, &step)); break;
+  case ENTITY_INSERT: LANE(person_write(p, "data-ada", 0u, &step)); break;
+  case ENTITY_PUT: LANE(person_write(p, "data-ada", 1u, &step)); break;
+  case ENTITY_ALIASED: LANE(person_aliased(p, "data-ordered", &step)); break;
   case ENTITY_COUNT:
   case ENTITY_UPDATE:
   case ENTITY_READ:
@@ -1405,8 +1414,10 @@ static int ordered_call(const type_bridge_database_t *database, enum ordered_ste
   case ROLE_PUT:
   case ROLE_PARTICIPANT:
     OK(fixture_person_get(p, "data-ada", &person));
-    LANE(link_write(p, call == ROLE_PARTICIPANT ? "data-link-ordered" : "data-link-forward",
-                    call == ROLE_PUT ? 1u : 0u, person, call == ROLE_PARTICIPANT, &step));
+    if (call == ROLE_PARTICIPANT)
+      LANE(link_participant(p, "data-link-ordered", person, &step));
+    else
+      LANE(link_write(p, "data-link-forward", call == ROLE_PUT ? 1u : 0u, person, &step));
     break;
   default:
     OK(fixture_network_link_all(p, &link));
