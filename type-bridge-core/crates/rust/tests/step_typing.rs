@@ -97,6 +97,13 @@ fn every_result_type_fits_what_the_core_records() {
         "Rows"
     );
 
+    // A role condition on the player's binding collects a relation's players.
+    let (orders, payers) = (Purchase::all(), Account::all());
+    let paying = payers.where_(Purchase::BUYER.of(&orders));
+    check!(plan((orders.clone(), select((&orders, collect(&paying))))) => Vec<(Purchase, Vec<Account>)>, "Rows");
+    let _: std::marker::PhantomData<type_bridge::step::Read> =
+        kind(&plan((orders.clone(), select((&orders, collect(&paying))))));
+
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     check!(select((&buyer, &lines)).limit(10) => Vec<(Account, Purchase)>, "Rows");
     check!(select((&buyer, optional(&lines))) => Vec<(Account, Option<Purchase>)>, "Rows");

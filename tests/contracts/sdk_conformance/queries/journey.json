@@ -313,12 +313,6 @@
       "path": "/reachable",
       "bindings": ["node"],
       "reason": "Node steps have no bounded reachability: the generated package exports no reachable, while TypeDB answers a bounded path match."
-    },
-    {
-      "observation_ref": "selection_shapes",
-      "path": "",
-      "bindings": ["rust"],
-      "reason": "Rust steps cannot collect a relation's players: a role condition belongs to the relation, so collecting its participant is refused with query_plan_step_collect_scope; Python's step states the role condition on the collected participant."
     }
   ]
 }

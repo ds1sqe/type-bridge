@@ -1159,22 +1159,35 @@ async fn sdk_queries_observe(
         json!({"reachable": reachable_pairs, "cross_join_pairs": pairs}),
     );
 
-    // Rust cannot collect a relation's players: a role condition belongs to
-    // the relation, so the collected participant is joined outside its own
-    // column and the plan is refused before anything is sent. The journey
-    // records the positional selection as a Rust gap.
-    let origin = Person::all();
-    let participant = Person::all();
+    // The link's origin with its participants collected: the role condition
+    // is stated on the collected participant. TypeDB orders no collected
+    // list, so the members compare as a set.
+    let (origin, participant) = (Person::all(), Person::all());
     let linked = NetworkLink::all()
         .where_iid(&iids["query-link"])
-        .where_(NetworkLink::ORIGIN.eq(&origin))
-        .where_(NetworkLink::PARTICIPANT.eq(&participant));
-    let refused = db
-        .read(plan((linked, select((&origin, collect(&participant))))))
-        .await
-        .expect_err("queries collect of a relation's players is refused");
-    assert_eq!(refused.code(), "query_plan_step_collect_scope");
-    observed.insert("selection_shapes".to_owned(), json!({}));
+        .where_(NetworkLink::ORIGIN.eq(&origin));
+    let members = participant.where_(NetworkLink::PARTICIPANT.of(&linked));
+    let [(first_origin, members)]: [(Person, Vec<Person>); 1] = sdk_queries_read(
+        db,
+        None,
+        plan((linked.clone(), select((&origin, collect(&members))))),
+    )
+    .await
+    .try_into()
+    .expect("queries positional selection answers one row");
+    let mut member_keys = members
+        .iter()
+        .map(|member| member.identifier().value().clone())
+        .collect::<Vec<_>>();
+    member_keys.sort();
+    let distinct = members.iter().map(|member| member.iid().to_string()).collect::<BTreeSet<_>>();
+    observed.insert(
+        "selection_shapes".to_owned(),
+        json!({
+            "positional": [first_origin.identifier().value(), member_keys],
+            "collected_distinct": distinct.len() == members.len(),
+        }),
+    );
 
     let before = requests.map(|count| count.load(Ordering::SeqCst));
     let one = sdk_queries_read(

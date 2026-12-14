@@ -315,13 +315,11 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    # Node steps have no reachability; Rust steps cannot collect a
-    # relation's players.
+    # Node steps have no reachability.
     assert [
         (gap["observation_ref"], gap["path"], gap["bindings"]) for gap in journey["binding_gaps"]
     ] == [
         ("topology", "/reachable", ["node"]),
-        ("selection_shapes", "", ["rust"]),
     ]
 
     serialized = json.dumps(journey, sort_keys=True)

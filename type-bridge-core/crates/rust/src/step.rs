@@ -703,6 +703,26 @@ impl<Owner: Model, Players> RoleToken<Owner, Players> {
             fault.and(&player.fault),
         )
     }
+
+    /// The player's condition that `relation` links it in the role: state
+    /// it on the player's binding, as
+    /// `participant.where_(NetworkLink::PARTICIPANT.of(&linked))`, to
+    /// collect a relation's players.
+    #[must_use]
+    pub fn of<R: NominalUpcast<Owner>, P: Playing>(self, relation: &Binding<R>) -> Cond<Binding<P>>
+    where
+        Players: RolePlayerBinding<P::Root, P::Mode>,
+    {
+        let (role, fault) = role_of(self);
+        let relation_thing = relation.thing.clone();
+        Cond::new(
+            move |player| match &role {
+                Some(role) => relation_thing.links(role.clone(), player),
+                None => relation_thing.is(placeholder_type(), false),
+            },
+            fault.and(&relation.fault),
+        )
+    }
 }
 
 /// `target` is reachable from `source` in `depth` hops of the relation
