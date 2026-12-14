@@ -309,12 +309,6 @@
   },
   "binding_gaps": [
     {
-      "observation_ref": "grouped_reducer",
-      "path": "/groups/binding",
-      "bindings": ["node"],
-      "reason": "Node steps group by values only, while TypeDB groups by a concept variable: Node's groupBy takes fields only."
-    },
-    {
       "observation_ref": "topology",
       "path": "/reachable",
       "bindings": ["node", "rust"],

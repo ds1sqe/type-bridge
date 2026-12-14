@@ -142,10 +142,12 @@ export interface ReadRows<R> extends Rows<R, "read"> {
 }
 type GroupKey<F> = F extends {
     readonly [attrOf]: infer A;
-} ? A : never;
-/** One or more group fields; `S` as for {@link Pred}. */
-type GroupFields<S> = readonly [Field<S, unknown, unknown>, ...Field<S, unknown, unknown>[]];
-/** One field's attribute model, or a tuple of them for several fields. */
+} ? A : F extends Thing<infer M> ? M : never;
+/** A group key: a field, or a binding to group by its things (TypeQL's `groupby $p`). */
+type GroupField<S> = Field<S, unknown, unknown> | Thing<unknown>;
+/** One or more group keys; `S` as for {@link Pred}. */
+type GroupFields<S> = readonly [GroupField<S>, ...GroupField<S>[]];
+/** One key's attribute or model, or a tuple of them for several keys. */
 type GroupKeys<F extends readonly unknown[]> = F extends readonly [infer One] ? GroupKey<One> : {
     -readonly [I in keyof F]: GroupKey<F[I]>;
 };
@@ -154,7 +156,7 @@ type AggOuts<A extends readonly unknown[]> = {
 };
 type Reduce<in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<AggOuts<A>, "read">;
 type GroupReduce<G, in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<[G, AggOuts<A>][], "read">;
-/** Rows grouped by one or more fields; `S` as for {@link Pred}. */
+/** Rows grouped by one or more keys; `S` as for {@link Pred}. */
 export interface Grouped<G, S> {
     reduce: GroupReduce<G, S>;
 }

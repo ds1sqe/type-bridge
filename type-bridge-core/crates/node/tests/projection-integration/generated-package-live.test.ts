@@ -852,10 +852,8 @@ async function sdkQueriesObserve(
       std(people.score),
     ),
   );
-  // A step groups by fields, never by a model: TypeDB's `groupby $p` has no
-  // Node step spelling, which the journey records as a Node gap. The type
-  // admits no model, and one given at run time is not lowered.
-  await assert.rejects(db.read(people.groupBy(people).reduce(count())), TypeError);
+  // A binding key groups by the person, TypeDB's `groupby $p`.
+  const byPerson = await read(undefined, people.groupBy(people).reduce(count()));
   const byScore = await read("grouped_reducer.field", people.groupBy(people.score).reduce(count()));
   const byPair = await read(
     "grouped_reducer.field_tuple",
@@ -882,6 +880,9 @@ async function sdkQueriesObserve(
       std_bits: bits(spread),
     },
     groups: {
+      binding: byPerson
+        .map(([person, [n]]: any) => ({ ...sdkQueriesModelKey(person), count: Number(n) }))
+        .sort((a: { key: string }, b: { key: string }) => compareText(a.key, b.key)),
       field: byScore
         .map(([score, [n]]: any) => ({ key: Number(score.value), count: Number(n) }))
         .sort(byKey),

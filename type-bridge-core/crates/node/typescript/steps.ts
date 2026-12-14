@@ -174,16 +174,18 @@ export interface ReadRows<R> extends Rows<R, "read"> {
   groupBy<const F extends GroupFields<never>>(...keys: F): Grouped<GroupKeys<F>, never>;
 }
 
-type GroupKey<F> = F extends { readonly [attrOf]: infer A } ? A : never;
-/** One or more group fields; `S` as for {@link Pred}. */
-type GroupFields<S> = readonly [Field<S, unknown, unknown>, ...Field<S, unknown, unknown>[]];
-/** One field's attribute model, or a tuple of them for several fields. */
+type GroupKey<F> = F extends { readonly [attrOf]: infer A } ? A : F extends Thing<infer M> ? M : never;
+/** A group key: a field, or a binding to group by its things (TypeQL's `groupby $p`). */
+type GroupField<S> = Field<S, unknown, unknown> | Thing<unknown>;
+/** One or more group keys; `S` as for {@link Pred}. */
+type GroupFields<S> = readonly [GroupField<S>, ...GroupField<S>[]];
+/** One key's attribute or model, or a tuple of them for several keys. */
 type GroupKeys<F extends readonly unknown[]> = F extends readonly [infer One] ? GroupKey<One> : { -readonly [I in keyof F]: GroupKey<F[I]> };
 type AggOuts<A extends readonly unknown[]> = { -readonly [I in keyof A]: A[I] extends Agg<infer V, unknown> ? V : never };
 type Reduce<in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<AggOuts<A>, "read">;
 type GroupReduce<G, in S> = <const A extends readonly Agg<unknown, S>[]>(...aggregates: A) => Plan<[G, AggOuts<A>][], "read">;
 
-/** Rows grouped by one or more fields; `S` as for {@link Pred}. */
+/** Rows grouped by one or more keys; `S` as for {@link Pred}. */
 export interface Grouped<G, S> {
   reduce: GroupReduce<G, S>;
 }
@@ -633,10 +635,15 @@ class StepRows extends StepPlan {
       "values",
     );
   }
-  /** Group by one field, keyed by its attribute, or by several, keyed by a tuple of them. */
-  groupBy(...keys: readonly StepField[]): { reduce(...aggregates: readonly StepAgg[]): StepPlan } {
+  /**
+   * Group by one key or by several, keyed by a tuple of them. A field key
+   * answers its attribute; a binding key groups by its things and answers
+   * their models.
+   */
+  groupBy(...keys: readonly (StepField | StepBinding | StepInsertedRows)[]): { reduce(...aggregates: readonly StepAgg[]): StepPlan } {
     const group = (row: readonly unknown[], pkg: StepPackage) => {
-      const values = keys.map((key, index) => (row[index] === null ? null : pkg.attribute(key.spec.attributeType, row[index])));
+      const values = keys.map((key, index) => (row[index] === null ? null
+        : isThing(key) ? modelCell(row[index], pkg) : pkg.attribute(key.spec.attributeType, row[index])));
       return keys.length === 1 ? values[0] : values;
     };
     return {
@@ -647,7 +654,8 @@ class StepRows extends StepPlan {
           group(row, pkg),
           decodeValues(row.slice(keys.length), aggregates, pkg),
         ]),
-        "values",
+        // TypeDB answers a group keyed by a thing as rows of models.
+        keys.some(isThing) ? "rows" : "values",
       ),
     };
   }
@@ -659,9 +667,11 @@ function sorted(step: NativeStep, keys: readonly (StepExpr | StepSortKey)[], sel
   return call(() => step.sort(values, directions));
 }
 
-function reduced(step: NativeStep, groups: readonly StepExpr[], aggregates: readonly StepAgg[], self: Self, pkg: StepPackage): NativeStep {
+function reduced(
+  step: NativeStep, groups: readonly (StepExpr | StepBinding | StepInsertedRows)[], aggregates: readonly StepAgg[], self: Self, pkg: StepPackage,
+): NativeStep {
   return call(() => step.reduce(
-    groups.map((group) => inPackage(group, pkg).lower(self)),
+    groups.map((group) => isThing(group) ? native().NodeStepValue.thing(thingOf(group, pkg)) : inPackage(group, pkg).lower(self)),
     aggregates.map((aggregate) => aggregate.reducer),
     aggregates.map((aggregate) => aggregate.input === null ? null : inPackage(aggregate.input, pkg).lower(self)),
   ));

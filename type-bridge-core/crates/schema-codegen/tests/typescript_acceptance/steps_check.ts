@@ -268,6 +268,12 @@ export async function steps(): Promise<void> {
   mean(Person.valDuration);
   const m = await db.read(page.groupBy(Person.score).reduce(count()));
   is<typeof m, [Models.Score, [bigint]][]>(true);
+  // A binding key groups by its things, TypeQL's `groupby $p`: the key is the model.
+  const everyone = Person.all();
+  const byPerson = await db.read(everyone.groupBy(everyone).reduce(count()));
+  is<typeof byPerson, [Models.Person, [bigint]][]>(true);
+  const byPersonScore = await db.read(everyone.groupBy(everyone, Person.score).reduce(count()));
+  is<typeof byPersonScore, [[Models.Person, Models.Score], [bigint]][]>(true);
   const n = await db.write(lines.delete().count());
   is<typeof n, bigint>(true);
   const o = await db.write(Interaction.all().sort(Interaction.identifier.desc()).limit(1).set({ nickname: "last" }));
