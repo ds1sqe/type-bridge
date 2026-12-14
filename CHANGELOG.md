@@ -10,6 +10,17 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- TypeBridge 3.0 embeds typedb-driver 3.16.0-rc0 (protocol 8.3) and
+  supports TypeDB 3.16 only, from 3.16.0-rc0; a TypeDB 3.14 or 3.15
+  server is refused at connect with a typed version error. Every query
+  uses TypeDB 3.16's `isset`/`if` spelling. Removed: `Feature`,
+  `check_feature_supported` and `Database::check_schema_annotation_support`
+  (Rust and Python). `MIN_SUPPORTED` is a `const` again
+  (`Version::pre` is `Option<Cow<'static, str>>`). Upgrade: finish every
+  2.3.x step on TypeDB 3.14, move the database and its
+  `<database>__tbv2_journal` to TypeDB 3.16 (3.16 imports a 3.14 export
+  and opens a 3.14 data directory in place), then install 3.0; its
+  first `migration apply` imports the old journal.
 - A step that writes an optional column's thing (a `set`, `unset`,
   `link`, unlink or `delete` of it, or an `insert` with it as a
   player) writes it as it is bound. Under `optional(..)` it runs only
@@ -1924,6 +1935,28 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- TypeDB 3.16's `vector(N, "float32")` is a value type throughout.
+  Split-YAML declares it with its index on the value
+  (`value: { type: 'vector(4, "float32")', index: hnsw:cosine }`).
+  Migrations define the index with the value type, removing the
+  attribute removes its index, a new length redefines the value type,
+  and an index-only removal is refused before anything is sent. The
+  core carries a vector as a canonical value whose JSON form gives each
+  element as the double TypeDB prints; it is written without a `let`
+  and a fetched vector is read as one value. Generated packages carry
+  it as `Vec<f32>` (Rust), a `Vector` attribute of `tuple[float, ...]`
+  (Python), `readonly number[]` (TypeScript) and a `const float *` with
+  a length (C, which also gains `type_bridge_record_json_vector` for its
+  JSON loader). A vector of another length is refused with
+  `query_plan_write_value_type`; a reducer other than `count` over a
+  vector is refused with `query_plan_reduce_input_type`, as TypeDB
+  refuses it; a range comparison on a vector is sent and answers what
+  TypeDB answers. A vector in a schema function or struct signature is
+  still refused with `vector_value_unsupported`.
+- Node: step `groupBy` takes several fields and keys each group by a
+  tuple of their attributes, as TypeDB groups by several variables.
+- `run_sdk_conformance.py --database-prefix P` names every database a
+  conformance run creates.
 - Node: per-call cancellation as a derived handle, as Python, Rust and
   C spell it: `Database.withCancellation(token)` and
   `ProxyConnection.withCancellation(token)`. The record archive codecs
@@ -2449,6 +2482,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Changed
 
+- A stable release may pin the TypeDB 3.16 release-candidate driver;
+  the release validators name the 3.16 series.
+- Tests: Node's and Rust's cross-SDK queries journeys, serialization
+  evidence and models single-row lanes run on step statements, directly
+  and through the staged proxy; Python, Node and Rust record the same
+  measured gaps and share the plan twins of the calls they moved.
+- Perf: the released-version comparison is skipped until the final
+  performance pass (released 2.3.x cannot reach TypeDB 3.16), and the
+  history `store` job no longer depends on it.
 - Tests: the cross-SDK queries journey keeps only what TypeDB answers
   (query-handle lifecycle, explanation pins, page totals, named rows
   and collection order go); a remote cancellation and replay are
@@ -3073,6 +3115,24 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- Several reducers over the same multi-valued field in one step (for
+  example `sum` and `count`, grouped or not) share one match, as TypeDB's
+  `reduce` does. Before, each value was paired with every other value:
+  sum and count over 2, 5, 11, 2, 5 and 17 gave (100, 14) instead of
+  (42, 6).
+- A value breaking an attribute rule inside a create is refused at the
+  model's field (`entity:person` / `person:val_constrained`) in every
+  SDK; an attribute value built alone still names the attribute.
+- Rust: generated models refuse a value breaking `@regex`, `@range` or
+  `@values` with the core's codes (`regex_constraint_violation`,
+  `range_constraint_violation`, `values_constraint_violation`); a
+  wrapper names its attribute, a field names the instance's own type and
+  field, and an unset required field or role answers
+  `missing_required_field` or `missing_required_role`. Step writes name
+  the instance's own type for an inherited field.
+- `migration verify` on a database moved from 2.3.x, before the first
+  3.0 `apply`, reports `migration_journal_import_pending` naming the
+  `<database>__tbv2_journal` still to import, and creates nothing.
 - A stored record whose value breaks its attribute's `@regex`,
   `@range` or `@values` is refused as `stored_value_constraint_violation`
   (`integrity`), naming the rule and the owner's field, as every other
