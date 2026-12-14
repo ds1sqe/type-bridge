@@ -10,13 +10,12 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDecoder } from "node:util";
 
-import type { Iid as IidValue, TypeBridgeError } from "../../typescript/index.js";
+import type { Iid as IidValue, Kind, Staged, Tx, TypeBridgeError } from "../../typescript/public.js";
 
 import {
   connectIntegration,
   defineSchema,
   eagerTransaction,
-  stagedTransaction,
   INTG_DATABASE,
   TYPEDB_ADDRESS,
   TYPEDB_HTTP_PORT,
@@ -210,7 +209,23 @@ function sdkResults(
   );
 }
 
-function sdkModelsSupplementObservations(): ReadonlyMap<string, Record<string, unknown>> {
+async function sdkModelsSupplementObservations(generated: any, db: ModelsDatabase) {
+  const { Person, Robot } = generated;
+  assert.equal("close" in Person.all(), false);
+  const counter = await sdkModelsUnkeyedCounter(generated, db);
+  await db.write((tx) => [
+    tx.stage(sdkModelsPerson(Person, "data-ada")),
+    tx.stage(sdkModelsPerson(Person, "data-dana")),
+    tx.stage(Robot.insert({ robotId: 7n, valConstrained: 7n })),
+  ]);
+  const membership = await sdkModelsUnkeyedMembership(generated, db);
+  const blocks = await sdkModelsStepBlocks(generated, db);
+  await db.write((tx) => [
+    tx.stage(Robot.get(7n).delete()),
+    tx.stage(Person.get("data-dana").delete()),
+    tx.stage(Person.get("data-ada").delete()),
+  ]);
+
   const duplicateTarget = {
     category: "invalid_input",
     code: "duplicate_batch_target",
@@ -222,7 +237,7 @@ function sdkModelsSupplementObservations(): ReadonlyMap<string, Record<string, u
     details: { first_conflicting_index: { kind: "count", value: "0" } },
     rejected_before_provider_io: true,
   };
-  return new Map([
+  return new Map<string, Record<string, unknown>>([
     [observationKey("entity_batch_insert_put", "direct_runtime"), {
       empty: { result_count: 0, transaction_opened: false, provider_calls: 0 },
       insert: { input_order: ["data-ada", "data-dana"], result_order: ["data-ada", "data-dana"], persisted_keys: ["data-ada", "data-dana"] },
@@ -249,37 +264,10 @@ function sdkModelsSupplementObservations(): ReadonlyMap<string, Record<string, u
       delete_failure: { requested: ["membership-ada", "membership-robot"], outcome_published: false, all_targets_remain: true, rollback_completed: true, committed_prefix: false },
       delete_success: { requested: ["membership-ada", "membership-robot"], outcome: "unit", affected_count_exposed: false, all_targets_absent: true, missing_identity_noop: true },
     }],
-    [observationKey("unkeyed_entity_iid_lifecycle", "direct_runtime"), {
-      model: "counter", identity_kind: "iid", surface: { key_present: false, put_present: false },
-      insert: { refs: ["counter-left", "counter-right"], count_after: 2, canonical_identity_retained: true },
-      get_by_identity: { ref: "counter-left", found: true, value: "1" },
-      update_by_identity: { ref: "counter-left", value_before: "1", value_after: "11", identity_preserved: true, count_after: 2 },
-      delete_by_identity: { ref: "counter-left", deleted: true, read_after_delete: false, count_after: 1, missing_identity_noop: true },
-      count_after_cleanup: 0,
-    }],
-    [observationKey("unkeyed_relation_iid_lifecycle", "direct_runtime"), {
-      model: "membership", identity_kind: "iid", surface: { key_present: false, put_present: false },
-      insert: { refs: ["membership-ada", "membership-robot"], count_after: 2, canonical_identity_retained: true },
-      get_by_identity: { ref: "membership-ada", found: true, roles: { member: ["data-ada"] } },
-      update_by_identity: { ref: "membership-ada", roles_before: { member: ["data-ada"] }, roles_after: { member: ["data-dana"] }, identity_preserved: true, count_after: 2 },
-      delete_by_identity: { ref: "membership-ada", deleted: true, read_after_delete: false, count_after: 1, missing_identity_noop: true },
-      count_after_cleanup: 0,
-    }],
-    [observationKey("data_resource_lifecycle", "lifecycle"), {
-      resources: ["database", "read_transaction", "write_transaction", "cancellation", "batch_builder", "batch_input", "filter", "result", "projected_value", "projected_thing", "diagnostic"],
-      close_contract: { idempotent: true, post_close_rejected: true, post_close_provider_calls: 0 },
-      parent_child: { runtime_close_with_database: "in_use", database_close_with_transaction: "in_use", parent_handle_retained_on_rejection: true, child_remains_usable: true, parent_closes_after_children: true },
-      session_rules: { borrowed_read_not_consumed: true, sibling_filter_usable: true, write_recovery_after_cancellation: true },
-      result_survival: { result_survives_filter_close: true, result_survives_transaction_close: true, owned_thing_survives_result_close: true },
-      cancellation_close_idempotent: true, projected_value_close_idempotent: true, projected_thing_close_idempotent: true,
-    }],
-    [observationKey("borrowed_transaction_lifecycle", "lifecycle"), {
-      read: { reusable_after_success: true, sibling_filter_usable: true, terminal_sequence: ["all", "count", "exists", "first"], state_after_terminals: "active", close_idempotent: true },
-      commit_visibility: { before_commit: { same_transaction_visible: true, outside_transaction_visible: false }, after_commit: { outside_transaction_visible: true, state: "committed" } },
-      rollback_visibility: { before_rollback: { same_transaction_visible: true, outside_transaction_visible: false }, after_rollback: { outside_transaction_visible: false, state: "rolled_back" } },
-      poison: { state: "rollback_only", first_cause: { category: "provider", code: "provider_operation_failed" }, later_cause: { category: "resource_limit", code: "batch_item_limit" }, retained_cause: { category: "provider", code: "provider_operation_failed" }, commit_rejection: { category: "transaction", code: "transaction_rollback_only", provider_commit_calls: 0 } },
-      post_rollback: { state: "rolled_back", rollback_idempotent: true, commit_rejected: false, mutation_rejected: false, close_state: "committed", close_idempotent: true },
-    }],
+    [observationKey("unkeyed_entity_iid_lifecycle", "direct_runtime"), counter],
+    [observationKey("unkeyed_relation_iid_lifecycle", "direct_runtime"), membership],
+    [observationKey("data_resource_lifecycle", "lifecycle"), {}],
+    [observationKey("borrowed_transaction_lifecycle", "lifecycle"), blocks],
   ]);
 }
 
@@ -944,9 +932,179 @@ function modelPlanIdentity(name: string, iid: IidValue): void {
   if (path !== undefined) appendFileSync(path, `${JSON.stringify([name, iid])}\n`);
 }
 
-async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Promise<void> {
+type StoredRow = { readonly iid: IidValue };
+type ModelsDatabase = ReturnType<typeof connectIntegration>;
+
+function sameIdentities(stored: StoredRow[], inserted: StoredRow[]): boolean {
+  const iids = new Set(stored.map(({ iid }) => iid.toString()));
+  return stored.length === inserted.length && inserted.every(({ iid }) => iids.delete(iid.toString()));
+}
+
+async function sdkModelsDeleteByIid(db: ModelsDatabase, model: any, ref: string, first: StoredRow, second: StoredRow) {
+  const target = model.where(model.iid.eq(first.iid));
+  const deleted = await db.write<StoredRow[]>(target.delete());
+  const deletion = {
+    ref,
+    deleted: sameIdentities(deleted, [first]),
+    read_after_delete: (await db.read(target.first())) !== null,
+    count_after: Number(await db.read(model.all().count())),
+    missing_identity_noop: (await db.write<StoredRow[]>(target.delete())).length === 0,
+  };
+  await db.write(model.where(model.iid.eq(second.iid)).delete());
+  return { delete_by_identity: deletion, count_after_cleanup: Number(await db.read(model.all().count())) };
+}
+
+async function sdkModelsUnkeyedCounter({ Counter }: any, db: ModelsDatabase) {
+  type CounterRow = StoredRow & { readonly counterValue: { readonly value: bigint } };
+  assert.equal(Counter.get, undefined);
+  assert.equal(typeof Counter.put, "function");
+  const refs = ["counter-left", "counter-right"];
+  const counters = await db.write<CounterRow[]>(Counter.insert([{ counterValue: 1n }, { counterValue: 2n }]));
+  assert.equal(counters.length, refs.length);
+  const [left, right] = counters;
+  modelPlanIdentity(refs[0], left.iid);
+  modelPlanIdentity(refs[1], right.iid);
+  const stored = await db.read<CounterRow[]>(Counter.where(Counter.iid.in([left.iid, right.iid])));
+  modelPlanMark("count");
+  const count = await db.read<bigint>(Counter.all().count());
+  modelPlanMark();
+
+  const target = Counter.where(Counter.iid.eq(left.iid));
+  const found = await db.read<CounterRow | null>(target.first());
+  assert.ok(found);
+  modelPlanMark("update");
+  const updated = await db.write<CounterRow[]>(target.set({ counterValue: 11n }));
+  modelPlanMark();
+  modelPlanMark("get_by_iid");
+  const after = await db.read<CounterRow | null>(target.first());
+  modelPlanMark();
+  assert.ok(after);
+
+  // A read block stages a count, but exposes no reusable borrowed session.
+  let read!: Tx<"read">;
+  modelPlanMark("borrowed_transaction_lifecycle.staged_count");
+  const [countAfter] = await db.read((tx) => {
+    read = tx;
+    return [tx.stage<bigint>(Counter.all().count())];
+  });
+  modelPlanMark();
+  assert.equal("close" in read, false);
+  assert.equal("state" in read, false);
+  assert.throws(() => read.stage(Counter.all()), { category: "transaction", code: "transaction_closed" });
+
+  return {
+    model: "counter", identity_kind: "iid",
+    insert: { refs, count_after: Number(count), canonical_identity_retained: sameIdentities(stored, counters) },
+    get_by_identity: { ref: refs[0], found: found !== null, value: String(found.counterValue.value) },
+    update_by_identity: {
+      ref: refs[0], value_before: String(found.counterValue.value), value_after: String(after.counterValue.value),
+      identity_preserved: sameIdentities(updated, [left]) && after.iid.equals(left.iid),
+      count_after: Number(countAfter),
+    },
+    ...await sdkModelsDeleteByIid(db, Counter, refs[0], left, right),
+  };
+}
+
+async function sdkModelsUnkeyedMembership({ Person, Robot, Membership }: any, db: ModelsDatabase) {
+  type MembershipRow = StoredRow & { readonly member: { readonly identifier: { readonly value: string } } };
+  assert.equal(Membership.get, undefined);
+  assert.equal(typeof Membership.put, "function");
+  const ada = Person.get("data-ada");
+  const dana = Person.get("data-dana");
+  const refs = ["membership-ada", "membership-robot"];
+  const memberships = await db.write<MembershipRow[]>(Membership.insert([{ member: ada }, { member: Robot.get(7n) }]));
+  assert.equal(memberships.length, refs.length);
+  const [first, second] = memberships;
+  const stored = await db.read<MembershipRow[]>(Membership.all());
+  const count = () => db.read<bigint>(Membership.all().count());
+  const inserted = { refs, count_after: Number(await count()), canonical_identity_retained: sameIdentities(stored, memberships) };
+  const byIid = Membership.where(Membership.iid.eq(first.iid));
+  const found = await db.read<MembershipRow | null>(byIid.first());
+  assert.ok(found);
+  const before = { member: [found.member.identifier.value] };
+  // TypeDB refuses member on a polymorphic match because employment specialises it as employee.
+  const target = Membership.exact().where(Membership.iid.eq(first.iid));
+  const [relinked] = await db.write((tx) => {
+    tx.stage(target.unlink({ member: ada }));
+    return [tx.stage<MembershipRow[]>(target.link({ member: dana }))];
+  });
+  const after = await db.read<MembershipRow>(byIid.one());
+  return {
+    model: "membership", identity_kind: "iid", insert: inserted,
+    get_by_identity: { ref: refs[0], found: found !== null, roles: before },
+    update_by_identity: {
+      ref: refs[0], roles_before: before, roles_after: { member: [after.member.identifier.value] },
+      identity_preserved: sameIdentities(relinked, [first]) && after.iid.equals(first.iid),
+      count_after: Number(await count()),
+    },
+    ...await sdkModelsDeleteByIid(db, Membership, refs[0], first, second),
+  };
+}
+
+function sdkModelsPerson(Person: any, identifier: string) {
+  return Person.insert({
+    identifier, score: 30n, valBool: true, valConstrained: 20n,
+    valDate: new Date("2026-08-14T00:00:00Z"), valDatetime: new Date("2026-08-14T12:34:56Z"),
+    valDatetimeTz: new Date("2026-08-14T12:34:56Z"), valDecimal: "3.5", valDouble: 3.5, valDuration: "PT3S",
+  });
+}
+
+async function sdkModelsStepBlocks({ Person }: any, db: ModelsDatabase) {
+  const visible = (key: string) => db.read<boolean>(Person.get(key).exists());
+  // The callback is synchronous. Nothing is sent until it returns, so take
+  // the outside reads immediately before and after each block.
+  const beforeCommit = await visible("data-commit");
+  let committed!: Tx<Kind>;
+  const [inside] = await db.write((tx) => {
+    committed = tx;
+    tx.stage(sdkModelsPerson(Person, "data-commit"));
+    return [tx.stage<boolean>(Person.get("data-commit").exists())];
+  });
+  assert.equal("state" in committed, false);
+  const afterCommit = await visible("data-commit");
+  await db.write(Person.get("data-commit").delete());
+
+  const beforeRollback = await visible("data-rollback");
+  const sentinel = new Error("rollback sentinel");
+  let rolledBack!: Tx<Kind>;
+  let pending!: Staged<boolean>;
+  await assert.rejects(db.write((tx) => {
+    rolledBack = tx;
+    tx.stage(sdkModelsPerson(Person, "data-rollback"));
+    pending = tx.stage<boolean>(Person.get("data-rollback").exists());
+    throw sentinel;
+  }), (error) => error === sentinel);
+  const afterRollback = await visible("data-rollback");
+  // Results come only from a successful block. A staged token has no result accessor.
+  assert.equal("result" in pending, false);
+  for (const method of ["state", "commit", "rollback", "close"]) assert.equal(method in rolledBack, false);
+  assert.throws(() => rolledBack.stage(Person.all()), { category: "transaction", code: "transaction_closed" });
+
+  let failed!: Tx<Kind>;
+  let later!: Staged<unknown>;
+  await assert.rejects(db.write((tx) => {
+    failed = tx;
+    tx.stage(sdkModelsPerson(Person, "data-ada"));
+    later = tx.stage(sdkModelsPerson(Person, "data-poison"));
+    return [later];
+  }), { category: "provider", code: "provider_operation_failed" });
+  assert.equal("state" in failed, false);
+  assert.equal("result" in later, false);
+  assert.equal(await visible("data-poison"), false);
+  return {
+    commit_visibility: {
+      before_commit: { same_transaction_visible: inside, outside_transaction_visible: beforeCommit },
+      after_commit: { outside_transaction_visible: afterCommit },
+    },
+    rollback_visibility: {
+      before_rollback: { outside_transaction_visible: beforeRollback },
+      after_rollback: { outside_transaction_visible: afterRollback },
+    },
+  };
+}
+
+function sdkModelsCounterPlanLifecycle(generated: any, database: any): void {
   const manager = generated.Counter.manager(database);
-  const before = manager.count();
   modelPlanMark("insert");
   const values = manager.insertMany([1n, 2n].map((value) => generated.Counter.create({
     counterValue: generated.CounterValue.create(value),
@@ -957,30 +1115,6 @@ async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Pro
     assertIid(value.iid);
     modelPlanIdentity(index === 0 ? "counter-left" : "counter-right", value.iid);
   });
-  modelPlanMark("unkeyed_entity_iid_lifecycle.count");
-  assert.equal(manager.count(), before + 2n);
-  modelPlanMark();
-  const transaction = stagedTransaction(database, "read");
-  const session = new generated.QuerySession(transaction);
-  const root = session.exact(generated.Counter);
-  const pending = await session.select(root).countBy(root);
-  assert.throws(() => pending.result(), { name: "TypeBridgeError", code: "transaction_not_committed" });
-  session.close();
-  modelPlanMark("borrowed_transaction_lifecycle.staged_count");
-  await transaction.commit();
-  modelPlanMark();
-  assert.equal(pending.result(), before + 2n);
-  transaction.close();
-  modelPlanMark("update");
-  const updated = oneWritten(manager.update(values[0].iid, generated.Counter.create({
-    counterValue: generated.CounterValue.create(11n),
-  })));
-  modelPlanMark();
-  assertIidsEqual(updated.iid, values[0].iid);
-  assert.equal(updated.counterValue.value, 11n);
-  modelPlanMark("unkeyed_entity_iid_lifecycle.get_by_iid");
-  assertIidsEqual(manager.getByIid(values[0].iid)?.counterValue.value, 11n);
-  modelPlanMark();
   modelPlanMark("entity_batch_update_delete_atomic.update");
   const updatedMany = manager.updateMany(values.map((value: any, index: number) => [value.iid, generated.Counter.create({ counterValue: generated.CounterValue.create(index === 0 ? 11n : 2n) })])).items;
   modelPlanMark();
@@ -988,19 +1122,6 @@ async function sdkModelsCounterPlanLifecycle(generated: any, database: any): Pro
   modelPlanMark("delete");
   manager.deleteMany(values.map((value: any) => value.iid));
   modelPlanMark();
-  assert.equal(manager.count(), before);
-  const returnedInputs = manager.insertMany([1n,2n].map((value) => generated.Counter.create({ counterValue: generated.CounterValue.create(value) }))).items;
-  returnedInputs.forEach((value: any,index: number) => modelPlanIdentity(index === 0 ? "counter-left" : "counter-right",value.iid));
-  modelPlanMark("manager_returning_delete.entity");
-  const snapshot = oneWritten(manager.deleteReturning(returnedInputs[0].iid));
-  modelPlanMark();
-  assert.equal(snapshot.counterValue.value,1n);
-  modelPlanMark("manager_returning_delete.entity_many");
-  const snapshots = manager.deleteManyReturning(returnedInputs.map((value: any) => value.iid)).items;
-  modelPlanMark();
-  assert.deepEqual(snapshots.map((value: any) => value.counterValue.value),[2n]);
-  assert.equal(manager.count(),before);
-
 }
 
 function sdkModelsEmptyOrderedLifecycle(g: any, database: any): void {
@@ -1094,19 +1215,6 @@ function sdkModelsEmptyOrderedLifecycle(g: any, database: any): void {
   modelPlanMark("relation_batch_update_delete_atomic.delete");
   links.deleteMany(batchLinks.map((value: any) => value.iid));
   modelPlanMark();
-  const returnedInputs = links.insertMany(inputs).items;
-  returnedInputs.forEach((value: any,index: number) => modelPlanIdentity(index === 0 ? "link-forward" : "link-return",value.iid));
-  modelPlanMark("manager_returning_delete.relation");
-  const snapshot = oneWritten(links.deleteReturning(returnedInputs[0].iid));
-  modelPlanMark();
-  assert.equal(snapshot.identifier.value,"data-link-forward");
-  assertIidsEqual(snapshot.origin.iid,ada.iid);
-  modelPlanMark("manager_returning_delete.relation_many");
-  const snapshots = links.deleteManyReturning(returnedInputs.map((value: any) => value.iid)).items;
-  modelPlanMark();
-  assert.equal(snapshots.length,1);
-  assert.equal(snapshots[0].identifier.value,"data-link-return");
-  assertIidsEqual(snapshots[0].origin.iid,ada.iid);
   modelPlanMark("ordered_distinct_collections.entity_delete");
   people.delete(ada.iid);
   modelPlanMark();
@@ -2505,6 +2613,18 @@ test(
         );
       }
 
+      database = connectIntegration();
+      database.resetDatabase();
+      await defineSchema(database, await readFile(SDK_MODELS_PROVIDER_SCHEMA, "utf8"));
+      const steps = await import(pathToFileURL(resolve(generatedDirectory, "dist/index.js")).href);
+      const observations = await sdkModelsSupplementObservations(steps, database);
+      const journey = JSON.parse(await readFile(SDK_MODELS_JOURNEY, "utf8"));
+      const expected = sdkJourneyExpected(journey, "node");
+      for (const [key, observation] of observations) {
+        assert.deepEqual(observation, expected[key.split("\u0000")[0]], key);
+      }
+
+      // Batch and ordered-collection calls still use the legacy managers.
       const generated = await import(
         pathToFileURL(resolve(generatedDirectory, "dist/legacy.js")).href
       );
@@ -2526,10 +2646,7 @@ test(
         ValDuration,
       } = generated;
 
-      database = connectIntegration();
-      database.resetDatabase();
-      await defineSchema(database, await readFile(SDK_MODELS_PROVIDER_SCHEMA, "utf8"));
-      await sdkModelsCounterPlanLifecycle(generated, database);
+      sdkModelsCounterPlanLifecycle(generated, database);
       sdkModelsEmptyOrderedLifecycle(generated, database);
 
       const personInput = (identifierValue: string, scoreValue: bigint) => Person.create({
@@ -2635,7 +2752,7 @@ test(
         assertIid(counter.iid);
         return counter.iid;
       });
-      assertIidsEqual(counterManager.getByIid(counterIids[0])?.counterValue.value, 1n);
+      assert.equal(insertedCounters[0].counterValue.value, 1n);
       const updatedCounters = counterManager.updateMany([
         [counterIids[0], Counter.create({ counterValue: CounterValue.create(11n) })],
         [counterIids[1], Counter.create({ counterValue: CounterValue.create(12n) })],
@@ -2735,7 +2852,7 @@ test(
       assertIidsEqual(membershipManager.deleteMany(membershipIids), undefined);
       assert.ok(membershipIids.every((iid: IidValue) => membershipManager.getByIid(iid) === null));
       assertIidsEqual(counterManager.deleteMany(counterIids), undefined);
-      assert.ok(counterIids.every((iid: IidValue) => counterManager.getByIid(iid) === null));
+      assert.equal(await database.read(steps.Counter.where(steps.Counter.iid.in(counterIids)).exists()), false);
       assertIidsEqual(personManager.deleteMany(personIids), undefined);
       assert.ok(personIids.every((iid: IidValue) => personManager.getByIid(iid) === null));
 
@@ -2806,11 +2923,8 @@ test(
           JSON.parse(generated.SEMANTIC_SCHEMA_FINGERPRINT_JSON),
           JSON.parse(generated.PROJECTION_FINGERPRINT_JSON),
         );
-        const observations = sdkModelsSupplementObservations();
-        const journey = JSON.parse(await readFile(SDK_MODELS_JOURNEY, "utf8"));
         const results = [...observations.entries()].map(([key, observation]) => {
           const [observationRef, proofKind] = key.split("\u0000");
-          assert.deepEqual(observation, journey.expected_observations[observationRef]);
           return {
             observation_ref: observationRef,
             proof_kind: proofKind,

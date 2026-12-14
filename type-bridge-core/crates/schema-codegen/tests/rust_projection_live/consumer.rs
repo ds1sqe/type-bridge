@@ -2700,9 +2700,7 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
     for (name, iid) in ["counter-left", "counter-right"].into_iter().zip(&ids) {
         model_plan_identity(name, iid);
     }
-    model_plan_mark("unkeyed_entity_iid_lifecycle.count");
     assert_eq!(manager.count().await.unwrap(), before + 2);
-    model_plan_mark("");
     let mut transaction = db.transaction(Default::default());
     let pending = {
         let mut session = transaction.query();
@@ -2710,11 +2708,8 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
         session.select(root).count_by(root).await.unwrap()
     };
     assert!(pending.result().is_err());
-    model_plan_mark("borrowed_transaction_lifecycle.staged_count");
     transaction.commit().await.unwrap();
-    model_plan_mark("");
     assert_eq!(pending.result().unwrap(), before + 2);
-    model_plan_mark("update");
     let updated = one_written(
         manager
             .update(&type_bridge::Iid::new(&ids[0]).unwrap(),
@@ -2723,10 +2718,8 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
             .await
             .unwrap(),
     );
-    model_plan_mark("");
     assert_eq!(updated.iid().as_str(), ids[0]);
     assert_eq!(*updated.counter_value().value(), 11);
-    model_plan_mark("unkeyed_entity_iid_lifecycle.get_by_iid");
     assert_eq!(
         *manager
             .get_by_iid(&type_bridge::Iid::new(&ids[0]).unwrap())
@@ -2737,7 +2730,6 @@ async fn sdk_models_counter_plan_lifecycle(db: &Database<AppSchema>) {
             .value(),
         11
     );
-    model_plan_mark("");
     model_plan_mark("entity_batch_update_delete_atomic.update");
     let updated_many = manager
         .update_many(typed_update_inputs(vec![

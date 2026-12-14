@@ -8,9 +8,8 @@
     },
     "borrowed_transaction_lifecycle": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "node"
       ],
       "calls": [
         "borrowed_transaction_lifecycle.staged_count"
@@ -39,7 +38,6 @@
     },
     "data_resource_lifecycle": {
       "bindings": [
-        "node",
         "rust",
         "c"
       ],
@@ -133,9 +131,8 @@
     },
     "unkeyed_entity_iid_lifecycle": {
       "bindings": [
-        "node",
-        "rust",
-        "c"
+        "python",
+        "node"
       ],
       "calls": [
         "unkeyed_entity_iid_lifecycle.update",

@@ -1508,21 +1508,33 @@ def _sdk_models_unkeyed_counter(m: ModuleType, db: Database) -> dict[str, object
     left, right = db.write(
         m.Counter.insert([m.Counter(counter_value=1), m.Counter(counter_value=2)])
     )
+    _model_plan_identity("counter-left", left.iid)
+    _model_plan_identity("counter-right", right.iid)
     stored = {row.iid for row in db.read(m.Counter.where(m.Counter.iid.in_([left.iid, right.iid])))}
+    _model_plan_mark("count")
     inserted = {
         "refs": ["counter-left", "counter-right"],
         "count_after": count(),
         "canonical_identity_retained": stored == {left.iid, right.iid},
     }
+    _model_plan_mark()
     found = db.read(by_iid(left.iid).first())
+    _model_plan_mark("update")
     (updated,) = db.write(by_iid(left.iid).set(counter_value=11))
+    _model_plan_mark()
+    _model_plan_mark("get_by_iid")
     after_update = db.read(by_iid(left.iid).first())
+    _model_plan_mark()
+    _model_plan_mark("borrowed_transaction_lifecycle.staged_count")
+    with db.read() as tx:
+        staged = tx.stage(m.Counter.all().count())
+    _model_plan_mark()
     update = {
         "ref": "counter-left",
         "value_before": str(found.counter_value.value),
         "value_after": str(after_update.counter_value.value),
         "identity_preserved": updated.iid == after_update.iid == left.iid,
-        "count_after": count(),
+        "count_after": staged.result(),
     }
     deleted = db.write(by_iid(left.iid).delete())
     delete = {

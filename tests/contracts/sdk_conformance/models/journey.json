@@ -1575,73 +1575,82 @@
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/read",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step read opens and closes its own transaction: there is no borrowed read handle whose reuse, sibling filters, terminal order, state or close could be reported."
+      "reason": "Python and Node step reads expose no borrowed handle for reuse, sibling filters or close. Node rejects staging after the read block with transaction_closed."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/commit_visibility/after_commit/state",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step write block has no transaction state to read; it commits when its `with` exits cleanly."
+      "reason": "Python and Node step write blocks commit on normal exit and expose no transaction state."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/rollback_visibility/before_rollback/same_transaction_visible",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step write block sends its statements only at commit, so a block that rolls back has no answer from inside it (`staged_not_committed`)."
+      "reason": "A discarded step block sends nothing. Python raises staged_not_committed on the staged read. Node returns no results and the staged token has no result accessor."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/rollback_visibility/after_rollback/state",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step write block has no transaction state to read; an exception in it discards the block."
+      "reason": "An exception discards a Python or Node step block. Neither exposes a rolled-back transaction state."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/poison",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step write block sends its statements at commit and stops at the first failure: the commit raises that failure (`provider_operation_failed`) and later statements answer `staged_not_committed`. There is no rollback-only state, later cause or separate commit rejection."
+      "reason": "Python and Node reject the write with provider_operation_failed and persist no later insert. Python raises staged_not_committed on the later result. Node exposes no result accessor. Neither exposes a rollback-only state or a separate commit rejection."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/post_rollback",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "A Python step write block ends with its `with`: there is no rolled-back handle to commit, mutate, roll back again or close."
+      "reason": "Python and Node expose no rolled-back handle to commit, roll back again or close. Node rejects further staging with transaction_closed."
     },
     {
       "observation_ref": "data_resource_lifecycle",
       "path": "",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "Every field is a fact about a closable handle (database, transactions, batch builders, filters, results, projected values); a Python step statement is a value fired on a connection and holds none of them."
+      "reason": "The resource lifecycle describes closable handles. Python and Node step statements expose no close operation."
     },
     {
       "observation_ref": "unkeyed_entity_iid_lifecycle",
       "path": "/surface",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "Python steps give the keyless `Counter.put`, as TypeDB's put needs no key, so `put_present: false` does not hold."
+      "reason": "Python and Node expose Counter.put without a key, as TypeDB allows, so put_present is true."
     },
     {
       "observation_ref": "unkeyed_relation_iid_lifecycle",
       "path": "/surface",
       "bindings": [
-        "python"
+        "python",
+        "node"
       ],
-      "reason": "Python steps give the keyless `Membership.put`, as TypeDB's put needs no key, so `put_present: false` does not hold."
+      "reason": "Python and Node expose Membership.put without a key, as TypeDB allows, so put_present is true."
     }
   ]
 }

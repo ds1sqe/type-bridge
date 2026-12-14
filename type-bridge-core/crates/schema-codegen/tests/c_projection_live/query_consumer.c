@@ -372,9 +372,7 @@ static int run_staged_counter_count(
   CHECK(fixture_counter_query_exact_one_selection_close(&selection) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_query_exact_binding_close(&binding) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_query_session_close(&session) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("borrowed_transaction_lifecycle.staged_count");
   CHECK(type_bridge_staged_transaction_commit(transaction, diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   type_bridge_staged_transaction_close(&transaction);
   CHECK(type_bridge_pending_query_result(pending, &result, diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_query_result_count(result, &count, diagnostics) == TYPE_BRIDGE_STATUS_OK && count == expected);
@@ -446,22 +444,16 @@ static int run_counter_plan_lifecycle(
   }
   CHECK(fixture_counter_insert_batch_result_close(&insert_result) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_insert_batch_close(&insert_batch) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("unkeyed_entity_iid_lifecycle.count");
   CHECK(fixture_counter_database_count(database, limits, NULL, &count, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && count == before + 2u);
-  model_plan_mark("");
   CHECK(run_staged_counter_count(package, database, before + 2u, out_diagnostics) == 0);
   CHECK(open_counter_create(package, 11, &replacement, out_diagnostics) == 0);
-  model_plan_mark("update");
   CHECK(TEST_SINGLE_WRITE(fixture_counter, update, fixture_counter_database_update(database, checked_iid(ids[0], &iid_argument), replacement, limits, NULL,&fixture_counter_update_result, out_diagnostics), &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_counter_iid(value, &borrowed, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && borrowed.length == ids[0].length && memcmp(borrowed.data, ids[0].data, borrowed.length) == 0);
   CHECK(fixture_counter_counter_value(value, &counter_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_value_value(counter_value, &scalar, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && scalar == 11);
   CHECK(fixture_counter_value_close(&counter_value) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_close(&value) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("unkeyed_entity_iid_lifecycle.get_by_iid");
   CHECK(fixture_counter_database_get_by_iid(database, checked_iid(ids[0], &iid_argument), limits, NULL, &value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  model_plan_mark("");
   CHECK(fixture_counter_counter_value(value, &counter_value, out_diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(fixture_counter_value_value(counter_value, &scalar, out_diagnostics) == TYPE_BRIDGE_STATUS_OK && scalar == 11);
   CHECK(fixture_counter_value_close(&counter_value) == TYPE_BRIDGE_STATUS_OK);
