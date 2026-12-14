@@ -2091,6 +2091,34 @@ async fn run_connected_async(
             )
         })?;
         if !exists {
+            // A database moved from 2.3.x carries only its old journal until
+            // the first 3.0 apply imports it; verify reports that state as
+            // the upgrade guide documents, still without creating anything.
+            if matches!(action, ConnectedAction::Verify) {
+                let pair =
+                    type_bridge_schema_migration_typedb::ManagedDatabasePairAdministrator::new(
+                        managed.clone(),
+                        journal.clone(),
+                        workspace.delta_context().scope_id().clone(),
+                    )
+                    .map_err(display)?;
+                // Only the exact old pair answers import-pending; any other
+                // state, or one the inspection refuses, keeps the refusal
+                // below (its pair-deletion hint would mislead here).
+                if matches!(
+                    pair.inspect().await,
+                    Ok(type_bridge_schema_migration_typedb::ManagedDatabasePairState::ImportPending)
+                ) {
+                    return Err(display(Diagnostic::new(
+                        ErrorCode::MIGRATION_JOURNAL_IMPORT_PENDING,
+                        format!(
+                            "the 2.3.x journal {:?} is not imported yet; run migration apply, \
+                             rollback or upgrade-profile to import it",
+                            managed.derived_legacy_journal_database().database_name()
+                        ),
+                    )));
+                }
+            }
             return Err(format!(
                 "database {journal_name:?} does not exist; {reason}"
             ));

@@ -1033,6 +1033,7 @@ codes! {
     MIGRATION_IMPORT_CONTROL_SCHEMA_INVALID = "migration_import_control_schema_invalid", Integrity, "frozen import schema cannot be decoded";
     MIGRATION_IMPORT_CONTROL_SCHEMA_MISMATCH = "migration_import_control_schema_mismatch", Integrity, "retained legacy control schema differs from the frozen managed partition";
     MIGRATION_JOURNAL_IMPORT_INVALID = "migration_journal_import_invalid", Integrity, "The legacy migration journal cannot be imported";
+    // Several sites use this code with different texts.
     MIGRATION_JOURNAL_IMPORT_PENDING = "migration_journal_import_pending", Integrity, "run migration apply, rollback or upgrade-profile to import the legacy journal";
     // Several sites use this code with different texts.
     MIGRATION_LEGACY_ADOPTED_GENESIS_MISSING = "migration_legacy_adopted_genesis_missing", InvalidContract, "Migration legacy adopted genesis missing";

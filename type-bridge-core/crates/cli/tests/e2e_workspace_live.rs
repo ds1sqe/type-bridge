@@ -839,17 +839,17 @@ async fn completed_legacy_history_then_evolve_live() {
     let primary = support::live_database_name("tb270_06b_adopted_cli");
     let journal_name = type_bridge_schema_migration_typedb::derived_journal_database_name(&primary);
     let options = connect_options(&http_port);
-    for name in [&primary, &journal_name] {
-        type_bridge_orm::ensure_database_exists(
-            &address,
-            name,
-            &username,
-            &password,
-            options.clone(),
-        )
-        .await
-        .unwrap();
-    }
+    // A database moved from 2.3.x: the managed database and its old
+    // `__tbv2_journal`, no 3.0 journal until the first apply imports it.
+    type_bridge_orm::ensure_database_exists(
+        &address,
+        &primary,
+        &username,
+        &password,
+        options.clone(),
+    )
+    .await
+    .unwrap();
     let managed = std::sync::Arc::new(
         Database::connect_with_options(&address, &primary, &username, &password, options.clone())
             .await
@@ -885,14 +885,44 @@ async fn completed_legacy_history_then_evolve_live() {
         type_bridge_schema_migration::encode_verified_manifest(&bridge).unwrap(),
     )
     .unwrap();
-    let untouched_journal_schema = journal.schema_text().await.unwrap();
-    let pending = run_cli(root, &["migration", "verify", "--environment", "live"]);
-    assert!(!pending.status.success());
-    assert!(String::from_utf8_lossy(&pending.stderr).contains("migration_journal_import_pending"));
-    assert_eq!(
-        journal.schema_text().await.unwrap(),
-        untouched_journal_schema
+    let old_journal = managed.derived_legacy_journal_database();
+    let old_journal_state = || async {
+        let mut rows = Vec::new();
+        for entity in [
+            "typebridge-internal-v2-journal-owner",
+            "typebridge-internal-v2-migration-control",
+            "typebridge-internal-v2-migration-journal",
+        ] {
+            let query = format!("match $x isa {entity}; fetch {{ $x.* }};");
+            match old_journal.execute_raw(&query, TxType::Read).await.unwrap() {
+                type_bridge_orm::session::backend::QueryResult::Documents(documents) => {
+                    rows.extend(
+                        documents
+                            .iter()
+                            .map(|document| format!("{entity} {document}")),
+                    );
+                }
+                other => panic!("old journal read answered {other:?}"),
+            }
+        }
+        rows.sort();
+        (old_journal.schema_text().await.unwrap(), rows)
+    };
+    let untouched_old_journal = old_journal_state().await;
+    assert!(
+        untouched_old_journal.1.len() >= 3,
+        "the seeded old journal holds an owner, a control and a record"
     );
+    // Before the first 3.0 apply, read-only verify reports the pending
+    // import and creates nothing: no 3.0 journal, the old one unchanged.
+    let pending = run_cli(root, &["migration", "verify", "--environment", "live"]);
+    assert_failure_contains(
+        &pending,
+        "verify before the import",
+        "migration_journal_import_pending",
+    );
+    assert!(!journal.database_exists().await.unwrap());
+    assert_eq!(old_journal_state().await, untouched_old_journal);
     assert_success(
         &run_cli(root, &["migration", "apply", "--environment", "live"]),
         "import completed adoption",
