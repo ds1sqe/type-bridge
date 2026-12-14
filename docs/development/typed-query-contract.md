@@ -17,10 +17,10 @@ generated packages after the #189 cutover.
 
 !!! note "Generated-package imports"
 
-    `Query`, `QuerySession`, field tokens, role tokens, and model classes are
-    emitted together inside each generated Python or TypeScript package. The
-    base SDK supplies connections, the verified runtime projection, and
-    typed staged plan execution; it does not accept handwritten descriptors as schema
+    Model classes and their step values are emitted together inside each
+    generated Python or TypeScript package. The base SDK supplies
+    connections, the verified runtime projection, and typed staged plan
+    execution; it does not accept handwritten descriptors as schema
     authority.
 
 This document fixes the public behavior shared by the Rust request, Python and
@@ -30,23 +30,26 @@ explicitly revises it.
 
 ## Public Surface and Compatibility Boundary
 
-There is one new immutable public `Query`, whether it selects one model or many.
-There are no separate public model-query, match-query, or fetch-query classes.
+Generated packages state typed queries as step values: a model value binds
+things, conditions narrow it, and `select(..)` shapes the row. There are no
+separate public model-query, match-query, or fetch-query classes.
 
-| Language | Generated-query import | Required connection |
+| Language | Generated-query import | Fires on |
 | --- | --- | --- |
-| Python | `from your_generated_package import Query, QuerySession` | `Database | TransactionContext` |
-| TypeScript | `import { Query, QuerySession } from "./your-generated-package/index.js"` | `Database | TransactionContext` |
+| Python | `from your_generated_package import Person, select, plan` | `db.read` / `db.write` |
+| TypeScript | `import { Person, select, plan } from "./your-generated-package/index.js"` | `db.read` / `db.write` |
 
 Python's package-root `Query` and `QueryBuilder` are removed in 3.0; use
 generated typed queries or `Database.execute_query` for raw TypeQL text.
-TypeScript's package-root `TypedQuery<T, Row>` is also removed; generated
-queries replace it. Generated model managers provide the
-concise single-type CRUD/query path; generated `QuerySession` provides immutable
-multi-binding queries and is Python's only typed query API; the handwritten
-`type_bridge.typed` facade was removed in 2.3.0. None of these retained
-behaviors reopens model or schema declaration in the base SDK.
+TypeScript's package-root `TypedQuery<T, Row>` is also removed, and since 3.0
+generated TypeScript packages emit no `Query`, `QuerySession`, model
+managers or field and role tokens; step values replace them. A generated
+Python package keeps `Query` and `QuerySession` only in its private `_legacy`
+module, for in-tree producers that have not moved to steps; the handwritten
+`type_bridge.typed` facade was removed in 2.3.0. None of these reopens model
+or schema declaration in the base SDK.
 
+The rest of this section fixes the semantics of that `_legacy` session.
 `QuerySession.var(Model)` returns one `BoundVar[Model]`. Two calls for the same
 model have the same static type and different opaque runtime identities. New
 bindings match concrete declared types exactly by default. An exact binding

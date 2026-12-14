@@ -300,8 +300,9 @@ def test_contract_document_pins_required_sections_and_implemented_import_status(
     }
 
     assert required_headings <= set(contract.splitlines())
-    assert "emitted together inside each generated Python or TypeScript package" in contract
-    assert "from your_generated_package import Query, QuerySession" in contract
+    assert "emitted together inside each" in contract
+    assert "generated TypeScript packages emit no `Query`, `QuerySession`" in contract
+    assert "import Query, QuerySession" not in contract
     assert 'from "./your-generated-package/index.js"' in contract
     assert "@type-bridge/node/typed" not in contract
     assert "from type_bridge.typed import" not in contract
