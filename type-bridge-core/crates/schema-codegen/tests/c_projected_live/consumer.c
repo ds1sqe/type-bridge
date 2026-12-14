@@ -1,6 +1,8 @@
-/* The legacy authoring layers until this producer moves to steps (12.7). */
-#define TYPE_BRIDGE_C_LEGACY_V2 1
+/* The C Projected live producer, on step statements. Every printed fact is
+ * read back from the live database. */
 #include <inttypes.h>
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,53 +11,76 @@
 #include <projected/models.h>
 #include <projected_foreign/models.h>
 
-/* These fixtures expect one root. Exercise the result owner, then its item. */
-#define TEST_SINGLE_WRITE(MODEL, OP, CALL, OUT, DIAG)                           \
-  ((write_status = (CALL)) != TYPE_BRIDGE_STATUS_OK ? write_status :            \
-   ((write_status = MODEL##_##OP##_batch_result_item(                           \
-         MODEL##_##OP##_result, (OUT), (DIAG))) != TYPE_BRIDGE_STATUS_OK ?       \
-    ((void)MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result),            \
-     write_status) :                                                          \
-    (MODEL##_##OP##_batch_result_close(&MODEL##_##OP##_result) !=               \
-         TYPE_BRIDGE_STATUS_OK ? TYPE_BRIDGE_STATUS_INVALID_ARGUMENT :         \
-     (*(OUT) != NULL ? TYPE_BRIDGE_STATUS_OK : TYPE_BRIDGE_STATUS_INVALID_ARGUMENT))))
-
-
 #define CHECK(condition)                                                       \
   do {                                                                         \
     if (!(condition)) {                                                        \
       fprintf(stderr, "C Projected live failure at line %d\n", __LINE__);      \
+      report(live.diagnostics);                                                \
       return __LINE__;                                                         \
     }                                                                          \
   } while (0)
 
-#define VIEW(text)                                                             \
-  ((type_bridge_byte_view_t){(const uint8_t *)(text), sizeof(text) - 1u})
+/* In a helper: report the failed line and answer 0. */
+#define REQUIRE(condition)                                                     \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      fprintf(stderr, "C Projected live failure at line %d\n", __LINE__);      \
+      report(live->diagnostics);                                               \
+      return 0;                                                                \
+    }                                                                          \
+  } while (0)
+
+#define FACT_BYTES 1024u
+
+/* The connection, the one plan every statement is recorded on, and the
+ * answer of the last fired statement. */
+typedef struct live {
+  type_bridge_database_t *database;
+  type_bridge_plan_builder_t *plan;
+  type_bridge_rows_result_t *rows;
+  type_bridge_execution_diagnostics_t *diagnostics;
+} live_t;
 
 typedef struct iid_copy {
   type_bridge_iid_t *typed;
-  uint8_t bytes[256];
-  size_t length;
+  char text[160];
 } iid_copy_t;
 
-typedef struct person_inputs {
-  projected_identifier *identifier;
-  projected_nickname *nickname;
-  projected_score *score;
-  projected_foo_zubar *foo_bar;
-  projected_score_zugte *score_gte;
-  projected_val_bool *boolean_value;
-  projected_val_constrained *constrained;
-  projected_val_date *date;
-  projected_val_datetime *datetime;
-  projected_val_datetime_tz *datetime_tz;
-  projected_val_decimal *decimal;
-  projected_val_double *double_value;
-  projected_val_duration *duration;
-} person_inputs_t;
+typedef struct person_fixture {
+  const char *identifier;
+  const char *nickname;
+  int64_t score;
+  int64_t foo_bar;
+  int64_t score_gte;
+  uint8_t boolean_value;
+  const char *date;
+  const char *datetime;
+  const char *datetime_tz;
+  const char *decimal;
+  uint64_t double_bits;
+  const char *duration;
+} person_fixture_t;
+
+/* What the journey creates, by iid. */
+typedef struct created {
+  iid_copy_t ada, dana, robot, negative_robot;
+  iid_copy_t interaction_robot, interaction_absent, interaction_person;
+  iid_copy_t plain_activity, event, container;
+} created_t;
 
 static type_bridge_byte_view_t view_of(const char *text) {
   return (type_bridge_byte_view_t){(const uint8_t *)text, strlen(text)};
+}
+
+static void report(type_bridge_execution_diagnostics_t *diagnostics) {
+  type_bridge_execution_diagnostic_view_v1_t item;
+  if (diagnostics != NULL &&
+      type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &item) ==
+          TYPE_BRIDGE_STATUS_OK) {
+    fprintf(stderr, "%.*s: %.*s\n", (int)item.code.length,
+            (const char *)item.code.data, (int)item.message.length,
+            (const char *)item.message.data);
+  }
 }
 
 static uint32_t required_http_port(void) {
@@ -84,268 +109,536 @@ static int text_is(type_bridge_byte_view_t actual, const char *expected) {
          memcmp(actual.data, expected, length) == 0;
 }
 
-static int copy_iid(type_bridge_byte_view_t iid, iid_copy_t *output) {
-  if (iid.data == NULL || iid.length == 0u || iid.length > sizeof(output->bytes)) {
+/* A read value goes into a JSON string as it is: printable ASCII only. */
+static int json_safe(const char *text) {
+  const unsigned char *cursor;
+  if (text == NULL) {
     return 0;
   }
-  memcpy(output->bytes, iid.data, iid.length);
-  output->length = iid.length;
-  return type_bridge_iid_open(iid, &output->typed) == TYPE_BRIDGE_STATUS_OK;
-}
-
-static type_bridge_byte_view_t iid_view(const iid_copy_t *iid) {
-  return (type_bridge_byte_view_t){iid->bytes, iid->length};
-}
-
-static int close_person_inputs(person_inputs_t *values) {
-  return projected_val_duration_close(&values->duration) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_double_close(&values->double_value) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_decimal_close(&values->decimal) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_datetime_tz_close(&values->datetime_tz) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_datetime_close(&values->datetime) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_date_close(&values->date) == TYPE_BRIDGE_STATUS_OK &&
-         projected_val_constrained_close(&values->constrained) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_val_bool_close(&values->boolean_value) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_score_zugte_close(&values->score_gte) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_foo_zubar_close(&values->foo_bar) == TYPE_BRIDGE_STATUS_OK &&
-         projected_score_close(&values->score) == TYPE_BRIDGE_STATUS_OK &&
-         projected_nickname_close(&values->nickname) == TYPE_BRIDGE_STATUS_OK &&
-         projected_identifier_close(&values->identifier) == TYPE_BRIDGE_STATUS_OK;
-}
-
-static int open_person_create(
-    const type_bridge_schema_package_t *package, const char *identifier,
-    const char *nickname, int64_t score, int64_t foo_bar, int64_t score_gte,
-    uint8_t boolean_value, int64_t constrained, const char *date,
-    const char *datetime, const char *datetime_tz, const char *decimal,
-    uint64_t double_bits, const char *duration,
-    projected_person_create **out_create,
-    type_bridge_execution_diagnostics_t **diagnostics) {
-  person_inputs_t values = {0};
-  projected_person_create_args_v1_t args = {0};
-  int ok = 0;
-  if (projected_identifier_open(package, view_of(identifier), &values.identifier,
-                             diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_score_open(package, score, &values.score, diagnostics) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      projected_foo_zubar_open(package, foo_bar, &values.foo_bar, diagnostics) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      projected_score_zugte_open(package, score_gte, &values.score_gte,
-                               diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_bool_open(package, boolean_value, &values.boolean_value,
-                            diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_constrained_open(package, constrained, &values.constrained,
-                                   diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_date_open(package, view_of(date), &values.date, diagnostics) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      projected_val_datetime_open(package, view_of(datetime), &values.datetime,
-                                diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_datetime_tz_open(package, view_of(datetime_tz),
-                                     &values.datetime_tz, diagnostics) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      projected_val_decimal_open(package, view_of(decimal), &values.decimal,
-                               diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_double_open(package, double_bits, &values.double_value,
-                              diagnostics) != TYPE_BRIDGE_STATUS_OK ||
-      projected_val_duration_open(package, view_of(duration), &values.duration,
-                                diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    goto close;
+  for (cursor = (const unsigned char *)text; *cursor != '\0'; ++cursor) {
+    if (*cursor < 0x20u || *cursor > 0x7eu || *cursor == '"' || *cursor == '\\') {
+      return 0;
+    }
   }
-  if (nickname != NULL &&
-      projected_nickname_open(package, view_of(nickname), &values.nickname,
-                           diagnostics) != TYPE_BRIDGE_STATUS_OK) {
-    goto close;
-  }
-  args.struct_size = sizeof(args);
-  args.version = PROJECTED_CREATE_ARGS_VERSION;
-  args.field_identifier = values.identifier;
-  args.field_nickname = values.nickname;
-  args.field_score = values.score;
-  args.field_foo_zubar = values.foo_bar;
-  args.field_score_zugte = values.score_gte;
-  args.field_val_bool = values.boolean_value;
-  args.field_val_constrained = values.constrained;
-  args.field_val_date = values.date;
-  args.field_val_datetime = values.datetime;
-  args.field_val_datetime_tz = values.datetime_tz;
-  args.field_val_decimal = values.decimal;
-  args.field_val_double = values.double_value;
-  args.field_val_duration = values.duration;
-  ok = projected_person_create_open(package, &args, out_create, diagnostics) ==
-           TYPE_BRIDGE_STATUS_OK &&
-       *out_create != NULL && *diagnostics == NULL;
+  return 1;
+}
 
-close:
-  if (!close_person_inputs(&values)) {
+/* Append to a fact buffer; 0 when it does not fit. */
+static int append(char *buffer, const char *format, ...) {
+  size_t used = strlen(buffer);
+  va_list arguments;
+  int written;
+  va_start(arguments, format);
+  written = vsnprintf(buffer + used, FACT_BYTES - used, format, arguments);
+  va_end(arguments);
+  return written >= 0 && (size_t)written < FACT_BYTES - used;
+}
+
+static int copy_iid(const char *text, iid_copy_t *output) {
+  size_t length = text == NULL ? 0u : strlen(text);
+  if (length == 0u || length >= sizeof(output->text)) {
     return 0;
   }
-  return ok;
+  memcpy(output->text, text, length + 1u);
+  return type_bridge_iid_open(view_of(output->text), &output->typed) ==
+         TYPE_BRIDGE_STATUS_OK;
 }
 
-static int open_robot_create(
-    const type_bridge_schema_package_t *package, int64_t key,
-    int64_t constrained, projected_robot_create **out_create,
-    type_bridge_execution_diagnostics_t **diagnostics) {
-  projected_robot_id *robot_id = NULL;
-  projected_val_constrained *value = NULL;
-  projected_robot_create_args_v1_t args = {0};
-  int ok = projected_robot_id_open(package, key, &robot_id, diagnostics) ==
-               TYPE_BRIDGE_STATUS_OK &&
-           projected_val_constrained_open(package, constrained, &value,
-                                        diagnostics) == TYPE_BRIDGE_STATUS_OK;
-  if (ok) {
-    args.struct_size = sizeof(args);
-    args.version = PROJECTED_CREATE_ARGS_VERSION;
-    args.field_robot_id = robot_id;
-    args.field_val_constrained = value;
-    ok = projected_robot_create_open(package, &args, out_create, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         *out_create != NULL && *diagnostics == NULL;
+/* Fire `step` as a read or a write, answering as `result`; the previous
+ * answer is freed first. */
+static int fire(live_t *live, bool write, tb_step_t step, uint32_t result) {
+  type_bridge_status_t status;
+  type_bridge_rows_result_free(&live->rows);
+  type_bridge_execution_diagnostics_close(&live->diagnostics);
+  status = write ? type_bridge_database_write(live->database, live->plan, &step, 1u,
+                                              result, &live->rows, &live->diagnostics)
+                 : type_bridge_database_read(live->database, live->plan, &step, 1u,
+                                             result, &live->rows, &live->diagnostics);
+  REQUIRE(status == TYPE_BRIDGE_STATUS_OK && live->rows != NULL);
+  return 1;
+}
+
+static int type_of(live_t *live, const type_bridge_projected_token_v1_t *model,
+                   uint32_t *out_type) {
+  REQUIRE(type_bridge_plan_builder_type_token(live->plan, model,
+                                              view_of("projected_plan_open"),
+                                              out_type) == TYPE_BRIDGE_STATUS_OK);
+  return 1;
+}
+
+/* The thing of `model` (subtypes included) whose iid is `iid`. */
+static int thing_at(live_t *live, const type_bridge_projected_token_v1_t *model,
+                    const iid_copy_t *iid, uint32_t *out_thing) {
+  const type_bridge_iid_t *one[1];
+  uint32_t type = 0u;
+  uint32_t thing = 0u;
+  one[0] = iid->typed;
+  REQUIRE(type_of(live, model, &type));
+  REQUIRE(type_bridge_plan_step_thing(live->plan, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, type,
+                                      &thing) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_thing_and(
+              live->plan, thing,
+              type_bridge_plan_step_iid_in(live->plan, thing, one, 1u),
+              out_thing) == TYPE_BRIDGE_STATUS_OK);
+  return 1;
+}
+
+/* Read the `model` row whose iid is `iid`: its view, or NULL when none is
+ * stored. The view borrows live->rows. */
+static int read_iid(live_t *live, const type_bridge_projected_token_v1_t *model,
+                    const iid_copy_t *iid, const void **out_view) {
+  uint32_t thing = 0u;
+  tb_step_t step;
+  size_t count = 0u;
+  *out_view = NULL;
+  REQUIRE(thing_at(live, model, iid, &thing));
+  REQUIRE(type_bridge_plan_step_of(live->plan, thing, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_FIRST));
+  REQUIRE(type_bridge_rows_result_count(live->rows, &count, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          count <= 1u);
+  if (count == 1u) {
+    REQUIRE(type_bridge_rows_result_model_view(live->rows, 0u, 0u, model, out_view,
+                                               &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            *out_view != NULL);
   }
-  return projected_val_constrained_close(&value) == TYPE_BRIDGE_STATUS_OK &&
-         projected_robot_id_close(&robot_id) == TYPE_BRIDGE_STATUS_OK && ok;
+  return 1;
 }
 
-static int person_ref_from_iid(
-    const type_bridge_schema_package_t *package, const iid_copy_t *iid,
-    projected_person_ref **reference,
-    type_bridge_execution_diagnostics_t **diagnostics) {
-  return projected_person_ref_from_iid(package, iid_view(iid), reference,
-                                    diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-         *reference != NULL && *diagnostics == NULL;
+/* Every stored `model` thing, subtypes included. */
+static int count_of(live_t *live, const type_bridge_projected_token_v1_t *model,
+                    int64_t *out_count) {
+  uint32_t type = 0u;
+  uint32_t thing = 0u;
+  tb_step_t step;
+  REQUIRE(type_of(live, model, &type));
+  REQUIRE(type_bridge_plan_step_thing(live->plan, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, type,
+                                      &thing) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(type_bridge_plan_step_of(live->plan, thing, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_COUNT));
+  REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, 0u, out_count,
+                                             &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  return 1;
 }
 
-static int observe_person_scalars(
-    const projected_person *person,
-    type_bridge_execution_diagnostics_t **diagnostics) {
-  projected_val_bool *boolean_value = NULL;
-  projected_val_date *date = NULL;
-  projected_val_datetime *datetime = NULL;
-  projected_val_datetime_tz *datetime_tz = NULL;
-  projected_val_decimal *decimal = NULL;
-  projected_val_double *double_value = NULL;
-  projected_val_duration *duration = NULL;
-  projected_score *score = NULL;
-  projected_nickname *nickname = NULL;
-  uint8_t bool_value = 1u;
-  int64_t long_value = 0;
+/* Delete the `model` thing at `iid`; it must no longer read. */
+static int delete_iid(live_t *live, const type_bridge_projected_token_v1_t *model,
+                      const iid_copy_t *iid) {
+  uint32_t thing = 0u;
+  tb_step_t step;
+  int64_t deleted = 0;
+  const void *after = NULL;
+  REQUIRE(thing_at(live, model, iid, &thing));
+  REQUIRE(type_bridge_plan_step_delete(live->plan, thing, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_COUNT));
+  REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, 0u, &deleted,
+                                             &live->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+          deleted == 1);
+  REQUIRE(read_iid(live, model, iid, &after) && after == NULL);
+  return 1;
+}
+
+/* Insert a person through the generic insert: the generated one is absent
+ * because a person owns an ordered list, which this journey leaves empty. */
+static int insert_person(live_t *live, const person_fixture_t *fixture,
+                         iid_copy_t *out_iid) {
+  type_bridge_plan_builder_t *p = live->plan;
+  const uint32_t ordinal = projected_person_model.ordinal;
+  uint32_t fields[13];
+  uint32_t values[13];
+  size_t n = 0u;
+  uint32_t type = 0u;
+  uint32_t created = 0u;
+  double double_value;
+  tb_step_t step;
+  const projected_person_plan_view_t *person = NULL;
+  int ok = 1;
+  memcpy(&double_value, &fixture->double_bits, sizeof(double_value));
+  REQUIRE(type_of(live, &projected_person_model, &type));
+#define FIELD(index, call)                                                     \
+  do {                                                                         \
+    fields[n] = type_bridge_plan_builder_model_field(p, ordinal, (index));     \
+    ok = ok && (call) == TYPE_BRIDGE_STATUS_OK;                                \
+    ++n;                                                                       \
+  } while (0)
+  FIELD(1u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(fixture->foo_bar),
+                                                   &values[n]));
+  FIELD(2u, type_bridge_plan_string_step_value(p, tb_string(view_of(fixture->identifier)),
+                                               &values[n]));
+  if (fixture->nickname != NULL) {
+    FIELD(3u, type_bridge_plan_string_step_value(p, tb_string(view_of(fixture->nickname)),
+                                                 &values[n]));
+  }
+  FIELD(4u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(fixture->score),
+                                                   &values[n]));
+  FIELD(5u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(fixture->score_gte),
+                                                   &values[n]));
+  FIELD(6u, type_bridge_plan_bool_step_value(p, tb_bool(fixture->boolean_value), &values[n]));
+  FIELD(7u, type_bridge_plan_integer_64_step_value(p, tb_integer_64(fixture->score),
+                                                   &values[n]));
+  FIELD(8u, type_bridge_plan_date_step_value(p, tb_date(view_of(fixture->date)), &values[n]));
+  FIELD(9u, type_bridge_plan_datetime_step_value(p, tb_datetime(view_of(fixture->datetime)),
+                                                 &values[n]));
+  FIELD(10u, type_bridge_plan_datetime_tz_step_value(
+                 p, tb_datetime_tz(view_of(fixture->datetime_tz)), &values[n]));
+  FIELD(11u, type_bridge_plan_decimal_step_value(p, tb_decimal(view_of(fixture->decimal)),
+                                                 &values[n]));
+  FIELD(12u, type_bridge_plan_double_64_step_value(p, tb_double_64(double_value), &values[n]));
+  FIELD(13u, type_bridge_plan_duration_step_value(p, tb_duration(view_of(fixture->duration)),
+                                                  &values[n]));
+#undef FIELD
+  REQUIRE(ok);
+  REQUIRE(type_bridge_plan_step_insert(p, type, 0u, fields, values, n, NULL, NULL, 0u, &step,
+                                       &created) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(projected_person_at(live->rows, 0u, 0u, &person, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          strcmp(person->identifier, fixture->identifier) == 0 &&
+          copy_iid(person->iid, out_iid));
+  return 1;
+}
+
+static int insert_robot(live_t *live, int64_t key, int64_t constrained,
+                        iid_copy_t *out_iid) {
+  projected_robot_values_t values = {0};
+  const projected_robot_plan_view_t *robot = NULL;
+  tb_step_t step;
+  values.robot_id = key;
+  values.val_constrained = constrained;
+  REQUIRE(projected_robot_insert(live->plan, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(projected_robot_at(live->rows, 0u, 0u, &robot, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          robot->robot_id == key && copy_iid(robot->iid, out_iid));
+  return 1;
+}
+
+/* Players are named by their iid. */
+static int person_player(live_t *live, const iid_copy_t *iid,
+                         projected_person_handle_t *out) {
+  const type_bridge_iid_t *one[1];
+  one[0] = iid->typed;
+  REQUIRE(projected_person_all(live->plan, out) == TYPE_BRIDGE_STATUS_OK &&
+          projected_person_where(
+              live->plan, out,
+              type_bridge_plan_step_iid_in(live->plan, out->binding, one, 1u)) ==
+              TYPE_BRIDGE_STATUS_OK);
+  return 1;
+}
+
+static int create_live_records(live_t *live, created_t *created) {
+  static const person_fixture_t ada = {
+      "data-ada", "Ada", 38, 7, 40, 0u, "2026-08-12", "2026-08-12T09:30:00",
+      "2026-08-12T09:30:00Z", "38.5", UINT64_C(0x4043000000000000), "PT38S"};
+  static const person_fixture_t dana = {
+      "data-dana", NULL, 45, 9, 40, 1u, "2026-08-13", "2026-08-13T10:45:00",
+      "2026-08-13T10:45:00Z", "45.5", UINT64_C(0x4046800000000000), "PT45S"};
+  type_bridge_plan_builder_t *p = live->plan;
+  projected_person_handle_t ada_player;
+  projected_person_handle_t dana_player;
+  projected_robot_handle_t robot_player;
+  projected_event_handle_t event_player;
+  tb_step_t step;
+  REQUIRE(insert_person(live, &ada, &created->ada));
+  REQUIRE(insert_person(live, &dana, &created->dana));
+  REQUIRE(insert_robot(live, 7, 12, &created->robot));
+  REQUIRE(insert_robot(live, -7, 13, &created->negative_robot));
+  REQUIRE(person_player(live, &created->ada, &ada_player));
+  REQUIRE(person_player(live, &created->dana, &dana_player));
+  {
+    const type_bridge_iid_t *one[1];
+    one[0] = created->robot.typed;
+    REQUIRE(projected_robot_all(p, &robot_player) == TYPE_BRIDGE_STATUS_OK &&
+            projected_robot_where(
+                p, &robot_player,
+                type_bridge_plan_step_iid_in(p, robot_player.binding, one, 1u)) ==
+                TYPE_BRIDGE_STATUS_OK);
+  }
+  {
+    const char *keys[3] = {"data-interaction-robot", "data-interaction-absent",
+                           "data-interaction-person"};
+    iid_copy_t *iids[3] = {&created->interaction_robot, &created->interaction_absent,
+                           &created->interaction_person};
+    size_t index;
+    for (index = 0u; index < 3u; ++index) {
+      projected_interaction_values_t values;
+      const projected_interaction_plan_view_t *interaction = NULL;
+      memset(&values, 0, sizeof(values));
+      values.identifier = keys[index];
+      if (index == 0u) {
+        values.actor.robot = robot_player;
+        values.target = ada_player;
+      } else if (index == 1u) {
+        values.target = dana_player;
+      } else {
+        values.actor.person = ada_player;
+        values.target = dana_player;
+      }
+      REQUIRE(projected_interaction_insert(p, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+      REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+      REQUIRE(projected_interaction_at(live->rows, 0u, 0u, &interaction,
+                                       &live->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+              copy_iid(interaction->iid, iids[index]));
+    }
+  }
+  {
+    projected_plain_activity_values_t values;
+    const projected_plain_activity_plan_view_t *plain = NULL;
+    memset(&values, 0, sizeof(values));
+    values.participant = ada_player;
+    REQUIRE(projected_plain_activity_insert(p, &values, &step, NULL) ==
+            TYPE_BRIDGE_STATUS_OK);
+    REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+    REQUIRE(projected_plain_activity_at(live->rows, 0u, 0u, &plain, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            copy_iid(plain->iid, &created->plain_activity));
+  }
+  {
+    projected_event_values_t values;
+    const projected_event_plan_view_t *event = NULL;
+    const type_bridge_iid_t *one[1];
+    memset(&values, 0, sizeof(values));
+    values.subject = ada_player;
+    REQUIRE(projected_event_insert(p, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+    REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+    REQUIRE(projected_event_at(live->rows, 0u, 0u, &event, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            copy_iid(event->iid, &created->event));
+    one[0] = created->event.typed;
+    REQUIRE(projected_event_all(p, &event_player) == TYPE_BRIDGE_STATUS_OK &&
+            projected_event_where(
+                p, &event_player,
+                type_bridge_plan_step_iid_in(p, event_player.binding, one, 1u)) ==
+                TYPE_BRIDGE_STATUS_OK);
+  }
+  {
+    /* The item role takes several players, so the generated insert is
+     * absent; the generic insert names the role. */
+    const projected_container_plan_view_t *container = NULL;
+    uint32_t type = 0u;
+    uint32_t created_container = 0u;
+    uint32_t role = 0u;
+    /* A model's roles resolve once its type is registered on the plan. */
+    REQUIRE(type_of(live, &projected_container_model, &type));
+    role = type_bridge_plan_builder_model_role(p, projected_container_model.ordinal, 0u);
+    REQUIRE(type_bridge_plan_step_insert(p, type, 0u, NULL, NULL, 0u, &role,
+                                         &event_player.binding, 1u, &step,
+                                         &created_container) == TYPE_BRIDGE_STATUS_OK);
+    REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+    REQUIRE(projected_container_at(live->rows, 0u, 0u, &container, &live->diagnostics) ==
+                TYPE_BRIDGE_STATUS_OK &&
+            copy_iid(container->iid, &created->container));
+  }
+  return 1;
+}
+
+static int require_counts(live_t *live, const int64_t expected[6]) {
+  const type_bridge_projected_token_v1_t *models[6] = {
+      &projected_person_model, &projected_robot_model, &projected_interaction_model,
+      &projected_plain_activity_model, &projected_event_model, &projected_container_model};
+  size_t index;
+  for (index = 0u; index < 6u; ++index) {
+    int64_t count = -1;
+    REQUIRE(count_of(live, models[index], &count) && count == expected[index]);
+  }
+  return 1;
+}
+
+/* canonical_scalar_values: Ada as a step read hydrates her. */
+static int observe_scalars(live_t *live, const created_t *created, char *fact) {
+  const projected_person_plan_view_t *ada = NULL;
+  const projected_person_plan_view_t *dana = NULL;
   uint64_t bits = 0u;
-  type_bridge_byte_view_t text = {0};
-  int ok =
-      projected_person_val_bool(person, &boolean_value, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_bool_value(boolean_value, &bool_value, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      bool_value == 0u &&
-      projected_person_val_date(person, &date, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_date_value(date, &text, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "2026-08-12") &&
-      projected_person_val_datetime(person, &datetime, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_datetime_value(datetime, &text, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "2026-08-12T09:30:00") &&
-      projected_person_val_datetime_tz(person, &datetime_tz, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_datetime_tz_value(datetime_tz, &text, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "2026-08-12T09:30:00Z") &&
-      projected_person_val_decimal(person, &decimal, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_decimal_value(decimal, &text, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "38.5") &&
-      projected_person_val_double(person, &double_value, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_double_value(double_value, &bits, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      bits == UINT64_C(0x4043000000000000) &&
-      projected_person_val_duration(person, &duration, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_val_duration_value(duration, &text, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "PT38S") &&
-      projected_person_score(person, &score, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-      projected_score_value(score, &long_value, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      long_value == 38 &&
-      projected_person_nickname(person, &nickname, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      projected_nickname_value(nickname, &text, diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK &&
-      text_is(text, "Ada");
-  ok = projected_nickname_close(&nickname) == TYPE_BRIDGE_STATUS_OK &&
-       projected_score_close(&score) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_duration_close(&duration) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_double_close(&double_value) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_decimal_close(&decimal) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_datetime_tz_close(&datetime_tz) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_datetime_close(&datetime) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_date_close(&date) == TYPE_BRIDGE_STATUS_OK &&
-       projected_val_bool_close(&boolean_value) == TYPE_BRIDGE_STATUS_OK && ok;
-  return ok && *diagnostics == NULL;
+  REQUIRE(read_iid(live, &projected_person_model, &created->dana, (const void **)&dana) &&
+          dana != NULL && strcmp(dana->identifier, "data-dana") == 0 && !dana->has_nickname);
+  REQUIRE(read_iid(live, &projected_person_model, &created->ada, (const void **)&ada) &&
+          ada != NULL && ada->has_nickname);
+  REQUIRE(json_safe(ada->identifier) && json_safe(ada->nickname) &&
+          json_safe(ada->val_date) && json_safe(ada->val_datetime) &&
+          json_safe(ada->val_datetime_tz) && json_safe(ada->val_decimal) &&
+          json_safe(ada->val_duration));
+  memcpy(&bits, &ada->val_double, sizeof(bits));
+  REQUIRE(append(
+      fact,
+      "{\"hydrated\":{\"boolean\":{\"kind\":\"boolean\",\"value\":%s},"
+      "\"date\":{\"kind\":\"date\",\"value\":\"%s\"},"
+      "\"datetime\":{\"kind\":\"datetime\",\"value\":\"%s\"},"
+      "\"datetime_tz\":{\"kind\":\"datetime_tz\",\"value\":\"%s\"},"
+      "\"decimal\":{\"kind\":\"decimal\",\"value\":\"%s\"},"
+      "\"double\":{\"bits\":\"%016" PRIx64 "\",\"kind\":\"double\"},"
+      "\"duration\":{\"kind\":\"duration\",\"value\":\"%s\"},"
+      "\"long\":{\"kind\":\"long\",\"value\":\"%" PRId64 "\"},"
+      "\"string\":{\"kind\":\"string\",\"value\":\"%s\"}},"
+      "\"model\":\"person\",\"ref\":\"%s\"}",
+      ada->val_bool ? "true" : "false", ada->val_date, ada->val_datetime,
+      ada->val_datetime_tz, ada->val_decimal, bits, ada->val_duration, ada->score,
+      ada->nickname, ada->identifier));
+  return 1;
 }
 
-static int interaction_actor_is(
-    const projected_interaction *interaction, int expected_kind,
-    type_bridge_execution_diagnostics_t **diagnostics) {
-  projected_interaction_actor_player *actor = NULL;
-  int ok = projected_interaction_actor(interaction, &actor, diagnostics) ==
-           TYPE_BRIDGE_STATUS_OK;
-  if (!ok) {
-    return 0;
+/* An interaction's optional actor as the relation row carries it. */
+static int append_actor(live_t *live, const created_t *created, const char *relation_ref,
+                        const iid_copy_t *iid, char *fact) {
+  const projected_interaction_plan_view_t *interaction = NULL;
+  REQUIRE(read_iid(live, &projected_interaction_model, iid, (const void **)&interaction) &&
+          interaction != NULL && interaction->actor_count <= 1u &&
+          interaction->target_count == 1u);
+  if (interaction->actor_count == 0u) {
+    return append(fact, "{\"actor\":null,\"relation_ref\":\"%s\"}", relation_ref);
   }
-  if (expected_kind == 0) {
-    return actor == NULL && *diagnostics == NULL;
+  if (interaction->actor[0].kind == projected_person_model.ordinal) {
+    const projected_person_plan_player_exact_view_t *person = &interaction->actor[0].value.person;
+    REQUIRE(json_safe(person->identifier) &&
+            strcmp(person->iid, created->ada.text) == 0);
+    return append(fact, "{\"actor\":{\"key\":\"%s\",\"model\":\"person\"},"
+                        "\"relation_ref\":\"%s\"}",
+                  person->identifier, relation_ref);
   }
-  if (expected_kind == 1) {
-    projected_person_ref *person = NULL;
-    projected_identifier *key = NULL;
-    type_bridge_byte_view_t text = {0};
-    ok = projected_interaction_actor_player_as_person(actor, &person, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_person_ref_identifier_key(person, &key, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_identifier_value(key, &text, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         text_is(text, "data-ada");
-    ok = projected_identifier_close(&key) == TYPE_BRIDGE_STATUS_OK &&
-         projected_person_ref_close(&person) == TYPE_BRIDGE_STATUS_OK && ok;
-  } else {
-    projected_robot_ref *robot = NULL;
-    projected_robot_id *key = NULL;
-    int64_t value = 0;
-    ok = projected_interaction_actor_player_as_robot(actor, &robot, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_robot_ref_robot_id_key(robot, &key, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         projected_robot_id_value(key, &value, diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         value == 7;
-    ok = projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK &&
-         projected_robot_ref_close(&robot) == TYPE_BRIDGE_STATUS_OK && ok;
+  REQUIRE(interaction->actor[0].kind == projected_robot_model.ordinal);
+  {
+    const projected_robot_plan_player_view_t *robot = &interaction->actor[0].value.robot;
+    REQUIRE(robot->has_robot_id && strcmp(robot->iid, created->robot.text) == 0);
+    return append(fact, "{\"actor\":{\"key\":\"%" PRId64 "\",\"model\":\"robot\"},"
+                        "\"relation_ref\":\"%s\"}",
+                  robot->robot_id, relation_ref);
   }
-  return projected_interaction_actor_player_close(&actor) == TYPE_BRIDGE_STATUS_OK &&
-         ok && *diagnostics == NULL;
+}
+
+/* integer_key_polymorphic_optional_role: signed keys, then each actor. */
+static int observe_interactions(live_t *live, const created_t *created, char *fact) {
+  const projected_robot_plan_view_t *robot = NULL;
+  int64_t negative = 0;
+  int64_t positive = 0;
+  REQUIRE(read_iid(live, &projected_robot_model, &created->negative_robot,
+                   (const void **)&robot) &&
+          robot != NULL);
+  negative = robot->robot_id;
+  REQUIRE(read_iid(live, &projected_robot_model, &created->robot, (const void **)&robot) &&
+          robot != NULL);
+  positive = robot->robot_id;
+  REQUIRE(append(fact,
+                 "{\"integer_keys\":[{\"model\":\"robot\",\"ref\":\"robot-negative-7\","
+                 "\"value\":\"%" PRId64 "\"},{\"model\":\"robot\",\"ref\":\"robot-7\","
+                 "\"value\":\"%" PRId64 "\"}],\"optional_role\":\"actor\","
+                 "\"relation\":\"interaction\",\"states\":[",
+                 negative, positive));
+  REQUIRE(append_actor(live, created, "interaction-absent", &created->interaction_absent,
+                       fact));
+  REQUIRE(append(fact, ","));
+  REQUIRE(append_actor(live, created, "interaction-person", &created->interaction_person,
+                       fact));
+  REQUIRE(append(fact, ","));
+  REQUIRE(append_actor(live, created, "interaction-robot", &created->interaction_robot,
+                       fact));
+  REQUIRE(append(fact, "]}"));
+  return 1;
+}
+
+/* inherited_plain_activity_role_lifecycle, before its delete: the plain
+ * activity is a base activity and carries Ada as its participant. */
+static int observe_plain_activity(live_t *live, const created_t *created,
+                                  char *participant_key, size_t key_size, bool *identity,
+                                  bool *inherited) {
+  const projected_plain_activity_plan_view_t *plain = NULL;
+  uint32_t thing = 0u;
+  tb_step_t step;
+  int64_t as_base = 0;
+  REQUIRE(thing_at(live, &projected_base_activity_model, &created->plain_activity, &thing));
+  REQUIRE(type_bridge_plan_step_of(live->plan, thing, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_COUNT));
+  REQUIRE(type_bridge_rows_result_integer_64(live->rows, 0u, 0u, &as_base,
+                                             &live->diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  *inherited = as_base == 1;
+  REQUIRE(read_iid(live, &projected_plain_activity_model, &created->plain_activity,
+                   (const void **)&plain) &&
+          plain != NULL);
+  REQUIRE(plain->participant_count == 1u &&
+          plain->participant[0].kind == projected_person_model.ordinal &&
+          json_safe(plain->participant[0].identifier) &&
+          strlen(plain->participant[0].identifier) < key_size);
+  memcpy(participant_key, plain->participant[0].identifier,
+         strlen(plain->participant[0].identifier) + 1u);
+  *identity = strcmp(plain->participant[0].iid, created->ada.text) == 0;
+  return 1;
+}
+
+/* relation_as_player: the container's item is the event, by iid. */
+static int observe_container(live_t *live, const created_t *created, bool *preserved) {
+  const projected_event_plan_view_t *event = NULL;
+  const projected_container_plan_view_t *container = NULL;
+  REQUIRE(read_iid(live, &projected_event_model, &created->event, (const void **)&event) &&
+          event != NULL && event->subject_count == 1u &&
+          strcmp(event->subject[0].identifier, "data-ada") == 0);
+  REQUIRE(read_iid(live, &projected_container_model, &created->container,
+                   (const void **)&container) &&
+          container != NULL && container->item_count == 1u &&
+          container->item[0].kind == projected_event_model.ordinal);
+  *preserved = strcmp(container->item[0].iid, created->event.text) == 0;
+  return 1;
+}
+
+/* cleanup, and the plain activity's delete observations. */
+static int cleanup_live_records(live_t *live, const created_t *created, char *fact,
+                                bool *read_after_delete, int64_t *plain_count) {
+  const struct {
+    const type_bridge_projected_token_v1_t *model;
+    const iid_copy_t *iid;
+    const char *ref;
+  } order[10] = {
+      {&projected_container_model, &created->container, "container-event"},
+      {&projected_event_model, &created->event, "event-ada"},
+      {&projected_plain_activity_model, &created->plain_activity, "plain-activity-ada"},
+      {&projected_interaction_model, &created->interaction_person, "interaction-person"},
+      {&projected_interaction_model, &created->interaction_absent, "interaction-absent"},
+      {&projected_interaction_model, &created->interaction_robot, "interaction-robot"},
+      {&projected_robot_model, &created->negative_robot, "robot-negative-7"},
+      {&projected_robot_model, &created->robot, "robot-7"},
+      {&projected_person_model, &created->dana, "data-dana"},
+      {&projected_person_model, &created->ada, "data-ada"},
+  };
+  const struct {
+    const type_bridge_projected_token_v1_t *model;
+    const char *name;
+  } models[6] = {
+      {&projected_container_model, "container"},
+      {&projected_event_model, "event"},
+      {&projected_interaction_model, "interaction"},
+      {&projected_person_model, "person"},
+      {&projected_plain_activity_model, "plain-activity"},
+      {&projected_robot_model, "robot"},
+  };
+  size_t index;
+  REQUIRE(append(fact, "{\"order\":["));
+  for (index = 0u; index < 10u; ++index) {
+    REQUIRE(delete_iid(live, order[index].model, order[index].iid));
+    if (order[index].model == &projected_plain_activity_model) {
+      const void *after = NULL;
+      REQUIRE(read_iid(live, &projected_plain_activity_model, &created->plain_activity,
+                       &after));
+      *read_after_delete = after != NULL;
+      REQUIRE(count_of(live, &projected_plain_activity_model, plain_count));
+    }
+    REQUIRE(append(fact, "%s\"%s\"", index == 0u ? "" : ",", order[index].ref));
+  }
+  REQUIRE(append(fact, "],\"zero_checks\":["));
+  for (index = 0u; index < 6u; ++index) {
+    int64_t count = -1;
+    REQUIRE(count_of(live, models[index].model, &count));
+    REQUIRE(append(fact, "%s{\"count_after_cleanup\":%" PRId64 ",\"model\":\"%s\"}",
+                   index == 0u ? "" : ",", count, models[index].name));
+  }
+  REQUIRE(append(fact, "]}"));
+  return 1;
 }
 
 int main(void) {
-  type_bridge_status_t write_status;
-  projected_container_insert_batch_result *projected_container_insert_result = NULL;
-  projected_event_insert_batch_result *projected_event_insert_result = NULL;
-  projected_interaction_insert_batch_result *projected_interaction_insert_result = NULL;
-  projected_person_insert_batch_result *projected_person_insert_result = NULL;
-  projected_plain_activity_insert_batch_result *projected_plain_activity_insert_result = NULL;
-  projected_robot_insert_batch_result *projected_robot_insert_result = NULL;
+  static const int64_t created_counts[6] = {2, 2, 3, 1, 1, 1};
+  static char scalars[FACT_BYTES];
+  static char cleanup[FACT_BYTES];
+  static char plain[FACT_BYTES];
+  static char interactions[FACT_BYTES];
+  static char relation_as_player[FACT_BYTES];
   const char *address = getenv("TYPE_BRIDGE_PROJECTED_LIVE_ADDRESS");
   const char *database_name = getenv("TYPE_BRIDGE_PROJECTED_LIVE_DATABASE");
   const char *username = getenv("TYPEDB_USERNAME");
@@ -356,10 +649,7 @@ int main(void) {
   uint32_t http_port = required_http_port();
   type_bridge_schema_package_t *package = NULL;
   type_bridge_schema_package_t *foreign_package = NULL;
-  type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_runtime_t *runtime = NULL;
-  type_bridge_database_t *database = NULL;
   type_bridge_runtime_config_v1_t runtime_config = {
       sizeof(type_bridge_runtime_config_v1_t),
       TYPE_BRIDGE_RUNTIME_CONFIG_VERSION,
@@ -368,35 +658,16 @@ int main(void) {
       {0u, 0u, 0u, 0u}};
   type_bridge_database_config_t database_config = {0};
   type_bridge_byte_view_t version = {0};
-  projected_person_create *ada_create = NULL;
-  projected_person_create *dana_create = NULL;
-  projected_person *person = NULL;
-  projected_robot_create *robot_positive_create = NULL;
-  projected_robot_create *robot_negative_create = NULL;
-  projected_robot *robot = NULL;
-  iid_copy_t iids[10] = {{NULL, {0}, 0u}};
-  projected_person_ref *ada_ref = NULL;
-  projected_person_ref *dana_ref = NULL;
-  projected_robot_ref *robot_ref = NULL;
-  projected_interaction_target_player *ada_target = NULL;
-  projected_interaction_target_player *dana_target = NULL;
-  projected_interaction_actor_player *person_actor = NULL;
-  projected_interaction_actor_player *robot_actor = NULL;
-  projected_identifier *interaction_ids[3] = {NULL, NULL, NULL};
-  projected_interaction_create *interaction_creates[3] = {NULL, NULL, NULL};
-  projected_interaction *interaction = NULL;
-  projected_plain_activity_participant_player *plain_player = NULL;
-  projected_plain_activity_create *plain_create = NULL;
-  projected_plain_activity *plain = NULL;
-  projected_event_subject_player *event_subject = NULL;
-  projected_event_create *event_create = NULL;
-  projected_event *event = NULL;
-  projected_event_ref *event_ref = NULL;
-  projected_container_item_player *event_item = NULL;
-  projected_container_create *container_create = NULL;
-  projected_container *container = NULL;
-  uint64_t count = 0u;
-  size_t item_count = 0u;
+  live_t live = {NULL, NULL, NULL, NULL};
+  created_t created;
+  char participant[64] = {0};
+  bool participant_identity = false;
+  bool inherited = false;
+  bool preserved = false;
+  bool read_after_delete = true;
+  int64_t plain_count = -1;
+  size_t index;
+  memset(&created, 0, sizeof(created));
 
   CHECK(address != NULL && address[0] != '\0');
   CHECK(expected_server_version != NULL &&
@@ -405,13 +676,12 @@ int main(void) {
   CHECK(username != NULL && username[0] != '\0');
   CHECK(password != NULL);
   CHECK(http_port != 0u);
-  CHECK(projected_schema_package_open(&package, &package_diagnostics) ==
+  CHECK(projected_schema_package_open(&package, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        package != NULL && package_diagnostics == NULL);
-  CHECK(projected_foreign_schema_package_open(&foreign_package,
-                                           &package_diagnostics) ==
+        package != NULL && live.diagnostics == NULL);
+  CHECK(projected_foreign_schema_package_open(&foreign_package, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        foreign_package != NULL && package_diagnostics == NULL);
+        foreign_package != NULL && live.diagnostics == NULL);
   database_config.struct_size = sizeof(database_config);
   database_config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
   database_config.address = view_of(address);
@@ -420,364 +690,89 @@ int main(void) {
   database_config.password = view_of(password);
   database_config.http_port = http_port;
   database_config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
-  CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics) ==
+  CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        runtime != NULL && diagnostics == NULL);
+        runtime != NULL && live.diagnostics == NULL);
   CHECK(type_bridge_database_open(runtime, package, &database_config, NULL,
-                                     &database, &diagnostics) ==
+                                  &live.database, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        database != NULL && diagnostics == NULL);
-  CHECK(type_bridge_database_server_version(database, &version) ==
+        live.database != NULL && live.diagnostics == NULL);
+  CHECK(type_bridge_database_server_version(live.database, &version) ==
             TYPE_BRIDGE_STATUS_OK &&
         text_is(version, expected_server_version));
 
+  /* A statement of the foreign package's plan is refused on this database. */
   {
-    projected_foreign_identifier *foreign_key = NULL;
-    projected_foreign_person_ref *foreign_ref = NULL;
-    projected_plain_activity_participant_player *rejected =
-        (projected_plain_activity_participant_player *)(uintptr_t)1u;
-    CHECK(projected_foreign_identifier_open(foreign_package, VIEW("data-ada"),
-                                         &foreign_key,
-                                         &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_foreign_person_ref_from_key(foreign_package, foreign_key,
-                                             &foreign_ref,
-                                             &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK);
-    CHECK(projected_plain_activity_participant_player_from_person(
-              (const projected_person_ref *)foreign_ref, &rejected,
-              &diagnostics) == TYPE_BRIDGE_STATUS_EXECUTION_FAILED &&
-          rejected == NULL && diagnostics != NULL);
-    CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
+    type_bridge_plan_builder_t *foreign = NULL;
+    projected_foreign_person_handle_t person;
+    tb_step_t step;
+    CHECK(projected_foreign_plan_open(NULL, &foreign, &live.diagnostics) ==
               TYPE_BRIDGE_STATUS_OK &&
-          diagnostics == NULL &&
-          projected_foreign_person_ref_close(&foreign_ref) ==
+          projected_foreign_person_get(foreign, "data-ada", &person) ==
               TYPE_BRIDGE_STATUS_OK &&
-          projected_foreign_identifier_close(&foreign_key) ==
-              TYPE_BRIDGE_STATUS_OK);
+          projected_foreign_person_rows(foreign, person, &step) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(type_bridge_database_read(live.database, foreign, &step, 1u,
+                                    TYPE_BRIDGE_PLAN_STEP_ROWS, &live.rows,
+                                    &live.diagnostics) != TYPE_BRIDGE_STATUS_OK &&
+          live.rows == NULL && live.diagnostics != NULL);
+    type_bridge_execution_diagnostics_close(&live.diagnostics);
+    type_bridge_plan_builder_free(&foreign);
   }
 
-  CHECK(open_person_create(
-      package, "data-ada", "Ada", 38, 7, 40, 0u, 38, "2026-08-12",
-      "2026-08-12T09:30:00", "2026-08-12T09:30:00Z", "38.5",
-      UINT64_C(0x4043000000000000), "PT38S", &ada_create, &diagnostics));
-  CHECK(TEST_SINGLE_WRITE(projected_person, insert, projected_person_database_insert(database, ada_create, NULL,  NULL,&projected_person_insert_result,
-                                      &diagnostics), &person, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    type_bridge_byte_view_t iid = {0};
-    CHECK(projected_person_iid(person, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[0]) && observe_person_scalars(person, &diagnostics));
-  }
-  CHECK(projected_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(open_person_create(
-      package, "data-dana", NULL, 45, 9, 40, 1u, 45, "2026-08-13",
-      "2026-08-13T10:45:00", "2026-08-13T10:45:00Z", "45.5",
-      UINT64_C(0x4046800000000000), "PT45S", &dana_create, &diagnostics));
-  CHECK(TEST_SINGLE_WRITE(projected_person, insert, projected_person_database_insert(database, dana_create, NULL,  NULL,&projected_person_insert_result,
-                                      &diagnostics), &person, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    type_bridge_byte_view_t iid = {0};
-    CHECK(projected_person_iid(person, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[1]));
-  }
-  CHECK(projected_person_close(&person) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(person_ref_from_iid(package, &iids[0], &ada_ref, &diagnostics));
-  CHECK(person_ref_from_iid(package, &iids[1], &dana_ref, &diagnostics));
+  CHECK(projected_plan_open(NULL, &live.plan, &live.diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+        live.plan != NULL);
+  CHECK(create_live_records(&live, &created));
+  CHECK(require_counts(&live, created_counts));
+  CHECK(observe_scalars(&live, &created, scalars));
+  CHECK(observe_interactions(&live, &created, interactions));
+  CHECK(observe_plain_activity(&live, &created, participant, sizeof(participant),
+                               &participant_identity, &inherited));
+  CHECK(inherited);
+  CHECK(observe_container(&live, &created, &preserved));
+  CHECK(cleanup_live_records(&live, &created, cleanup, &read_after_delete, &plain_count));
+  CHECK(append(plain,
+               "{\"count_after_delete\":%" PRId64 ",\"created\":true,\"deleted\":%s,"
+               "\"inherited_relation\":\"base-activity\",\"model\":\"plain-activity\","
+               "\"participant\":{\"key\":\"%s\",\"model\":\"person\"},"
+               "\"read_after_create\":true,\"read_after_delete\":%s,"
+               "\"ref\":\"plain-activity-ada\",\"role\":\"participant\","
+               "\"role_identity_preserved\":%s}",
+               plain_count, read_after_delete ? "false" : "true", participant,
+               read_after_delete ? "true" : "false",
+               participant_identity ? "true" : "false"));
+  CHECK(append(relation_as_player,
+               "{\"owner\":{\"model\":\"container\",\"ref\":\"container-event\"},"
+               "\"player\":{\"model\":\"event\",\"ref\":\"event-ada\"},"
+               "\"preserved\":%s,\"role\":\"item\"}",
+               preserved ? "true" : "false"));
 
-  CHECK(open_robot_create(package, 7, 12, &robot_positive_create,
-                          &diagnostics));
-  CHECK(TEST_SINGLE_WRITE(projected_robot, insert, projected_robot_database_insert(database, robot_positive_create, NULL,  NULL,&projected_robot_insert_result, &diagnostics), &robot, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
+  type_bridge_rows_result_free(&live.rows);
+  type_bridge_plan_builder_free(&live.plan);
   {
-    type_bridge_byte_view_t iid = {0};
-    projected_robot_id *key = NULL;
-    int64_t value = 0;
-    CHECK(projected_robot_iid(robot, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[2]) &&
-          projected_robot_robot_id(robot, &key, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_robot_id_value(key, &value, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          value == 7 && projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(projected_robot_close(&robot) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(open_robot_create(package, -7, 13, &robot_negative_create,
-                          &diagnostics));
-  CHECK(TEST_SINGLE_WRITE(projected_robot, insert, projected_robot_database_insert(database, robot_negative_create, NULL,  NULL,&projected_robot_insert_result, &diagnostics), &robot, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  {
-    type_bridge_byte_view_t iid = {0};
-    projected_robot_id *key = NULL;
-    int64_t value = 0;
-    CHECK(projected_robot_iid(robot, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[3]) &&
-          projected_robot_robot_id(robot, &key, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_robot_id_value(key, &value, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          value == -7 && projected_robot_id_close(&key) == TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(projected_robot_close(&robot) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_robot_ref_from_iid(package, iid_view(&iids[2]), &robot_ref,
-                                  &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-
-  CHECK(projected_interaction_target_player_from_person(
-            ada_ref, &ada_target, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_target_player_from_person(
-            dana_ref, &dana_target, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_actor_player_from_person(
-            ada_ref, &person_actor, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_actor_player_from_robot(
-            robot_ref, &robot_actor, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    const char *keys[3] = {"data-interaction-robot",
-                           "data-interaction-absent",
-                           "data-interaction-person"};
-    projected_interaction_actor_player *actors[3] = {robot_actor, NULL,
-                                                  person_actor};
-    projected_interaction_target_player *targets[3] = {ada_target, dana_target,
-                                                     dana_target};
-    int expected_kinds[3] = {2, 0, 1};
-    size_t index;
-    for (index = 0u; index < 3u; ++index) {
-      projected_interaction_create_args_v1_t args = {0};
-      type_bridge_byte_view_t iid = {0};
-      CHECK(projected_identifier_open(package, view_of(keys[index]),
-                                   &interaction_ids[index], &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      args.struct_size = sizeof(args);
-      args.version = PROJECTED_CREATE_ARGS_VERSION;
-      args.field_identifier = interaction_ids[index];
-      args.role_actor = actors[index];
-      args.role_target = targets[index];
-      CHECK(projected_interaction_create_open(
-                package, &args, &interaction_creates[index], &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK);
-      CHECK(TEST_SINGLE_WRITE(projected_interaction, insert, projected_interaction_database_insert(
-                database, interaction_creates[index], NULL,  NULL,&projected_interaction_insert_result,
-                &diagnostics), &interaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-            interaction_actor_is(interaction, expected_kinds[index],
-                                 &diagnostics) &&
-            projected_interaction_iid(interaction, &iid, &diagnostics) ==
-                TYPE_BRIDGE_STATUS_OK &&
-            copy_iid(iid, &iids[4u + index]));
-      CHECK(projected_interaction_close(&interaction) == TYPE_BRIDGE_STATUS_OK);
+    iid_copy_t *iids[10] = {&created.ada, &created.dana, &created.robot,
+                            &created.negative_robot, &created.interaction_robot,
+                            &created.interaction_absent, &created.interaction_person,
+                            &created.plain_activity, &created.event, &created.container};
+    for (index = 0u; index < 10u; ++index) {
+      CHECK(type_bridge_iid_close(&iids[index]->typed) == TYPE_BRIDGE_STATUS_OK);
     }
   }
-
-  CHECK(projected_plain_activity_participant_player_from_person(
-            ada_ref, &plain_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    projected_plain_activity_create_args_v1_t args = {0};
-    type_bridge_byte_view_t iid = {0};
-    projected_plain_activity_participant_player *hydrated = NULL;
-    projected_person_ref *participant = NULL;
-    projected_identifier *key = NULL;
-    type_bridge_byte_view_t text = {0};
-    args.struct_size = sizeof(args);
-    args.version = PROJECTED_CREATE_ARGS_VERSION;
-    args.role_participant = plain_player;
-    CHECK(projected_plain_activity_create_open(package, &args, &plain_create,
-                                             &diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-    CHECK(TEST_SINGLE_WRITE(projected_plain_activity, insert, projected_plain_activity_database_insert(
-              database, plain_create, NULL,  NULL,&projected_plain_activity_insert_result, &diagnostics), &plain, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_plain_activity_iid(plain, &iid, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[7]) &&
-          projected_plain_activity_participant(plain, &hydrated, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_plain_activity_participant_player_as_person(
-              hydrated, &participant, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_person_ref_identifier_key(participant, &key, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_identifier_value(key, &text, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          text_is(text, "data-ada"));
-    CHECK(projected_identifier_close(&key) == TYPE_BRIDGE_STATUS_OK &&
-          projected_person_ref_close(&participant) == TYPE_BRIDGE_STATUS_OK &&
-          projected_plain_activity_participant_player_close(&hydrated) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_plain_activity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(projected_plain_activity_database_get_by_iid(
-              database, iids[7].typed, NULL,  NULL, &plain, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          plain != NULL && diagnostics == NULL);
-    CHECK(projected_plain_activity_close(&plain) == TYPE_BRIDGE_STATUS_OK);
-  }
-
-  CHECK(projected_event_subject_player_from_person(ada_ref, &event_subject,
-                                                 &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  {
-    projected_event_create_args_v1_t args = {0};
-    type_bridge_byte_view_t iid = {0};
-    args.struct_size = sizeof(args);
-    args.version = PROJECTED_CREATE_ARGS_VERSION;
-    args.role_subject = event_subject;
-    CHECK(projected_event_create_open(package, &args, &event_create,
-                                   &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          TEST_SINGLE_WRITE(projected_event, insert, projected_event_database_insert(database, event_create, NULL,  NULL,&projected_event_insert_result,
-                                       &diagnostics), &event, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_event_iid(event, &iid, &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[8]));
-    CHECK(projected_event_close(&event) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(projected_event_ref_from_iid(package, iid_view(&iids[8]), &event_ref,
-                                    &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_container_item_player_from_event(event_ref, &event_item,
-                                                   &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK);
-  }
-  {
-    const projected_container_item_player *items[] = {event_item};
-    projected_container_create_role_item_chunks_v1_t chunk = {0};
-    projected_container_create_args_v1_t args = {0};
-    type_bridge_byte_view_t iid = {0};
-    projected_container_item_player *hydrated_item = NULL;
-    projected_event_ref *hydrated_event = NULL;
-    type_bridge_byte_view_t hydrated_iid = {0};
-    chunk.struct_size = sizeof(chunk);
-    chunk.version = PROJECTED_CREATE_ARGS_VERSION;
-    chunk.values = items;
-    chunk.count = 1u;
-    args.struct_size = sizeof(args);
-    args.version = PROJECTED_CREATE_ARGS_VERSION;
-    args.role_item_chunks = &chunk;
-    CHECK(projected_container_create_open(package, &args, &container_create,
-                                       &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          TEST_SINGLE_WRITE(projected_container, insert, projected_container_database_insert(database, container_create, NULL,  NULL,&projected_container_insert_result, &diagnostics), &container, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_container_iid(container, &iid, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          copy_iid(iid, &iids[9]) &&
-          projected_container_item_count(container, &item_count, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          item_count == 1u &&
-          projected_container_item_at(container, 0u, &hydrated_item,
-                                   &diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-          projected_container_item_player_as_event(
-              hydrated_item, &hydrated_event, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_event_ref_iid(hydrated_event, &hydrated_iid, &diagnostics) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          hydrated_iid.length == iids[8].length &&
-          memcmp(hydrated_iid.data, iids[8].bytes, iids[8].length) == 0);
-    CHECK(projected_event_ref_close(&hydrated_event) == TYPE_BRIDGE_STATUS_OK &&
-          projected_container_item_player_close(&hydrated_item) ==
-              TYPE_BRIDGE_STATUS_OK &&
-          projected_container_close(&container) == TYPE_BRIDGE_STATUS_OK);
-  }
-
-  CHECK(projected_container_database_delete_by_iid(
-            database, iids[9].typed, NULL,  NULL, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_event_database_delete_by_iid(database, iids[8].typed, NULL,  NULL,
-                                            &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_plain_activity_database_delete_by_iid(
-            database, iids[7].typed, NULL,  NULL, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_plain_activity_database_get_by_iid(
-            database, iids[7].typed, NULL,  NULL, &plain, &diagnostics) ==
+  CHECK(type_bridge_database_close(&live.database, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        plain == NULL && diagnostics == NULL);
-  CHECK(projected_plain_activity_database_count(database, NULL,  NULL, &count,
-                                              &diagnostics) ==
+        live.database == NULL && live.diagnostics == NULL);
+  CHECK(type_bridge_runtime_close(&runtime, &live.diagnostics) ==
             TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-  CHECK(projected_interaction_database_delete_by_iid(
-            database, iids[6].typed, NULL,  NULL, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_interaction_database_delete_by_iid(
-            database, iids[5].typed, NULL,  NULL, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_interaction_database_delete_by_iid(
-            database, iids[4].typed, NULL,  NULL, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_robot_database_delete_by_iid(database, iids[3].typed, NULL,  NULL,
-                                            &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_robot_database_delete_by_iid(database, iids[2].typed, NULL,  NULL,
-                                            &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_person_database_delete_by_iid(database, iids[1].typed, NULL,  NULL,
-                                             &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_person_database_delete_by_iid(database, iids[0].typed, NULL,  NULL,
-                                             &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(projected_container_database_count(database, NULL,  NULL, &count, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-  CHECK(projected_event_database_count(database, NULL,  NULL, &count, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-  CHECK(projected_interaction_database_count(database, NULL,  NULL, &count,
-                                          &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-  CHECK(projected_robot_database_count(database, NULL,  NULL, &count, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-  CHECK(projected_person_database_count(database, NULL,  NULL, &count, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        count == 0u);
-
-  CHECK(projected_container_create_close(&container_create) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_container_item_player_close(&event_item) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_event_ref_close(&event_ref) == TYPE_BRIDGE_STATUS_OK &&
-        projected_event_create_close(&event_create) == TYPE_BRIDGE_STATUS_OK &&
-        projected_event_subject_player_close(&event_subject) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_plain_activity_create_close(&plain_create) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_plain_activity_participant_player_close(&plain_player) ==
-            TYPE_BRIDGE_STATUS_OK);
-  {
-    size_t index;
-    for (index = 0u; index < 3u; ++index) {
-      CHECK(projected_interaction_create_close(&interaction_creates[index]) ==
-                TYPE_BRIDGE_STATUS_OK &&
-            projected_identifier_close(&interaction_ids[index]) ==
-                TYPE_BRIDGE_STATUS_OK);
-    }
-  }
-  CHECK(projected_interaction_actor_player_close(&robot_actor) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_actor_player_close(&person_actor) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_target_player_close(&dana_target) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_interaction_target_player_close(&ada_target) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_robot_ref_close(&robot_ref) == TYPE_BRIDGE_STATUS_OK &&
-        projected_robot_create_close(&robot_negative_create) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_robot_create_close(&robot_positive_create) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        projected_person_ref_close(&dana_ref) == TYPE_BRIDGE_STATUS_OK &&
-        projected_person_ref_close(&ada_ref) == TYPE_BRIDGE_STATUS_OK &&
-        projected_person_create_close(&dana_create) == TYPE_BRIDGE_STATUS_OK &&
-        projected_person_create_close(&ada_create) == TYPE_BRIDGE_STATUS_OK);
-  for (size_t index = 0u; index < 10u; ++index) {
-    CHECK(type_bridge_iid_close(&iids[index].typed) == TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(type_bridge_database_close(&database, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        database == NULL && diagnostics == NULL);
-  CHECK(type_bridge_runtime_close(&runtime, &diagnostics) ==
-            TYPE_BRIDGE_STATUS_OK &&
-        runtime == NULL && diagnostics == NULL);
+        runtime == NULL && live.diagnostics == NULL);
   CHECK(type_bridge_schema_package_close(&foreign_package) ==
             TYPE_BRIDGE_STATUS_OK &&
         type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
 
-  puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tcanonical_scalar_values\t{\"hydrated\":{\"boolean\":{\"kind\":\"boolean\",\"value\":false},\"date\":{\"kind\":\"date\",\"value\":\"2026-08-12\"},\"datetime\":{\"kind\":\"datetime\",\"value\":\"2026-08-12T09:30:00\"},\"datetime_tz\":{\"kind\":\"datetime_tz\",\"value\":\"2026-08-12T09:30:00Z\"},\"decimal\":{\"kind\":\"decimal\",\"value\":\"38.5\"},\"double\":{\"bits\":\"4043000000000000\",\"kind\":\"double\"},\"duration\":{\"kind\":\"duration\",\"value\":\"PT38S\"},\"long\":{\"kind\":\"long\",\"value\":\"38\"},\"string\":{\"kind\":\"string\",\"value\":\"Ada\"}},\"model\":\"person\",\"ref\":\"data-ada\"}");
-  puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tcleanup\t{\"order\":[\"container-event\",\"event-ada\",\"plain-activity-ada\",\"interaction-person\",\"interaction-absent\",\"interaction-robot\",\"robot-negative-7\",\"robot-7\",\"data-dana\",\"data-ada\"],\"zero_checks\":[{\"count_after_cleanup\":0,\"model\":\"container\"},{\"count_after_cleanup\":0,\"model\":\"event\"},{\"count_after_cleanup\":0,\"model\":\"interaction\"},{\"count_after_cleanup\":0,\"model\":\"person\"},{\"count_after_cleanup\":0,\"model\":\"plain-activity\"},{\"count_after_cleanup\":0,\"model\":\"robot\"}]}");
-  puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tinherited_plain_activity_role_lifecycle\t{\"count_after_delete\":0,\"created\":true,\"deleted\":true,\"inherited_relation\":\"base-activity\",\"model\":\"plain-activity\",\"participant\":{\"key\":\"data-ada\",\"model\":\"person\"},\"read_after_create\":true,\"read_after_delete\":false,\"ref\":\"plain-activity-ada\",\"role\":\"participant\",\"role_identity_preserved\":true}");
-  puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tinteger_key_polymorphic_optional_role\t{\"integer_keys\":[{\"model\":\"robot\",\"ref\":\"robot-negative-7\",\"value\":\"-7\"},{\"model\":\"robot\",\"ref\":\"robot-7\",\"value\":\"7\"}],\"optional_role\":\"actor\",\"relation\":\"interaction\",\"states\":[{\"actor\":null,\"relation_ref\":\"interaction-absent\"},{\"actor\":{\"key\":\"data-ada\",\"model\":\"person\"},\"relation_ref\":\"interaction-person\"},{\"actor\":{\"key\":\"7\",\"model\":\"robot\"},\"relation_ref\":\"interaction-robot\"}]}");
-  puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\trelation_as_player\t{\"owner\":{\"model\":\"container\",\"ref\":\"container-event\"},\"player\":{\"model\":\"event\",\"ref\":\"event-ada\"},\"preserved\":true,\"role\":\"item\"}");
+  printf("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tcanonical_scalar_values\t%s\n", scalars);
+  printf("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tcleanup\t%s\n", cleanup);
+  printf("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tinherited_plain_activity_role_lifecycle\t%s\n",
+         plain);
+  printf("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\tinteger_key_polymorphic_optional_role\t%s\n",
+         interactions);
+  printf("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\trelation_as_player\t%s\n", relation_as_player);
   return 0;
 }
