@@ -856,12 +856,6 @@ fn inspect_pattern(
             target,
             ..
         } => {
-            if depth > 1 {
-                return Err(Diagnostic::new(
-                    crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_NOT_ROOT,
-                    "bounded reachability is admitted only in the root conjunction",
-                ));
-            }
             if *min_depth == 1 && *max_depth == 0 {
                 return Err(Diagnostic::new(
                     crate::error_code::ErrorCode::QUERY_PLAN_REACHABLE_DEPTH,

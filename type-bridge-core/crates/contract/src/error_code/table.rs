@@ -1839,7 +1839,6 @@ codes! {
     QUERY_PLAN_REACHABLE_DEPTH = "query_plan_reachable_depth", ResourceLimit, "reachability requires a finite hop bound within the depth ceiling";
     // Several sites use this code with different texts.
     QUERY_PLAN_REACHABLE_EXPANSION_LIMIT = "query_plan_reachable_expansion_limit", ResourceLimit, "Query plan reachable expansion limit";
-    QUERY_PLAN_REACHABLE_NOT_ROOT = "query_plan_reachable_not_root", InvalidPlan, "bounded reachability is admitted only in the root conjunction";
     // Several sites use this code with different texts.
     QUERY_PLAN_READ_ONLY = "query_plan_read_only", InvalidPlan, "Query plan read only";
     QUERY_PLAN_REDUCE_ASSIGNED_BOUND = "query_plan_reduce_assigned_bound", InvalidPlan, "a binding is declared as another category or type than it has: a name keeps its category for the whole plan (an entity or relation, an attribute, or a value), and a declaration without stated types takes its category from its position; a reduce assigns a visible binding; or a dropped attribute comes back stating other types";

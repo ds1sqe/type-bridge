@@ -2949,6 +2949,10 @@ mod write_blocks;
 mod optional_reads;
 
 #[cfg(test)]
+#[path = "query_plan_reachable.rs"]
+mod reachable_reads;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn scalar_tuples_share_direct_and_proxy_decoding_and_reject_non_scalars() {

@@ -8097,11 +8097,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_reachable_not_root",
-      "message": "bounded reachability is admitted only in the root conjunction"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_read_only",
       "message": "Query plan read only"
     },

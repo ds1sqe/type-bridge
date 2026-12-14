@@ -183,6 +183,23 @@ struct PatternScope {
         std::collections::BTreeMap<type_bridge_contract::migration_assertion::BindingId, usize>,
     negative_depth: usize,
     next_iid: usize,
+    /// The path of the nested conjunction being lowered, empty at the root:
+    /// a pattern index and block letter per level (`2o1_` for branch 1 of
+    /// the `or` at index 2). Hidden reachability names carry it, so a
+    /// nested one never shares a name with another scope's.
+    path: String,
+}
+
+impl PatternScope {
+    /// Lower `body` as the nested conjunction `segment` of this scope.
+    fn nested<T>(&mut self, segment: &str, body: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.path.len();
+        self.path.push_str(segment);
+        self.path.push('_');
+        let lowered = body(self);
+        self.path.truncate(outer);
+        lowered
+    }
 }
 
 fn lower_input_iids(
@@ -551,47 +568,55 @@ fn lower_scoped_patterns_inner(
             QueryPattern::Or { branches } => output.push(tql::or(
                 branches
                     .iter()
-                    .map(|branch| {
-                        lower_scoped_patterns_inner(
-                            inputs,
-                            bindings,
-                            branch,
-                            row,
-                            validated,
-                            values,
-                            literal_policy,
-                            scope,
-                        )
+                    .enumerate()
+                    .map(|(branch_index, branch)| {
+                        scope.nested(&format!("{pattern_index}o{branch_index}"), |scope| {
+                            lower_scoped_patterns_inner(
+                                inputs,
+                                bindings,
+                                branch,
+                                row,
+                                validated,
+                                values,
+                                literal_policy,
+                                scope,
+                            )
+                        })
                     })
                     .collect::<Result<_, _>>()?,
             )),
             QueryPattern::Not { patterns } => {
                 scope.negative_depth += 1;
-                let nested = lower_scoped_patterns_inner(
-                    inputs,
-                    bindings,
-                    patterns,
-                    row,
-                    validated,
-                    values,
-                    literal_policy,
-                    scope,
-                );
+                let nested = scope.nested(&format!("{pattern_index}n"), |scope| {
+                    lower_scoped_patterns_inner(
+                        inputs,
+                        bindings,
+                        patterns,
+                        row,
+                        validated,
+                        values,
+                        literal_policy,
+                        scope,
+                    )
+                });
                 scope.negative_depth -= 1;
                 output.push(tql::not(nested?));
             }
-            QueryPattern::Try { patterns } => {
-                output.push(tql::optional(lower_scoped_patterns_inner(
-                    inputs,
-                    bindings,
-                    patterns,
-                    row,
-                    validated,
-                    values,
-                    literal_policy,
-                    scope,
-                )?))
-            }
+            QueryPattern::Try { patterns } => output.push(tql::optional(scope.nested(
+                &format!("{pattern_index}t"),
+                |scope| {
+                    lower_scoped_patterns_inner(
+                        inputs,
+                        bindings,
+                        patterns,
+                        row,
+                        validated,
+                        values,
+                        literal_policy,
+                        scope,
+                    )
+                },
+            )?)),
             QueryPattern::Reachable {
                 min_depth,
                 max_depth,
@@ -604,6 +629,9 @@ fn lower_scoped_patterns_inner(
                 let source_id = *source;
                 let source = local_variable(bindings, source_id)?;
                 let target = local_variable(bindings, *target)?;
+                // Root names (`R0l1h1`) keep their bytes; a nested scope's
+                // path (`R1n_0l1h1`) keeps them apart from every other scope.
+                let prefix = format!("R{}{pattern_index}", scope.path);
                 let mut branches = Vec::new();
                 for length in usize::from(*min_depth)..=usize::from(*max_depth) {
                     if length == 0 {
@@ -620,7 +648,7 @@ fn lower_scoped_patterns_inner(
                             })?;
                         // Distinct witness names keep mutually exclusive branches independent.
                         for (ordinal, type_id) in domain.iter().enumerate() {
-                            let name = format!("R{pattern_index}z{ordinal}");
+                            let name = format!("{prefix}z{ordinal}");
                             branches.push(vec![
                                 ast(tql::thing(
                                     &name,
@@ -633,7 +661,7 @@ fn lower_scoped_patterns_inner(
                         continue;
                     }
                     let mut branch = Vec::new();
-                    let hop_var = |hop: usize| format!("R{pattern_index}l{length}h{hop}");
+                    let hop_var = |hop: usize| format!("{prefix}l{length}h{hop}");
                     for hop in 1..=length {
                         let from = if hop == 1 {
                             source.to_owned()

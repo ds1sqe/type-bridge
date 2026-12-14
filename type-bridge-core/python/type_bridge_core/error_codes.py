@@ -1639,7 +1639,6 @@ type ErrorCode = Literal[
     "query_plan_reachable_bounds",
     "query_plan_reachable_depth",
     "query_plan_reachable_expansion_limit",
-    "query_plan_reachable_not_root",
     "query_plan_read_only",
     "query_plan_reduce_assigned_bound",
     "query_plan_reduce_dropped_binding",
