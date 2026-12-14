@@ -32,6 +32,7 @@ FULL_CONSUMER = (
 QUERY_CONSUMER = (
     ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/query_consumer.c"
 )
+QUERY_STEPS = QUERY_CONSUMER.with_name("query_steps.c")
 QUERY_PACKAGE = (
     ROOT / "type-bridge-core/crates/schema-codegen/tests/c_projection_live/query_package.c"
 )
@@ -449,6 +450,7 @@ def connected(
             ]
         )
         query_source = adapted_fixture(QUERY_CONSUMER)
+        query_steps = adapted_fixture(QUERY_STEPS)
         query_outputs: dict[str, str] = {}
         for compiler, standard, language in (
             ("cc", "-std=c17", "c17"),
@@ -456,11 +458,13 @@ def connected(
         ):
             source = root / f"query-{language}.c"
             source.write_bytes(query_source)
+            steps = root / f"query-steps-{language}.c"
+            steps.write_bytes(query_steps)
             executable = root / f"query-{language}"
             _compile(
                 compiler,
                 standard,
-                [source, package_object],
+                [source, steps, package_object],
                 executable,
                 legacy,
                 generated,
@@ -849,6 +853,8 @@ def provider_free(
         )
         query = source / "query.c"
         query.write_bytes(adapted_fixture(QUERY_CONSUMER))
+        query_steps = source / "query-steps.c"
+        query_steps.write_bytes(adapted_fixture(QUERY_STEPS))
         for compiler, standard in (("cc", "-std=c17"), ("c++", "-std=c++17")):
             run(
                 [
@@ -862,6 +868,7 @@ def provider_free(
                     f"-I{generated / 'include'}",
                     "-fsyntax-only",
                     str(query),
+                    str(query_steps),
                 ]
             )
 

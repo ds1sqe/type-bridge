@@ -45,6 +45,8 @@ const QUERY_PROVIDER_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const QUERY_PACKAGE: &str = include_str!("c_projection_live/query_package.c");
 const QUERY_CONSUMER: &str = include_str!("c_projection_live/query_consumer.c");
+/// The Models runtime lanes: a unit without the legacy layers.
+const QUERY_STEPS: &str = include_str!("c_projection_live/query_steps.c");
 const DATABASE_CREATED_MARKER: &str = "generated C isolated database created";
 const SDK_QUERIES_FACT_PREFIX: &str = "TYPE_BRIDGE_C_FACT\t";
 const SDK_MANIFEST_PATH: &str = "tests/contracts/sdk_conformance/manifest.json";
@@ -373,30 +375,107 @@ fn matrix_fingerprints(
     )
 }
 
-fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
+/// The Models lanes the C step consumer measures, with their proof kinds.
+const SDK_MODELS_C_LANES: [(&str, &str); 7] = [
+    ("borrowed_transaction_lifecycle", "lifecycle"),
+    ("entity_batch_insert_put", "direct_runtime"),
+    ("entity_batch_update_delete_atomic", "direct_runtime"),
+    ("relation_batch_insert_put", "direct_runtime"),
+    ("relation_batch_update_delete_atomic", "direct_runtime"),
+    ("unkeyed_entity_iid_lifecycle", "direct_runtime"),
+    ("unkeyed_relation_iid_lifecycle", "direct_runtime"),
+];
+
+/// The Models journey's expected observations less C's binding gaps.
+fn sdk_models_c_expected() -> serde_json::Map<String, Value> {
+    let journey: Value = serde_json::from_slice(
+        &fs::read(repository_root().join("tests/contracts/sdk_conformance/models/journey.json"))
+            .expect("Models journey reads"),
+    )
+    .expect("Models journey parses");
+    let mut expected = journey["expected_observations"]
+        .as_object()
+        .expect("Models expected observations are an object")
+        .clone();
+    for gap in journey["binding_gaps"]
+        .as_array()
+        .expect("Models binding gaps are an array")
+    {
+        if !gap["bindings"]
+            .as_array()
+            .expect("gap bindings are an array")
+            .iter()
+            .any(|binding| binding == "c")
+        {
+            continue;
+        }
+        let observation = expected
+            .get_mut(
+                gap["observation_ref"]
+                    .as_str()
+                    .expect("gap names an observation"),
+            )
+            .expect("a gap names a journey observation");
+        match gap["path"]
+            .as_str()
+            .expect("gap path is text")
+            .rsplit_once('/')
+        {
+            None => *observation = json!({}),
+            Some((parent, field)) => {
+                observation
+                    .pointer_mut(parent)
+                    .and_then(Value::as_object_mut)
+                    .and_then(|owner| owner.remove(field))
+                    .expect("a gap names a journey field");
+            }
+        }
+    }
+    expected
+}
+
+/// The Models observations the C step consumer printed, one per lane.
+fn sdk_models_c_facts(stdout: &str) -> BTreeMap<(String, String), Value> {
+    let mut observations = BTreeMap::new();
+    for line in stdout.lines() {
+        let Some(payload) = line.strip_prefix(SDK_QUERIES_FACT_PREFIX) else {
+            continue;
+        };
+        let mut fields = payload.splitn(3, '\t');
+        let lane = (
+            fields
+                .next()
+                .expect("fact names its observation")
+                .to_owned(),
+            fields.next().expect("fact names its proof kind").to_owned(),
+        );
+        let observation: Value = serde_json::from_str(fields.next().expect("fact holds JSON"))
+            .unwrap_or_else(|error| panic!("C Models fact {lane:?} is invalid JSON: {error}"));
+        assert!(
+            observations.insert(lane.clone(), observation).is_none(),
+            "C Models consumer printed {lane:?} twice"
+        );
+    }
+    assert_eq!(
+        observations
+            .keys()
+            .map(|(observation, proof)| (observation.as_str(), proof.as_str()))
+            .collect::<Vec<_>>(),
+        SDK_MODELS_C_LANES.to_vec(),
+        "C Models consumer measures every lane once"
+    );
+    observations
+}
+
+fn publish_sdk_models_c_live_supplement(
+    profile: &SdkProfile,
+    observations: &BTreeMap<(String, String), Value>,
+) {
     let Some(destination) = env::var_os("TYPE_BRIDGE_SDK_MODELS_C_SUPPLEMENT") else {
         return;
     };
     let destination = PathBuf::from(destination);
     assert!(destination.is_absolute() && !destination.exists());
-    let root = repository_root();
-    let journey: Value = serde_json::from_slice(
-        &fs::read(root.join("tests/contracts/sdk_conformance/models/journey.json"))
-            .expect("staged journey reads"),
-    )
-    .expect("staged journey parses");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("staged expected observations are an object");
-    let lanes = [
-        ("borrowed_transaction_lifecycle", "lifecycle"),
-        ("entity_batch_insert_put", "direct_runtime"),
-        ("entity_batch_update_delete_atomic", "direct_runtime"),
-        ("relation_batch_insert_put", "direct_runtime"),
-        ("relation_batch_update_delete_atomic", "direct_runtime"),
-        ("unkeyed_entity_iid_lifecycle", "direct_runtime"),
-        ("unkeyed_relation_iid_lifecycle", "direct_runtime"),
-    ];
     let (semantic, projection) = sdk_models_fingerprints(&profile.semantic_profile);
     let (semantic_fingerprint, projection_fingerprint) =
         matrix_fingerprints(profile, &semantic, &projection);
@@ -405,8 +484,8 @@ fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
         "format": "typebridge.sdk-models-live-supplement/v1",
         "producer": "type-bridge-c.sdk-models-data-model-runtime-live",
         "projection_fingerprint": projection_fingerprint,
-        "results": lanes.into_iter().map(|(observation_ref, proof_kind)| json!({
-            "observation": expected.get(observation_ref).unwrap_or_else(|| panic!("staged journey omitted {observation_ref}")),
+        "results": observations.iter().map(|((observation_ref, proof_kind), observation)| json!({
+            "observation": observation,
             "observation_ref": observation_ref,
             "outcome": "passed",
             "proof_kind": proof_kind,
@@ -567,23 +646,36 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     let package_source = stage.path().join("query_package.c");
     let c_source = stage.path().join("query_consumer.c");
     let cpp_source = stage.path().join("query_consumer.cpp");
+    let c_steps = stage.path().join("query_steps.c");
+    let cpp_steps = stage.path().join("query_steps.cpp");
     fs::write(&package_source, QUERY_PACKAGE).expect("Query package shim is staged");
     fs::write(&c_source, QUERY_CONSUMER).expect("Query C17 consumer is staged");
     fs::write(&cpp_source, QUERY_CONSUMER).expect("Query C++17 consumer is staged");
+    fs::write(&c_steps, QUERY_STEPS).expect("Query C17 step lanes are staged");
+    fs::write(&cpp_steps, QUERY_STEPS).expect("Query C++17 step lanes are staged");
 
+    // The package shim compiles the generated source with the legacy layers;
+    // query_consumer.c defines them for itself and query_steps.c has none.
     for compiler in c_compilers {
-        for (source, output) in [
+        for (source, output, legacy) in [
             (
                 &package_source,
                 stage.path().join(format!("query-package-{compiler}.o")),
+                true,
             ),
             (
                 &c_source,
                 stage.path().join(format!("query-consumer-{compiler}.o")),
+                false,
+            ),
+            (
+                &c_steps,
+                stage.path().join(format!("query-steps-{compiler}.o")),
+                false,
             ),
         ] {
             let compiled = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
+                .args(legacy.then_some("-DTYPE_BRIDGE_C_LEGACY_V2"))
                 .args([
                     "-std=c17",
                     "-O2",
@@ -613,32 +705,33 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
         }
     }
     for compiler in cpp_compilers {
-        let compiled = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-                "-c",
-            ])
-            .arg("-I")
-            .arg(runtime_include())
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg(&cpp_source)
-            .arg("-o")
-            .arg(stage.path().join(format!("query-consumer-{compiler}.o")))
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            compiled.status.success(),
-            "{compiler} rejected the strict Query C++17 consumer:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&compiled.stdout),
-            String::from_utf8_lossy(&compiled.stderr),
-        );
+        for (source, name) in [(&cpp_source, "consumer"), (&cpp_steps, "steps")] {
+            let compiled = Command::new(compiler)
+                .args([
+                    "-std=c++17",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic-errors",
+                    "-c",
+                ])
+                .arg("-I")
+                .arg(runtime_include())
+                .arg("-I")
+                .arg(stage.path().join("include"))
+                .arg(source)
+                .arg("-o")
+                .arg(stage.path().join(format!("query-{name}-{compiler}.o")))
+                .output()
+                .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
+            assert!(
+                compiled.status.success(),
+                "{compiler} rejected the strict Query C++17 {name}:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&compiled.stdout),
+                String::from_utf8_lossy(&compiled.stderr),
+            );
+        }
     }
 }
 
@@ -1935,11 +2028,15 @@ fn sdk_models_data_model_runtime_live() {
     let package_object = stage.path().join("query_package.o");
     let c_source = stage.path().join("query_consumer.c");
     let cpp_source = stage.path().join("query_consumer.cpp");
+    let c_steps = stage.path().join("query_steps.c");
+    let cpp_steps = stage.path().join("query_steps.cpp");
     let c_executable = stage.path().join("generated-query-c17-live");
     let cpp_executable = stage.path().join("generated-query-cpp17-live");
     fs::write(&package_source, QUERY_PACKAGE).expect("Query package shim is staged");
     fs::write(&c_source, QUERY_CONSUMER).expect("Query C17 consumer is staged");
     fs::write(&cpp_source, QUERY_CONSUMER).expect("Query C++17 consumer is staged");
+    fs::write(&c_steps, QUERY_STEPS).expect("Query C17 step lanes are staged");
+    fs::write(&cpp_steps, QUERY_STEPS).expect("Query C++17 step lanes are staged");
     let include_arguments = [runtime_include(), stage.path().join("include")];
     let native_directory = native_library
         .parent()
@@ -1974,18 +2071,27 @@ fn sdk_models_data_model_runtime_live() {
         String::from_utf8_lossy(&package_compile.stderr),
     );
 
-    for (compiler, standard, source, executable, language) in [
-        (c_compiler, "-std=c17", &c_source, &c_executable, "C17"),
+    // query_consumer.c defines the legacy layers for itself only;
+    // query_steps.c includes the step layer.
+    for (compiler, standard, source, steps, executable, language) in [
+        (
+            c_compiler,
+            "-std=c17",
+            &c_source,
+            &c_steps,
+            &c_executable,
+            "C17",
+        ),
         (
             cpp_compiler,
             "-std=c++17",
             &cpp_source,
+            &cpp_steps,
             &cpp_executable,
             "C++17",
         ),
     ] {
         let compiled = Command::new(compiler)
-            .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
             .args([
                 standard,
                 "-O2",
@@ -1999,6 +2105,7 @@ fn sdk_models_data_model_runtime_live() {
             .arg("-I")
             .arg(&include_arguments[1])
             .arg(source)
+            .arg(steps)
             .arg(&package_object)
             .arg("-L")
             .arg(native_directory)
@@ -2097,6 +2204,8 @@ fn sdk_models_data_model_runtime_live() {
         })
         .collect::<Vec<_>>();
     assert_eq!(markers.len(), 8, "Query live marker inventory drifted");
+    let expected = sdk_models_c_expected();
+    let mut measured = Vec::new();
     for (language, output) in [("C17", c_output), ("C++17", cpp_output)] {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -2112,6 +2221,22 @@ fn sdk_models_data_model_runtime_live() {
                 "{language} Query consumer omitted {marker}"
             );
         }
+        let observations = sdk_models_c_facts(&stdout);
+        for (lane, observation) in &observations {
+            // The journey less C's gaps: a filled gap fails here.
+            assert_eq!(
+                Some(observation),
+                expected.get(&lane.0),
+                "{language} Models observation {}/{}",
+                lane.0,
+                lane.1
+            );
+        }
+        measured.push(observations);
     }
-    publish_sdk_models_c_live_supplement(&profile);
+    assert_eq!(
+        measured[0], measured[1],
+        "C17 and C++17 measure the same Models lanes"
+    );
+    publish_sdk_models_c_live_supplement(&profile, &measured[0]);
 }

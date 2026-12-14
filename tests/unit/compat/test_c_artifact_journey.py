@@ -148,6 +148,9 @@ def test_canonical_consumers_adapt_only_package_identity() -> None:
         assert "tb_sdk_schema_package_open" in source
         if fixture == JOURNEY.FULL_CONSUMER:
             assert "#define STEP_UNORDERED_LISTS 0" in source
+    steps = JOURNEY.adapted_fixture(JOURNEY.QUERY_STEPS).decode()
+    assert "fixture_" not in steps
+    assert "#include <tb_sdk/tb_sdk.h>" in steps
     flat = JOURNEY.adapted_flat_package().decode()
     assert '#include "src/tb_sdk.c"' in flat
     assert "tb_sdk_schema_package_chunks_v1" in flat
