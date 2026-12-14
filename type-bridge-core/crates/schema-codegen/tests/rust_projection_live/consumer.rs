@@ -1207,8 +1207,17 @@ async fn sdk_queries_observe(
         )),
     )
     .await;
-    // A step groups by field values, never by a model: TypeDB's `groupby
-    // $p` has no Rust step spelling, which the journey records as a gap.
+    // A binding key groups by the person, TypeDB's `groupby $p`.
+    let mut by_person = sdk_queries_read(db, None, people.clone().group_by(&people).reduce((count(),)))
+        .await
+        .into_iter()
+        .map(|(person, (n,))| json!({
+            "model": sdk_queries_type_label(Person::TOKEN.type_id_json()),
+            "key": person.identifier().value(),
+            "count": n,
+        }))
+        .collect::<Vec<_>>();
+    by_person.sort_by_key(|group| group["key"].to_string());
     let mut by_score = sdk_queries_read(
         db,
         Some("grouped_reducer.field"),
@@ -1245,7 +1254,7 @@ async fn sdk_queries_observe(
                 "median_bits": bits(median_score),
                 "std_bits": bits(std_score),
             },
-            "groups": {"field": by_score, "field_tuple": by_pair},
+            "groups": {"binding": by_person, "field": by_score, "field_tuple": by_pair},
         }),
     );
 

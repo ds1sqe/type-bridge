@@ -86,6 +86,16 @@ fn every_result_type_fits_what_the_core_records() {
         "Values"
     );
 
+    // A binding key groups by its things, TypeQL's `groupby $account`: the
+    // core answers rows of the model and its reductions.
+    let accounts = Account::all();
+    check!(accounts.clone().group_by(&accounts).reduce((count(),)) => Vec<(Account, (u64,))>, "Rows");
+    check!(
+        accounts.clone().group_by((&accounts, Account::BALANCE)).reduce((count(), sum(Account::BALANCE)))
+            => Vec<((Account, i64), (u64, i64))>,
+        "Rows"
+    );
+
     let lines = Purchase::where_(Purchase::BUYER.eq(&buyer));
     check!(select((&buyer, &lines)).limit(10) => Vec<(Account, Purchase)>, "Rows");
     check!(select((&buyer, optional(&lines))) => Vec<(Account, Option<Purchase>)>, "Rows");

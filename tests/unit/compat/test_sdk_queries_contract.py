@@ -315,13 +315,13 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    # Node and Rust steps group by values only and have no reachability;
-    # Rust steps have no sorted cross rows and no collect of a relation's
-    # players.
+    # Node steps group by values only; Node and Rust steps have no
+    # reachability; Rust steps have no sorted cross rows and no collect of
+    # a relation's players.
     assert [
         (gap["observation_ref"], gap["path"], gap["bindings"]) for gap in journey["binding_gaps"]
     ] == [
-        ("grouped_reducer", "/groups/binding", ["node", "rust"]),
+        ("grouped_reducer", "/groups/binding", ["node"]),
         ("topology", "/reachable", ["node", "rust"]),
         ("topology", "/cross_join_pairs", ["rust"]),
         ("selection_shapes", "", ["rust"]),

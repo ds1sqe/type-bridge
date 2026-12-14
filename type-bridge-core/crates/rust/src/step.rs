@@ -979,8 +979,8 @@ impl<M: Model> Binding<M> {
         )
     }
 
-    /// Group the matched rows by `key`, a field token or a tuple of them,
-    /// and reduce each group to one row.
+    /// Group the matched rows by `key`, a field token, a binding or a tuple
+    /// of them, and reduce each group to one row.
     #[must_use]
     pub fn group_by<G: GroupKey<M>>(self, key: G) -> Grouped<M, G::Key> {
         let mut fault = self.fault.clone();
@@ -995,10 +995,11 @@ impl<M: Model> Binding<M> {
 }
 
 /// The key of [`Binding::group_by`]: one field token of `M`, answering
-/// its value, or a tuple of two or three, answering a tuple of values.
+/// its value; a binding, grouping by its things (TypeQL's `groupby $p`)
+/// and answering its model; or a tuple of two or three of them.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a group key of `{M}`",
-    label = "expected a field token of the binding's model, or a tuple of them"
+    label = "expected a field token of the binding's model, a binding, or a tuple of them"
 )]
 pub trait GroupKey<M> {
     /// The key's value in each group's row.
@@ -1012,6 +1013,16 @@ impl<M: NominalUpcast<O>, O: Model, A: QueryValued> GroupKey<M> for FieldToken<O
         let (value, field_fault) = field_of(thing, self);
         *fault = fault.clone().and(&field_fault);
         vec![value]
+    }
+}
+impl<M: Model, P: Model> GroupKey<M> for &Binding<P>
+where
+    P::Schema: OfSchema<M::Schema>,
+{
+    type Key = P;
+    fn __keys(self, _: &Thing, fault: &mut Fault) -> Vec<Value> {
+        *fault = fault.clone().and(&self.fault);
+        vec![Value::thing(&self.thing)]
     }
 }
 macro_rules! group_keys {

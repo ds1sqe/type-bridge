@@ -311,8 +311,8 @@
     {
       "observation_ref": "grouped_reducer",
       "path": "/groups/binding",
-      "bindings": ["node", "rust"],
-      "reason": "Node and Rust steps group by values only, while TypeDB groups by a concept variable: Node's groupBy takes fields only, and Rust's group_by takes field tokens only."
+      "bindings": ["node"],
+      "reason": "Node steps group by values only, while TypeDB groups by a concept variable: Node's groupBy takes fields only."
     },
     {
       "observation_ref": "topology",
