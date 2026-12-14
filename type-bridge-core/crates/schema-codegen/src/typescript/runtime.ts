@@ -47,7 +47,7 @@ export {
 import type { ExecutionProgramExplanation, PlanAuthority } from "@type-bridge/node";
 import type { Database, Model as StepModel } from "@type-bridge/node";
 import { Iid } from "@type-bridge/node";
-import { bindStepPackage, defineModel as defineStepModel, type StepFieldSpec, type StepPackage, type StepRoleSpec } from "@type-bridge/node/internal";
+import { bindStepPackage, defineModel as defineStepModel, type StepModelSpec, type StepPackage } from "@type-bridge/node/internal";
 import { Pending, StagedTransaction } from "@type-bridge/node/internal";
 import { Plan, Handle as PlanHandle, Value as PlanValue, Expr as PlanExpr, PlanInput, planFieldToken, planMatch, planInsert, planInsertMany, type FieldToken as AuthoringFieldToken, type PlanModelAuthoring } from "@type-bridge/node/internal";
 export { Iid, Plan, PlanHandle, PlanValue, PlanExpr, PlanInput, planMatch, planInsertMany };
@@ -2583,41 +2583,20 @@ export function __stepAttribute<Token extends object>(token: Token): StepAttribu
   return Object.freeze(tokenMembers(token, ["create", "encodeAttribute", "decodeAttribute"])) as StepAttributeCodecs<Token>;
 }
 
+/**
+ * @internal The step model of a generated model: its spec as the generator
+ * emitted it, with the token's create and reference codecs.
+ */
 export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Self, Concrete extends boolean>(
-  token: Token, key: K, concrete: Concrete,
+  token: Token, spec: StepModelSpec & { readonly key: K; readonly concrete: Concrete },
 ): StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model> {
-  const entry = [...runtimeModels.values()].find((candidate) => candidate.token === token);
-  if (entry === undefined) throw tableError("internal_failure", "step model is not registered by this package");
-  const fields: Record<string, StepFieldSpec> = {};
-  for (const [name, issued] of Object.entries(entry.definition.fields) as [string, object][]) {
-    const field = fieldTokenStates.get(issued);
-    const attributeType = field === undefined ? undefined : attributeTypeKeys.get(field.attribute);
-    if (field === undefined || attributeType === undefined) continue;
-    fields[name] = {
-      attribute: JSON.parse(field.attribute) as string,
-      owns: fieldOwns(field),
-      field: fieldIdentity(field),
-      kind: stepKind(attributeType),
-      attributeType,
-    };
-  }
-  const roles: Record<string, StepRoleSpec> = {};
-  for (const [name, issued] of Object.entries(entry.definition.roles) as [string, object][]) {
-    const role = roleTokenStates.get(issued);
-    if (role !== undefined) roles[name] = { role: role.role };
-  }
   const members = {
     ...tokenMembers(token, MODEL_CODECS),
-    ...snapshotCodecs<Model>(entry.token.typeKey, false),
-    ...stepModelJson(token, entry.token.typeKey),
+    ...snapshotCodecs<Model>(spec.type, false),
+    ...stepModelJson(token, spec.type),
   };
-  return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, {
-    type: entry.token.typeKey,
-    key,
-    concrete,
-    fields,
-    roles,
-  }, members) as StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model>;
+  return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, spec, members) as
+    StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */

@@ -159,14 +159,14 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 204_112);
+        assert_eq!(RUNTIME_SOURCE.len(), 203_148);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "e55ea4dad7d5f0cb1a725d42f718e5c1882466629a0fd488b561e63ddef138b2"
+            "753c34a9e4b598363ed6b0be4c9582307c541f4e732bdeb3e3656cbd3d50d721"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "b46aaf57cb7447fc968b76e01ba1c7f6db227c14fd6d7889d4128a2f2136ff8c"
+            "9f2d78907f54d8209b86b78587b82309bb2f7a40d1ef858f839f67a8e54c4a4f"
         );
     }
 

@@ -654,6 +654,43 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             continue;
         }
         let mut key = String::from("null");
+        let model_id = canonical_text!(model.id());
+        let mut field_specs = String::new();
+        for (owns, token) in model.query_tokens().fields() {
+            let label = owns.attribute().label().as_str();
+            let attribute_id = TypeId::new(TypeKind::Attribute, label)?;
+            let Some(value_type) = projection
+                .models()
+                .get(&attribute_id)
+                .and_then(|attribute| attribute.declaration().value_type())
+            else {
+                continue;
+            };
+            let kind = if value_type == ValueTypeTag::Long {
+                "\"integer\"".to_owned()
+            } else {
+                canonical_text!(&value_type)
+            };
+            let label = canonical_text!(&label);
+            let field = format!("{{\"owner\":{model_id},\"attribute\":{label}}}");
+            let _ = writeln!(
+                field_specs,
+                "    {}: {{ attribute: {label}, owns: {}, field: {}, kind: {kind}, attributeType: {} }},",
+                token.target_name().as_str(),
+                identity_literal!(token.declaring_id()),
+                js_string(&field)?,
+                identity_literal!(&attribute_id),
+            );
+        }
+        let mut role_specs = String::new();
+        for token in model.query_tokens().roles().values() {
+            let _ = writeln!(
+                role_specs,
+                "    {}: {{ role: {} }},",
+                token.target_name().as_str(),
+                identity_literal!(token.role()),
+            );
+        }
         let _ = writeln!(output, "export interface {name}Fields {{");
         for (owns, token) in model.query_tokens().fields() {
             let ProjectedTypeRef::Model(attribute) = field_value(model, owns)? else {
@@ -705,7 +742,8 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
             .map_or_else(|| "never".to_owned(), |types| types.join(" | "));
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = {rows};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {key}, {concrete});\n"
+            "}}\nexport type {name} = {rows};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {{\n  type: {},\n  key: {key},\n  concrete: {concrete},\n  fields: {{\n{field_specs}  }},\n  roles: {{\n{role_specs}  }},\n}});\n",
+            js_string(&model_id)?,
         );
     }
     Ok(output)

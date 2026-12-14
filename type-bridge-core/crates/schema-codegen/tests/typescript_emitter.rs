@@ -125,7 +125,11 @@ fn emits_exact_deterministic_es_module_package() {
     assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
     let steps = String::from_utf8(first.get("src/steps.ts").unwrap().to_vec()).unwrap();
     assert!(steps.contains(
-        "export const Person: _Steps.Model<Person, PersonFields, \"identifier\", _Models.Person, true> & _ModelCodecs<typeof _Models.Person, Person> = __stepModel(_Models.Person, \"identifier\", true);"
+        "export const Person: _Steps.Model<Person, PersonFields, \"identifier\", _Models.Person, true> & _ModelCodecs<typeof _Models.Person, Person> = __stepModel(_Models.Person, {\n  type: \"{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"}\",\n  key: \"identifier\",\n  concrete: true,\n  fields: {\n"
+    ));
+    // The generator writes each field's step spec; no model token is read for it.
+    assert!(steps.contains(
+        "    identifier: { attribute: \"identifier\", owns: \"{\\\"attribute\\\":\\\"identifier\\\",\\\"owner\\\":{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"}}\", field: \"{\\\"owner\\\":{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"},\\\"attribute\\\":\\\"identifier\\\"}\", kind: \"string\", attributeType: \"{\\\"kind\\\":\\\"attribute\\\",\\\"label\\\":\\\"identifier\\\"}\" },"
     ));
     assert!(steps.contains(
         "readonly identifier: _Steps.Key<_Models.Identifier, _Models.IdentifierCreate>;"
