@@ -23,13 +23,6 @@ export const {
   ensureDatabase,
 } = packageFacade;
 
-// Staged and eager transactions left the public surface; the generated
-// package's live test still opens them through the built internal entry,
-// whose handle registries match the package's.
-export const { eagerTransaction, stagedTransaction } = requirePackage(
-  path.join(packageRoot, "dist/internal/index.js"),
-) as typeof import("../../../typescript/internal/index.js");
-
 /**
  * The purchase schema's generated package, its authority under `scope` and
  * `profile`: the race schema of the shared live fixtures, keyed by item-id

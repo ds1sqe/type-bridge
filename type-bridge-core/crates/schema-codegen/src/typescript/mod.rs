@@ -120,26 +120,26 @@ mod tests {
                 .unwrap();
             return;
         }
-        assert_eq!(RUNTIME_SOURCE.len(), 68_597);
+        assert_eq!(RUNTIME_SOURCE.len(), 68_565);
         assert_eq!(
             format!("{:x}", Sha256::digest(RUNTIME_SOURCE)),
-            "8d9d46ca07598797d97f7d8501a5737aaaa3f82e89763b1c061655f276b4db3a"
+            "edf88d5f2bbdd6785b39a12b04f23a45fccb594748697fc3d9914d3e2683b489"
         );
         assert_eq!(
             resource.content_fingerprint().digest().to_hex(),
-            "38f117184794cfb7ea0dfebe06281ba20724295585251a1a7586e3001e0a21ee"
+            "0e203bb4e728b92b3e36df11540feda9c21abbc61352685cb9705c7cacc16254"
         );
     }
 
     /// A native object refuses by throwing an `Error` whose message is the
-    /// core's error JSON; only a lowering wrapper (`coreCall`, the manager
+    /// core's error JSON; only a lowering wrapper (`coreCall`, the native
     /// wrapper, `explained`) turns it into a `TypeBridgeError`, so every
     /// method call on a native receiver runs inside one.
     #[test]
     fn native_calls_raise_type_bridge_errors() {
         // The native session, its bindings and query handles, and the module.
         const RECEIVERS: &[&str] = &["handle.", "binding.", "#session.", "native.", "#native."];
-        const WRAPPERS: &[&str] = &["coreCall(", "projectedManagerNativeCall(", "explained("];
+        const WRAPPERS: &[&str] = &["coreCall(", "nativeCall(", "explained("];
         let source = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
         // Whether `at` lies inside a wrapper's parentheses.
         let wrapped = |at: usize| {
@@ -223,7 +223,7 @@ mod tests {
         assert!(source.contains("DirectConnectionPolicy([REDACTED])"));
         assert!(source.contains("projection.connectDirect({"));
         // The base runtime imports the structured-error wrapper once.
-        assert_eq!(source.matches("  projectedManagerNativeCall,\n").count(), 1);
+        assert_eq!(source.matches("  nativeCall,\n").count(), 1);
         assert!(source.contains("function canonicalOrderedTemporalIso(iso: string): string"));
         assert!(source.contains("function lowerProjectedValue(value: unknown): ProjectedWire"));
         assert!(source.contains("JSON.stringify(lowerProjectedValue(result))"));

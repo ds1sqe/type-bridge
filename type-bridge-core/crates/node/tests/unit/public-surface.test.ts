@@ -33,7 +33,7 @@ test("public modules and the step and connection natives raise coded errors", as
   const fs = await import("node:fs");
   const path = await import("node:path");
   // A refusal is a TypeBridgeError with a table code, or a TypeError for an
-  // ill-typed argument; internal modules serve the 2.x producers only.
+  // ill-typed argument; the internal entry serves generated packages only.
   const builtin = /new (Error|RangeError|SyntaxError|ReferenceError|EvalError|URIError)\(/;
   const typescript = path.join(process.cwd(), "typescript");
   for (const name of fs.readdirSync(typescript).filter((file) => file.endsWith(".ts"))) {

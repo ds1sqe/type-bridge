@@ -8,18 +8,7 @@ import type {
 } from "../index.js";
 import { ownedByteSnapshot } from "../owned-bytes.js";
 import type { NativePlanAuthority } from "./plan-internals.js";
-import type {
-  NativeProjectedFacadeProof,
-  NativeProjectedManager,
-  NativeProjectedValueEnvelope,
-  NativeProjectionHandle,
-  NativeAuthoredPlanResult,
-  RuntimeProjectionInstall,
-} from "./projection.js";
-
-type NativeProjectedBatchAuthority = Parameters<
-  NonNullable<RuntimeProjectionInstall["projectedBatchMaterializer"]>
->[3];
+import type { NativeProjectionHandle } from "./projection.js";
 
 type NativeMatchComparison =
   | "equal"
@@ -434,7 +423,6 @@ interface NativePendingRemoteModelQuery {
 
 export interface NativePendingPlanAnswer {
   getQueryResult(): NativeValidatedMatchResultHandle;
-  getProjection(): NativeAuthoredPlanResult | null;
   getJson(): string;
 }
 
@@ -849,15 +837,6 @@ interface NativeRuntimeProjectionHandle {
     answerLimits?: NativeQueryExecutionResources,
     cancellation?: NativeQueryCancellation,
   ): NativeDatabase;
-  managerForProxy(typeKey: string, connection: NativeProxyConnection): NativeProjectedManager;
-  managerForDatabase(typeKey: string, database: NativeDatabase): NativeProjectedManager;
-  managerForTransaction(typeKey: string, transaction: NativeTransactionContext): NativeProjectedManager;
-  matchSessionWithResources(
-    resources: NativeQueryExecutionResources,
-    cancellation: NativeQueryCancellation,
-    queryLimits?: NativeQueryLimits | null,
-  ): NativeMatchSessionHandle;
-  matchModelType(typeKey: string): string;
   validateAttributeValueJson(typeKey: string, valueJson: string, owns?: string | null, check?: "domain" | "attribute" | "field"): string;
   validateHydratedAttributeValueJson(typeKey: string, valueJson: string): void;
   validateFieldValueJson(typeKey: string, fieldName: string, valueJson: string): void;
@@ -873,7 +852,6 @@ interface NativeRuntimeProjectionHandle {
   decodeSnapshotJson(typeKey: string, bytes: Uint8Array): string;
   createFromJson(typeKey: string, json: string): string;
   snapshotToJson(typeKey: string, valueJson: string): string;
-  detachedSnapshotProof(): NativeProjectedFacadeProof;
   encodeStructJson(typeKey: string, valueJson: string): Uint8Array;
   decodeStructJson(typeKey: string, bytes: Uint8Array): string;
   encodeArchive(records: readonly Uint8Array[]): Uint8Array;
@@ -922,36 +900,15 @@ interface NativeRuntimeProjectionHandle {
   ): string;
   validateThingJson(typeKey: string, valueJson: string): void;
   rejectGeneratedTokenPackageMismatch(pathJson: string): void;
-  revalidateMatchDiagnostic(diagnostic: string): string;
-  materializeMatchThingJson(thing: NativeValidatedThingHandle): string;
-  materializePlanDocuments(plan: NativePlan, answerJson: string, declaredId: string): unknown[];
-  materializeMatchThingProjected(
-    thing: NativeValidatedThingHandle,
-  ): NativeProjectedValueEnvelope;
 }
 
 interface NativeRuntimeProjectionModule {
-  projectedBatchDeleted(authority: NativeProjectedBatchAuthority, ordinal: number, roleName?: string, playerIndex?: number): boolean;
-  installPlanRuntimeProjection(
-    projectionJson: string,
-    semanticFingerprintJson: string,
-    projectionFingerprintJson: string,
-    registrationsJson: string,
-    schemaAuthorityJson: string,
-    projectedBatchMaterializer: NonNullable<ConstructorParameters<NativeRuntimeProjectionModule["NodeRuntimeProjection"]>[5]>,
-  ): NativeRuntimeProjectionHandle;
   NodeRuntimeProjection: new (
     projectionJson: string,
     semanticFingerprintJson: string,
     projectionFingerprintJson: string,
     registrationsJson: string,
     schemaAuthorityJson?: string,
-    projectedBatchMaterializer?: (
-      typeKey: string,
-      ordinal: number,
-      json: string,
-      authority: NativeProjectedBatchAuthority,
-    ) => object,
   ) => NativeRuntimeProjectionHandle;
 }
 

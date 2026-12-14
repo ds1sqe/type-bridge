@@ -34,8 +34,8 @@ for (const name of retainedFunctions) {
 for (const name of ["double", "long", "longFromNumberUnsafe"]) {
   assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
 }
-// 3.0 plans are step values; recording, staged transactions and their
-// literals stay behind the non-public internal entry.
+// 3.0 plans are step values; the 2.x recording, staged transactions and
+// their literals are gone.
 for (const name of [
   "Condition", "Expr", "Handle", "Matched", "Pending", "Plan", "PlanBuilder", "PlanCondition",
   "PlanExpr", "PlanInput", "PlanRecording", "PlanTemplate", "PlanValue", "StagedTransaction",
@@ -232,30 +232,25 @@ for (const name of ["explainer", "rows", "transaction"]) {
   );
 }
 const internal = require("@type-bridge/node/internal");
-assert.equal(internal.ProxyConnection, runtimeProjection.ProxyConnection);
-// Query execution enters through one connection-bound executor per kind.
-for (const name of ["direct", "remote"]) {
-  assert.equal(
-    typeof internal.InstalledRuntimeProjection.prototype[name],
-    "function",
-    `InstalledRuntimeProjection.${name} must exist`,
-  );
-}
-for (const name of [
-  "executeCount",
-  "executeExists",
-  "executePage",
-  "executeReduce",
-  "executeReduceByField",
-  "executeReduceByFields",
-  "executeRows",
-]) {
+// The internal entry serves generated packages only: no query executors,
+// managers, sessions, plan recording or staged transactions.
+for (const name of ["direct", "remote", "staged", "manager", "matchSession", "executeRows"]) {
   assert.equal(
     Object.hasOwn(internal.InstalledRuntimeProjection.prototype, name),
     false,
-    `InstalledRuntimeProjection.${name} must be absent; use direct(connection)`,
+    `InstalledRuntimeProjection.${name} was removed`,
   );
 }
+assert.deepEqual(Object.keys(internal).sort(), [
+  "InstalledRuntimeProjection",
+  "bindStepPackage",
+  "defineModel",
+  "installGeneratedSchemaAuthority",
+  "installRuntimeProjection",
+  "nativeCall",
+  "stepFunction",
+  "tableError",
+]);
 
 const packed = JSON.parse(execSync("npm pack --dry-run --json", { encoding: "utf8" }));
 const packInfo = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];

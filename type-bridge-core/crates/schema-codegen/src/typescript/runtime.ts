@@ -2,7 +2,7 @@ import {
   type StepAttributeDomain,
   installGeneratedSchemaAuthority,
   installRuntimeProjection,
-  projectedManagerNativeCall,
+  nativeCall,
   tableError,
   type InstalledRuntimeProjection,
   type CanonicalCodecOptions,
@@ -754,7 +754,7 @@ function defineBaseModel<
 
 /** Run a native composition call; a core refusal surfaces as `TypeBridgeError`. */
 function coreCall<Result>(operation: () => Result): Result {
-  return projectedManagerNativeCall(operation);
+  return nativeCall(operation);
 }
 
 // The core decides the cardinality rule; a refusal is its structured error.

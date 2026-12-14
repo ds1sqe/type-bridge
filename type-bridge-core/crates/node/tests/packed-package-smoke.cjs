@@ -87,7 +87,7 @@ function verifyInstalledPackage(installedRoot) {
     assert.equal(typeof typeBridge[name], "function", `${name} must be public`);
   }
   const internal = requirePackage("@type-bridge/node/internal");
-  for (const name of ["installRuntimeProjection", "installGeneratedSchemaAuthority", "defineModel", "PlanBuilder"]) {
+  for (const name of ["installRuntimeProjection", "installGeneratedSchemaAuthority", "defineModel", "bindStepPackage", "stepFunction"]) {
     assert.equal(typeof internal[name], "function", `${name} must serve generated packages`);
   }
 

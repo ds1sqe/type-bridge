@@ -15,7 +15,6 @@ import type { Iid as IidValue, Staged, Tx, TypeBridgeError } from "../../typescr
 import {
   connectIntegration,
   defineSchema,
-  eagerTransaction,
   INTG_DATABASE,
   TYPEDB_ADDRESS,
   TYPEDB_HTTP_PORT,

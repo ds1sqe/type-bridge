@@ -4,7 +4,6 @@ import type {
   Database,
   MigrationTransaction,
 } from "../index.js";
-import type { TransactionContext } from "./eager.js";
 import type { QueryCancellation } from "../runtime-projection.js";
 
 const databaseHandles = new WeakMap<object, NativeDatabase>();
@@ -13,7 +12,7 @@ const transactionHandles = new WeakMap<object, NativeTransactionContext>();
 /** @internal Reject structurally forged execution connections. */
 export function isRegisteredConnection(
   connection: unknown,
-): connection is Database | TransactionContext | MigrationTransaction {
+): connection is Database | MigrationTransaction {
   if (
     connection === null ||
     (typeof connection !== "object" && typeof connection !== "function")
@@ -33,7 +32,7 @@ export function registerDatabaseHandle(
 
 /** @internal Retain an opaque borrowed transaction handle. */
 export function registerTransactionHandle(
-  transaction: TransactionContext | MigrationTransaction,
+  transaction: MigrationTransaction,
   native: NativeTransactionContext,
 ): void {
   transactionHandles.set(transaction, native);
@@ -41,14 +40,14 @@ export function registerTransactionHandle(
 
 /** @internal Resolve database ownership for generated execution. */
 export function rustDatabaseHandle(
-  connection: Database | TransactionContext | MigrationTransaction,
+  connection: Database | MigrationTransaction,
 ): NativeDatabase | undefined {
   return databaseHandles.get(connection);
 }
 
 /** @internal Resolve borrowed transaction ownership for generated execution. */
 export function rustTransactionHandle(
-  connection: Database | TransactionContext | MigrationTransaction,
+  connection: Database | MigrationTransaction,
 ): NativeTransactionContext | undefined {
   return transactionHandles.get(connection);
 }
