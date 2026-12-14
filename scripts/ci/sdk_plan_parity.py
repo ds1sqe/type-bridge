@@ -456,8 +456,9 @@ def witness_calls(
         or value["suite"] != suite
         or value["binding"] != binding
         or value["semantic_profile"] != profile
+        # A binding no coverage entry names records no call; coverage then
+        # requires its witness to be empty.
         or type(value["calls"]) is not dict
-        or not value["calls"]
         or not all(type(name) is str and CALL.fullmatch(name) for name in value["calls"])
         or not all(type(call) is dict for call in value["calls"].values())
     ):

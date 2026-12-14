@@ -572,3 +572,27 @@ def test_binding_scoped_twins_keep_shared_manager_calls_required_in_every_sdk(
     coverage_path.write_text(json.dumps(coverage))
     with pytest.raises(parity.ContractError, match="plan_coverage_inventory"):
         parity.compare_twins(suite, profile, paths, root=tmp_path)
+
+
+def test_a_binding_no_coverage_names_witnesses_no_call() -> None:
+    # C copies the models journey and names no plan twin until its lanes
+    # move to steps; its witness is empty, and an empty witness elsewhere
+    # still fails the coverage check.
+    profile = "typedb-3.13.6/v1"
+    coverage = json.loads(
+        (ROOT / "tests/contracts/sdk_conformance/models/plans/coverage.json").read_text()
+    )["observations"]
+    assert all(
+        "c" not in entry.get("bindings", ["c"])
+        for entry in coverage.values()
+        if entry["kind"] == "native"
+    )
+    witness = {
+        "format": parity.FORMAT,
+        "suite": "models",
+        "binding": "c",
+        "semantic_profile": profile,
+        "records": {},
+        "calls": {},
+    }
+    assert parity.witness_calls(witness, "models", profile, "c") == {}

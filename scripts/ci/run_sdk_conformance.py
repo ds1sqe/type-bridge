@@ -469,7 +469,7 @@ def model_live(directory: Path, environment: dict[str, str]) -> None:
     plans.mkdir()
 
     def capture(binding: str) -> dict[str, str]:
-        return plan_capture_environment(plans, binding) | {"RUST_LOG": "type_bridge.plan=debug"}
+        return plan_capture_environment(plans, binding)
 
     python_env = (
         environment

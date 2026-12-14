@@ -1283,7 +1283,9 @@ async function sdkModelsEmptyOrderedPlans({ Person, NetworkLink }: any, db: Mode
   assert.equal(await traced("entity_count", () => db.read<bigint>(Person.all().count())), 1n);
   await traced("entity_update", () => db.write(person.set({ score: 30n })));
   assert.deepEqual((await traced("entity_read", () => db.read<Row>(person.one()))).aliases, []);
-  const linkRow = { identifier: "data-link-forward", origin: Person.get("data-ada"), destination: Person.get("data-ada") };
+  // One holder plays both roles, as Rust spells it, so the twins agree.
+  const holder = Person.get("data-ada");
+  const linkRow = { identifier: "data-link-forward", origin: holder, destination: holder };
   const [link] = await traced("role_insert", () => db.write<Row[]>(NetworkLink.insert(linkRow)));
   modelPlanIdentity("link-forward", link.iid);
   const linked = NetworkLink.where(NetworkLink.iid.eq(link.iid));
@@ -1295,7 +1297,7 @@ async function sdkModelsEmptyOrderedPlans({ Person, NetworkLink }: any, db: Mode
   // Steps refuse a non-empty ordered list or role.
   for (const refused of [
     () => db.write(Person.insert({ ...sdkModelsPersonFields("data-ordered"), aliases: ["unsupported"] })),
-    () => db.write(NetworkLink.insert({ ...linkRow, identifier: "data-link-ordered", participant: Person.get("data-ada") })),
+    () => db.write(NetworkLink.insert({ ...linkRow, identifier: "data-link-ordered", participant: holder })),
   ]) {
     const cause = await traced("refused_nonempty", () => sdkModelsCause(refused()));
     assert.deepEqual(cause, { category: "unsupported_capability", code: "query_plan_ordered_collection_unsupported" });
