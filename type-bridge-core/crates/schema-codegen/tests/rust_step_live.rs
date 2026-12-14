@@ -546,6 +546,9 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     assert_eq!(column.iter().map(|(e,)| e.as_deref().map(bits_of)).collect::<Vec<_>>(), [Some(bits_of(&coke))]);
     let groups = db.read(Item::all().group_by(Item::EMBEDDING).reduce((count(),))).await?;
     assert_eq!(groups.iter().map(|(e, (n,))| (bits_of(e), *n)).collect::<Vec<_>>(), [(bits_of(&coke), 2)]);
+    // TypeDB orders no vector (QUA20): the sort is refused before sending.
+    let unordered = db.read(Item::all().sort(Item::EMBEDDING)).await.expect_err("no vector order");
+    assert_eq!(unordered.code().as_str(), "query_plan_sort_unordered_value", "{unordered}");
 
     // TypeDB takes no vector in a `let`: the value is written as it is.
     let drink = vec![0.0_f32, 1.0, 0.0, 0.0];
@@ -721,8 +724,8 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
 /// The shop's Coke carries an embedding (TypeDB 3.16): written by an
 /// insert, read back with the same float32 bits as a model field, a value
 /// column and a group key, found by equality, replaced by `set` and
-/// cleared by `set(None)`, on both routes. A length-3 embedding is refused
-/// before anything is sent.
+/// cleared by `set(None)`, on both routes. A length-3 embedding and a sort
+/// by the embedding are refused before anything is sent.
 #[test]
 #[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
 fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {

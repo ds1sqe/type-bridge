@@ -2198,14 +2198,18 @@ fn validate_read_tail(
     let (mandatory, optional) =
         validate_read_stages(read_tail, mandatory, optional, binding_count, limits)?;
     for stage in read_tail {
+        // TypeDB orders no vector (QUA20).
         if let ReadStage::Sort { terms } = stage
-            && terms
-                .iter()
-                .any(|term| scalar_types.get(&term.binding()) == Some(&ValueTypeTag::Duration))
+            && terms.iter().any(|term| {
+                matches!(
+                    scalar_types.get(&term.binding()),
+                    Some(ValueTypeTag::Duration | ValueTypeTag::Vector { .. })
+                )
+            })
         {
             return Err(invalid(
                 ErrorCode::QUERY_PLAN_SORT_UNORDERED_VALUE,
-                "sort requires an ordered value type; durations have no total order",
+                ErrorCode::QUERY_PLAN_SORT_UNORDERED_VALUE.message(),
             ));
         }
     }
@@ -2237,15 +2241,15 @@ fn validate_comparisons(
             scalar_types.insert(binding, domain);
         }
     }
-    let duration = |operand: &QueryOperand| match operand {
-        QueryOperand::Literal { value } => value.value_type() == ValueTypeTag::Duration,
-        QueryOperand::Binding { binding } => {
-            scalar_types.get(binding) == Some(&ValueTypeTag::Duration)
-        }
+    let domain = |operand: &QueryOperand| match operand {
+        QueryOperand::Literal { value } => Some(value.value_type()),
+        QueryOperand::Binding { binding } => scalar_types.get(binding).copied(),
         QueryOperand::Input { column } => inputs
             .get(usize::from(column.get()))
-            .is_some_and(|input| input.value_type() == ValueTypeTag::Duration),
+            .map(InputColumn::value_type),
     };
+    let duration = |operand| domain(operand) == Some(ValueTypeTag::Duration);
+    let vector = |operand| matches!(domain(operand), Some(ValueTypeTag::Vector { .. }));
     for pattern in patterns {
         if let QueryPattern::Value {
             left: QueryOperand::Binding { binding: left },
@@ -2321,6 +2325,24 @@ fn validate_comparisons(
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_DURATION_RANGE,
                     "durations are not totally ordered; compare a derived numeric value or use equality",
+                ));
+            }
+            // TypeDB answers no row to a vector range comparison.
+            QueryPattern::Value {
+                comparator,
+                left,
+                right,
+            } if matches!(
+                comparator,
+                ValueComparator::Less
+                    | ValueComparator::LessOrEqual
+                    | ValueComparator::Greater
+                    | ValueComparator::GreaterOrEqual
+            ) && (vector(left) || vector(right)) =>
+            {
+                return Err(invalid(
+                    ErrorCode::QUERY_PLAN_VECTOR_RANGE,
+                    ErrorCode::QUERY_PLAN_VECTOR_RANGE.message(),
                 ));
             }
             QueryPattern::Or { branches } => {

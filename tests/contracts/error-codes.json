@@ -8213,7 +8213,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_sort_unordered_value",
-      "message": "sort requires an ordered value type; durations have no total order"
+      "message": "sort requires an ordered value type; durations have no total order and vectors no order"
     },
     {
       "category": "resource_limit",
@@ -8379,6 +8379,11 @@
       "category": "invalid_plan",
       "code": "query_plan_value_type_mismatch",
       "message": "comparison operands belong to incompatible scalar domains"
+    },
+    {
+      "category": "invalid_plan",
+      "code": "query_plan_vector_range",
+      "message": "vectors have no order; compare a vector by equality"
     },
     {
       "category": "invalid_plan",

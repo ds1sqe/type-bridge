@@ -27,6 +27,24 @@ fn owns(owner: TypeId, attribute: &str) -> OwnsFactId {
 fn attribute(name: &str) -> AttributeId {
     AttributeId::new(name).unwrap()
 }
+/// The accounts with the shop's two-element embedding, a TypeDB 3.16
+/// vector.
+fn schema_with_vector() -> type_bridge_contract::schema::DeclaredSchema {
+    use type_bridge_contract::schema::{OwnsFact, SchemaFact, TypeFact, ValueFact, ValueFactId};
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Type(
+        TypeFact::new(TypeId::new(TypeKind::Attribute, "embedding").unwrap()).unwrap(),
+    ));
+    facts.push(SchemaFact::Value(ValueFact::new(
+        ValueFactId::new(attribute("embedding")),
+        ValueTypeTag::Vector { length: 2 },
+    )));
+    facts.push(SchemaFact::Owns(OwnsFact::new(owns(
+        entity("account"),
+        "embedding",
+    ))));
+    declare(facts)
+}
 fn binding_operand(n: u16) -> QueryOperand {
     QueryOperand::Binding { binding: id(n) }
 }
@@ -1037,6 +1055,77 @@ fn builder_refuses_typedb_3_14_query_rules_on_every_profile() {
         error
             .message()
             .contains("compare a derived numeric value or use equality")
+    );
+}
+
+/// The shop's embedding is a vector, which TypeDB neither orders (QUA20),
+/// nor reduces except by count (QUA15), nor evaluates in a `let` (CEX21),
+/// and which it answers no row in a range comparison. Each is refused
+/// before anything is sent; equality and a group by the vector stay.
+#[test]
+fn a_vector_is_refused_a_sort_qua20_a_reducer_qua15_a_let_cex21_and_a_range() {
+    use type_bridge_contract::migration_assertion::BindingId;
+    use type_bridge_contract::query_plan::{OrderDirection, OrderTerm, Reducer};
+    use type_bridge_contract::value::CanonicalVector;
+    let coke = || QueryOperand::Literal {
+        value: CanonicalValue::Vector(CanonicalVector::new([0.9, 0.1]).unwrap()),
+    };
+    // The accounts' embeddings, shaped by `shape`, which names the columns.
+    let built = |shape: &dyn Fn(&mut PlanBuilder, BindingId) -> Vec<BindingId>| {
+        let mut plan = PlanBuilder::new();
+        let account = plan.exact(entity("account"));
+        let embedding = plan.field(account, attribute("embedding"));
+        let columns = shape(&mut plan, embedding);
+        plan.returning(columns);
+        plan.build(&schema_with_vector(), semantics())
+            .map(|_| ())
+            .map_err(|error| error.code().as_str().to_owned())
+    };
+    let refused = |code: &str| Err(code.to_owned());
+
+    assert_eq!(
+        built(&|plan, embedding| {
+            plan.sort(vec![OrderTerm::new(embedding, OrderDirection::Ascending)]);
+            vec![embedding]
+        }),
+        refused("query_plan_sort_unordered_value")
+    );
+    let reduced =
+        |reducer| built(&|plan, embedding| plan.reduce(vec![], &[(reducer, Some(embedding))]));
+    for reducer in [
+        Reducer::Sum,
+        Reducer::Mean,
+        Reducer::Median,
+        Reducer::Std,
+        Reducer::Min,
+        Reducer::Max,
+    ] {
+        assert_eq!(reduced(reducer), refused("query_plan_reduce_input_type"));
+    }
+    assert_eq!(reduced(Reducer::Count), Ok(()));
+    assert_eq!(
+        built(&|plan, _| vec![plan.let_("drink", Expr::Operand(coke()))]),
+        refused("query_plan_expression_type")
+    );
+    let compared = |comparator| {
+        built(&|plan, embedding| {
+            plan.compare(binding_operand(embedding.get()), comparator, coke());
+            vec![embedding]
+        })
+    };
+    assert_eq!(
+        compared(ValueComparator::Greater),
+        refused("query_plan_vector_range")
+    );
+
+    assert_eq!(compared(ValueComparator::Equal), Ok(()));
+    assert_eq!(
+        built(&|plan, embedding| {
+            let mut columns = vec![embedding];
+            columns.extend(plan.reduce(vec![embedding], &[(Reducer::Count, None)]));
+            columns
+        }),
+        Ok(())
     );
 }
 

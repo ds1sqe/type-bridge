@@ -107,7 +107,21 @@ impl Expr {
             ));
         }
         match self {
-            Self::Operand(operand) => operand_type(operand, bindings, inputs),
+            Self::Operand(operand) => {
+                let domain = operand_type(operand, bindings, inputs)?;
+                // TypeDB evaluates no vector constant (CEX21) or vector
+                // variable (INF6) in an expression. An input reaches TypeDB
+                // through `given`, not as an expression.
+                if matches!(domain, ValueTypeTag::Vector { .. })
+                    && !matches!(operand, QueryOperand::Input { .. })
+                {
+                    return Err(invalid(
+                        ErrorCode::QUERY_PLAN_EXPRESSION_TYPE,
+                        "TypeDB evaluates no vector in an expression",
+                    ));
+                }
+                Ok(domain)
+            }
             Self::Iid { binding } => {
                 if things.contains(binding) {
                     Ok(ValueTypeTag::String)

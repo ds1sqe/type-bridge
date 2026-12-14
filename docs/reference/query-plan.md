@@ -496,8 +496,8 @@ each reducer takes the input value types TypeDB takes:
 | `mean`, `median` | integer, double, decimal | in every reduce | double; decimal for a decimal input |
 | `std` | integer, double, decimal | in every reduce | double |
 
-Any other input, a boolean or a duration among them, fails with
-`query_plan_reduce_input_type` (TypeDB's `QUA15`).
+Only `count` takes a boolean, a duration or a vector. A reducer given an
+unsupported input fails with `query_plan_reduce_input_type` (TypeDB's `QUA15`).
 
 A sort may name an output that may be absent. A write may read one only in
 an optional item. A sort term on a duration binding fails
@@ -506,6 +506,13 @@ duration operand with `less`, `less_or_equal`, `greater` or
 `greater_or_equal` fails with `query_plan_duration_range` before execution on every profile.
 TypeDB 3.14.0 accepted a raw duration range but returned no match for
 `P2D > P1D`. Compare a derived numeric value or use duration equality.
+
+A vector (TypeDB 3.16) has no order. A sort term on one fails with
+`query_plan_sort_unordered_value` (TypeDB `QUA20`). A range comparison with
+a vector operand fails with `query_plan_vector_range` (TypeDB answers no row).
+A `let` rejects vector constants and vector bindings with
+`query_plan_expression_type` (TypeDB `CEX21` and `INF6`). You can still
+compare vectors for equality and group by a vector.
 
 Rows output is `{"kind":"rows","columns":[B,...]}`. Documents output is
 `{"kind":"documents","fields":[{"key":"item","source":{"kind":"binding","binding":0}}]}`.

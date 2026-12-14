@@ -1869,7 +1869,7 @@ codes! {
     QUERY_PLAN_ROLE_PLAYER_LIMIT = "query_plan_role_player_limit", ResourceLimit, "links pattern has no players or exceeds the term ceiling";
     QUERY_PLAN_ROWS_DOCUMENT_OUTPUT = "query_plan_rows_document_output", InvalidPlan, "row operations require row output; use a native fetch stage for documents";
     QUERY_PLAN_SORT_TERM_LIMIT = "query_plan_sort_term_limit", ResourceLimit, "sort has no terms or exceeds the term ceiling";
-    QUERY_PLAN_SORT_UNORDERED_VALUE = "query_plan_sort_unordered_value", InvalidPlan, "sort requires an ordered value type; durations have no total order";
+    QUERY_PLAN_SORT_UNORDERED_VALUE = "query_plan_sort_unordered_value", InvalidPlan, "sort requires an ordered value type; durations have no total order and vectors no order";
     QUERY_PLAN_STAGE_LIMIT = "query_plan_stage_limit", ResourceLimit, "plan stages exceed the structural ceiling";
     QUERY_PLAN_STAGE_SET_NOT_CANONICAL = "query_plan_stage_set_not_canonical", InvalidPlan, "stage binding sets must be strictly ascending";
     // Several sites use this code with different texts.
@@ -1907,6 +1907,7 @@ codes! {
     QUERY_PLAN_UNKNOWN_TYPE = "query_plan_unknown_type", InvalidPlan, "plan references an undeclared schema type";
     QUERY_PLAN_UPDATE_CARDINALITY = "query_plan_update_cardinality", InvalidPlan, "update requires a single-valued ownership; clear and attach collection values instead";
     QUERY_PLAN_VALUE_TYPE_MISMATCH = "query_plan_value_type_mismatch", InvalidPlan, "comparison operands belong to incompatible scalar domains";
+    QUERY_PLAN_VECTOR_RANGE = "query_plan_vector_range", InvalidPlan, "vectors have no order; compare a vector by equality";
     QUERY_PLAN_WIRE_MISMATCH = "query_plan_wire_mismatch", InvalidPlan, "staged reconstruction changes canonical bytes";
     QUERY_PLAN_WRITE_BINDING_NOT_FRESH = "query_plan_write_binding_not_fresh", InvalidPlan, "insert and put assign fresh declared bindings";
     QUERY_PLAN_WRITE_EMPTY = "query_plan_write_empty", InvalidPlan, "a write stage requires at least one term";
