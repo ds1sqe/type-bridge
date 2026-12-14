@@ -1576,81 +1576,90 @@
       "path": "/read",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node step reads expose no borrowed handle for reuse, sibling filters or close. Node rejects staging after the read block with transaction_closed."
+      "reason": "Python, Node and Rust step reads expose no borrowed handle with a state, sibling filters or an idempotent close. Node rejects staging after the read block with transaction_closed. Rust's read transaction stays usable after it commits but refuses a second close with transaction_closed."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/commit_visibility/after_commit/state",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node step write blocks commit on normal exit and expose no transaction state."
+      "reason": "Python and Node step write blocks commit on normal exit, and Rust's step transaction commits on request. None exposes a transaction state."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/rollback_visibility/before_rollback/same_transaction_visible",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "A discarded step block sends nothing. Python raises staged_not_committed on the staged read. Node returns no results and the staged token has no result accessor."
+      "reason": "A discarded step block or a rolled-back Rust transaction sends nothing. Python raises staged_not_committed and Rust transaction_rolled_back on the staged read. Node returns no results and the staged token has no result accessor."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/rollback_visibility/after_rollback/state",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "An exception discards a Python or Node step block. Neither exposes a rolled-back transaction state."
+      "reason": "An exception discards a Python or Node step block, and Rust's rollback discards the staged statements. None exposes a rolled-back transaction state."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/poison",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node reject the write with provider_operation_failed and persist no later insert. Python raises staged_not_committed on the later result. Node exposes no result accessor. Neither exposes a rollback-only state or a separate commit rejection."
+      "reason": "Python, Node and Rust reject the write with provider_operation_failed and persist no later insert. Python raises staged_not_committed on the later result and Rust the commit's provider_operation_failed. Node exposes no result accessor. None exposes a rollback-only state or a separate commit rejection."
     },
     {
       "observation_ref": "borrowed_transaction_lifecycle",
       "path": "/post_rollback",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node expose no rolled-back handle to commit, roll back again or close. Node rejects further staging with transaction_closed."
+      "reason": "Python and Node expose no rolled-back handle to commit, roll back again or close. Node rejects further staging with transaction_closed. Rust's rollback keeps the transaction usable, so a later statement commits, and it exposes no rolled-back state."
     },
     {
       "observation_ref": "data_resource_lifecycle",
       "path": "",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "The resource lifecycle describes closable handles. Python and Node step statements expose no close operation."
+      "reason": "The resource lifecycle describes closable handles. Python, Node and Rust step statements expose no close operation. Rust's step transaction refuses a second close with transaction_closed."
     },
     {
       "observation_ref": "unkeyed_entity_iid_lifecycle",
       "path": "/surface",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node expose Counter.put without a key, as TypeDB allows, so put_present is true."
+      "reason": "Python, Node and Rust expose Counter.put without a key, as TypeDB allows, so put_present is true."
     },
     {
       "observation_ref": "unkeyed_relation_iid_lifecycle",
       "path": "/surface",
       "bindings": [
         "python",
-        "node"
+        "node",
+        "rust"
       ],
-      "reason": "Python and Node expose Membership.put without a key, as TypeDB allows, so put_present is true."
+      "reason": "Python, Node and Rust expose Membership.put without a key, as TypeDB allows, so put_present is true."
     }
   ]
 }

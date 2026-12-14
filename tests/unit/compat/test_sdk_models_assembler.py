@@ -54,7 +54,10 @@ def _inputs(binding: str = "rust"):
                 "observation_ref": observation_ref,
                 "proof_kind": proof_kind,
                 "outcome": "passed",
-                "observation": contracts.observations[observation_ref],
+                # A producer reports the journey less its binding's gaps.
+                "observation": assembler.conformance._less_gaps(
+                    contracts, observation_ref, contracts.observations[observation_ref], binding
+                ),
             }
             for observation_ref, proof_kind in live_lanes
         ],
