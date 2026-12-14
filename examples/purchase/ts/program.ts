@@ -15,7 +15,7 @@ import { Matched, Plan, proxyTransaction, stagedTransaction } from "@type-bridge
 import type { Failure, PlanAuthority } from "@type-bridge/node";
 import type { Pending, PlanAnswer, StagedTransaction } from "@type-bridge/node/internal";
 import { ProxyConnection } from "@type-bridge/node";
-import { Account, Doctor, Item, Purchase, schemaAuthority } from "./legacy.js";
+import { Account, Doctor, Item, Purchase, plan, schemaAuthority } from "./index.js";
 
 // The generated package carries no Node typings; this is all the program uses.
 declare const process: {
@@ -62,15 +62,18 @@ function seed(authority: PlanAuthority): Built {
 }
 
 // --8<-- [start:purchase]
-/** The one-query purchase: take one item and its price, record the order. */
-function purchase(_authority: PlanAuthority): Built {
-  return Plan.build(() => {
-    const item = Item.match({ itemId: "I1" }).where(Item.stock.gt(0n));
-    const buyer = Account.match({ accountId: "A1" }).where(item.price.le(Account.balance));
-    item.set({ stock: item.stock.sub(1n) });
-    buyer.set({ balance: buyer.balance.sub(item.price) });
-    Purchase.insert({ orderId: "O1", buyer, item });
-  });
+/** The purchase as one statement: take one item at its price, record the order. */
+function purchase() {
+  const item = Item.where(Item.itemId.eq("I1")).where(Item.stock.gt(0n));
+  const buyer = Account.where(Account.accountId.eq("A1")).where(Account.balance.ge(item.price));
+  // The buyer is matched first, so its match holds both checks; an empty
+  // match writes nothing and counts 0.
+  return plan(
+    buyer,
+    item.set({ stock: item.stock.sub(1n) }),
+    buyer.set({ balance: buyer.balance.sub(item.price) }),
+    Purchase.insert({ orderId: "O1", buyer, item }),
+  ).count();
 }
 // --8<-- [end:purchase]
 

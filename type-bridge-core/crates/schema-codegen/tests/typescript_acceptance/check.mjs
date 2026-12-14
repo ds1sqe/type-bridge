@@ -1,14 +1,3 @@
-  // No 2.x surface is generated: managers, batch updates, the query session.
-  for (const legacyName of ["ProjectedBatchUpdate", "OrderedProjectedModelManager", "OrderedModelToken", "QuerySession", "updateMany(", "deleteMany("]) {
-    if (runtimeDts.includes(legacyName)) {
-      throw new Error(`${kind} runtime declaration keeps ${legacyName}`);
-    }
-  }
-  if (!modelsDts.includes("ModelToken<")) {
-    throw new Error(`${kind} model declarations lose the model token type`);
-  }
-}
-
 import { checkPublicTypes } from "./public-types.mjs";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -88,10 +77,7 @@ function checkGuideExamples() {
   const entity = 'import { Person } from "./doc-entities/dist/index.js";';
   const preludes = {
     attributes: db,
-    concurrency: `import { Account, Item, Purchase } from "./doc-purchase/dist/legacy.js";
-      import { Plan, type PlanAnswer, type Matched } from "@type-bridge/node/internal";
-      import type { PlanAuthority } from "@type-bridge/node";
-      type Built = Plan<PlanAnswer | Matched>;`,
+    concurrency: 'import { Account, Item, Purchase, plan } from "./doc-purchase/dist/index.js";',
     debugging: [db, entity, purchase].join("\n"),
     entities: [db, entity].join("\n"),
     generator: db,
@@ -298,18 +284,14 @@ for (const [kind, runtimeDts, modelsDts] of [
   ["unordered", unorderedRuntimeDts, unorderedModelsDts],
   ["ordered", orderedRuntimeDts, orderedModelsDts],
 ]) {
-  for (const nativeName of ["ProjectedBatchUpdate", "OrderedProjectedModelManager", "OrderedModelToken"]) {
-    if (!runtimeDts.includes(nativeName)) {
-      throw new Error(`${kind} runtime declaration omits ${nativeName}`);
+  // No 2.x surface is generated: managers, batch updates, the query session.
+  for (const legacyName of ["ProjectedBatchUpdate", "OrderedProjectedModelManager", "OrderedModelToken", "QuerySession", "updateMany(", "deleteMany("]) {
+    if (runtimeDts.includes(legacyName)) {
+      throw new Error(`${kind} runtime declaration keeps ${legacyName}`);
     }
   }
-  for (const method of ["updateMany", "deleteMany"]) {
-    if (!runtimeDts.includes(`${method}(`)) {
-      throw new Error(`${kind} runtime declaration omits ${method}`);
-    }
-  }
-  if (!modelsDts.includes("OrderedModelToken as ModelToken")) {
-    throw new Error(`${kind} model declarations lose the native token alias`);
+  if (!modelsDts.includes("ModelToken<")) {
+    throw new Error(`${kind} model declarations lose the model token type`);
   }
 }
 

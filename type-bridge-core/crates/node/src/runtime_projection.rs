@@ -2130,7 +2130,8 @@ impl NodeRuntimeProjection {
 }
 
 enum BatchMaterializerPolicy {
-    RequiredSuccessor,
+    /// Step packages fire plans and decode their answers without a batch
+    /// materializer; one, if given, maps plan results.
     OptionalSuccessor,
     PlanResultsOnly,
 }
@@ -2175,7 +2176,6 @@ impl NodeRuntimeProjection {
             registrations_json,
             schema_authority_json,
             projected_batch_materializer,
-            true,
         )
     }
 
@@ -2186,7 +2186,6 @@ impl NodeRuntimeProjection {
         registrations_json: String,
         schema_authority_json: Option<String>,
         projected_batch_materializer: Option<Function<'_, (), ()>>,
-        require_projected_batch_materializer: bool,
     ) -> napi::Result<Self> {
         Self::install_with_policy(
             projection_json,
@@ -2195,11 +2194,7 @@ impl NodeRuntimeProjection {
             registrations_json,
             schema_authority_json,
             projected_batch_materializer,
-            if require_projected_batch_materializer {
-                BatchMaterializerPolicy::RequiredSuccessor
-            } else {
-                BatchMaterializerPolicy::OptionalSuccessor
-            },
+            BatchMaterializerPolicy::OptionalSuccessor,
         )
     }
 
@@ -2242,9 +2237,7 @@ impl NodeRuntimeProjection {
             }
         };
         if projected_batch_materializer.is_none()
-            && (matches!(policy, BatchMaterializerPolicy::PlanResultsOnly)
-                || (projection_uses_ordered_collections(&runtime)
-                    && matches!(policy, BatchMaterializerPolicy::RequiredSuccessor)))
+            && matches!(policy, BatchMaterializerPolicy::PlanResultsOnly)
         {
             return Err(invalid_error(
                 "native projection requires exactly one generated batch materializer",
@@ -8073,7 +8066,6 @@ entities:
             registrations,
             Some(authority_json),
             None,
-            false,
         )
         .unwrap()
     }
@@ -11365,28 +11357,24 @@ plays:
     }
 
     #[test]
-    fn public_successor_install_requires_one_materializer() {
+    fn ordered_install_needs_no_batch_materializer() {
+        // Step packages decode their answers without the 2.x batch
+        // materializer, ordered collections included.
         let authority = authority(ORDERED_SCHEMA, "node-successor-materializer.yaml");
         let authority_json = String::from_utf8(encode_schema_authority(&authority)).unwrap();
         let projection = typescript_projection(&authority);
         let registrations = registrations(&projection);
         let (projection, semantic, fingerprint) = evidence(&projection);
 
-        let error = match NodeRuntimeProjection::new(
+        NodeRuntimeProjection::new(
             projection,
             semantic,
             fingerprint,
             registrations,
             Some(authority_json),
             None,
-        ) {
-            Err(error) => error,
-            Ok(_) => panic!("successor install without a materializer unexpectedly succeeded"),
-        };
-        assert_eq!(
-            error.reason,
-            "native projection requires exactly one generated batch materializer"
-        );
+        )
+        .expect("an ordered package installs without a batch materializer");
     }
 
     #[test]
@@ -11409,7 +11397,6 @@ plays:
             registrations(&exact),
             Some(authority_json.clone()),
             None,
-            false,
         )
         .expect("the exact ordered TypeScript package evidence must install");
 
