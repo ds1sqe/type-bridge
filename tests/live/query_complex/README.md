@@ -176,9 +176,9 @@ hydration trace. The Node program reads everything through steps: it collects
 players with `collect`, counts the join's root rows, shows a statement limit
 of one refusing a tuple read of two models (`statement_count_limit`), and
 traces that read: the bound selection, then one hydration per model column,
-sent only when rows came back. Grouping by
-a model is its one gap: `groupBy` takes fields only, a compile error the
-program checks. C keeps three such reads (counting the distinct models of
+sent only when rows came back. It groups friendships by party and relays
+by association with `edge.groupBy(root)`.
+C keeps three such reads (counting the distinct models of
 one tuple column, grouping by a model, collecting the players of a row's
 relation) in `c_legacy.c`, compiled with the legacy layers beside `c.c`. The Python files require a staged generated package; the runner explicitly
 invokes Pyright on `python.py` in its staged project. The Node and Rust

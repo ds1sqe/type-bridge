@@ -82,9 +82,7 @@ async function main(): Promise<void> {
         const [items, relationCount] = await db.read(tx => [tx.stage(collected.limit(limit)), tx.stage(collected.count())]);
         assert.equal(relationCount, modelCount);
         assert.deepEqual(items.flatMap(([, players]) => players.map(x => x.identifier.value)).sort(), expected);
-        // Gap (13.6): no step spelling groups by a model; `groupBy` takes fields.
-        // @ts-expect-error a binding is not a group field
-        edge.groupBy(root);
+        assert.equal((await db.read(edge.groupBy(root).reduce(count()))).length, Number(modelCount));
       }
       {
         const expected = Array.from({ length: Number(modelCount) }, (_, i) => `F${String(i + 1).padStart(4, "0")}`).sort();
@@ -110,9 +108,7 @@ async function main(): Promise<void> {
         const [items, relationCount] = await db.read(tx => [tx.stage(collected.limit(limit)), tx.stage(collected.count())]);
         assert.equal(relationCount, modelCount);
         assert.deepEqual(items.flatMap(([, players]) => players.map(x => x.identifier.value)).sort(), expected);
-        // Gap (13.6): no step spelling groups by a model; `groupBy` takes fields.
-        // @ts-expect-error a binding is not a group field
-        edge.groupBy(root);
+        assert.equal((await db.read(edge.groupBy(root).reduce(count()))).length, Number(modelCount));
       }
     }
     const width = Number(process.env.TYPE_BRIDGE_COMPLEX_WIDTH ?? "12");
