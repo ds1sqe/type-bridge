@@ -51,8 +51,8 @@ def test_c_projected_live_consumer_owns_data_crud_on_steps_and_omits_ordered_per
     harness, consumer, setup = _sources()
     assert "execute_raw" not in consumer
     assert "execute_query" not in consumer
-    assert "TYPE_BRIDGE_C_LEGACY_V2" not in consumer
-    assert "TYPE_BRIDGE_C_LEGACY_V2" not in harness
+    assert "TYPE_BRIDGE_C_LEGACY_" not in consumer
+    assert "TYPE_BRIDGE_C_LEGACY_" not in harness
     assert "type_bridge_database_write(" in consumer
     assert "type_bridge_database_read(" in consumer
     assert "type_bridge_plan_step_insert(" in consumer

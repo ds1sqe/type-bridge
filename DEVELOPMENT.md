@@ -71,11 +71,10 @@ duplicated directory snapshot here.
   values, transactions, CRUD, queries, migration, canonical serialization,
   diagnostics, resource limits, and cancellation. Generated nominal models
   enforce package and role boundaries, and generated packages write statements
-  of steps through `static inline` wrappers. The removed 2.x C surfaces stay
-  in-tree behind the `legacy-v2` cargo feature (on by default) and
-  `type_bridge_legacy.h` for the producers that still use them; shipped
-  runtimes build with `--no-default-features` and export only
-  `type_bridge.h`. TypeBridge refuses non-empty ordered writes and rejects
+  of steps through `static inline` wrappers. The 2.x APIs, their
+  Cargo feature and the compatibility headers are gone. All builds export
+  exactly the functions declared in `type_bridge.h`.
+  TypeBridge refuses non-empty ordered writes and rejects
   populated ordered roles written by other clients at hydration. Public C
   support is limited to the verified Ubuntu 24.04 x86_64 shared-runtime matrix;
   extending that matrix requires complete artifact and public-consumer checks.

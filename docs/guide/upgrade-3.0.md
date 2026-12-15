@@ -357,41 +357,25 @@ diagnostics keep TypeDB's names, `integer` and `double`.
 | Previous name | 3.0 name |
 | --- | --- |
 | `tb_long_t`, `tb_long()` | `tb_integer_64_t`, `tb_integer_64()` |
-| `tb_long_<op>` (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `div`, `column`) | `tb_integer_64_<op>` |
+| `tb_long_<op>` (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `div`) | `tb_integer_64_<op>` |
 | `type_bridge_plan_long_<op>` | `type_bridge_plan_integer_64_<op>` |
-| `type_bridge_plan_builder_value_long` | `type_bridge_plan_builder_value_integer_64` |
-| `type_bridge_document_attribute_long` | `type_bridge_document_attribute_integer_64` |
-| `type_bridge_row_value_long` | `type_bridge_row_value_integer_64` |
 | `type_bridge_rows_result_long` | `type_bridge_rows_result_integer_64` |
 | `type_bridge_projected_value_long`, `type_bridge_projected_value_long_open` | `type_bridge_projected_value_integer_64`, `type_bridge_projected_value_integer_64_open` |
 | `type_bridge_projected_struct_member_long` | `type_bridge_projected_struct_member_integer_64` |
-| `type_bridge_query_result_reduction_value_long` | `type_bridge_query_result_reduction_value_integer_64` |
-| `TYPE_BRIDGE_VALUE_LONG`, `TYPE_BRIDGE_QUERY_REDUCED_LONG` | `TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` |
-| Generated `<prefix>_query_reduced_long_{slot,slot_v1_t,metadata,value}` | `<prefix>_query_reduced_integer_64_{slot,slot_v1_t,metadata,value}` |
-| Generated `<field>_reduce_{sum,min,max}_long` | `<field>_reduce_{sum,min,max}_integer_64` |
 | `tb_double_t`, `tb_double()` | `tb_double_64_t`, `tb_double_64()` |
 | `tb_double_<op>` (same operations as integers) | `tb_double_64_<op>` |
 | `type_bridge_plan_double_<op>` | `type_bridge_plan_double_64_<op>` |
-| `type_bridge_plan_builder_value_double` | `type_bridge_plan_builder_value_double_64` |
-| `type_bridge_document_attribute_double` | `type_bridge_document_attribute_double_64` |
-| `type_bridge_row_value_double` | `type_bridge_row_value_double_64` |
 | `type_bridge_rows_result_double` | `type_bridge_rows_result_double_64` |
 | `type_bridge_projected_value_double_bits`, `type_bridge_projected_value_double_open` | `type_bridge_projected_value_double_64_bits`, `type_bridge_projected_value_double_64_open` |
 | `type_bridge_projected_struct_member_double_bits` | `type_bridge_projected_struct_member_double_64_bits` |
-| `type_bridge_query_result_reduction_value_double_bits` | `type_bridge_query_result_reduction_value_double_64_bits` |
-| Generated `<prefix>_query_reduced_double_{slot,slot_v1_t,metadata,bits}` | `<prefix>_query_reduced_double_64_{slot,slot_v1_t,metadata,bits}` |
-| Generated `<field>_reduce_{sum,min,max,mean,median,std}_double` | `<field>_reduce_{sum,min,max,mean,median,std}_double_64` |
 | Node `long()`, `longFromNumberUnsafe()`, `double()` | A `bigint` or `number` field value |
 
-Of these, the `type_bridge_plan_builder_value_*`, `type_bridge_document_attribute_*`,
-`type_bridge_row_value_*` and `type_bridge_query_result_*` readers and the
-generated `<prefix>_query_*` and `_reduce_*` names leave the 3.0 ABI with the
-recording and the query session; see [C statements of steps](#c-statements-of-steps).
-
-Value-kind constants name the TypeDB value type, as
-`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` already does: they are
-`TYPE_BRIDGE_VALUE_INTEGER`, `TYPE_BRIDGE_QUERY_REDUCED_INTEGER` and the
-unchanged `*_DOUBLE` constants. Argument and result layouts are unchanged.
+C no longer supports query sessions, recording plans or reading
+documents and rows through cursors. Use `type_bridge_plan_step_reduce`
+for reductions and the `type_bridge_rows_result_*` readers for scalar
+cells. Projected values keep the kind tags
+`TYPE_BRIDGE_PROJECTED_VALUE_INTEGER` and `TYPE_BRIDGE_PROJECTED_VALUE_DOUBLE`.
+See [C statements of steps](#c-statements-of-steps).
 
 ## Migrations in 3.0
 
@@ -925,10 +909,10 @@ original diagnostic objects, including code, message, path and details. Read
 it with `type_bridge_execution_diagnostics_detail_get_v1` while the execution
 diagnostics owner is live. The enclosing typed admission code is retained.
 
-ABI 3.0 removes the eager C transactions (`type_bridge_read_transaction_open`,
-`type_bridge_write_transaction_open` and `_commit`, with their `_v2` forms):
-stage statements on `type_bridge_database_transaction` instead; see
-[C statements of steps](#c-statements-of-steps).
+ABI 3.0 removes the eager C read and write transaction functions,
+including their `_v2` forms. Open a transaction with
+`type_bridge_database_transaction` and stage the statements as described
+in [C statements of steps](#c-statements-of-steps).
 
 ## C CRUD policy arguments
 
@@ -945,27 +929,27 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 388 functions and the
+per-transaction options. `type_bridge.h` declares 412 functions and the
 runtime exports exactly those.
 
 | Before | After |
 | --- | --- |
-| `<m>_database_insert(db, ..)`, `type_bridge_database_entity_insert`, `*_manager_insert` / `_put` | `<m>_insert(p, &(<m>_values_t){..}, &step, NULL)` (or `<m>_put`), then `type_bridge_database_write(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)` |
+| `<m>_database_insert(db, ..)`, `*_manager_insert` / `_put` | `<m>_insert(p, &(<m>_values_t){..}, &step, NULL)` (or `<m>_put`), then `type_bridge_database_write(db, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, &diagnostics)` |
 | `manager_filter_*` with `*_manager_all` / `_first` / `_count` / `_exists` | `<m>_all` or `<m>_get`, `<m>_where`, `<m>_rows`, then `type_bridge_database_read(.., ROWS / FIRST / COUNT / EXISTS, ..)` |
 | `*_manager_update`, `_delete`, `_delete_returning`, `_delete_many_returning` | `<m>_set`, `<m>_delete`; they answer the models they wrote, `COUNT` the number only |
 | `<m>_match(p, key, &h)`, `_match_by` | `<m>_get` for an eligible key, or `<m>_all` followed by `<m>_where` |
 | `<m>_subtypes`, `<m>_subtypes_by` | `<m>_all` includes descendants by default. Use `<m>_exact` for a concrete model with subtypes. |
 | `<m>_link`, `<m>_unlink` with `<m>_link_t` | `<rel>_link_<role>`, `<rel>_unlink_<role>`: one player in one role per step |
 | A `<player>_handle_t` for a role whose one concrete player has an abstract ancestor whose concrete subtypes all play the role, in `<rel>_link_t`, `<rel>_values_t` or a link call: `.member = person` | The role's union `<rel>_plan_<role>_player_t`, as for a role with several players: `.member = {.person = person}`, or `{.actor = actor}` for the ancestor's binding |
-| `type_bridge_query_session_open`, `query_*`, generated `<pkg>_query_*` | steps on a plan: `type_bridge_plan_step_select`, `_sort` / `_offset` / `_limit`, `_reduce`, `<rel>_links_<role>` |
-| `type_bridge_query_allow_cross_join` | `type_bridge_plan_step_cross` |
+| Query session and `query_*` calls, generated `<pkg>_query_*` | steps on a plan: `type_bridge_plan_step_select`, `_sort` / `_offset` / `_limit`, `_reduce`, `<rel>_links_<role>` |
+| Allowing a cross join in a query session | `type_bridge_plan_step_cross` |
 | page and total | the same steps with `_sort`, `_offset`, `_limit`, and with `COUNT`, staged in one read transaction |
 | `staged_transaction_stage_selection` with `pending_plan_result` and `<m>_result_at` | `type_bridge_staged_transaction_stage_step(tx, p, steps, n, result, &staged, &d)`, commit, `type_bridge_staged_step_rows` and `<m>_at` |
-| `type_bridge_plan_explain(_program)`, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` returns UTF-8 statement text. Remove any JSON decoding of these bytes. |
-| `type_bridge_plan_canonical_bytes` | `type_bridge_plan_step_plan_bytes(p, steps, n, result, &bytes, &d)` returns one plan's canonical JSON per line, each line ending in a newline. |
+| Explaining a plan or program, `*_manager_explain_*`, `*_query_explain` | `type_bridge_plan_step_explain(p, steps, n, result, &bytes, &d)` returns UTF-8 statement text. Remove any JSON decoding of these bytes. |
+| Reading canonical plan bytes | `type_bridge_plan_step_plan_bytes(p, steps, n, result, &bytes, &d)` returns one plan's canonical JSON per line, each line ending in a newline. |
 | `read_transaction_open`, `write_transaction_open` / `_commit` | `type_bridge_database_transaction`, `stage_step`, commit |
 | `*_transaction_with_options` | the connection's `answer_limits` (`timeout_milliseconds`, `collect_phase_timestamps`), or a handle from `type_bridge_database_with_limits` / `type_bridge_proxy_connection_with_limits` |
-| `type_bridge_plan_builder_*`, `type_bridge_plan_<domain>_field`, `type_bridge_plan_t` | the generated wrappers |
+| Plan recording calls, `type_bridge_plan_<domain>_field`, `type_bridge_plan_t` | the generated wrappers |
 
 Also changed:
 
@@ -1004,10 +988,10 @@ Also changed:
   under its 3.0 name, no longer holds: each 1.6 export is now either kept or
   among the removed surfaces.
 
-`TYPE_BRIDGE_C_LEGACY_V2` and `type_bridge_legacy.h` exist only for the
-in-tree producers that still use the removed surfaces until they move to
-steps. The shipped runtime archive carries neither the header nor the
-exports.
+Regenerate C packages and rebuild callers against `type_bridge.h`.
+Generated `models.h` always declares step statements. The runtime and
+generated packages no longer include a compatibility header, and there
+is no Cargo feature or preprocessor switch to enable the 2.x calls.
 
 ## Removed Rust compatibility helpers
 
@@ -1522,12 +1506,9 @@ For Rust ORM expressions, replace `type_bridge_orm::expr::Expr::gte` and
 rename the methods `gte` and `lte` to `ge` and `le`. Python callers of
 `type_bridge_core.DynamicExpr.gte` and `.lte` should use `.ge` and `.le`.
 
-In C, replace `TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL` and
-`TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL` with
-`TYPE_BRIDGE_QUERY_COMPARE_GE` and `TYPE_BRIDGE_QUERY_COMPARE_LE`.
-The corresponding plan constants are `TYPE_BRIDGE_PLAN_COMPARE_GE` and
-`TYPE_BRIDGE_PLAN_COMPARE_LE`, formerly `GREATER_OR_EQUAL` and
-`LESS_OR_EQUAL` under the same prefix.
+In C, use `TYPE_BRIDGE_PLAN_COMPARE_GE` and `TYPE_BRIDGE_PLAN_COMPARE_LE`
+with steps. These replace `GREATER_OR_EQUAL` and `LESS_OR_EQUAL` under the
+same prefix. The query session's comparison constants were removed.
 
 Use TypeScript model fields directly, for example `Person.age` in place of
 `Person.fields.age`. Supply `"integer"` wherever Python plans
