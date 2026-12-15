@@ -5,11 +5,9 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import tempfile
@@ -44,17 +42,8 @@ PREDECESSOR_CATALOGS = tuple(
     ROOT / profile_matrix.catalog_relative(version) for version in tuple(profile_matrix.SUITES)[:-1]
 )
 FULL_MARKER_COUNT = 33
-QUERY_MARKER_COUNT = 8
+QUERY_MARKER_COUNT = 4
 CODEC_MARKER = "Serialization C live codec direct/remote parity: passed"
-# Until 12.7 rewrites them on steps, the canonical live sources (QUERY_CONSUMER
-# and QUERY_PACKAGE) use the C surfaces ABI 3.0 removes, which
-# the shipped runtime archive leaves out. They compile with the checkout's
-# type_bridge_legacy.h and link the checkout's legacy-v2 runtime of the same
-# commit; the full consumer (FULL_CONSUMER) is on steps but is still built
-# with that prefix. Every other check consumes the archive alone.
-RUNTIME_HEADER = ROOT / "type-bridge-core/crates/c/include/typebridge/type_bridge.h"
-LEGACY_HEADER = RUNTIME_HEADER.with_name("type_bridge_legacy.h")
-LEGACY_UNTIL = "12.7"
 
 
 class JourneyError(RuntimeError):
@@ -155,66 +144,6 @@ def _compile(
             str(output),
         ]
     )
-
-
-def legacy_prefix(runtime: Path, root: Path, library: Path | None = None) -> Path:
-    """The archive's runtime prefix plus the checkout's legacy header and,
-    to link and run, its legacy-v2 runtime `library` (until 12.7)."""
-    header = runtime / "include/typebridge/type_bridge.h"
-    if packages.read_regular(header) != packages.read_regular(RUNTIME_HEADER):
-        raise JourneyError("the checkout's runtime header differs from the archive's")
-    prefix = root / "legacy-v2 prefix"
-    packages.write_files(
-        {
-            PurePosixPath("include/typebridge/type_bridge.h"): packages.read_regular(header),
-            PurePosixPath("include/typebridge/type_bridge_legacy.h"): packages.read_regular(
-                LEGACY_HEADER
-            ),
-        },
-        prefix,
-    )
-    if library is not None:
-        # A debug runtime exceeds the archive member budget: copy, not read.
-        (prefix / "lib").mkdir()
-        shutil.copyfile(library, prefix / "lib" / packages.RUNTIME_LIBRARY)
-    return prefix
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def legacy_evidence(library: Path | None = None) -> dict[str, Any]:
-    """What the canonical live sources used beyond the archive, until 12.7."""
-    evidence: dict[str, Any] = {
-        "header-sha256": packages.sha256(packages.read_regular(LEGACY_HEADER)),
-        "until": LEGACY_UNTIL,
-    }
-    if library is not None:
-        evidence["runtime-sha256"] = file_sha256(library)
-    return evidence
-
-
-def build_legacy_runtime(target: Path) -> Path:
-    """The checkout's runtime with the legacy-v2 surfaces (default features)."""
-    run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--manifest-path",
-            str(ROOT / "type-bridge-core/Cargo.toml"),
-            "-p",
-            "type-bridge-c",
-            "--lib",
-        ],
-        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
-    )
-    return target / "debug" / packages.RUNTIME_LIBRARY
 
 
 def lifecycle_source() -> bytes:
@@ -325,7 +254,6 @@ def connected(
     username: str,
     password: str,
     remote_port: str,
-    legacy_runtime: Path,
     tls_address: str | None = None,
     tls_http_port: str | None = None,
     tls_root_ca: Path | None = None,
@@ -362,8 +290,6 @@ def connected(
         _write(generated_files, generated)
         environment["LD_LIBRARY_PATH"] = str(runtime / "lib")
         generated_source = generated / "src/tb_sdk.c"
-        legacy = legacy_prefix(runtime, root, legacy_runtime)
-        legacy_environment = {**environment, "LD_LIBRARY_PATH": str(legacy / "lib")}
         tls_values = (tls_address, tls_http_port, tls_root_ca)
         if any(value is not None for value in tls_values) and not all(
             value is not None for value in tls_values
@@ -394,10 +320,10 @@ def connected(
             "-std=c17",
             [generated_source, full_source],
             full_executable,
-            legacy,
+            runtime,
             generated,
         )
-        full_stdout = run([str(full_executable)], env=legacy_environment)
+        full_stdout = run([str(full_executable)], env=environment)
         require_markers(full_stdout, full_markers, "full C17 consumer")
 
         codec_executable = root / "codec-consumer"
@@ -406,7 +332,7 @@ def connected(
             "-std=c17",
             [generated_source, full_source],
             codec_executable,
-            legacy,
+            runtime,
             generated,
             extra=("-DTYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC",),
         )
@@ -415,7 +341,7 @@ def connected(
         codec_stdout = run(
             [str(codec_executable)],
             env={
-                **legacy_environment,
+                **environment,
                 "TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE_DIR": str(codec_evidence),
             },
         )
@@ -439,7 +365,7 @@ def connected(
                 "-Wextra",
                 "-Werror",
                 "-pedantic-errors",
-                f"-I{legacy / 'include'}",
+                f"-I{runtime / 'include'}",
                 f"-I{generated / 'include'}",
                 "-I",
                 str(generated),
@@ -466,10 +392,10 @@ def connected(
                 standard,
                 [source, steps, package_object],
                 executable,
-                legacy,
+                runtime,
                 generated,
             )
-            stdout = run([str(executable)], env=legacy_environment)
+            stdout = run([str(executable)], env=environment)
             require_markers(stdout, query_markers, f"Query {language} consumer")
             query_outputs[language] = packages.sha256(stdout.encode())
 
@@ -480,7 +406,6 @@ def connected(
         },
         "format": "typebridge.c-artifact-connected-observation/v1",
         "full-c17-marker-count": len(full_markers),
-        "legacy-v2-canonical-sources": legacy_evidence(legacy_runtime),
         "model-codec": {
             "direct-remote-equal": True,
             "files": codec_files,
@@ -652,7 +577,6 @@ def live_journey(
                 ],
                 env={**os.environ, "CARGO_TARGET_DIR": str(infra_target)},
             )
-            legacy_runtime = build_legacy_runtime(infra_target)
             port = free_port()
             server_environment = {
                 **os.environ,
@@ -685,7 +609,6 @@ def live_journey(
                 username=username,
                 password=password,
                 remote_port=str(port),
-                legacy_runtime=legacy_runtime,
                 tls_address=tls_address,
                 tls_http_port=tls_http_port,
                 tls_root_ca=tls_root_ca,
@@ -830,10 +753,6 @@ def provider_free(
         )
         run([str(loader_executable), str(runtime / "lib/libtype_bridge_c.so")])
 
-        # Both canonical live sources must compile against the archive package,
-        # with the checkout's legacy header until 12.7. Execution is the
-        # separately reported connected lane.
-        legacy = legacy_prefix(runtime, root)
         full = source / "full.c"
         full.write_bytes(adapted_fixture(FULL_CONSUMER))
         run(
@@ -845,7 +764,7 @@ def provider_free(
                 "-Werror",
                 "-pedantic-errors",
                 "-DTYPE_BRIDGE_SDK_SERIALIZATION_C_CODEC",
-                f"-I{legacy / 'include'}",
+                f"-I{runtime / 'include'}",
                 f"-I{generated / 'include'}",
                 "-fsyntax-only",
                 str(full),
@@ -864,7 +783,7 @@ def provider_free(
                     "-Wextra",
                     "-Werror",
                     "-pedantic-errors",
-                    f"-I{legacy / 'include'}",
+                    f"-I{runtime / 'include'}",
                     f"-I{generated / 'include'}",
                     "-fsyntax-only",
                     str(query),
@@ -893,7 +812,6 @@ def provider_free(
         "provider-free": {
             "archive-package-smoke": package_smoke,
             "canonical-live-sources-compile": {"c17": True, "cpp17": True},
-            "canonical-live-sources-legacy-v2": legacy_evidence(),
             "cli-smoke": cli_smoke,
             "compile-negative": ["gcc-c17", "clang-c17", "gcc-cpp17", "clang-cpp17"],
             "loader-unload": "unmapped-after-dlclose",
@@ -947,8 +865,6 @@ def validate_report(
         raise JourneyError("sanitizer evidence is incomplete")
     if provider.get("compile-negative") != ["gcc-c17", "clang-c17", "gcc-cpp17", "clang-cpp17"]:
         raise JourneyError("compile-negative matrix is incomplete")
-    if provider.get("canonical-live-sources-legacy-v2") != legacy_evidence():
-        raise JourneyError("canonical live sources' legacy header evidence drifted")
 
 
 def validate_live_report(
@@ -996,15 +912,6 @@ def validate_live_report(
         raise JourneyError("live artifact connected identity drifted")
     if connected_value.get("full-c17-marker-count") != FULL_MARKER_COUNT:
         raise JourneyError("live artifact full-consumer markers are incomplete")
-    legacy = connected_value.get("legacy-v2-canonical-sources")
-    if (
-        not isinstance(legacy, dict)
-        or set(legacy) != {"header-sha256", "runtime-sha256", "until"}
-        or legacy["header-sha256"] != legacy_evidence()["header-sha256"]
-        or legacy["until"] != LEGACY_UNTIL
-        or re.fullmatch(r"[0-9a-f]{64}", legacy["runtime-sha256"]) is None
-    ):
-        raise JourneyError("live artifact legacy-v2 source evidence drifted")
     codec = connected_value.get("model-codec")
     if not isinstance(codec, dict) or codec.get("marker") != CODEC_MARKER:
         raise JourneyError("live artifact model-codec marker is missing")
@@ -1193,8 +1100,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     connected_parser.add_argument("--username", default="admin")
     connected_parser.add_argument("--password", default="password")
     connected_parser.add_argument("--remote-port", required=True)
-    # Until 12.7: the checkout's legacy-v2 runtime for the canonical live sources.
-    connected_parser.add_argument("--legacy-runtime", type=Path, required=True)
     live = commands.add_parser("live")
     live.add_argument("cli", type=Path)
     live.add_argument("runtime", type=Path)
@@ -1251,7 +1156,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 username=arguments.username,
                 password=arguments.password,
                 remote_port=arguments.remote_port,
-                legacy_runtime=arguments.legacy_runtime,
             )
             print(packages.canonical_json(result).decode(), end="")
         elif arguments.command == "live":

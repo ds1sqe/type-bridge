@@ -1,6 +1,4 @@
 /* The Models journey's runtime lanes on step statements. This unit includes
- * the generated step layer, which the legacy layers of query_consumer.c
- * replace; both are static inline, so the two units link into one program.
  * Each lane prints its observation as one TYPE_BRIDGE_C_FACT line, measured
  * from what TypeDB answered; the harness compares it with the journey. */
 #include <inttypes.h>

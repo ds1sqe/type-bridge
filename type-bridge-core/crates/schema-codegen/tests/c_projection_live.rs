@@ -45,7 +45,7 @@ const QUERY_PROVIDER_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const QUERY_PACKAGE: &str = include_str!("c_projection_live/query_package.c");
 const QUERY_CONSUMER: &str = include_str!("c_projection_live/query_consumer.c");
-/// The Models runtime lanes: a unit without the legacy layers.
+/// Models runtime lanes on generated step statements.
 const QUERY_STEPS: &str = include_str!("c_projection_live/query_steps.c");
 const DATABASE_CREATED_MARKER: &str = "generated C isolated database created";
 const SDK_QUERIES_FACT_PREFIX: &str = "TYPE_BRIDGE_C_FACT\t";
@@ -654,28 +654,22 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     fs::write(&c_steps, QUERY_STEPS).expect("Query C17 step lanes are staged");
     fs::write(&cpp_steps, QUERY_STEPS).expect("Query C++17 step lanes are staged");
 
-    // The package shim compiles the generated source with the legacy layers;
-    // query_consumer.c defines them for itself and query_steps.c has none.
     for compiler in c_compilers {
-        for (source, output, legacy) in [
+        for (source, output) in [
             (
                 &package_source,
                 stage.path().join(format!("query-package-{compiler}.o")),
-                true,
             ),
             (
                 &c_source,
                 stage.path().join(format!("query-consumer-{compiler}.o")),
-                false,
             ),
             (
                 &c_steps,
                 stage.path().join(format!("query-steps-{compiler}.o")),
-                false,
             ),
         ] {
             let compiled = Command::new(compiler)
-                .args(legacy.then_some("-DTYPE_BRIDGE_C_LEGACY_V2"))
                 .args([
                     "-std=c17",
                     "-O2",
@@ -2043,7 +2037,6 @@ fn sdk_models_data_model_runtime_live() {
         .expect("native C library has a parent directory");
 
     let package_compile = Command::new(c_compiler)
-        .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
         .args([
             "-std=c17",
             "-O2",
@@ -2071,8 +2064,6 @@ fn sdk_models_data_model_runtime_live() {
         String::from_utf8_lossy(&package_compile.stderr),
     );
 
-    // query_consumer.c defines the legacy layers for itself only;
-    // query_steps.c includes the step layer.
     for (compiler, standard, source, steps, executable, language) in [
         (
             c_compiler,
@@ -2203,7 +2194,7 @@ fn sdk_models_data_model_runtime_live() {
                 .filter(|value| value.ends_with(": passed"))
         })
         .collect::<Vec<_>>();
-    assert_eq!(markers.len(), 8, "Query live marker inventory drifted");
+    assert_eq!(markers.len(), 4, "Query live marker inventory drifted");
     let expected = sdk_models_c_expected();
     let mut measured = Vec::new();
     for (language, output) in [("C17", c_output), ("C++17", cpp_output)] {

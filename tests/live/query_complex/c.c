@@ -1,6 +1,5 @@
-/* Twelve bindings joined through step values; the runner owns schema, data,
- * and database cleanup. The reads with no step spelling yet are in
- * c_legacy.c, named where this program calls them. */
+/* Twelve bindings joined through step values. The runner owns schema,
+ * data and database cleanup. */
 #include <assert.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -8,8 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <tb_complex/models.h>
-
-#include "c_legacy.h"
 
 static type_bridge_execution_diagnostics_t *diagnostics;
 static type_bridge_database_t *db;
@@ -129,8 +126,8 @@ static bool listed(const char *identifier, char *const *expected, size_t count) 
 }
 
 /* An abstract entity and an abstract relation read their subtypes, as
- * roots, as role players and as group keys. C has no IID condition yet, and
- * omits <m>_exact for an abstract model: an abstract exact read does not
+ * roots, as role players and as group keys. The generated header omits
+ * <m>_exact for an abstract model: an abstract exact read does not
  * compile. */
 #define ABSTRACT_CASE(MODEL, EDGE, ROLE, ROOT_ID, NESTED_ID)                                    \
   static void abstract_##MODEL(char *const *expected, uint64_t size, uint64_t limit) {         \
@@ -188,6 +185,39 @@ static bool listed(const char *identifier, char *const *expected, size_t count) 
     rows = fire(p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS);                                       \
     assert(row_count(rows) == size);                                                            \
     for (size_t i = 0; i < size; ++i) assert(listed(NESTED_ID(rows, i), expected, size));     \
+    type_bridge_rows_result_free(&rows);                                                        \
+    /* Group the selected relations by their abstract player model. */                          \
+    uint32_t player_value;                                                                      \
+    OK(type_bridge_plan_step_thing_value(p, all.binding, &player_value));                       \
+    OK(type_bridge_plan_step_reduce(p, of, &player_value, 1, &count_reducer, &no_value, 1, &step));\
+    rows = fire(p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS);                                       \
+    assert(row_count(rows) == size);                                                            \
+    for (size_t i = 0; i < size; ++i) {                                                         \
+      int64_t members = 0;                                                                      \
+      OK(type_bridge_rows_result_integer_64(rows, i, 1, &members, &diagnostics));               \
+      assert(listed(ROOT_ID(rows, i), expected, size) && members == 1);                         \
+    }                                                                                           \
+    type_bridge_rows_result_free(&rows);                                                        \
+    /* Put the role condition on the collected player to retain every edge. */                  \
+    tb_complex_##MODEL##_handle_t player;                                                       \
+    tb_complex_##EDGE##_handle_t relations;                                                     \
+    OK(tb_complex_##EDGE##_all(p, &relations));                                                 \
+    OK(tb_complex_##MODEL##_all(p, &player));                                                   \
+    OK(tb_complex_##MODEL##_where(                                                              \
+        p, &player, tb_complex_##EDGE##_links_##ROLE(                                           \
+            p, relations, (tb_complex_##EDGE##_plan_##ROLE##_player_t){.MODEL = player})));     \
+    const uint32_t kinds[] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL,                               \
+                              TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};                            \
+    const uint32_t columns[] = {relations.binding, player.binding};                             \
+    OK(type_bridge_plan_step_select(p, kinds, columns, 2, &step));                              \
+    OK(type_bridge_plan_step_limit(p, step, size + 1, &page));                                  \
+    read_page_and_total(p, &page, 1, &step, 1, &rows, &total);                                  \
+    assert(row_count(rows) == size && total == size);                                           \
+    for (size_t i = 0; i < size; ++i) {                                                         \
+      size_t members = 0;                                                                       \
+      OK(type_bridge_rows_result_collect_count(rows, i, 1, &members, &diagnostics));            \
+      assert(members == 1);                                                                     \
+    }                                                                                           \
     type_bridge_rows_result_free(&rows);                                                        \
     type_bridge_plan_builder_free(&p);                                                          \
   }
@@ -425,7 +455,6 @@ int main(void) {
     qsort(parties, model_count, sizeof(*parties), compare_text);
     abstract_party(parties, model_count, limit);
     abstract_association(associations, model_count, limit);
-    legacy_abstract_groups_and_collections(db, package, model_count);
     for (uint64_t i = 0; i < model_count; ++i) free(associations[i]);
     free(associations);
     free(parties);
@@ -511,9 +540,10 @@ int main(void) {
   type_bridge_rows_result_free(&first_tagged);
   type_bridge_plan_builder_free(&abstract_plan);
 
-  uint64_t distinct = 0;
-  uint8_t exists = 0;
-  legacy_count_by_person(db, package, width, &distinct, &exists);
+  /* Each matching person contributes one tuple in this fixture. */
+  const size_t root_count = joined(&join, of, steps);
+  const uint64_t distinct = read_count(p, steps, root_count);
+  const bool exists = read_exists(p, steps, root_count);
 
   printf("{\"rows\":[");
   for (size_t i = 0; i < count; ++i) {

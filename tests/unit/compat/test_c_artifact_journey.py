@@ -38,7 +38,6 @@ def _report() -> dict[str, Any]:
                 "relocation": True,
             },
             "canonical-live-sources-compile": {"c17": True, "cpp17": True},
-            "canonical-live-sources-legacy-v2": JOURNEY.legacy_evidence(),
             "cli-smoke": {"commands": 5, "four-binding-generation": True, "relocation": True},
             "compile-negative": [
                 "gcc-c17",
@@ -68,10 +67,6 @@ def _live_report() -> dict[str, Any]:
             },
             "format": "typebridge.c-artifact-connected-observation/v1",
             "full-c17-marker-count": 33,
-            "legacy-v2-canonical-sources": {
-                **JOURNEY.legacy_evidence(),
-                "runtime-sha256": "d" * 64,
-            },
             "model-codec": {
                 "direct-remote-equal": True,
                 "files": {
@@ -81,8 +76,8 @@ def _live_report() -> dict[str, Any]:
                 "marker": JOURNEY.CODEC_MARKER,
             },
             "query": {
-                "c17-marker-count": 8,
-                "cpp17-marker-count": 8,
+                "c17-marker-count": 4,
+                "cpp17-marker-count": 4,
                 "stdout-sha256": {"c17": "a" * 64, "cpp17": "a" * 64},
             },
             "plaintext-direct": True,
@@ -171,7 +166,7 @@ def test_connected_marker_authority_is_exact_and_duplicate_free() -> None:
     full = JOURNEY.passed_markers(JOURNEY.FULL_CONSUMER, exclude_codec=True)
     query = JOURNEY.passed_markers(JOURNEY.QUERY_CONSUMER)
     assert len(full) == len(set(full)) == JOURNEY.FULL_MARKER_COUNT == 33
-    assert len(query) == JOURNEY.QUERY_MARKER_COUNT == 8
+    assert len(query) == JOURNEY.QUERY_MARKER_COUNT == 4
     JOURNEY.require_markers("\n".join([*full, *query]), [*full, *query], "test")
     with pytest.raises(JOURNEY.JourneyError, match="omitted connected markers"):
         JOURNEY.require_markers("", full, "test")
@@ -252,11 +247,6 @@ def test_query_assembler_resolves_exactly_fourteen_steps(
             ("data-query-remote", "query", "stdout-sha256", "cpp17"),
             "b" * 64,
             "outcomes disagree",
-        ),
-        (
-            ("data-query-remote", "legacy-v2-canonical-sources", "until"),
-            "13.0",
-            "legacy-v2 source evidence",
         ),
         (("migration", "history-length"), 3, "migration journey"),
         (

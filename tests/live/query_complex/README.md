@@ -174,9 +174,9 @@ of one refusing a tuple read of two models (`statement_count_limit`), and
 traces that read: the bound selection, then one hydration per model column,
 sent only when rows came back. It groups friendships by party and relays
 by association with `edge.groupBy(root)`.
-C keeps three such reads (counting the distinct models of
-one tuple column, grouping by a model, collecting the players of a row's
-relation) in `c_legacy.c`, compiled with the legacy layers beside `c.c`. The Python files require a staged generated package; the runner explicitly
+The C program counts the join’s person roots, groups relations by their
+abstract player and stages a page with collected players alongside the
+total. All three reads use step statements. The Python files require a staged generated package; the runner explicitly
 invokes Pyright on `python.py` in its staged project. The Node and Rust
 runners copy their helpers alongside the program.
 
