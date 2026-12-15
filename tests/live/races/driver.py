@@ -32,6 +32,7 @@ from typing import Any, Protocol
 
 from type_bridge_core import PyDatabase
 
+from type_bridge import TypeBridgeError
 from type_bridge.session import Database
 from type_bridge.steps import Plan, ReadPlan, StepConnection
 
@@ -309,8 +310,9 @@ def drop_database(target: Target) -> None:
         try:
             db.delete_database()
             return
-        except RuntimeError:
-            if time.monotonic() >= deadline:
+        except TypeBridgeError as error:
+            # Database deletion exposes DBD2 only as a provider operation failure.
+            if error.code != "provider_operation_failed" or time.monotonic() >= deadline:
                 raise
         finally:
             db.close()
@@ -339,14 +341,17 @@ def _commit(
     db: StepConnection,
     statements: Sequence[Plan[object]],
     before_commit: Callable[[], object] = lambda: None,
+    after_commit: Callable[[], object] = lambda: None,
 ) -> Outcome:
-    """Stage `statements` in one block, run `before_commit`, and commit."""
+    """Stage the statements and bracket the write block's exit before reading results."""
     try:
         with db.write() as tx:
             pending = [tx.stage(statement) for statement in statements]
             before_commit()
     except Exception as error:  # noqa: BLE001 - the typed failure is the outcome
         return classify(error)
+    finally:
+        after_commit()
     return Outcome("committed", matched=tuple(_matched(answer.result()) for answer in pending))
 
 
@@ -483,18 +488,25 @@ def next_pause(
 
 
 def timed_commit(target: Target) -> tuple[Outcome, float]:
-    """Commit the bulk statements unpaused; return the outcome and the
-    seconds of the commit alone, timed as `commit_while_paused` times it."""
+    """Time the unpaused write block's exit, from staging complete to commit return.
+
+    Reading 100,000 models with result() can take another 14 seconds after
+    the server answered. Including that time aims the pause at the client.
+    """
     statements = _bulk()
-    committing: list[float] = []
+    times: list[float] = []
+
+    def mark() -> None:
+        times.append(time.perf_counter())
+
     db = connect_steps(target)
     try:
-        outcome = _commit(db, statements, lambda: committing.append(time.perf_counter()))
+        outcome = _commit(db, statements, before_commit=mark, after_commit=mark)
     finally:
         db.close()
-    if not committing:  # staging failed: nothing was committed or timed
+    if len(times) < 2:  # staging failed: nothing was committed or timed
         return outcome, 0.0
-    return outcome, time.perf_counter() - committing[0]
+    return outcome, times[1] - times[0]
 
 
 def commit_while_paused(target: Target, container: str, delay: float) -> tuple[Outcome, float]:
@@ -502,9 +514,9 @@ def commit_while_paused(target: Target, container: str, delay: float) -> tuple[O
     seconds, and unpause it once the commit has returned. Returns the
     outcome and the seconds the commit took.
 
-    The statements are built here and staged by the commit thread before
-    the clock starts, so the delay counts the commit alone, as the
-    baseline does."""
+    As in the baseline, time from the staging barrier through the write
+    block's exit, excluding the client's result materialisation.
+    """
     statements = _bulk()
     staged = threading.Barrier(2)
     box: dict[str, Outcome] = {}
@@ -513,8 +525,12 @@ def commit_while_paused(target: Target, container: str, delay: float) -> tuple[O
 
     def commit() -> None:
         try:
-            box["outcome"] = _commit(db, statements, lambda: staged.wait(BARRIER_SECONDS))
-            finished.append(time.perf_counter())
+            box["outcome"] = _commit(
+                db,
+                statements,
+                before_commit=lambda: staged.wait(BARRIER_SECONDS),
+                after_commit=lambda: finished.append(time.perf_counter()),
+            )
         finally:
             # Staging failed before the barrier: release the waiting caller.
             staged.abort()
