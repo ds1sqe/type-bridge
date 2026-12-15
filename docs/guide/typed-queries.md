@@ -416,8 +416,7 @@ are fixed, so a missing value gives a null cell.
 
 The following examples select inserted `Purchase` models. The
 [conformance purchase program](https://github.com/ds1sqe/type-bridge/tree/master/examples/purchase)
-keeps the outer recording's `Matched` marker instead, so its existing journey
-continues to measure affected rows.
+ends the same steps with `count()` to measure how many rows the purchase wrote.
 
 Steps run in order, and a condition first mentioned after a write does not
 gate that write ([Rows](../reference/query-plan.md#stages-run-in-order)), so
@@ -463,65 +462,72 @@ For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-pur
 
 #### Purchase: plan
 
-The abbreviated plan has one match, two updates, and one insert, followed by
-an explicit model fetch. It binds the item identifier, minimum stock, account
-identifier, decrement, and order identifier as five typed input columns.
-The result selection records the inserted purchase binding and its role
-projection. All four bindings use the same Core fetch stack and validate the
-entire answer before the transaction commits.
+The first match checks stock and balance before the stock update. A second
+match reads the balance and price again for the charge. The insert links
+the buyer and item, then the fetch returns the new purchase with its players.
+All four SDKs use the same core fetch implementation and validate the answer
+before commit.
 
 ```json
-{"operation":{"kind":"write","returns":"rows"},"pipeline":[{"kind":"match"},{"kind":"update"},{"kind":"insert"},{"kind":"fetch","thing":9}]}
+{"operation":{"kind":"write","returns":"rows"},"pipeline":[{"kind":"match"},{"kind":"update"},{"kind":"match"},{"kind":"update"},{"kind":"insert"},{"kind":"fetch","thing":12}]}
 ```
 
 #### Purchase: TypeQL
 
-`order.explain()` exposes the executed statements and their input declarations.
-The match checks stock and balance; the updates subtract one item and its price;
-the insert links the buyer and item. Input rows carry `I1`, `A1`, `0`, `1`, and
-`O1`; these values do not appear in the TypeQL. See
+`order.explain()` shows the statement and its input declarations. In column
+order the input row carries the decrement (`1`), account ID (`A1`), item ID
+(`I1`), stock threshold (`0`) and order ID (`O1`). See
 [Debugging plans](debugging.md) for printing the exact text in each language.
 
-
+With the conformance schema's unkeyed `item-id`, `explain()` reports
+`lint_set_values` at stage 3 because the balance update can see more than
+one price, while the Rust example's keyed `item-id` produces no such lint.
 
 ```typeql
-given $item_item_id_2: string, $item_stock_2: integer, $account_account_id_2: string, $item_stock_3: integer, $purchase_order_id: string;
-match $item isa! item;
-$item has item-id $item_item_id;
-$item_item_id == $item_item_id_2;
-$item has stock $item_stock;
-$item_stock > $item_stock_2;
-$account isa! account;
+given $stock: integer, $account_id: string, $item_id: string, $stock_2: integer, $order_id: string;
+match $account isa account;
+$item isa item;
 $account has account-id $account_account_id;
-$account_account_id == $account_account_id_2;
-$item has price $item_price;
 $account has balance $account_balance;
-$item_price <= $account_balance;
-let $item_stock_4 = ($item_stock - $item_stock_3);
-let $account_balance_2 = ($account_balance - $item_price);
-update $item has stock == $item_stock_4;
-$account has balance == $account_balance_2;
-insert $purchase isa purchase, links (buyer: $account, item: $item), has order-id == $purchase_order_id;
+$item has item-id $item_item_id;
+$item has price $item_price;
+$item has stock $item_stock;
+$item has stock $item_stock_2;
+$account_account_id == $account_id;
+$item_item_id == $item_id;
+$item_stock_2 > $stock_2;
+$account_balance >= $item_price;
+let $item_stock_3 = ($item_stock - $stock);
+update $item has stock == $item_stock_3;
+match $account has balance $account_balance_2;
+$item has price $item_price_2;
+let $account_balance_3 = ($account_balance_2 - $item_price_2);
+update $account has balance == $account_balance_3;
+insert $purchase isa purchase, links (buyer: $account, item: $item), has order-id == $order_id;
 match
-try { $purchase links (buyer: $PlanFetchRole0);
-
- $PlanFetchRole0 isa! $PlanFetchRole0Type;
-
- let $PlanFetchRole0Iid = iid($PlanFetchRole0);
-
- let $PlanFetchRole0Label = label($PlanFetchRole0Type);
-
+try {
+  $purchase links (buyer: $PlanFetchRole0);
+  $PlanFetchRole0 isa! $PlanFetchRole0Type;
+  let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+  let $PlanFetchRole0Label = label($PlanFetchRole0Type);
 };
-try { $purchase links (item: $PlanFetchRole1);
-
- $PlanFetchRole1 isa! $PlanFetchRole1Type;
-
- let $PlanFetchRole1Iid = iid($PlanFetchRole1);
-
- let $PlanFetchRole1Label = label($PlanFetchRole1Type);
-
+try {
+  $purchase links (item: $PlanFetchRole1);
+  $PlanFetchRole1 isa! $PlanFetchRole1Type;
+  let $PlanFetchRole1Iid = iid($PlanFetchRole1);
+  let $PlanFetchRole1Label = label($PlanFetchRole1Type);
 };
-fetch { "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $purchase.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
+fetch {
+  "_iid": iid($purchase),
+  "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
+  "attributes": {  $purchase.*},
+  "_role_0_iid": $PlanFetchRole0Iid?,
+  "_role_0_type": $PlanFetchRole0Label?,
+  "_role_0_attributes": {  $PlanFetchRole0?.*},
+  "_role_1_iid": $PlanFetchRole1Iid?,
+  "_role_1_type": $PlanFetchRole1Label?,
+  "_role_1_attributes": {  $PlanFetchRole1?.*}
+};
 ```
 
 #### Purchase: result
@@ -662,95 +668,67 @@ Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
 
 ### Reading a thing back
 
-The conformance builders use `fetch(thing, roles)` to return documents with
-the thing's IID, exact type, all stored attributes and the players of its listed
-roles. Reads with a fetch return `Documents`. A write with a fetch returns
-the documents after its writes, and a write without a terminal returns
-`Matched`. Rust steps hydrate the generated models. TypeScript model reads
-and writes return generated models with their role players.
+A relation read returns generated models with their role players.
+The conformance programs read purchase `R1` after inserting it and its
+two players in the same write.
 
 #### 1. Code
 
-The conformance programs select purchase R1 after inserting it and both its
-players. The Rust step example matches both roles and reads the three models
-as a tuple.
-The in-tree C conformance program uses the legacy header. For the public C
-API, see [Read rows](c.md#read-rows).
-
-For Python, read the bound model with `db.read(Item.get(sku).one())`; without
-`.one()` the read answers a list.
+The Rust statement filters only by order ID. The returned `Purchase`
+already carries its buyer and item.
 
 ```rust
-let buyer = Account::all();
-let item = Item::all();
-let order = Purchase::where_(Purchase::ORDER_ID.eq("R1"))
-    .where_(Purchase::BUYER.eq(&buyer))
-    .where_(Purchase::ITEM.eq(&item));
-let rows: Vec<(Purchase, Account, Item)> =
-    db.read(select((&order, &buyer, &item))).await?;
+let order = Purchase::where_(Purchase::ORDER_ID.eq("R1"));
+let rows: Vec<Purchase> = db.read(order).await?;
 ```
+
+In C, the generated `tb_writes_purchase_rows` step selects the same model.
+The example's `order_keyed` helper filters on the order ID. After commit,
+the program reads the purchase and its players through the generated
+[rows view](c.md#read-rows).
 
 ```c
 --8<-- "examples/purchase/c/program.c:read_back"
 ```
 
-The conformance programs stage the read and commit it. The Rust conformance
-producer checks the core document answer. C reads a statement's models through its
-[rows](c.md#read-rows). In the Rust step example, `db.read` returns the typed
-rows directly.
-
 #### 2. Plan
 
-The conformance builders produce this fetch fragment, with `operation: rows`
-and empty output columns. A write uses `write` returning `rows` instead.
+The programs stage one read. Its first plan selects the matching purchases.
+The second fetches the selected models by IID with their attributes and
+role players. The conformance schema allows either role to be empty, so
+the fetch keeps a purchase even when a player is absent.
 
 ```json
 {"kind":"fetch","thing":0,"roles":[
-  {"role":{"declaring_relation":"purchase","label":"buyer"},"required":true},
-  {"role":{"declaring_relation":"purchase","label":"item"},"required":true}
+  {"role":{"declaring_relation":"purchase","label":"buyer"},"required":false},
+  {"role":{"declaring_relation":"purchase","label":"item"},"required":false}
 ]}
 ```
 
-Fetch is allowed once. It cannot be combined with `returning`, `count` or
-`exists` in either order. Fetch before `delete(thing)` returns the deletion
-snapshot; the deleted binding stays dead. `returning` keeps its explicit row
-projection and does not add a fetch.
-
 #### 3. TypeQL
 
-The shared fetch tail extends the matched purchase as follows. The leading
-match and its parameter values select R1 in the same provider transaction.
+The first plan matches `R1` using a typed input. The second uses the same
+optional role matches as the [purchase write](#purchase-typeql). For
+example, this fragment binds the buyer's identity and type when present.
 
 ```typeql
 match
-  $purchase links (buyer: $PlanFetchRole0);
-  $PlanFetchRole0 isa! $PlanFetchRole0Type;
-  $purchase links (item: $PlanFetchRole1);
-  $PlanFetchRole1 isa! $PlanFetchRole1Type;
-fetch {
-  "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
-  "attributes": { $purchase.* },
-  "_role_0_iid": iid($PlanFetchRole0),
-  "_role_0_type": label($PlanFetchRole0Type),
-  "_role_0_attributes": { $PlanFetchRole0.* },
-  "_role_1_iid": iid($PlanFetchRole1),
-  "_role_1_type": label($PlanFetchRole1Type),
-  "_role_1_attributes": { $PlanFetchRole1.* }
-};
+  try {
+    $purchase links (buyer: $PlanFetchRole0);
+    $PlanFetchRole0 isa! $PlanFetchRole0Type;
+    let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+    let $PlanFetchRole0Label = label($PlanFetchRole0Type);
+  };
 ```
 
 #### 4. Result
 
-The conformance program checks one document (`["documents", 1]`) and derives
-this summary from its attributes and role-player attributes in all four SDKs:
+All four SDKs report one row (`["rows", 1]`) and check the same values
+from the purchase and its players after commit.
 
 ```json
 {"type":"purchase","order_id":"R1","buyer":"A2","item":"I2"}
 ```
-
-Documents retain `_iid`, `_type`, `attributes` and the `_role_N_*` triples.
-An absent optional player omits its triple. These are schema-validated
-documents; generated model hydration belongs to the typed facade.
 
 ### Staged transactions over the proxy
 

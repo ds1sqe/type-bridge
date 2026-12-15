@@ -342,11 +342,14 @@ lost race is still `STC2`, reported as a typed failure.
 
 ### The purchase as one plan
 
-The [Python purchase](models.md#an-atomic-purchase) uses `plan(...)` to
-check the balance and stock together with the writes. TypeScript writes
-the same statement. The Rust and C builders are the
-[writes conformance suite][writes]'s, compared byte for byte, directly and
-over the proxy:
+The [Python purchase](models.md#an-atomic-purchase) and the examples below
+match the buyer and item before writing anything. If either check fails,
+the statement writes nothing. Otherwise it takes one item, charges the
+buyer and records the order in one atomic statement. The examples below
+end with `count()` to report zero or one purchase.
+
+The [writes conformance suite][writes] compares the plan bytes across all
+four SDKs and checks the answers and stored state directly and over the proxy.
 
 === "TypeScript"
 

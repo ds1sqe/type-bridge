@@ -13,15 +13,16 @@ and over the proxy.
   and doctor. `program` stages the purchase, a touch of every doctor's on-call
   value and a batch insert of 50 orders (given rows) in one transaction. `read`
   counts the state back in a read transaction. `journeys` then stages, in one
-  transaction, a put (doctor D2, created since none matches), an update that
-  answers rows (`Write{returns}`: D2 goes on call, its name is returned), an
-  insert whose relation players are the item and account the same write
-  inserts (purchase R1), and a delete (purchase O1). `read_back` then fetches
-  R1 with both required players and checks its exact type, order id and player
-  keys from the committed document; `after` checks the remaining state.
+  transaction, a put (doctor D2, created since none matches), an update
+  that returns D2 on call, an insert of purchase R1 with the item and
+  account the same write inserts, and a delete of O1. `read_back` then fetches
+  R1 and checks its exact type, order ID and both players' identifiers
+  on the returned model. `after` checks the remaining state. `rollback`
+  discards the staged doctor D3 and commits only D4.
 - `expected.json`: the canonical bytes of every plan (hex), every answer as
-  `[kind, value]` (rows/documents report their count, exists 0 or 1), the provider state
-  and the proxy's commit outcomes.
+  `[kind, value]` (`count` for counted writes and reads, `rows` for the
+  number of models, `exists` for 0 or 1), the provider state and the
+  proxy's commit outcomes.
 
 `constraints/` inserts a doctor twice; the key rejects the second commit with
 a typed failure.
@@ -46,11 +47,18 @@ race (STC2), since their number depends on timing.
 The purchase, constraints and subtypes programs are
 `examples/purchase/{python,ts,rust,c}/`; the shop programs are
 `examples/shop/{python,ts,rust,c}/`. Every program writes step statements and
-reports each one's plans from the SDK's plan bytes accessor; a purchase
-program reports a statement's plans as a list in execution order (a relation
-read runs two: the models, then their players). The Rust purchase program
-builds the constraints and subtypes suites with the feature of that name. Each
-prints one JSON report; with `TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
+reports the canonical plan bytes from its SDK. In `purchase`, `constraints`
+and `subtypes`, each statement has a list of hex strings in execution order.
+For example, `read_back` has two plans, one to select purchases and one to
+fetch the models with their players. The shop uses one hex string per
+statement, which the comparer reads as a list of one.
+
+Python, TypeScript and Rust also report the purchase program explanation,
+while C omits it because its step `explain` returns TypeQL text.
+
+The Rust purchase program builds the constraints and subtypes suites with
+the feature of that name. Each program prints one JSON report. With
+`TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE` and
 `TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT` set it also runs the program on both
 transports.
 
