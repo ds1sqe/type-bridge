@@ -232,11 +232,22 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   include subtypes: a row's view carries a `kind` tag and a union of
   the concrete models of its subtree, and `<m>_exact` reads one
   concrete type. A step of another plan, a NULL string and an empty
-  `all` or `any` are refused as argument errors. The 2.x generated
-  manager, session and plan-builder calls are no longer part of the
-  runtime ABI (412 exported functions); `TYPE_BRIDGE_C_LEGACY_V2` and
-  `type_bridge_legacy.h` exist only for the compatibility suites. The
-  "C statements of steps" section of the "Upgrading to 3.0" guide
+  `all` or `any` are refused as argument errors. The 2.x C surface is
+  removed: managers, exact CRUD, projected batches, eager read and
+  write transactions, the query session, the recording plan builder,
+  and pending, document and row answers. The runtime ABI is 412
+  exported functions. `type_bridge.h` no longer has
+  `type_bridge_matched_plan_t`, `type_bridge_count_plan_t`,
+  `type_bridge_exists_plan_t`, `type_bridge_rows_plan_t`,
+  `type_bridge_plan_column_t`, `type_bridge_value_kind_t`, or the
+  `TYPE_BRIDGE_VALUE_*`, `TYPE_BRIDGE_PLAN_OPERAND_*`,
+  `TYPE_BRIDGE_PLAN_ARITH_*`, `TYPE_BRIDGE_PLAN_CALL_*`,
+  `TYPE_BRIDGE_PLAN_THING_ENTITY` and
+  `TYPE_BRIDGE_PLAN_THING_RELATION` constants;
+  `TYPE_BRIDGE_GENERATED_INPUT_*` loses kinds 6, 18-36, 46 and 47,
+  whose numbers stay refused. Generated packages no longer emit
+  `<pkg>/legacy.h` (seven members), and `models.h` no longer declares
+  the 2.x query types. The "C statements of steps" section of the "Upgrading to 3.0" guide
   lists the replacements. Other C entries in this section that
   describe the 2.x calls predate this change.
 
@@ -2030,6 +2041,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `Item.insert([..]).count()` (`WrittenMany<M>`); C fires an
   `<m>_insert_many` step with `TYPE_BRIDGE_PLAN_STEP_COUNT` or
   `_EXISTS`. `query_plan_step_rows_alone` no longer refuses counting.
+  A counted list write is staged as one group: an empty one needs a
+  write transaction and answers after commit, and a refused later
+  chunk leaves none of the earlier chunks queued.
 - `insert_many` and `put_many` of a relation take each row's players
   as the single insert does: Rust
   `Ownership::insert_many([Ownership::insert(&letter, &company)])`,
