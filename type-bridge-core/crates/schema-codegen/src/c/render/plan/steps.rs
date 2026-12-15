@@ -42,7 +42,7 @@ fn key<'a>(
 ) -> Result<Option<(usize, &'a FieldTokenProjection)>, Diagnostic> {
     let mut key = None;
     for (index, field) in model.query_tokens().fields().values().enumerate() {
-        if field.is_key() && query::field_domain(projection, field)? != ValueTypeTag::DateTimeTz {
+        if field.is_key() && field_domain(projection, field)? != ValueTypeTag::DateTimeTz {
             if key.is_some() {
                 return Ok(None);
             }
@@ -63,7 +63,7 @@ fn textual(
     field: &FieldTokenProjection,
 ) -> Result<bool, Diagnostic> {
     Ok(!matches!(
-        query::field_domain(projection, field)?,
+        field_domain(projection, field)?,
         ValueTypeTag::Long
             | ValueTypeTag::Double
             | ValueTypeTag::Boolean
@@ -82,7 +82,7 @@ fn lower(
     let call = |value: &str| {
         format!("status = type_bridge_plan_{domain}_step_value(p, {value}, {target});")
     };
-    Ok(match query::field_domain(projection, field)? {
+    Ok(match field_domain(projection, field)? {
         ValueTypeTag::Boolean => call(&format!("tb_bool({host} ? 1u : 0u)")),
         ValueTypeTag::Long | ValueTypeTag::Double | ValueTypeTag::Vector { .. } => {
             call(&format!("tb_{domain}({host})"))
@@ -499,7 +499,7 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
     for create in model.create().fields() {
         let field = &model.query_tokens().fields()[create.token()];
         let member = member(prefix, field)?;
-        let reader = match query::field_domain(projection, field)? {
+        let reader = match field_domain(projection, field)? {
             ValueTypeTag::Long => "integer_64",
             ValueTypeTag::Double => "double_64",
             ValueTypeTag::Boolean => "bool",

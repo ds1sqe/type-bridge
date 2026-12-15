@@ -61,8 +61,6 @@ PACKAGE_MEMBERS = (
     PurePosixPath(f"lib/pkgconfig/{PACKAGE_NAME}.pc"),
     PurePosixPath(f"share/{PACKAGE_NAME}/package-manifest.json"),
     PurePosixPath("LICENSE.template"),
-    # The legacy authoring layers, included only under TYPE_BRIDGE_C_LEGACY_V2.
-    PurePosixPath(f"include/{PACKAGE_NAME}/legacy.h"),
 )
 # Members the manifest records, in order: every member but the manifest.
 PAYLOAD_MEMBERS = (*PACKAGE_MEMBERS[:5], *PACKAGE_MEMBERS[6:])
@@ -436,7 +434,6 @@ def build_runtime(output: Path, build_root: Path, *, commit: str, tree: str) -> 
             "-p",
             "type-bridge-c",
             "--lib",
-            # Shipped runtimes leave out the removed surfaces (legacy-v2).
             "--no-default-features",
         ],
         env=environment,
@@ -584,7 +581,6 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         PACKAGE_MEMBERS[3]: generated_config_version(),
         PACKAGE_MEMBERS[4]: generated_pc(),
         PACKAGE_MEMBERS[6]: read_regular(LICENSE_PATH),
-        PACKAGE_MEMBERS[7]: read_regular(generated / f"include/{PACKAGE_NAME}/legacy.h"),
     }
     payload_members = [member_record(path, files[path]) for path in PAYLOAD_MEMBERS]
     payload_digest = sha256(canonical_json(payload_members))

@@ -57,6 +57,10 @@ def test_frozen_archive_layouts_match_artifact_implementation() -> None:
 
     assert runtime_layout == [path.as_posix() for path in ARTIFACT.RUNTIME_MEMBERS]
     assert package_layout == [path.as_posix() for path in ARTIFACT.PACKAGE_MEMBERS]
+    assert len(ARTIFACT.PACKAGE_MEMBERS) == 7
+    assert [path.as_posix() for path in ARTIFACT.PAYLOAD_MEMBERS] == [
+        path for path in package_layout if not path.endswith("/package-manifest.json")
+    ]
     assert contract["abi"]["version"] == "3.0.0"
     assert contract["abi"]["package_metadata_version"] == ARTIFACT.ABI_VERSION == "3.0.0"
     assert contract["publication_disposition"] == ARTIFACT.PUBLICATION_DISPOSITION

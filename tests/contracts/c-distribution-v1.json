@@ -314,8 +314,7 @@
       "lib/cmake/{schema-package}/{schema-package}ConfigVersion.cmake",
       "lib/pkgconfig/{schema-package}.pc",
       "share/{schema-package}/package-manifest.json",
-      "LICENSE.template",
-      "include/{schema-package}/legacy.h"
+      "LICENSE.template"
     ]
   },
   "matrix": {

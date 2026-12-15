@@ -396,7 +396,6 @@ fn ordered_package_emits_admission_and_runtime_metadata() {
             "CMakeLists.txt",
             "acme_nominal.pc.in",
             "acme_nominalConfig.cmake.in",
-            "include/acme_nominal/legacy.h",
             "include/acme_nominal/models.h",
             "src/models.c",
         ]),
@@ -577,7 +576,6 @@ fn emits_one_deterministic_package_with_exact_canonical_evidence_and_nominal_nam
             "CMakeLists.txt",
             "acme.pc.in",
             "acmeConfig.cmake.in",
-            "include/acme/legacy.h",
             "include/acme/models.h",
             "src/models.c",
         ]),
@@ -2225,7 +2223,7 @@ fn supported_c_preprocessors_fit_the_frozen_implementation_macro_reserve() {
     let runtime_macros = runtime_header_macro_names();
     assert_eq!(
         runtime_macros.len(),
-        321,
+        266,
         "runtime-header macro reserve drifted"
     );
     let mut invocations = 0;
@@ -3262,28 +3260,44 @@ fn sdk_models_generated_package_integrity() {
         "generated C package has the requested namespace"
     );
 
-    let abstract_factory_names: BTreeSet<_> = emitted_function_names(&emitted)
-        .into_iter()
-        .filter(|name| {
-            projection.models().values().any(|model| {
-                model.declaration().is_abstract()
-                    && ["exact", "subtypes"].iter().any(|mode| {
-                        name.ends_with(&format!(
-                            "query_role_player_{}_{}",
-                            model.target_name().as_str().trim_start_matches("fixture_"),
-                            mode
-                        ))
-                    })
-            })
-        })
+    let header = header_text(&package, "fixture");
+    let abstract_roots: BTreeSet<_> = projection
+        .models()
+        .values()
+        .filter(|model| model.declaration().is_abstract())
+        .map(|model| model.target_name().as_str())
         .collect();
-    assert!(!abstract_factory_names.is_empty());
-    println!(
-        "abstract role-player constructor symbols added: {}",
-        abstract_factory_names.len()
-    );
-    for name in &abstract_factory_names {
-        println!("abstract role-player constructor: {name}");
+    assert!(!abstract_roots.is_empty());
+    for root in abstract_roots {
+        assert!(header.contains(&format!(" {root}_all(")), "{root}");
+        assert!(!header.contains(&format!(" {root}_exact(")), "{root}");
+    }
+
+    // Actor is abstract. A role condition can narrow it to the subtypes
+    // that play the role, even when the write needs a narrower player.
+    // Party has no descendant that plays any of these roles.
+    for (relation, role, carrier) in [
+        ("base_activity", "participant", "match"),
+        ("employment", "employee", "match"),
+        ("event", "subject", "match"),
+        ("interaction", "actor", "player"),
+        ("interaction", "target", "match"),
+        ("membership", "member", "player"),
+        ("network_link", "destination", "match"),
+        ("network_link", "origin", "match"),
+        ("plain_activity", "participant", "match"),
+    ] {
+        let union = format!("fixture_{relation}_plan_{role}_{carrier}_t");
+        let (_, body) = header
+            .split_once(&format!("typedef union {union} {{"))
+            .unwrap_or_else(|| panic!("missing {union}"));
+        let (body, _) = body.split_once('}').unwrap();
+        assert!(body.contains("fixture_actor_handle_t actor;"), "{union}");
+        assert!(!body.contains("fixture_party_handle_t"), "{union}");
+        let links = format!(
+            "tb_cond_t fixture_{relation}_links_{role}(type_bridge_plan_builder_t *p, fixture_{relation}_handle_t h, {union} player)"
+        );
+        assert!(header.contains(&links), "{links}");
     }
 
     let root = sdk_models_repository_root();

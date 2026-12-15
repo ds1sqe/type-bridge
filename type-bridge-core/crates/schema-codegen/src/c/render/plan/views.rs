@@ -1,6 +1,5 @@
 //! Compiler-checked C declarations from the shared native view-layout authority.
 use super::*;
-use crate::c::render::CProjection;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::RuntimeProjection;
 use type_bridge_contract::projection::c_view::{
@@ -52,14 +51,6 @@ pub(super) fn type_symbols(
         .map(|(key, _)| view_name(projection, prefix, key))
         .collect::<Result<Vec<_>, _>>()?;
     symbols.push(generated_symbol(prefix, "plan_view_layout_digest")?);
-    Ok(symbols)
-}
-pub(super) fn legacy_symbols(projection: &RuntimeProjection) -> Result<Vec<String>, Diagnostic> {
-    let mut symbols = Vec::new();
-    for model in models(projection) {
-        symbols.push(name(model, "result_at")?);
-        symbols.push(name(model, "rows_model_at")?);
-    }
     Ok(symbols)
 }
 fn dependencies(layout: &CViewLayout) -> Vec<CViewKey> {
@@ -299,27 +290,6 @@ pub(super) fn render_types(
     let mut emitted = BTreeSet::new();
     for (key, _) in layouts.iter() {
         render_one(output, projection, prefix, &layouts, key, &mut emitted)?;
-    }
-    Ok(())
-}
-pub(super) fn render_legacy_functions(
-    output: &mut String,
-    projection: &CProjection<'_>,
-) -> Result<(), Diagnostic> {
-    for model in models(projection) {
-        let function = name(model, "result_at")?;
-        let result = name(model, "result_t")?;
-        let view = name(model, "plan_view_t")?;
-        let token = model_token_symbol(projection, model.id())?;
-        let _ = writeln!(
-            output,
-            "static inline type_bridge_status_t {function}(const {result} *result, size_t index, {view} *out) {{ return type_bridge_plan_result_view((const type_bridge_plan_result_t *)result, index, &{token}, out, sizeof(*out)); }}"
-        );
-        let tuple_model = name(model, "rows_model_at")?;
-        let _ = writeln!(
-            output,
-            "/* The view pointer and nested spans borrow the rows owner. */\nstatic inline type_bridge_status_t {tuple_model}(const type_bridge_rows_result_t *result, size_t row, size_t column, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_model_view(result, row, column, &{token}, (const void **)out, diagnostics); }}"
-        );
     }
     Ok(())
 }
