@@ -121,7 +121,7 @@ def test_command_plan_runs_producers_and_guards_on_the_requested_profile(
         assert command.environment is not None
         assert command.environment[SEMANTIC_PROFILE_ENV] == "typedb-3.13.6/v1"
     for command in guards:
-        assert command.arguments[6] == "3.16.0-rc0"
+        assert command.arguments[6] == "3.16.0-rc1"
     monkeypatch.setenv(SEMANTIC_PROFILE_ENV, "typedb-9.9.9/v1")
     with pytest.raises(ValueError, match="semantic_profile_mismatch"):
         runner.command_plan(layout, fixture)

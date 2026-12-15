@@ -55,12 +55,12 @@ def _run(*arguments: str, **pins: str) -> subprocess.CompletedProcess[str]:
 def test_unknown_line_is_refused_with_usage() -> None:
     result = _run("--typedb", "3.10.0")
     assert result.returncode == 1
-    assert "--typedb must be one of 3.16.0-rc0, got 3.10.0" in result.stderr
+    assert "--typedb must be one of 3.16.0-rc1, got 3.10.0" in result.stderr
     assert "--typedb LINE" in result.stdout
 
 
 def test_lane_option_needs_a_managed_server() -> None:
-    result = _run("--no-isolated", "--typedb", "3.16.0-rc0")
+    result = _run("--no-isolated", "--typedb", "3.16.0-rc1")
     assert result.returncode == 2
     assert "with --no-isolated the running server is the lane" in result.stderr
 
@@ -68,9 +68,9 @@ def test_lane_option_needs_a_managed_server() -> None:
 @pytest.mark.parametrize(
     ("request_", "pins", "refused"),
     [
-        ("3.16.0-rc0", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
+        ("3.16.0-rc1", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
         (
-            "3.16.0-rc0",
+            "3.16.0-rc1",
             {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"},
             "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE",
         ),

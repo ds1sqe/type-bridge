@@ -11,7 +11,7 @@
     "manifest": {"$ref": "#/$defs/sourceIdentity"},
     "catalog": {"$ref": "#/$defs/sourceIdentity"},
     "journey": {"$ref": "#/$defs/sourceIdentity"},
-    "server_version": {"const": "3.16.0-rc0"},
+    "server_version": {"const": "3.16.0-rc1"},
     "results": {
       "type": "array",
       "minItems": 8,

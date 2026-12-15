@@ -291,7 +291,7 @@ const result = await producer.runOwnedDatabase({
   createOrder: [], cleanupOrder: [],
   versionDetector: async (address, port) => {
     events.push(`version:${address}:${port}`);
-    return "3.16.0-rc0";
+    return "3.16.0-rc1";
   },
   journeyRunner: () => { events.push("journey"); return { observed: true }; },
 });
@@ -338,7 +338,7 @@ try {
     records: new Map(), createOrder: [], cleanupOrder: [],
     versionDetector: async () => {
       events.push("version");
-      return mode === "version" ? "3.12.0" : "3.16.0-rc0";
+      return mode === "version" ? "3.12.0" : "3.16.0-rc1";
     },
     journeyRunner: () => ({}),
   });
@@ -381,7 +381,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => { events.push("version"); return "3.16.0-rc0"; },
+    versionDetector: async () => { events.push("version"); return "3.16.0-rc1"; },
     journeyRunner: () => {
       events.push("journey");
       if (mode === "journey") throw new Error("journey failed");
@@ -419,7 +419,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.16.0-rc0",
+    versionDetector: async () => "3.16.0-rc1",
     journeyRunner: () => ({}),
   });
 } catch (error) {
@@ -452,7 +452,7 @@ try {
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.16.0-rc0",
+    versionDetector: async () => "3.16.0-rc1",
     journeyRunner: () => { throw new Error("journey failed"); },
   });
 } catch (error) {

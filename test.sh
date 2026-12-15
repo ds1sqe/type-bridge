@@ -68,7 +68,7 @@ pytest_args=()
 usage() {
     cat <<'EOF'
 Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
-                 [--typedb 3.16.0-rc0] [-- <pytest args>]
+                 [--typedb 3.16.0-rc1] [-- <pytest args>]
 
   --no-integration  Run only the offline tiers (Rust, Python unit, Node unit/dts,
                     and the C SDK and runtime).
@@ -77,7 +77,7 @@ Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
                     mode this starts a test-only TLS endpoint in front of TypeDB.
   --no-isolated     Use an already-running TypeDB (USE_DOCKER=false) instead of
                     managing a container. Default is isolated: test.sh owns a TypeDB.
-  --typedb LINE     Run the live tier on this supported TypeDB line (default 3.16.0-rc0),
+  --typedb LINE     Run the live tier on this supported TypeDB line (default 3.16.0-rc1),
                     on its own isolated server and semantic profile.
 
 Override assigned ports with TYPEDB_PORT / TYPEDB_HTTP_PORT.  By default, isolated
@@ -168,11 +168,11 @@ CALLER_ACCEPTANCE_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-}"
 # ── TypeDB lanes ─────────────────────────────────────────────────────────────
 # Each supported TypeDB line and the semantic profile its live tier runs under.
 # 3.16 is the tested line; it runs the typedb-3.13.6/v1 profile.
-TYPEDB_LANES=(3.16.0-rc0)
+TYPEDB_LANES=(3.16.0-rc1)
 declare -A LANE_PROFILES=(
-    [3.16.0-rc0]=typedb-3.13.6/v1
+    [3.16.0-rc1]=typedb-3.13.6/v1
 )
-default_lane="3.16.0-rc0"
+default_lane="3.16.0-rc1"
 
 # ── Step runner (mirrors scripts/check.sh) ───────────────────────────────────
 pass=0

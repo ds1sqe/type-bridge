@@ -42,7 +42,7 @@
           "semantic_profile": "typedb-3.13.6/v1"
         }
       },
-      "live_server_version": "3.16.0-rc0"
+      "live_server_version": "3.16.0-rc1"
     }
   },
   "suite": "queries"

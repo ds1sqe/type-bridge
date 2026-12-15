@@ -4,7 +4,7 @@
   "profiles": {
     "typedb-3.13.6/v1": {
       "expected_history_fingerprint": "29deeffad8c737eae07d858060407967e63bfbb15703a892d5ed03f9a9d38590",
-      "live_server_version": "3.16.0-rc0"
+      "live_server_version": "3.16.0-rc1"
     }
   },
   "suite": "administration"

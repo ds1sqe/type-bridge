@@ -13,7 +13,7 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 
 export const MAX_REPORT_BYTES = 256 * 1024;
 const SERVER_PROFILES = Object.freeze({
-  "3.16.0-rc0": "typedb-3.13.6/v1",
+  "3.16.0-rc1": "typedb-3.13.6/v1",
 });
 
 export function expectedServerVersion(profile, fallback, environment) {

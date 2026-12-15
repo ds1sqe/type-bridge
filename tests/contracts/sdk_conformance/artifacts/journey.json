@@ -2,7 +2,7 @@
   "format": "typebridge.sdk-artifacts-journey/v1",
   "fixture_id": "artifacts",
   "semantic_profile": "typedb-3.13.6/v1",
-  "server_version": "3.16.0-rc0",
+  "server_version": "3.16.0-rc1",
   "shared_artifacts": ["standalone-cli", "native-c-runtime", "generated-c-schema-package"],
   "terminal_observations": [
     {"id": "terminal-cancellation", "requires": ["caller-operation-cancelled", "stable-terminal-outcome", "no-partial-output"]},

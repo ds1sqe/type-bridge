@@ -32,7 +32,7 @@ def report(binding: str, *, live: bool) -> dict[str, Any]:
         "binding": binding,
         "program": "purchase",
         "semantic_profile": EXPECTED["semantic_profile"],
-        **({"server_version": "3.16.0-rc0"} if live else {}),
+        **({"server_version": "3.16.0-rc1"} if live else {}),
         "plans": dict(EXPECTED["plans"]),
         "read_back": (
             {transport: dict(EXPECTED["read_back"]) for transport in COMPARE.TRANSPORTS}
@@ -119,7 +119,7 @@ def test_four_matching_reports_compare_in_any_order(tmp_path: Path, live: bool) 
     summary = COMPARE.compare_reports(list(reversed(paths)), live=live)
     assert summary["bindings"] == list(COMPARE.BINDINGS)
     assert summary["transports"] == (["direct", "proxy"] if live else [])
-    assert summary.get("server_version") == ("3.16.0-rc0" if live else None)
+    assert summary.get("server_version") == ("3.16.0-rc1" if live else None)
     assert set(summary["plan_sha256"]) == set(EXPECTED["plans"])
     # One digest per plan, in execution order.
     assert all(
@@ -467,7 +467,7 @@ def shop_report(binding: str) -> dict[str, Any]:
         "binding": binding,
         "program": "scenarios",
         "semantic_profile": EXPECTED["semantic_profile"],
-        "server_version": "3.16.0-rc0",
+        "server_version": "3.16.0-rc1",
         "scenarios": scenarios,
     }
 
@@ -768,7 +768,7 @@ def test_shop_scenario_names_the_failing_cell(
 ) -> None:
     reports = [shop_report(sdk) for sdk in COMPARE.BINDINGS]
     error = reject_one_changed_report(tmp_path, reports, mutate)
-    assert f"{scenario} c {route} 3.16.0-rc0: FAIL ({message}" in str(error)
+    assert f"{scenario} c {route} 3.16.0-rc1: FAIL ({message}" in str(error)
 
 
 @pytest.mark.parametrize("sent", [["pay"], ["pay", "order"], ["pay", "take", "order"]])
@@ -809,7 +809,7 @@ def test_each_race_requires_execution_and_overlap(
     with pytest.raises(COMPARE.ContractError) as error:
         COMPARE.compare_reports(write(tmp_path, reports), live=True)
     assert any(
-        f"{name} node {route} 3.16.0-rc0: FAIL" in line and message in line
+        f"{name} node {route} 3.16.0-rc1: FAIL" in line and message in line
         for line in str(error.value).splitlines()
     )
 

@@ -5,7 +5,7 @@
     "id": "serialization",
     "version": 5,
     "semantic_profile": "typedb-3.13.6/v1",
-    "live_server_version": "3.16.0-rc0",
+    "live_server_version": "3.16.0-rc1",
     "schema_path": "tests/contracts/sdk_conformance/models/schema.yaml",
     "journey_path": "tests/contracts/sdk_conformance/serialization/journey.json",
     "record_contract_path": "tests/contracts/projected-record-v1.json",

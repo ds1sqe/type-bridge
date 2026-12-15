@@ -205,7 +205,7 @@ fn every_profile_matrix_entry_reproduces_from_its_fixture_source() {
 mod producer_selection;
 
 /// Measured profile/server pairs; the matrix keeps its shape for a later line.
-const MEASURED_PROFILE_SERVERS: &[(&str, &str)] = &[("typedb-3.13.6/v1", "3.16.0-rc0")];
+const MEASURED_PROFILE_SERVERS: &[(&str, &str)] = &[("typedb-3.13.6/v1", "3.16.0-rc1")];
 
 #[test]
 fn producers_select_each_profiles_exact_live_server() {
@@ -226,7 +226,7 @@ fn producers_default_to_the_catalog_profile() {
     for requested in [None, Some("")] {
         let entry = producer_selection::requested_from(&root, "queries", requested);
         assert_eq!(entry.semantic_profile, "typedb-3.13.6/v1");
-        assert_eq!(entry.live_server_version, "3.16.0-rc0");
+        assert_eq!(entry.live_server_version, "3.16.0-rc1");
     }
 }
 

@@ -158,7 +158,7 @@ def test_serialization_producers_name_their_databases_from_the_prefix(
         {
             "TB_SDK_DATABASE_PREFIX": "lane_x",
             RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.13.6/v1",
-            "TYPEDB_VERSION": "3.16.0-rc0",
+            "TYPEDB_VERSION": "3.16.0-rc1",
         },
     )
     names = {
@@ -470,7 +470,7 @@ def test_administration_owns_provider_and_always_cleans_up(
     def run(command: list[str], **kwargs: Any) -> str:
         commands.append(command)
         if "up" in command:
-            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.16.0-rc0"
+            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.16.0-rc1"
             assert kwargs["env"]["TYPEDB_PORT"] == "0"
             assert kwargs["env"]["TYPEDB_HTTP_PORT"] == "0"
         if command[0] == "cargo":
