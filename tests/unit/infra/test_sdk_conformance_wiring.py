@@ -551,3 +551,15 @@ def test_offline_rust_producers_prefetch_their_own_locks() -> None:
     }.items():
         commands = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
         assert f"refresh_rust_consumer_locks.py --fetch {graphs}" in commands, job
+
+
+def test_c_model_consumer_links_the_legacy_batch_exports_after_shipped_smoke() -> None:
+    job = _jobs()["rust-integration"]
+    shipped = "Run compiled C runtime transaction live smoke"
+    legacy = "Build C runtime with legacy batch exports"
+    consumer = "Run generated C17 and C++17 ordered live smoke"
+    assert _step_index(job, shipped) < _step_index(job, legacy) < _step_index(job, consumer)
+    steps = _steps(job)
+    assert "-p type-bridge-c --no-default-features --lib" in steps[shipped]["run"]
+    assert "-p type-bridge-c --features legacy-v2 --lib" in steps[legacy]["run"]
+    assert "sdk_models_data_model_runtime_live" in steps[consumer]["run"]
