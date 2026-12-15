@@ -119,13 +119,7 @@ impl UserSteps {
                     let active = ActiveCallback(completion);
                     tokio::task::spawn_blocking(move || {
                         let _active = active;
-                        let handle = TypeBridgeWriteTransaction::from_borrowed(&database, tx)
-                            .map_err(|_| failed())?;
-                        let mut handle = crate::allocation::try_box(
-                            crate::allocation::AllocationSite::WriteTransactionHandle,
-                            handle,
-                        )
-                        .map_err(|_| failed())?;
+                        let mut handle = callback_handle(&database, tx)?;
                         let pointer = (&mut *handle) as *mut TypeBridgeWriteTransaction;
                         handles
                             .lock()
@@ -164,6 +158,18 @@ impl UserSteps {
         })
     }
 }
+fn callback_handle(
+    database: &TypeBridgeDatabase,
+    tx: type_bridge_orm::TransactionContext,
+) -> Result<Box<TypeBridgeWriteTransaction>, Diagnostic> {
+    let handle = TypeBridgeWriteTransaction::from_borrowed(database, tx).map_err(|_| failed())?;
+    crate::allocation::try_box(
+        crate::allocation::AllocationSite::WriteTransactionHandle,
+        handle,
+    )
+    .map_err(|_| failed())
+}
+
 fn failed() -> Diagnostic {
     Diagnostic::new(
         ErrorCode::MIGRATION_USER_STEP_FAILED,
@@ -193,6 +199,32 @@ unsafe fn callback_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_handle_allocation_failure_releases_the_database_child() {
+        use crate::allocation::{AllocationSite, inject_failure};
+        let f = crate::test_support::fixture(vec![], crate::test_support::COMMIT_SUCCESS);
+        let context = f
+            .database
+            .open_transaction_context(type_bridge_orm::TxType::Write)
+            .unwrap();
+        {
+            let _failure = inject_failure(AllocationSite::WriteTransactionHandle, 0);
+            let error = callback_handle(&f.database, context)
+                .err()
+                .expect("injected failure");
+            assert_eq!(error.code().as_str(), "migration_user_step_failed");
+        }
+        assert_eq!(f.state.query_count(), 0);
+        let mut db = Box::into_raw(f.database);
+        let mut d = std::ptr::null_mut();
+        // SAFETY: the last owner can close after the refused allocation.
+        assert_eq!(
+            unsafe { crate::runtime::type_bridge_database_close(&mut db, &mut d) },
+            TypeBridgeStatus::Ok
+        );
+        assert!(db.is_null());
+    }
 
     #[test]
     fn arbitrary_callback_status_is_a_defined_migration_failure() {

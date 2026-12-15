@@ -2467,7 +2467,8 @@ pub unsafe extern "C" fn type_bridge_debug_listener_set(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    mod step_tests;
     use std::collections::VecDeque;
     use std::fs::{self, OpenOptions};
     use std::io::Write;
@@ -2608,6 +2609,9 @@ entities:
         fail_connect: AtomicBool,
         fail_version_probe: AtomicBool,
         fail_open: AtomicBool,
+        fail_query: AtomicBool,
+        migration_fence: AtomicBool,
+        queries: AtomicUsize,
         pending_open: AtomicBool,
         lacks_given_rows: AtomicBool,
         panic_transaction_close: AtomicBool,
@@ -2710,8 +2714,35 @@ entities:
     }
 
     impl TransactionOps for FakeTransaction {
-        fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            Box::pin(async { Ok(QueryResult::Ok) })
+        fn query_raw<'a>(
+            &'a mut self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<u8>, type_bridge_orm::session::raw::RawQueryError>> {
+            self.state.queries.fetch_add(1, Ordering::AcqRel);
+            Box::pin(async { Ok(b"{}".to_vec()) })
+        }
+
+        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            self.state.queries.fetch_add(1, Ordering::AcqRel);
+            let count = typeql.contains("$PlanCount = count");
+            Box::pin(async move {
+                if self.state.migration_fence.swap(false, Ordering::AcqRel) {
+                    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+                    let value = |text: &str| serde_json::json!({"kind":"value","value":CanonicalValue::String(CanonicalString::new(text).unwrap())});
+                    return Ok(QueryResult::Rows(vec![
+                        serde_json::json!({"scope":value("scope"),"fence":value("1"),"state":value("held"),"holder":value("engine")}),
+                    ]));
+                }
+                if self.state.fail_query.load(Ordering::Acquire) {
+                    return Err(OrmError::QueryExecution("provider secret".into()));
+                }
+                if count {
+                    return Ok(QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+                        "kind": "value", "value": type_bridge_contract::value::CanonicalValue::Long(1)
+                    }})]));
+                }
+                Ok(QueryResult::Ok)
+            })
         }
 
         fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
@@ -2971,7 +3002,9 @@ entities:
         }
     }
 
-    fn limits_descriptor(limits: QueryExecutionResourceLimits) -> TypeBridgeQueryExecutionLimitsV1 {
+    pub(crate) fn limits_descriptor(
+        limits: QueryExecutionResourceLimits,
+    ) -> TypeBridgeQueryExecutionLimitsV1 {
         TypeBridgeQueryExecutionLimitsV1 {
             struct_size: size_of::<TypeBridgeQueryExecutionLimitsV1>() as u32,
             version: 1,

@@ -1317,6 +1317,136 @@ mod tests {
     }
 
     #[test]
+    fn step_input_object_sizes_and_numeric_ids_are_exact() {
+        let sizes = [
+            None,
+            Some(size_of::<TypeBridgeProjectedTokenV1>()),
+            Some(size_of::<TypeBridgeSchemaPackage>()),
+            Some(size_of::<TypeBridgeRuntime>()),
+            Some(size_of::<TypeBridgeDatabase>()),
+        ];
+        for (index, expected) in sizes.into_iter().enumerate() {
+            assert_eq!(object_size(index as u32 + 1), expected);
+        }
+        let sizes = [
+            Some(size_of::<TypeBridgeWriteTransaction>()),
+            Some(size_of::<TypeBridgeCancellation>()),
+            Some(size_of::<TypeBridgeProjectedValue>()),
+            Some(size_of::<TypeBridgeProjectedReference>()),
+            Some(size_of::<TypeBridgeProjectedCreate>()),
+            Some(size_of::<TypeBridgeProjectedThing>()),
+            None,
+            None,
+            Some(size_of::<TypeBridgeDiagnostics>()),
+            Some(size_of::<TypeBridgeExecutionDiagnostics>()),
+            None,
+        ];
+        for (index, expected) in sizes.into_iter().enumerate() {
+            assert_eq!(object_size(index as u32 + 7), expected);
+        }
+        assert_eq!(GENERATED_INPUT_CANONICAL_BYTES, 37);
+        assert_eq!(GENERATED_INPUT_CANONICAL_ARCHIVE_BUILDER, 38);
+        assert_eq!(GENERATED_INPUT_CANONICAL_ARCHIVE, 39);
+        assert_eq!(GENERATED_INPUT_PROJECTED_STRUCT, 40);
+        assert_eq!(GENERATED_INPUT_PROJECTED_STRUCT_MEMBER, 41);
+        assert_eq!(GENERATED_INPUT_PROJECTED_CODEC_OPTIONS, 42);
+        assert_eq!(
+            object_size(GENERATED_INPUT_CANONICAL_BYTES),
+            Some(size_of::<TypeBridgeCanonicalBytes>()),
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_CANONICAL_ARCHIVE_BUILDER),
+            Some(size_of::<TypeBridgeCanonicalArchiveBuilder>()),
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_CANONICAL_ARCHIVE),
+            Some(size_of::<TypeBridgeCanonicalArchive>()),
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_PROJECTED_STRUCT),
+            Some(size_of::<TypeBridgeProjectedStruct>()),
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_PROJECTED_STRUCT_MEMBER),
+            Some(size_of::<TypeBridgeProjectedStructMember>()),
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_PROJECTED_CODEC_OPTIONS),
+            Some(size_of::<TypeBridgeProjectedCodecOptionsV1>()),
+        );
+        assert_eq!(GENERATED_INPUT_PLAN_BUILDER, 43);
+        assert_eq!(
+            object_size(GENERATED_INPUT_PLAN_BUILDER),
+            Some(size_of::<TypeBridgePlanBuilder>())
+        );
+        assert_eq!(GENERATED_INPUT_PLAN_OPTIONS, 44);
+        assert_eq!(
+            object_size(GENERATED_INPUT_PLAN_OPTIONS),
+            Some(size_of::<TypeBridgePlanOptionsV1>())
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_IID),
+            Some(size_of::<crate::iid::TypeBridgeIid>())
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_PROXY_CONNECTION),
+            Some(size_of::<crate::query::TypeBridgeProxyConnection>())
+        );
+        assert_eq!(object_size(49), None);
+        assert_eq!(object_size(u32::MAX), None);
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_pointer_width = "64",
+        target_endian = "little"
+    ))]
+    #[test]
+    fn step_builder_output_aliases_are_fenced_across_the_whole_plan() {
+        let package = crate::test_support::package("plan_alias");
+        let mut builder = crate::test_support::open_plan(&package);
+        let inputs = [input(GENERATED_INPUT_PLAN_BUILDER, builder.cast(), 1)];
+        for offset in [0, size_of::<TypeBridgePlanBuilder>() - 1] {
+            // SAFETY: only the address of an interior byte is formed; preflight never writes it.
+            let pointer = unsafe { builder.cast::<u8>().add(offset).cast() };
+            let outputs = [output(pointer, 1)];
+            // SAFETY: the live descriptors refer to our live recording and an aliasing output range.
+            assert_eq!(
+                unsafe {
+                    type_bridge_generated_opaque_alias_preflight_v1(
+                        inputs.as_ptr(),
+                        inputs.len(),
+                        outputs.as_ptr(),
+                        outputs.len(),
+                    )
+                },
+                TypeBridgeStatus::InvalidArgument
+            );
+        }
+        let mut bytes = [0xa5u8; 32];
+        let outputs = [output(bytes.as_mut_ptr().cast(), bytes.len())];
+        // SAFETY: the live descriptors refer to separate recording/output allocations.
+        assert_eq!(
+            unsafe {
+                type_bridge_generated_opaque_alias_preflight_v1(
+                    inputs.as_ptr(),
+                    inputs.len(),
+                    outputs.as_ptr(),
+                    outputs.len(),
+                )
+            },
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(bytes, [0xa5; 32]);
+        // SAFETY: we own this builder, and preflight has not mutated it.
+        unsafe {
+            crate::plan_builder::type_bridge_plan_builder_free(&mut builder);
+        }
+        assert!(builder.is_null());
+    }
+
+    #[test]
     fn legacy_object_sizes_remain_exact_and_batch_kinds_extend_the_closed_table() {
         let legacy_sizes = [
             None,
@@ -1482,6 +1612,34 @@ mod tests {
         assert!(builder.is_null());
     }
 
+    #[test]
+    fn unknown_generated_inputs_and_multiple_tokens_are_rejected_without_writes() {
+        let token = TypeBridgeProjectedTokenV1 {
+            struct_size: size_of::<TypeBridgeProjectedTokenV1>() as u32,
+            version: 1,
+            kind: 1,
+            ordinal: 0,
+            projection_digest: [7; 32],
+            reserved: [0; 4],
+        };
+        let mut caller_output = [0xa5_u8; 16];
+
+        let range = output(caller_output.as_mut_ptr().cast(), caller_output.len());
+        for (kind, count) in [(u32::MAX, 1), (GENERATED_INPUT_PROJECTED_TOKEN, 2)] {
+            let invalid = input(kind, ptr::from_ref(&token).cast(), count);
+            // SAFETY: a live token and output. Bad descriptors must fail before dereference.
+            assert_eq!(
+                unsafe { type_bridge_generated_opaque_alias_preflight_v1(&invalid, 1, &range, 1) },
+                TypeBridgeStatus::InvalidArgument
+            );
+            assert_eq!(caller_output, [0xa5; 16]);
+            assert_eq!(token.projection_digest, [7; 32]);
+            assert_eq!(
+                (token.kind, token.ordinal, token.version, token.reserved),
+                (1, 0, 1, [0; 4])
+            );
+        }
+    }
     #[test]
     fn token_and_bytes_use_exact_ranges_and_never_write_outputs() {
         let token = TypeBridgeProjectedTokenV1 {

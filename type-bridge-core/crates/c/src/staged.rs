@@ -1201,6 +1201,7 @@ pub unsafe extern "C" fn type_bridge_pending_free(pending: *mut *mut TypeBridgeP
 
 #[cfg(test)]
 mod tests {
+    mod step_tests;
     use std::sync::Mutex;
 
     use type_bridge_contract::capability::CapabilityId;

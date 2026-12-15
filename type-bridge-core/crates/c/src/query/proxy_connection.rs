@@ -1232,3 +1232,11 @@ mod cancellation_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "step_direct_tests.rs"]
+pub(crate) mod direct_tests;
+
+#[cfg(test)]
+#[path = "step_proxy_tests.rs"]
+mod step_proxy_tests;

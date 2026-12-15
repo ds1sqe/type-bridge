@@ -119,6 +119,7 @@ pub(crate) struct FakeState {
     pub(crate) commits: AtomicUsize,
     pub(crate) rollbacks: AtomicUsize,
     pub(crate) closes: AtomicUsize,
+    pub(crate) drops: AtomicUsize,
     commit: AtomicU8,
 }
 
@@ -131,6 +132,7 @@ impl FakeState {
             commits: AtomicUsize::new(0),
             rollbacks: AtomicUsize::new(0),
             closes: AtomicUsize::new(0),
+            drops: AtomicUsize::new(0),
             commit: AtomicU8::new(commit),
         })
     }
@@ -184,6 +186,11 @@ struct FakeTransaction {
     state: Arc<FakeState>,
 }
 
+impl Drop for FakeTransaction {
+    fn drop(&mut self) {
+        self.state.drops.fetch_add(1, Ordering::AcqRel);
+    }
+}
 impl TransactionOps for FakeTransaction {
     fn supports_given_rows(&self) -> bool {
         true
@@ -251,6 +258,58 @@ impl TransactionOps for FakeTransaction {
                 Ok(native_batch::result(&source, value))
             }),
         }
+    }
+
+    // Mirror real_driver.rs:396-422 by polling the supplied deadline and cancellation while waiting for the provider.
+    fn query_materialized_bounded<'a>(
+        &'a mut self,
+        text: &'a str,
+        rows: Option<GivenRowsSpec>,
+        limits: type_bridge_orm::session::backend::AnswerLimits,
+        canonical: bool,
+        statement_display: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<QueryResult, OrmError>> {
+        Box::pin(async move {
+            let policy = limits.answer;
+            let mut reader = BoundedAnswerReader::new(policy.clone());
+            reader.check_before_read()?;
+            if let Some(statement) = statement_display {
+                tracing::trace!(target:"type_bridge.io",statement,"type_bridge.io.provider.statement");
+            }
+            let response = match rows {
+                Some(rows) => self.query_with_rows(text, rows),
+                None if canonical => self.query_canonical(text),
+                None => self.query(text),
+            };
+            let deadline = async {
+                if let Some(end) = policy.deadline {
+                    tokio::time::sleep_until(end.into()).await;
+                } else {
+                    std::future::pending().await
+                }
+            };
+            let result = tokio::select! {
+                result=response=>result?,
+                ()=policy.cancellation.cancelled()=>{reader.check_before_read()?; unreachable!()},
+                ()=deadline=>{reader.check_before_read()?; unreachable!()},
+            };
+            reader.check_before_read()?;
+            let mut accept = |_: AnswerItem| Ok(AnswerControl::Continue);
+            match &result {
+                QueryResult::Rows(rows) => {
+                    for row in rows {
+                        reader.accept(AnswerItem::Row(row.clone()), &mut accept)?;
+                    }
+                }
+                QueryResult::Documents(rows) => {
+                    for row in rows {
+                        reader.accept(AnswerItem::Document(row.clone()), &mut accept)?;
+                    }
+                }
+                QueryResult::Ok => {}
+            }
+            Ok(result)
+        })
     }
 
     fn query_bounded<'a>(
@@ -578,4 +637,49 @@ pub(crate) fn close_diagnostics(diagnostics: &mut *mut TypeBridgeExecutionDiagno
         TypeBridgeStatus::Ok
     );
     assert!(diagnostics.is_null());
+}
+
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_pointer_width = "64",
+    target_endian = "little"
+))]
+pub(crate) fn open_plan(
+    package: &TypeBridgeSchemaPackage,
+) -> *mut crate::plan_builder::TypeBridgePlanBuilder {
+    let digest = type_bridge_contract::projection::c_view::CViewLayouts::for_projection(
+        &package.state()._projection,
+    )
+    .unwrap()
+    .digest();
+    let (mut builder, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: the package and digest are retained and the two slots distinct.
+    assert_eq!(
+        unsafe {
+            crate::plan_builder::context::type_bridge_plan_builder_new_with_layout(
+                package,
+                ptr::null(),
+                byte_view(&digest),
+                &mut builder,
+                &mut diagnostics,
+            )
+        },
+        TypeBridgeStatus::Ok
+    );
+    assert!(diagnostics.is_null());
+    builder
+}
+pub(crate) fn names(count: usize) -> Response {
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+    Response::Result(QueryResult::Rows(
+        ["Ada", "Bob", "Cal"]
+            .into_iter()
+            .take(count)
+            .map(|name| {
+                let value = CanonicalValue::String(CanonicalString::new(name).unwrap());
+                serde_json::json!({"person_identifier":{"kind":"value","value":value}})
+            })
+            .collect(),
+    ))
 }

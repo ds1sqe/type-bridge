@@ -271,6 +271,89 @@ fn downloaded_authority_verifies_and_decodes_the_package_plan() {
     }
 }
 
+#[test]
+fn downloaded_authority_verifies_and_step_bytes_bind_their_schema() {
+    let authority_fixture = fixture("purchase_authority.json");
+    let purchase = fixture("purchase.json");
+    let text = |value: &serde_json::Value, key: &str| value[key].as_str().unwrap().to_owned();
+    let bytes = unhex(&text(&authority_fixture, "authority_hex"));
+    let fingerprint = text(&authority_fixture, "fingerprint");
+    let plan = unhex(&text(&purchase, "purchase_hex"));
+    // SAFETY: every input is retained for each call.
+    unsafe {
+        let mut handle = open(&bytes, fingerprint.as_bytes()).expect("verified authority");
+        assert_eq!(
+            authority_view(handle, type_bridge_schema_authority_fingerprint),
+            fingerprint.as_bytes()
+        );
+        assert_eq!(
+            authority_view(handle, type_bridge_schema_authority_bytes),
+            bytes
+        );
+        let declared = authority_view(handle, type_bridge_schema_authority_declared_schema);
+        assert_eq!(declared, unhex(&text(&purchase, "declared_hex")));
+        let schema = type_bridge_contract::schema::decode_declared_schema(&declared).unwrap();
+        let decoded = type_bridge_contract::query_plan::decode_query_plan(&plan, &schema).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), plan);
+        // Step statements are interpreted under the schema the proxy published.
+        let package = crate::test_support::package("proxy_steps");
+        let (mut builder, step) = crate::plan_builder::steps::tests::people(&package);
+        let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+        use crate::plan_builder::steps::{
+            TYPE_BRIDGE_PLAN_STEP_COUNT, type_bridge_plan_step_plan_bytes,
+        };
+        assert_eq!(
+            type_bridge_plan_step_plan_bytes(
+                &mut *builder,
+                &step,
+                1,
+                TYPE_BRIDGE_PLAN_STEP_COUNT,
+                &mut out,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+        let mut view = crate::test_support::byte_view(b"");
+        assert_eq!(
+            type_bridge_canonical_bytes_view(out, &mut view),
+            TypeBridgeStatus::Ok
+        );
+        let encoded = view_of(view);
+        let bytes_line = encoded.strip_suffix(b"\n").unwrap();
+        let source = package.state()._authority.declared_schema();
+        let step_plan =
+            type_bridge_contract::query_plan::decode_query_plan(bytes_line, source).unwrap();
+        assert_eq!(step_plan.canonical_bytes().unwrap(), bytes_line);
+        assert_ne!(step_plan.managed_semantics(), decoded.managed_semantics());
+        assert_eq!(
+            type_bridge_canonical_bytes_close(&mut out),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(
+            type_bridge_schema_authority_close(&mut handle),
+            TypeBridgeStatus::Ok
+        );
+        assert!(handle.is_null());
+        assert_eq!(
+            type_bridge_schema_authority_close(&mut handle),
+            TypeBridgeStatus::Ok
+        );
+
+        let mismatched = text(&authority_fixture, "mismatched_fingerprint");
+        assert_eq!(
+            open(&bytes, mismatched.as_bytes()).unwrap_err(),
+            "schema_authority_fingerprint_mismatch"
+        );
+        for invalid in [String::new(), fingerprint.to_uppercase()] {
+            assert_eq!(
+                open(&bytes, invalid.as_bytes()).unwrap_err(),
+                "schema_authority_fingerprint_invalid"
+            );
+        }
+        assert!(open(b"{}", fingerprint.as_bytes()).is_err());
+    }
+}
+
 /// An HTTP stand-in for the authority routes, recording every request path.
 fn serve(
     fingerprint: String,

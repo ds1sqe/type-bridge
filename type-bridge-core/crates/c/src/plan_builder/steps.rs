@@ -1860,6 +1860,28 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_pointer_width = "64",
+        target_endian = "little"
+    ))]
+    pub(crate) fn program(
+        builder: &TypeBridgePlanBuilder,
+        step: TypeBridgePlanStep,
+    ) -> Arc<StepProgram> {
+        assert_eq!(step.recording, ptr::from_ref(builder).cast());
+        assert!(builder.error.is_none());
+        builder
+            .build_statement(
+                &[step.id],
+                TYPE_BRIDGE_PLAN_STEP_ROWS,
+                builder.package.as_ref().unwrap(),
+            )
+            .unwrap()
+            .program
+    }
+
     /// Rows of every person, on a plan captured under `package`.
     pub(crate) fn people(
         package: &crate::abi::TypeBridgeSchemaPackage,
@@ -1886,6 +1908,136 @@ pub(crate) mod tests {
             );
         }
         (builder, rows)
+    }
+
+    pub(crate) type Statement = (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep);
+
+    pub(crate) fn identifiers(p: &TypeBridgeSchemaPackage) -> (Statement, u32) {
+        use crate::plan_builder::idioms::*;
+        let (mut b, mut step) = people(p);
+        let field = b.register_field(0, Some("identifier".into()));
+        let mut value = u32::MAX;
+        // SAFETY: people records the root at index zero and all carriers live here.
+        unsafe {
+            let column = type_bridge_plan_string_step_field(&mut *b, 0, field);
+            assert_eq!(
+                type_bridge_plan_string_step_value(&mut *b, column, &mut value),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_plan_step_select(
+                    &mut *b,
+                    &TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE,
+                    &value,
+                    1,
+                    &mut step
+                ),
+                TypeBridgeStatus::Ok
+            );
+        }
+        ((b, step), value)
+    }
+
+    pub(crate) fn delete_people(package: &TypeBridgeSchemaPackage) -> Statement {
+        let (mut b, _) = people(package);
+        let mut step = TypeBridgePlanStep::default();
+        let iids = ["0x1e00000000000000000001", "0x1e00000000000000000002"]
+            .map(|text| crate::iid::TypeBridgeIid::new(text).unwrap());
+        let pointers = iids.each_ref().map(ptr::from_ref);
+        // SAFETY: the IID list lives through the call that snapshots it.
+        unsafe {
+            let condition = type_bridge_plan_step_iid_in(&mut *b, 0, pointers.as_ptr(), 2);
+            let mut target = u32::MAX;
+            assert_eq!(
+                type_bridge_plan_step_thing_and(&mut *b, 0, condition, &mut target),
+                TypeBridgeStatus::Ok
+            );
+            assert_eq!(
+                type_bridge_plan_step_delete(&mut *b, target, &mut step),
+                TypeBridgeStatus::Ok
+            );
+        }
+        (b, step)
+    }
+
+    pub(crate) fn person_pairs(package: &TypeBridgeSchemaPackage) -> Statement {
+        let (mut b, _) = people(package);
+        let mut step = TypeBridgePlanStep::default();
+        // SAFETY: the first person root and the model are both id zero.
+        unsafe {
+            let mut second = u32::MAX;
+            assert_eq!(
+                type_bridge_plan_step_thing(
+                    &mut *b,
+                    TYPE_BRIDGE_PLAN_STEP_SUBTYPES,
+                    0,
+                    &mut second
+                ),
+                TypeBridgeStatus::Ok
+            );
+            let columns = [0, second];
+            assert_eq!(
+                type_bridge_plan_step_select(
+                    &mut *b,
+                    [TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL; 2].as_ptr(),
+                    columns.as_ptr(),
+                    2,
+                    &mut step
+                ),
+                TypeBridgeStatus::Ok
+            );
+        }
+        (b, step)
+    }
+
+    pub(crate) fn stage_count(
+        tx: *mut TypeBridgeStagedTransaction,
+        statement: &mut Statement,
+    ) -> *mut TypeBridgeStagedStep {
+        let (mut pending, mut d) = (ptr::dangling_mut(), ptr::dangling_mut());
+        // SAFETY: callers hold the transaction; the statement owns its plan.
+        let status = unsafe {
+            type_bridge_staged_transaction_stage_step(
+                tx,
+                &mut *statement.0,
+                &statement.1,
+                1,
+                TYPE_BRIDGE_PLAN_STEP_COUNT,
+                &mut pending,
+                &mut d,
+            )
+        };
+        assert_eq!(
+            status,
+            TypeBridgeStatus::Ok,
+            "{:?}",
+            crate::test_support::diagnostic(d)
+        );
+        assert!(d.is_null() && !pending.is_null());
+        pending
+    }
+
+    pub(crate) fn read_count(
+        pending: *const TypeBridgeStagedStep,
+    ) -> Result<i64, TypeBridgeStatus> {
+        use crate::plan_results::rows::*;
+        let (mut rows, mut d) = (ptr::dangling_mut(), ptr::null_mut());
+        // SAFETY: the caller holds the staged step; this helper releases its snapshot.
+        unsafe {
+            let status = type_bridge_staged_step_rows(pending, &mut rows, &mut d);
+            if status != TypeBridgeStatus::Ok {
+                assert!(rows.is_null());
+                crate::test_support::close_diagnostics(&mut d);
+                return Err(status);
+            }
+            let mut n = -1;
+            assert_eq!(
+                type_bridge_rows_result_integer_64(rows, 0, 0, &mut n, &mut d),
+                TypeBridgeStatus::Ok
+            );
+            type_bridge_rows_result_free(&mut rows);
+            Ok(n)
+        }
     }
 
     /// A read staged on a handle derived with a cancellation that is
@@ -2523,6 +2675,7 @@ entities:
                 crate::staged::type_bridge_staged_transaction_commit(tx, &mut diagnostics),
                 TypeBridgeStatus::Ok
             );
+            assert!(!(*diagnostics).callback_cause().contains("provider-secret"));
             assert_eq!(code(diagnostics), "provider_operation_failed");
             assert_eq!(rows_code(later), "provider_operation_failed");
             type_bridge_staged_step_free(&mut failing);
@@ -2596,3 +2749,8 @@ entities:
         assert_eq!(fixture.state.query_count(), 0);
     }
 }
+
+#[cfg(test)]
+mod authoring_tests;
+#[cfg(test)]
+pub(crate) mod bulk_tests;

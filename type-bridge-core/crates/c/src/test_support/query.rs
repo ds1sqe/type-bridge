@@ -1086,6 +1086,49 @@ pub(crate) fn remote_terminal_reply(bytes: &[u8], fixture: &RemoteFixture) -> Ve
         .iter()
         .map(|entry| {
             let plan = entry.plan();
+            if let Operation::Write {
+                returns: type_bridge_contract::query_plan::WriteReturns::Matched,
+            } = plan.operation()
+            {
+                // The mixed-shape insert fixture sends one row per plan.
+                return StagedAnswer::Matched { value: 1 };
+            }
+            if let Some(group) = plan.standalone_entity_rows() {
+                use type_bridge_contract::query_remote::RemoteFieldValue as Field;
+                use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+                let text = |s: &str| Field::Scalar {
+                    value: CanonicalValue::String(CanonicalString::new(s).unwrap()),
+                };
+                let documents = group
+                    .values
+                    .into_iter()
+                    .map(|row| {
+                        let fields = group
+                            .fields
+                            .iter()
+                            .zip(row)
+                            .map(|(field, value)| {
+                                (
+                                    field.attribute().label().as_str().to_owned(),
+                                    Field::Scalar { value },
+                                )
+                            })
+                            .collect::<std::collections::BTreeMap<_, _>>();
+                        let iid = if fields.contains_key("department") {
+                            "0x02"
+                        } else {
+                            "0x01"
+                        };
+                        [
+                            ("_iid".into(), text(iid)),
+                            ("_type".into(), text("person")),
+                            ("attributes".into(), Field::Document { fields }),
+                        ]
+                        .into()
+                    })
+                    .collect();
+                return StagedAnswer::Documents { documents };
+            }
             if plan.operation() == Operation::Exists {
                 return StagedAnswer::Exists { value: true };
             }
