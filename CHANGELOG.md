@@ -12,7 +12,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 - TypeBridge 3.0 embeds typedb-driver 3.16.0-rc0 (protocol 8.3) and
   supports TypeDB 3.16 only, from 3.16.0-rc0; a TypeDB 3.14 or 3.15
-  server is refused at connect with a typed version error. Every query
+  server is refused at connect with a typed version error. CI and SDK
+  conformance test TypeDB 3.16.0-rc1; the minimum server and the
+  embedded driver stay 3.16.0-rc0. Every query
   uses TypeDB 3.16's `isset`/`if` spelling. Removed: `Feature`,
   `check_feature_supported` and `Database::check_schema_annotation_support`
   (Rust and Python). `MIN_SUPPORTED` is a `const` again
