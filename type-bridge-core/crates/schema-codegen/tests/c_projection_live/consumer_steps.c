@@ -1675,7 +1675,6 @@ static type_bridge_status_t attempt_under(step_live_t *live,
  * count past its maximum is refused. Through the proxy, the cancelled read
  * sends no request. */
 static int lane_resource_limits(step_live_t *live) {
-  /* The frozen 30 s policy the journey replays; the current default is 60 s. */
   type_bridge_query_execution_limits_v1_t policy = TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT;
   type_bridge_query_execution_limits_v1_t limits;
   type_bridge_execution_diagnostic_view_v1_t item;
@@ -1697,7 +1696,10 @@ static int lane_resource_limits(step_live_t *live) {
   type_bridge_status_t status;
   size_t count = 0u;
   size_t index;
+  /* Replay the journey's 30 s timeout and three-statement ceiling. The
+   * initializer now uses 60 s and leaves the statement ceiling unset. */
   policy.timeout_milliseconds = 30000;
+  policy.statements = TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS;
   one[0] = crud.membership.typed;
   REQUIRE(people(live, &h) && by_identifier(live, h, &people_rows));
   REQUIRE(fixture_membership_all(live->plan, &membership) == TYPE_BRIDGE_STATUS_OK &&
