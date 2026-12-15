@@ -2,7 +2,7 @@
 
 The native runtime consumes the official crates.io `typedb-driver` and
 `typedb-protocol` packages; currently that is 3.16.0-rc0, exercised against
-TypeDB Server 3.16.0-rc0. There is no active, consumed, or release-input TypeBridge
+TypeDB Server 3.16.0-rc1. There is no active, consumed, or release-input TypeBridge
 band-9 fork. Historical band-9 trees are forbidden for consumption and are not
 release inputs.
 

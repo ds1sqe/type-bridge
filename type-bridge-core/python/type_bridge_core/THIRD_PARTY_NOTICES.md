@@ -33,7 +33,7 @@ table.
 
 TypeBridge 3.0 supports only TypeDB 3.16, starting with 3.16.0-rc0.
 It refuses older servers at connect. The official 3.16.0-rc0 Rust driver
-is a pre-release tested against TypeDB Server 3.16.0-rc0.
+is a pre-release tested against TypeDB Server 3.16.0-rc1.
 There is no active, consumed, or release-input TypeBridge band-9 driver
 or protocol fork.
 The runtime consumes the exact official upstream packages listed above.
