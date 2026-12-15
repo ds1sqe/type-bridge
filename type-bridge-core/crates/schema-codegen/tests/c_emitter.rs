@@ -2746,7 +2746,9 @@ fn generated_schema_function_facade_executes_provider_free_with_exact_graph_layo
     let consumer = stage.path().join("query-function-provider-free.c");
     fs::write(
         &consumer,
-        r#"#include <acme/models.h>
+        r#"/* The query-session mocks exercise the in-tree legacy facade. */
+#define TYPE_BRIDGE_C_LEGACY_V2 1
+#include <acme/models.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -3170,7 +3172,6 @@ int main(void) {
         ));
         let output = if language == "c" {
             Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(format!("-std={standard}"))
                 .args(["-Wall", "-Wextra", "-Werror", "-pedantic-errors"])
                 .args(DEAD_STRIP_COMPILE_FLAGS)
@@ -3193,7 +3194,6 @@ int main(void) {
                 "query-function-provider-free-{compiler}-consumer.o"
             ));
             let source_output = Command::new(c_compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c11",
                     "-Wall",
@@ -3219,7 +3219,6 @@ int main(void) {
                 String::from_utf8_lossy(&source_output.stderr),
             );
             let consumer_output = Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .args([
                     "-std=c++17",
                     "-Wall",
@@ -3245,7 +3244,6 @@ int main(void) {
                 String::from_utf8_lossy(&consumer_output.stderr),
             );
             Command::new(compiler)
-                .arg("-DTYPE_BRIDGE_C_LEGACY_V2")
                 .arg(&generated_object)
                 .arg(&consumer_object)
                 .args([DEAD_STRIP_LINK_FLAG, "-o"])
