@@ -232,7 +232,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   concrete type. A step of another plan, a NULL string and an empty
   `all` or `any` are refused as argument errors. The 2.x generated
   manager, session and plan-builder calls are no longer part of the
-  runtime ABI (378 exported functions); `TYPE_BRIDGE_C_LEGACY_V2` and
+  runtime ABI (412 exported functions); `TYPE_BRIDGE_C_LEGACY_V2` and
   `type_bridge_legacy.h` exist only for the compatibility suites. The
   "C statements of steps" section of the "Upgrading to 3.0" guide
   lists the replacements. Other C entries in this section that
@@ -251,9 +251,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   managers (`db.entities::<Item>()`), the query session (`db.query()`),
   recorded plans (`Plan::build`), the staged `Transaction` and
   `Pending` answers, lifecycle hooks (`EntityManager::add_hook`) and
-  `#[derive(SelectedRow)]` are no longer part of the public Rust API;
-  they remain only as hidden items (`__legacy`) for the compatibility
-  suites. The "Rust plans as step values" section of the "Upgrading to
+  `#[derive(SelectedRow)]` are removed, along with the
+  `type-bridge-orm-derive` crate (the Rust release set is 14 crates).
+  The "Rust plans as step values" section of the "Upgrading to
   3.0" guide lists the replacements. Other Rust entries in this
   section that describe managers, sessions or recorded plans predate
   this change.
@@ -278,7 +278,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `@type-bridge/node/runtime-projection` and `@type-bridge/node/steps`
   imports are removed from the public TypeScript surface;
   `connectProxy` and `db.withLimits(..)` replace the connection and
-  option forms. The "TypeScript plans as step values" section of the
+  option forms. Generated packages no longer emit `legacy.ts`, and
+  `@type-bridge/node/internal` exports only what generated packages
+  use. The "TypeScript plans as step values" section of the
   "Upgrading to 3.0" guide lists the replacements. Other TypeScript
   and Node entries in this section that describe managers, sessions or
   recorded plans predate this change.
@@ -3116,6 +3118,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `query_plan_answer_shape`.
 
 ### Fixed
+
+- An empty vector, a vector with a non-finite element and a vector
+  with an element outside float32 are refused before sending with
+  `invalid_canonical_scalar` at the field (at the attribute when built
+  alone) in every SDK; the C JSON loader answers `json_value_invalid`.
+  A stored vector that fails the same check is reported as a stored
+  domain violation with its attribute path. A Python model with a
+  vector field loads from JSON; before, a valid JSON vector raised a
+  panic.
+
+- `TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT` (C) leaves the
+  statement ceiling unset (`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`), as
+  the other SDKs do; before, it set 3 and a handle built from the
+  default refused a read of a relation with its two players.
 
 - Several reducers over the same multi-valued field in one step (for
   example `sum` and `count`, grouped or not) share one match, as TypeDB's
