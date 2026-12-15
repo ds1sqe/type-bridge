@@ -420,6 +420,7 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
 def test_candidate_disagreement_publishes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(RUNNER, "run", lambda *_args, **_kwargs: "")
     for name in ("model_projections", "model_artifacts", "model_proofs", "model_live"):
         monkeypatch.setattr(RUNNER, name, lambda *_args: None)
     monkeypatch.setattr(
