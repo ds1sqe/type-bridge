@@ -1230,6 +1230,7 @@ pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
     "IntoEncodedReference",
     "MaterializeModel",
     "validate_canonical_string",
+    "validate_vector_length",
     "prefix_validation_path",
     "materialize_model_for_test",
     "hydrated_player_from_encoded_reference",
