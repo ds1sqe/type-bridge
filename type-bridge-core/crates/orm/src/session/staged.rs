@@ -1708,17 +1708,20 @@ impl Transaction {
         self.stage_plan_source(PlanSource::Owned(Arc::new(plan.clone())))
     }
 
+    /// Stage one step statement with the same answer constraints on every chunk.
     pub(crate) fn stage_plan_rows(
         &mut self,
-        plan: &QueryPlan,
+        plans: &[QueryPlan],
         rows: Option<StagedAnswerRows>,
         limits: crate::QueryExecutionResourceLimits,
-    ) -> Result<Pending<PlanAnswer>, PendingError> {
-        let start = self.stack.0.len();
-        let pending = self.stage_plan(plan)?;
-        self.require_rows(start, start, rows)?;
-        self.stack.0[start].answer_budget = Some((limits.items, limits.bytes));
-        Ok(pending)
+    ) -> Result<Vec<Pending<PlanAnswer>>, PendingError> {
+        self.stage_plan_group(plans.len(), false, |tx, index| {
+            let slot = tx.stack.0.len();
+            let pending = tx.stage_plan(&plans[index])?;
+            tx.require_rows(slot, slot, rows)?;
+            tx.stack.0[slot].answer_budget = Some((limits.items, limits.bytes));
+            Ok(pending)
+        })
     }
 
     /// Retain one chunk of a shared canonical plan source without copying it.
@@ -2041,7 +2044,21 @@ impl Transaction {
     where
         T: AsRef<[QueryPlan]> + Send + Sync + 'static,
     {
-        let count = source.as_ref().as_ref().len();
+        self.stage_plan_group(
+            source.as_ref().as_ref().len(),
+            empty_documents,
+            |tx, index| tx.stage_shared_plan(Arc::clone(&source), index),
+        )
+    }
+
+    // A split write is one admission unit. Even a zero-row write needs
+    // write permission and must wait for its transaction's outcome.
+    fn stage_plan_group(
+        &mut self,
+        count: usize,
+        empty_documents: bool,
+        mut stage: impl FnMut(&mut Self, usize) -> Result<Pending<PlanAnswer>, PendingError>,
+    ) -> Result<Vec<Pending<PlanAnswer>>, PendingError> {
         if count == 0 {
             self.admit(true)?;
             self.admit_typed()?;
@@ -2059,7 +2076,7 @@ impl Transaction {
         let start = self.stack.0.len();
         let mut pending = Vec::with_capacity(count);
         for index in 0..count {
-            match self.stage_shared_plan(Arc::clone(&source), index) {
+            match stage(self, index) {
                 Ok(answer) => pending.push(answer),
                 Err(error) => {
                     self.stack.0.truncate(start);
@@ -6217,6 +6234,60 @@ mod tests {
             vec![],
         );
         crate::step_program::StepProgram::new(Arc::clone(registry), step.record().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn empty_counted_step_needs_write_admission_and_commit() {
+        use crate::step_program::{StepError, StepOutcome, StepProgram};
+        use type_bridge_contract::id::{TypeId, TypeKind};
+
+        let (_, registry, _) = proxy_match_fixture(Default::default(), false, None);
+        let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let counted = type_bridge_contract::query_steps::insert_many(person, vec![]).count();
+        let program = StepProgram::new(Arc::new(registry), counted.record().unwrap()).unwrap();
+        let (mut read, _) = fixture(TransactionOptions::default().with_kind(TransactionKind::Read));
+        assert!(matches!(
+            program.stage(&mut read, Default::default()),
+            Err(PendingError::ReadOnly)
+        ));
+
+        let (mut tx, state) =
+            fixture(TransactionOptions::default().with_kind(TransactionKind::Write));
+        let staged = program.stage(&mut tx, Default::default()).unwrap();
+        assert!(matches!(
+            staged.outcome(),
+            Err(StepError::Pending(PendingError::NotCommitted))
+        ));
+        tx.commit().await.unwrap();
+        assert!(matches!(staged.outcome(), Ok(StepOutcome::Count(0))));
+        assert!(state.lock().unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn rejected_step_group_preserves_only_previously_staged_work() {
+        use crate::query_plan_exec::race;
+        use type_bridge_contract::query_plan::Operation;
+
+        let (mut tx, state) =
+            fixture(TransactionOptions::default().with_kind(TransactionKind::Read));
+        let prior = tx.stage_plan(&race::stock_read(Operation::Count)).unwrap();
+        let plans = [
+            race::stock_read(Operation::Rows),
+            race::delete_doctors_returning(),
+        ];
+        assert!(matches!(
+            tx.stage_plan_rows(&plans, None, Default::default()),
+            Err(PendingError::ReadOnly)
+        ));
+        assert_eq!(tx.stack.0.len(), 1);
+        let Slot::Plan {
+            state: retained, ..
+        } = &tx.stack.0[0].slot
+        else {
+            panic!("previous plan lost")
+        };
+        assert!(Arc::ptr_eq(retained, &prior.state));
+        assert!(state.lock().unwrap().events.is_empty());
     }
 
     #[tokio::test]

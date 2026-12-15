@@ -518,14 +518,11 @@ impl StepProgram {
                     )))
                 })?,
             ),
-            Body::Plans(plans) => StagedPending::Plans(
-                plans
-                    .iter()
-                    .map(|plan| {
-                        transaction.stage_plan_rows(plan, answer_rows(&self.result), limits)
-                    })
-                    .collect::<Result<_, _>>()?,
-            ),
+            Body::Plans(plans) => StagedPending::Plans(transaction.stage_plan_rows(
+                plans,
+                answer_rows(&self.result),
+                limits,
+            )?),
             Body::Models(models, registry) => StagedPending::Models(transaction.stage_plan_fetch(
                 Arc::clone(models),
                 Arc::clone(registry),
