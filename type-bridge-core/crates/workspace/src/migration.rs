@@ -1097,6 +1097,8 @@ mod tests {
             ]
         );
         assert!(!root.join("0003_unit.tbmigration.json").exists());
+        // The retained directory handle prevents deletion on Windows.
+        drop(directory);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
