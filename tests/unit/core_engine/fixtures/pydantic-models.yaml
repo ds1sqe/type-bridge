@@ -9,6 +9,7 @@ attributes:
   flag: { value: boolean }
   amount: { value: decimal }
   reading: { value: double }
+  embedding: { value: { type: 'vector(4, "float32")' } }
   day: { value: date }
   stamp: { value: datetime }
   zoned: { value: datetime-tz }
@@ -38,6 +39,9 @@ entities:
   meter:
     owns:
       stock: { card: 1 }
+  image:
+    owns:
+      embedding: { card: 1 }
   keyed-meter:
     sub: meter
     owns:

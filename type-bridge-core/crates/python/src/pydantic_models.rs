@@ -129,6 +129,7 @@ impl ModelRegistry {
             CanonicalValue::Double(value) => AttributeValue::Double(value.get()),
             CanonicalValue::Boolean(value) => AttributeValue::Boolean(value),
             CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
+            CanonicalValue::Vector(value) => return python_vector(py, value.elements()),
             _ => unreachable!("temporal values answer their text above"),
         };
         attribute_value_to_py(py, &scalar, None)

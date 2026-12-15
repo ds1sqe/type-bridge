@@ -216,6 +216,16 @@ def test_scalar_round_trips(generated: ModuleType, zoned: str) -> None:
         assert type(wrapped).decode_attribute(wrapped.encode_attribute()) == wrapped
 
 
+def test_vector_json_round_trip(generated: ModuleType) -> None:
+    image = generated.Image.model_validate_json('{"embedding":[1,0,0,0]}')
+    assert image.embedding.value == (1.0, 0.0, 0.0, 0.0)
+    assert generated.Image.model_validate_json(image.model_dump_json()) == image
+    for vector in ("[]", "[1e40,0,0,0]"):
+        with pytest.raises(TypeBridgeError) as refused:
+            generated.Image.model_validate_json(f'{{"embedding":{vector}}}')
+        assert refused.value.code == "json_value_invalid"
+
+
 @pytest.mark.parametrize(
     "feed",
     [
