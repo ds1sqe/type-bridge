@@ -930,6 +930,10 @@ def test_generated_examples_are_generated_before_typechecking_and_compile_all_ta
     assert ci.index("Generate example Python package") < ci.index(
         "Run pyright on ${{ matrix.target }}"
     )
+    shop = ci.index("Generate shop scenario Python package")
+    pyright = ci.index("Run pyright on ${{ matrix.target }}")
+    assert "tests/contracts/sdk_conformance/writes/scenarios" in ci[shop:pyright]
+    assert "examples/generated/python/shop_models" in ci[shop:pyright]
     assert "scripts/ci/validate_generated_examples.sh" in check_script
     for command in ("schema check", "schema generate", "uv run pyright", "tsc", "cargo check"):
         assert command in validator

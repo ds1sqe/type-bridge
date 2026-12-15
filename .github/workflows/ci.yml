@@ -2627,6 +2627,13 @@ jobs:
           --output "$RUNNER_TEMP/walkthrough"
           --python-models examples/generated/python/walkthrough_models
 
+      - name: Generate shop scenario Python package
+        if: matrix.target == 'examples'
+        run: |
+          cp -R tests/contracts/sdk_conformance/writes/scenarios "$RUNNER_TEMP/shop-scenarios"
+          uv run type-bridge --manifest "$RUNNER_TEMP/shop-scenarios/typebridge.yaml" schema generate
+          cp -R "$RUNNER_TEMP/shop-scenarios/generated/python" examples/generated/python/shop_models
+
       - name: Run pyright on ${{ matrix.target }}
         run: uv run pyright ${{ matrix.target }}/
 

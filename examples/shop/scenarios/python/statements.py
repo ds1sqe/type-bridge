@@ -15,7 +15,7 @@ def buys_a_coke(buyer: str):
     # the first write.
     return plan(
         account,
-        shelf.set(stock=shelf.stock - 1),
+        shelf.set(stock=Listing.stock - 1),
         account.set(balance=account.balance - coke.price),
         OrderLine.insert(
             order_id=f"{buyer}s-coke",
@@ -38,7 +38,7 @@ def checks_out_a_coke(buyer: str):
     funded = account.where(Account.balance >= coke.price)
     return (
         funded.set(balance=funded.balance - coke.price).one(),
-        shelf.set(stock=shelf.stock - 1).one(),
+        shelf.set(stock=Listing.stock - 1).one(),
         OrderLine.insert(
             order_id=f"{buyer}s-coke",
             placed_at="2026-12-02T09:00:00",
@@ -84,7 +84,7 @@ def gives_the_first_customer_a_bonus(_store: str):
     # The sort key binds the opening date: an account without one is not a row.
     account = Account.all()
     first = account.sort(account.opened_at).limit(1)
-    return first.set(balance=first.balance + 5)
+    return first.set(balance=Account.balance + 5)
 
 
 def adds_a_paperback(_author: str):
