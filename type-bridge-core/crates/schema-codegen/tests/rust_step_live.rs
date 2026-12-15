@@ -621,16 +621,22 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     let found = db.read(Item::where_(Item::EMBEDDING.eq(drink.clone()))).await?;
     assert_eq!(found, [read]);
 
-    // A length-3 embedding is a value of another type (TypeDB's DVL15):
-    // refused at Coke's field before sending, at the attribute built alone.
-    let refused = db
-        .write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0]))
-        .await
-        .expect_err("a length-3 embedding is refused");
-    assert_eq!(refused.code().as_str(), "wrong_scalar_domain", "{refused}");
-    assert_eq!(format!("{:?}", refused.path()), r#"[Identifier("entity:item"), Identifier("item:embedding")]"#);
-    let alone = Embedding::new(vec![1.0_f32, 0.0, 0.0]).expect_err("a length-3 embedding is refused");
-    assert_eq!((alone.field(), alone.code().as_str()), ("attribute:embedding", "wrong_scalar_domain"));
+    for (vector, code) in [
+        (vec![1.0_f32, 0.0, 0.0], "wrong_scalar_domain"),
+        (vec![], "invalid_canonical_scalar"),
+        (vec![f32::NAN, 0.0, 0.0, 0.0], "invalid_canonical_scalar"),
+        (vec![0.0; 65536], "invalid_canonical_scalar"),
+    ] {
+        let alone = Embedding::new(vector.clone()).expect_err("invalid embedding");
+        assert_eq!((alone.field(), alone.code().as_str()), ("attribute:embedding", code));
+        for refused in [
+            Item::insert("Sprite").embedding(vector.clone()).explain().expect_err("insert"),
+            db.write(Item::get("Coke").set(Item::EMBEDDING, vector)).await.expect_err("set"),
+        ] {
+            assert_eq!(refused.code().as_str(), code, "{refused}");
+            assert_eq!(format!("{:?}", refused.path()), r#"[Identifier("entity:item"), Identifier("item:embedding")]"#);
+        }
+    }
     assert_eq!(db.read(Item::get("Coke").one()).await?.embedding().map(|e| e.value().clone()), Some(drink));
 
     db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?;

@@ -258,9 +258,9 @@ impl ProjectedAttributeValue {
         value: &AttributeValue,
     ) -> Result<Self, SdkExecutionDiagnostic> {
         let canonical =
-            crate::runtime_projection::canonical_attribute_value(value).map_err(|_| {
+            crate::runtime_projection::canonical_attribute_value(value).map_err(|code| {
                 SdkExecutionDiagnostic::new(
-                    ErrorCode::WRONG_SCALAR_DOMAIN,
+                    code,
                     SdkDiagnosticMessage::new("projected scalar has the wrong canonical domain")
                         .expect("static projected-value message is canonical"),
                 )

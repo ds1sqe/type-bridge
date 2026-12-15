@@ -370,8 +370,13 @@ function checkAttributeValue(
 ): ScalarWire {
   const valueType = runtimeModels.get(typeKey)?.definition.valueType;
   if (valueType == null) throw tableError("internal_failure", "the attribute is not registered by this package");
-  // A host value of another domain has no wire; the native check refuses it.
-  const wire = matchesScalar(value, valueType) ? scalarToWire(valueType, value) : { valueType, value: null };
+  // JSON turns non-finite numbers into null. Only numeric arrays reach the
+  // native vector check, so it can distinguish those elements from a host
+  // value of another domain (the whole value is null).
+  const vector = valueType.startsWith("vector(") && Array.isArray(value) ? [...value] : undefined;
+  const wire = vector !== undefined
+    ? { valueType, value: vector.every((element) => typeof element === "number") ? vector : null }
+    : matchesScalar(value, valueType) ? scalarToWire(valueType, value) : { valueType, value: null };
   return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, check)) as ScalarWire;
 }
 

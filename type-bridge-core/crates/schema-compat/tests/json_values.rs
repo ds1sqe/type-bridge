@@ -275,7 +275,13 @@ fn a_vector_round_trips_as_one_array_of_the_declared_length() {
     let printed = print_json_value(&value);
     assert_eq!(printed, "[0.8999999761581421,0.10000000149011612,-0.0,0.0]");
     assert_eq!(load(domain, &printed), value);
-    for invalid in ["[1,2,3]", "[1,2,3,null]", "[[1,2,3,4]]"] {
+    for invalid in [
+        "[]",
+        "[1e40,0,0,0]",
+        "[1,2,3]",
+        "[1,2,3,null]",
+        "[[1,2,3,4]]",
+    ] {
         let error = parse_json_value(domain, &raw(invalid)).unwrap_err();
         assert_eq!(error.code().as_str(), "json_value_invalid", "{invalid}");
     }

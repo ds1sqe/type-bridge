@@ -220,10 +220,12 @@ passed in is borrowed for the call and copied into the recording; a view
 read from a model view or `type_bridge_rows_result_vector` lives as long as
 its rows result. `tb_vector(view)` is a literal carrier, `tb_vector_none()`
 clears an optional one, and a vector compares only with `tb_vector_eq` and
-`tb_vector_ne`, as TypeDB compares vectors. A vector of another length is
-another value type: firing or explaining the statement refuses it with
-`wrong_scalar_domain` at its field before anything is sent. This is the shop's
-Coke embedding, replaced and then cleared:
+`tb_vector_ne`, as TypeDB compares vectors. An empty vector, a non-finite
+element or more than 65,535 elements gives `invalid_canonical_scalar`.
+A valid vector of another length gives `wrong_scalar_domain`. Opening the
+attribute names it in the error. Firing or explaining a write names the
+owner and field before anything is sent. Loading either invalid value
+from record JSON gives `json_value_invalid` at that field.
 
 ```c
 static const float drink[4] = {0.0f, 1.0f, 0.0f, 0.0f};

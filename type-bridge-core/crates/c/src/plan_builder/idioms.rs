@@ -179,7 +179,7 @@ impl LiteralInput {
             // SAFETY: literal views remain readable until their consuming statement or constructor finishes.
             Self::Vector(view) => unsafe { view.snapshot() }
                 .map(CanonicalValue::Vector)
-                .map_err(|_| value_invalid()),
+                .map_err(|error| SdkExecutionDiagnostic::from_code(error.code())),
         }
     }
 }
@@ -436,15 +436,15 @@ impl TypeBridgePlanBuilder {
         self.push_value(value)
     }
 
-    /// Whether the recorded error is a literal's `wrong_scalar_domain`
-    /// refusal that was recorded by this call (`first`: the plan held no
-    /// error before it).
+    /// Whether this call recorded the first error, a refused scalar literal.
     fn literal_refused(&self, first: bool) -> bool {
         first
-            && self
-                .error
-                .as_ref()
-                .is_some_and(|error| error.code() == ErrorCode::WRONG_SCALAR_DOMAIN)
+            && self.error.as_ref().is_some_and(|error| {
+                matches!(
+                    error.code(),
+                    ErrorCode::WRONG_SCALAR_DOMAIN | ErrorCode::INVALID_CANONICAL_SCALAR
+                )
+            })
     }
 }
 

@@ -2534,16 +2534,29 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
         # A vector compares by equality: only Coke has this one.
         assert db.read(m.Item.where(m.Item.embedding == drink)) == [read]
 
-        # A length-3 embedding is a value of another type (TypeDB's DVL15):
-        # refused at Coke's field before sending.
-        with pytest.raises(TypeBridgeError) as refused:
-            db.write(m.Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
-        assert refused.value.code == "wrong_scalar_domain", refused.value
         item = {"kind": "entity", "label": "item"}
-        assert refused.value.path == [
+        field = [
             {"kind": "type", "value": item},
             {"kind": "field", "value": {"attribute": "embedding", "owner": item}},
         ]
+        attribute = [{"kind": "type", "value": {"kind": "attribute", "label": "embedding"}}]
+        for vector, code in (
+            ([1.0, 0.0, 0.0], "wrong_scalar_domain"),
+            ([], "invalid_canonical_scalar"),
+            ([float("nan"), 0.0, 0.0, 0.0], "invalid_canonical_scalar"),
+            ([0.0] * 65536, "invalid_canonical_scalar"),
+        ):
+            with pytest.raises(TypeBridgeError) as alone:
+                m.Embedding(vector)
+            assert (alone.value.code, alone.value.path) == (code, attribute)
+            with pytest.raises(TypeBridgeError) as constructed:
+                m.Item(name="Pepsi", embedding=vector)
+            with pytest.raises(TypeBridgeError) as inserted:
+                m.Item.insert(name="Pepsi", embedding=vector).explain()
+            with pytest.raises(TypeBridgeError) as replaced:
+                db.write(m.Item.get("Coke").set(embedding=vector))
+            for refused in (constructed, inserted, replaced):
+                assert (refused.value.code, refused.value.path) == (code, field)
         assert db.read(m.Item.get("Coke")) == [read]
 
         db.write(m.Item.get("Coke").set(embedding=None))

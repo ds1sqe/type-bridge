@@ -142,3 +142,30 @@ fn null_is_a_value_left_out() {
     assert!(mug.fields()[&field("size")].is_empty());
     assert!(!mug.field_is_present(&field("size")));
 }
+
+#[test]
+fn an_empty_array_is_an_empty_collection_only_for_a_sequence_of_vectors() {
+    let installed = json_shop::installed_for(
+        r#"format: typebridge.schema/v2
+attributes:
+  embedding: { value: { type: 'vector(4, "float32")' } }
+  colour: { value: { type: 'vector(3, "float32")' } }
+entities:
+  item:
+    owns:
+      embedding: { card: { min: 0, max: 1 } }
+      colour: { card: { min: 0, max: 2 } }
+"#,
+    );
+    ProjectedCreate::try_from_json(&installed, item(), r#"{"colour":[]}"#).unwrap();
+    let error = ProjectedCreate::try_from_json(&installed, item(), r#"{"embedding":[]}"#)
+        .expect_err("an empty vector is invalid");
+    assert_eq!(error.code().as_str(), "json_value_invalid");
+    assert_eq!(
+        error.path(),
+        [
+            SdkDiagnosticPathSegment::Type(item()),
+            SdkDiagnosticPathSegment::Field(field("embedding")),
+        ]
+    );
+}

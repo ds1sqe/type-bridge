@@ -46,7 +46,8 @@ pub fn parse_json_value(
         (ValueTypeTag::Vector { .. }, Some(b'[')) => {
             let elements: Vec<f64> = serde_json::from_str(text)
                 .map_err(|_| invalid(value_type, "a vector requires an array of numbers"))?;
-            let vector = CanonicalVector::new(elements.into_iter().map(|element| element as f32))?;
+            let vector = CanonicalVector::new(elements.into_iter().map(|element| element as f32))
+                .map_err(|error| invalid(value_type, error.message()))?;
             cast(value_type, CanonicalValue::Vector(vector))?
         }
         (ValueTypeTag::Long | ValueTypeTag::Double, Some(b'-' | b'0'..=b'9')) => {

@@ -56,15 +56,15 @@ impl ProjectedCreate {
         }
         let mut fields = Vec::new();
         for (key, json) in object {
-            let Some(field_id) = model
+            let Some(field) = model
                 .create()
                 .fields()
                 .iter()
-                .map(|field| field.token())
-                .find(|field_id| field_id.attribute().label().as_str() == key)
+                .find(|field| field.token().attribute().label().as_str() == key)
             else {
                 return Err(unknown_key(&type_id, &key));
             };
+            let field_id = field.token();
             let path = field_path(&type_id, field_id);
             let attribute_type = attribute_type_for_field(field_id);
             let value_type = installed
@@ -87,10 +87,14 @@ impl ProjectedCreate {
                 ),
                 _ => None,
             };
-            // A vector is one array of numbers. A list of vectors holds arrays.
+            // Only a collection of vectors can use [] for zero values.
             let list = array.filter(|items| {
                 value_type.vector_length().is_none()
-                    || items.iter().all(|item| item.get().starts_with('['))
+                    || if items.is_empty() {
+                        field.multiplicity().container() != ProjectedContainer::Scalar
+                    } else {
+                        items.iter().all(|item| item.get().starts_with('['))
+                    }
             });
             let indexed = list.is_some();
             let texts = list.unwrap_or_else(|| vec![json]);

@@ -782,7 +782,7 @@ pub(crate) fn canonical_attribute_value(
             .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Vector(elements) => CanonicalVector::new(elements.iter().copied())
             .map(CanonicalValue::Vector)
-            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
+            .map_err(|error| error.code()),
     }
 }
 

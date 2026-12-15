@@ -679,13 +679,18 @@ pub unsafe extern "C" fn type_bridge_projected_value_vector_open(
             Some(input.byte_view()),
             out_value,
             out_diagnostics,
-            |_| {
-                input.snapshot().map(CanonicalValue::Vector).map_err(|_| {
-                    SdkExecutionDiagnostic::new(
-                        ErrorCode::INVALID_CANONICAL_SCALAR,
-                        message("The projected vector must hold 1 to 65535 finite floats"),
-                    )
-                })
+            |attribute| {
+                input
+                    .snapshot()
+                    .map(CanonicalValue::Vector)
+                    .map_err(|error| {
+                        SdkExecutionDiagnostic::new(
+                            error.code(),
+                            message("The projected vector must hold 1 to 65535 finite floats"),
+                        )
+                        .try_at(SdkDiagnosticPathSegment::Type(attribute.clone()))
+                        .expect("one attribute fits the diagnostic path")
+                    })
             },
         )
     }

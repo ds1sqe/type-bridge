@@ -2555,7 +2555,20 @@ impl NodeRuntimeProjection {
             None => vec![SdkDiagnosticPathSegment::Type(id.clone())],
         };
         let ordered = projection_uses_ordered_collections(self.package.projection.projection());
-        let value = if ordered {
+        let value = if wire.value_type == value_type && value_type.vector_length().is_some() {
+            // The generated host check admits only numbers in this array.
+            // JSON encodes any non-finite number as null.
+            serde_json::from_value::<Vec<Option<f64>>>(wire.value)
+                .map(|elements| {
+                    AttributeValue::Vector(
+                        elements
+                            .into_iter()
+                            .map(|element| element.unwrap_or(f64::NAN) as f32)
+                            .collect(),
+                    )
+                })
+                .map_err(|_| invalid_error("vector envelope requires an array of numbers"))
+        } else if ordered {
             scalar_to_ordered_attribute(&wire, expected)
         } else {
             scalar_to_attribute(&wire, expected)
@@ -2563,7 +2576,7 @@ impl NodeRuntimeProjection {
         .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path.clone())))?;
         let canonical = if domain_only {
             canonical_struct_scalar(&value)?
-        } else if ordered {
+        } else if ordered || matches!(value, AttributeValue::Vector(_)) {
             ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
                 .map(|value| value.value().clone())
                 .map_err(|diagnostic| napi_sdk_diagnostic(replace_sdk_path(diagnostic, path)))?
@@ -2573,8 +2586,7 @@ impl NodeRuntimeProjection {
                 .validate_attribute_value(&id, &value)
                 .map_err(|error| invalid_error(error.to_string()))?;
             let canonical = canonical_struct_scalar(&value)?;
-            // The rules above skip the value type: a vector of another
-            // length is refused here, as the core refuses it.
+            // The rules above skip the value type.
             self.package
                 .projection
                 .validate_canonical_value_type(&id, &canonical)

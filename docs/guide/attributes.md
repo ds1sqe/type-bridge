@@ -61,6 +61,14 @@ attributes:
     value: {type: 'vector(4, "float32")', index: hnsw:cosine}
 ```
 
+All four SDKs require 1 to 65,535 finite float32 elements. Violating either limit
+gives `invalid_canonical_scalar`. This includes NaN, infinity and numbers
+that overflow float32. A valid vector whose length differs from the
+declared length yields `wrong_scalar_domain`. The error names the attribute
+when you build it alone and the owner and field when you construct a model
+or write a step. In record JSON, both errors use `json_value_invalid`.
+For a field that holds several vectors, `[]` means an empty collection.
+
 The index belongs only to a vector value. TypeDB's own rules stay TypeDB's: a
 vector without an index fails at commit (`SVL63`), and `@key` or `@unique` on a
 vector ownership is refused (`SVL26`, `SVL27`). A migration defines the index

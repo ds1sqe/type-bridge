@@ -2145,19 +2145,22 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
       // A vector compares by equality: only Coke has this one.
       assert.deepEqual(await target.read(Item.where(Item.embedding.eq(drink))), [read]);
 
-      // A length-3 embedding is a value of another type (TypeDB's DVL15):
-      // refused at Coke's field as the statement is built, at the attribute
-      // when built alone.
       const item = { kind: "entity", label: "item" };
       const field = [{ kind: "type", value: item }, { kind: "field", value: { owner: item, attribute: "embedding" } }];
-      assert.throws(() => Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
-      assert.throws(() => Item.insert({ name_: "Pepsi", embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
-      assert.throws(() => Item.create({ name_: "Pepsi", embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
-      assert.throws(() => Embedding.create([1.0, 0.0, 0.0]),
-        { code: "wrong_scalar_domain", path: [{ kind: "type", value: { kind: "attribute", label: "embedding" } }] });
+      const attribute = [{ kind: "type", value: { kind: "attribute", label: "embedding" } }];
+      for (const [embedding, code] of [
+        [[1, 0, 0], "wrong_scalar_domain"],
+        [[], "invalid_canonical_scalar"],
+        [[NaN, 0, 0, 0], "invalid_canonical_scalar"],
+        [Array<number>(65536).fill(0), "invalid_canonical_scalar"],
+        [[null, 0, 0, 0], "wrong_scalar_domain"],
+      ] as const) {
+        assert.throws(() => Embedding.create(embedding), { code, path: attribute });
+        assert.throws(() => Item.create({ name_: "Pepsi", embedding }), { code, path: field });
+        assert.throws(() => Item.insert({ name_: "Pepsi", embedding }), { code, path: field });
+        assert.throws(() => Item.get("Coke").set({ embedding }), { code, path: field });
+      }
       assert.deepEqual(await target.read(Item.get("Coke")), [read]);
-      // `[]` is one empty vector, not zero vectors: refused before sending.
-      assert.throws(() => Item.insert({ name_: "Pepsi", embedding: [] }), { code: "invalid_canonical_scalar" });
 
       await target.write(Item.get("Coke").set({ embedding: null }));
       assert.equal((await target.read(Item.get("Coke").one())).embedding, null);

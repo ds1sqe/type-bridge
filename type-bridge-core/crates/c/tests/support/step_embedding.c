@@ -2,6 +2,7 @@
  * read back with the same float32 bits, replaced (as TypeDB takes it, with
  * no `let`), found by equality, refused at the wrong length before anything
  * is sent, and cleared. */
+#include <math.h>
 #include <stdint.h>
 #include <shop/models.h>
 #include "step_checks.h"
@@ -16,6 +17,17 @@
 static const float COKE[4] = {0.9f, 0.1f, 0.0f, 0.0f};
 static const float DRINK[4] = {0.0f, 1.0f, 0.0f, 0.0f};
 static const float SHORT[3] = {1.0f, 0.0f, 0.0f};
+static const float NONFINITE[4] = {NAN, 0.0f, 0.0f, 0.0f};
+static const float TOO_LONG[65536] = {0};
+static const struct {
+  type_bridge_float_view_t vector;
+  const char *code;
+} REFUSED[] = {
+    {{SHORT, 3u}, "wrong_scalar_domain"},
+    {{NULL, 0u}, "invalid_canonical_scalar"},
+    {{NONFINITE, 4u}, "invalid_canonical_scalar"},
+    {{TOO_LONG, 65536u}, "invalid_canonical_scalar"},
+};
 
 static type_bridge_float_view_t floats(const float *data, size_t length) {
   type_bridge_float_view_t value = {data, length};
@@ -45,12 +57,11 @@ static bool text_is(type_bridge_byte_view_t text, const char *expected) {
   return text.length == strlen(expected) && memcmp(text.data, expected, text.length) == 0;
 }
 
-/* The first refusal is `wrong_scalar_domain` at `item`'s embedding field
- * (`field`), or at the embedding attribute built alone. */
-static bool wrong_length_at(type_bridge_execution_diagnostics_t *diagnostics, bool field) {
+static bool refused_at(type_bridge_execution_diagnostics_t *diagnostics, const char *code,
+                       bool field) {
   type_bridge_execution_diagnostic_view_v1_t item = {.struct_size = sizeof(item), .version = 1};
   type_bridge_execution_diagnostic_path_view_v1_t at = {.struct_size = sizeof(at)};
-  if (!has_code(diagnostics, "wrong_scalar_domain") ||
+  if (!has_code(diagnostics, code) ||
       type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &item) != TYPE_BRIDGE_STATUS_OK ||
       item.path_count != (field ? 2u : 1u) ||
       type_bridge_execution_diagnostics_path_get_v1(diagnostics, 0, 0, &at) != TYPE_BRIDGE_STATUS_OK ||
@@ -106,10 +117,24 @@ static int embedding_value(const type_bridge_schema_package_t *package) {
   CHECK(shop_embedding_value(value, &read, &diagnostics));
   EXPECT(same_bits(read, COKE));
   CHECK(shop_embedding_close(&value));
-  /* A length-3 embedding built alone is refused at its attribute. */
-  EXPECT(shop_embedding_open(package, floats(SHORT, 3u), &value, &diagnostics) !=
-         TYPE_BRIDGE_STATUS_OK);
-  EXPECT(value == NULL && wrong_length_at(diagnostics, false));
+  for (size_t i = 0; i < sizeof(REFUSED) / sizeof(REFUSED[0]); ++i) {
+    EXPECT(shop_embedding_open(package, REFUSED[i].vector, &value, &diagnostics) ==
+           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(value == NULL && refused_at(diagnostics, REFUSED[i].code, false));
+    type_bridge_execution_diagnostics_close(&diagnostics);
+  }
+  /* 1e40 is a JSON number that overflows float32. */
+  const char *invalid_json[] = {
+      "{\"name\":\"Coke\",\"embedding\":[]}",
+      "{\"name\":\"Coke\",\"embedding\":[1e40,0,0,0]}",
+      "{\"name\":\"Coke\",\"embedding\":[1,0,0]}",
+  };
+  for (size_t i = 0; i < sizeof(invalid_json) / sizeof(invalid_json[0]); ++i) {
+    EXPECT(shop_item_values_from_json(package, view(invalid_json[i]), &item, &record, &diagnostics) ==
+           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(record == NULL && refused_at(diagnostics, "json_value_invalid", true));
+    type_bridge_execution_diagnostics_close(&diagnostics);
+  }
   failed = 0;
 cleanup:
   type_bridge_record_json_close(&record);
@@ -169,20 +194,28 @@ static int embedding_story(type_bridge_database_t *database, type_bridge_proxy_c
   EXPECT(same_bits(column, DRINK));
   type_bridge_rows_result_free(&rows);
 
-  /* A length-3 embedding is a value of another type (TypeDB's DVL15):
-   * refused at Coke's field before anything is sent, and Coke keeps its
-   * value. */
-  CHECK(shop_item_get(p, "Coke", &item));
-  CHECK(shop_item_set(p, item, &(shop_item_set_t){.embedding = tb_vector(floats(SHORT, 3u))}, &step));
-  type_bridge_status_t refused = WRITE(TYPE_BRIDGE_PLAN_STEP_ROWS);
-  if (!wrong_length_at(diagnostics, true)) report(diagnostics);
-  EXPECT(refused == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT && rows == NULL &&
-         wrong_length_at(diagnostics, true));
-  type_bridge_execution_diagnostics_close(&diagnostics);
-  /* The refusal stays on that plan; the story goes on in a fresh one. */
-  type_bridge_plan_builder_free(plan);
-  CHECK(shop_plan_open(NULL, plan, &diagnostics));
-  p = *plan;
+  /* A refused write stays on its plan. Start each attempt on a fresh plan. */
+  type_bridge_canonical_bytes_close(&explanation);
+  for (size_t i = 0; i < sizeof(REFUSED) / sizeof(REFUSED[0]); ++i) {
+    const shop_item_values_t pepsi = {
+        .name = "Pepsi", .has_embedding = true, .embedding = REFUSED[i].vector};
+    CHECK(shop_item_insert_many(p, &pepsi, 1u, &step));
+    EXPECT(type_bridge_plan_step_explain(p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &explanation,
+                                         &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(explanation == NULL && refused_at(diagnostics, REFUSED[i].code, true));
+    type_bridge_execution_diagnostics_close(&diagnostics);
+    type_bridge_plan_builder_free(plan);
+    CHECK(shop_plan_open(NULL, plan, &diagnostics));
+    p = *plan;
+    CHECK(shop_item_get(p, "Coke", &item));
+    CHECK(shop_item_set(p, item, &(shop_item_set_t){.embedding = tb_vector(REFUSED[i].vector)}, &step));
+    EXPECT(WRITE(TYPE_BRIDGE_PLAN_STEP_ROWS) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(rows == NULL && refused_at(diagnostics, REFUSED[i].code, true));
+    type_bridge_execution_diagnostics_close(&diagnostics);
+    type_bridge_plan_builder_free(plan);
+    CHECK(shop_plan_open(NULL, plan, &diagnostics));
+    p = *plan;
+  }
   EXPECT(coke_reads(database, proxy, p, DRINK));
 
   /* Clearing it leaves Coke without an embedding. */

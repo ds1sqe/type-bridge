@@ -661,9 +661,11 @@ A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
 `Vec<f32>` field written, replaced and cleared like any other. The value reads
 back with the same float32 bits, as a model field, a value column or a group
 key. TypeDB orders no vectors, so a vector field
-has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector of another length
-is another value type: it is refused with `wrong_scalar_domain` at its field
-(or, built alone, at its attribute) before anything is sent. The shop's story, run live on TypeDB 3.16:
+has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector outside the
+[element and length limits](attributes.md#vectors-typedb-316) gives
+`invalid_canonical_scalar`. A valid vector of another length gives
+`wrong_scalar_domain`. Both errors name the field (or, built alone, the
+attribute) before anything is sent.
 
 ```rust
 db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;

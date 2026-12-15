@@ -459,9 +459,11 @@ A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
 `readonly number[]` field written, replaced and cleared like any other. Each
 element reads back as the double its float32 widens to, so the float32 bits
 are the ones written. TypeDB orders no vectors, so a vector field has `eq` and
-`ne` but no `lt`, `gt`, `le` or `ge`. A vector of another length is another
-value type: it is refused with `wrong_scalar_domain` at its field when the
-statement is built, before anything is sent. The shop's story, run live on TypeDB 3.16:
+`ne` but no `lt`, `gt`, `le` or `ge`. An empty vector, one with more than
+65,535 elements, or one with a non-finite float32 element raises
+`invalid_canonical_scalar`. A valid vector of another length raises
+`wrong_scalar_domain`. Both errors name the field when building the statement
+or model, or the attribute when built alone.
 
 ```ts
 import { Item as Product } from "./generated/embedding/dist/index.js";
@@ -472,7 +474,7 @@ const drinks = await db.read(Product.where(Product.embedding.eq([0.0, 1.0, 0.0, 
 await db.write(Product.get("Coke").set({ embedding: null })); // cleared
 // Throws wrong_scalar_domain at Coke's field: a length-3 vector is another type.
 Product.get("Coke").set({ embedding: [1.0, 0.0, 0.0] });
-// Throws invalid_canonical_scalar: `[]` is one empty vector, not zero vectors.
+// Throws invalid_canonical_scalar at the embedding field.
 Product.insert({ name_: "Pepsi", embedding: [] });
 ```
 
