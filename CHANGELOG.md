@@ -3128,7 +3128,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   A stored vector that fails the same check is reported as a stored
   domain violation with its attribute path. A Python model with a
   vector field loads from JSON; before, a valid JSON vector raised a
-  panic.
+  panic. A schema function named `validate_vector_length` gets a
+  trailing underscore in generated Rust, as other reserved names do.
 
 - `TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT` (C) leaves the
   statement ceiling unset (`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`), as
