@@ -810,14 +810,26 @@ fn step_repeated_model_rows_use_proof_ordinals_after_materialization() {
 
 #[test]
 fn step_model_views_share_one_cache_after_plan_transaction_and_step_drop() {
-    use crate::test_support::{documents, open_plan, person_document};
+    use crate::test_support::{documents, open_plan};
     use std::ffi::{CStr, c_char};
-    let mut other = person_document("0x02");
-    other["attributes"]["identifier"] = serde_json::json!("grace");
-    let f=fixture(vec![
-        Response::Result(QueryResult::Rows(["0x01","0x02"].map(|iid|serde_json::json!({"person":{"kind":"thing","type_id":{"kind":"entity","label":"person"},"iid":iid}})).to_vec())),
-        documents(vec![person_document("0x01"),other])
-    ],COMMIT_SUCCESS);
+    let roots = ["0x01", "0x02"].map(|iid| {
+        serde_json::json!({
+            "person": {"kind":"thing", "type_id":{"kind":"entity","label":"person"}, "iid":iid}
+        })
+    });
+    let people = [("0x01", "ada"), ("0x02", "grace")].map(|(iid, name)| {
+        serde_json::json!({
+            "_iid": iid, "_type": "person", "attributes": {"identifier": name}
+        })
+    });
+    let f = fixture(
+        vec![
+            Response::Result(QueryResult::Rows(roots.into())),
+            documents(people.into()),
+        ],
+        COMMIT_SUCCESS,
+    );
+    let token = model_token(&f.package, TypeId::new(TypeKind::Entity, "person").unwrap());
     let mut b = open_plan(&f.package);
     let (mut tx, mut d, mut pending) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
     let (mut model, mut thing, mut step) = (0, 0, TypeBridgePlanStep::default());
@@ -826,7 +838,7 @@ fn step_model_views_share_one_cache_after_plan_transaction_and_step_drop() {
         assert_eq!(
             type_bridge_plan_builder_type_token(
                 b,
-                &f.token,
+                &token,
                 bytes(b"entitycrud_plan_open"),
                 &mut model
             ),
@@ -908,7 +920,7 @@ fn step_model_views_share_one_cache_after_plan_transaction_and_step_drop() {
         let mut views = [ptr::null(); 2];
         for (row, out) in views.iter_mut().enumerate() {
             assert_eq!(
-                type_bridge_rows_result_model_view(second, row, 0, &f.token, out, &mut d),
+                type_bridge_rows_result_model_view(second, row, 0, &token, out, &mut d),
                 TypeBridgeStatus::Ok
             );
         }
@@ -916,14 +928,14 @@ fn step_model_views_share_one_cache_after_plan_transaction_and_step_drop() {
         assert_eq!(CStr::from_ptr(view.iid).to_bytes(), b"0x01");
         assert_eq!(CStr::from_ptr(view.identifier).to_bytes(), b"ada");
         assert!(view.department.is_null() && !view.has_department && !view.deleted);
-        assert_eq!(view.kind, f.token.ordinal);
+        assert_eq!(view.kind, token.ordinal);
         for alias in [view.identifier.cast(), views[0], views[1]] {
             assert_eq!(
                 type_bridge_rows_result_model_view(
                     second,
                     0,
                     0,
-                    &f.token,
+                    &token,
                     alias.cast_mut().cast(),
                     &mut d
                 ),

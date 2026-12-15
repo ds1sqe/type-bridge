@@ -1,5 +1,5 @@
 //! Direct execution and limits shared by the step read and staged APIs.
-use crate::abi::{TypeBridgeSchemaPackage, TypeBridgeStatus as Status};
+use crate::abi::TypeBridgeStatus as Status;
 
 use crate::plan_builder::steps::{
     tests::{Statement, code, delete_people, identifiers, people, read_count, stage_count},
@@ -670,6 +670,7 @@ fn panicking_step_reads_drop_the_provider_and_poison_explicit_handles() {
 ))]
 mod layout {
     use super::*;
+    use crate::abi::TypeBridgeSchemaPackage;
     use crate::plan_builder::context::*;
     use crate::plan_builder::idioms::*;
     use crate::plan_builder::{TypeBridgePlanBuilder, type_bridge_plan_builder_free};

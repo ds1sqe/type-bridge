@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
-use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::id::TypeId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ProjectedTokenIdentity, ProjectedTokenKind, ProjectionConfig,
@@ -465,14 +465,6 @@ pub(crate) fn model_token(
     }
 }
 
-pub(crate) fn person_document(iid: &str) -> serde_json::Value {
-    serde_json::json!({
-        "_iid": iid,
-        "_type": "person",
-        "attributes": {"identifier": "ada"}
-    })
-}
-
 pub(crate) fn documents(values: Vec<serde_json::Value>) -> Response {
     Response::Result(QueryResult::Documents(values))
 }
@@ -480,7 +472,6 @@ pub(crate) fn documents(values: Vec<serde_json::Value>) -> Response {
 pub(crate) struct Fixture {
     pub(crate) database: Box<TypeBridgeDatabase>,
     pub(crate) package: TypeBridgeSchemaPackage,
-    pub(crate) token: TypeBridgeProjectedTokenV1,
     pub(crate) state: Arc<FakeState>,
 }
 
@@ -513,7 +504,6 @@ fn fixture_on_package(
     commit: u8,
     answer_ceiling: Option<type_bridge_orm::QueryExecutionResourceLimits>,
 ) -> Fixture {
-    let token = model_token(&package, TypeId::new(TypeKind::Entity, "person").unwrap());
     let state = FakeState::new(responses, commit);
     let database = crate::runtime::test_orm_database(
         Box::new(FakeBackend {
@@ -529,7 +519,6 @@ fn fixture_on_package(
     Fixture {
         database,
         package,
-        token,
         state,
     }
 }
