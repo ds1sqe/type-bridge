@@ -321,8 +321,7 @@ def test_complex_fixture_surface_table_matches_canonical_string_operators() -> N
         if line.startswith("| ")
         if len(parts := [cell.strip() for cell in line.strip("|").split("|")]) == 8
     }
-    for sdk in ("Python", "Rust", "C"):
+    for sdk in ("Python", "C"):
         assert rows[f"{sdk} manager filter"][2].startswith("No")
-    # Node reads through steps only: its 2.x surfaces are gone.
     assert not {"Node typed query", "Node manager filter", "Node generic Plan"} & rows.keys()
-    assert rows["Rust generic Plan"][2] == "Yes"
+    assert not {"Rust typed query", "Rust manager filter", "Rust generic Plan"} & rows.keys()

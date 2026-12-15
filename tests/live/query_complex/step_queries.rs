@@ -1,28 +1,37 @@
-//! The read of the legacy `queries` written as step values (the peer of
-//! `step_queries.ts`): the same persons and employments, joined through the
-//! same relations at each width.
+//! The same persons and employments as `step_queries.ts`, joined through
+//! the same relations at each width.
 use models::*;
-use type_bridge::step::{Binding, Rows, Stage, Write, plan};
+use type_bridge::step::{Binding, Read, Rows, Stage, plan};
 
 /// The join's stages, ending in the employment. A plan keeps every stage's
 /// match and a repeated stage adds nothing, so each relation joins by ending
-/// a nested plan in the employment again. A joined plan writes in Rust.
-pub type Joined = Rows<Employment, Write, AppSchema>;
+/// a nested plan in the employment again.
+pub type Joined = Rows<Employment, Read, AppSchema>;
 
-fn join(joined: Joined, stage: impl Stage<Schema = AppSchema>, employment: &Binding<Employment>) -> Joined {
+fn join(
+    joined: Joined,
+    stage: impl Stage<Schema = AppSchema, Kind = Read>,
+    employment: &Binding<Employment>,
+) -> Joined {
     plan((joined, stage, employment.clone()))
 }
 
-/// The persons of the join at `width`, and the join's other stages.
-pub fn step_join(width: u32) -> (Binding<PersonFamily>, Joined) {
+/// Both selected bindings and the stages that connect them at `width`.
+pub fn step_join(width: u32) -> (Binding<PersonFamily>, Binding<Employment>, Joined) {
     let mut person = Person::where_(
-        Person::TAG.eq("a")
+        Person::TAG
+            .eq("a")
             .and(Person::TAG.eq("z"))
             .and(Person::SCORE.ge(20))
-            .and(Person::IDENTIFIER.starts_with("P").or(Person::IDENTIFIER.starts_with("W"))),
+            .and(
+                Person::IDENTIFIER
+                    .starts_with("P")
+                    .or(Person::IDENTIFIER.starts_with("W")),
+            ),
     );
     let mut employment = Employment::where_(
-        Employment::WORKER.eq(&person)
+        Employment::WORKER
+            .eq(&person)
             .and(Employment::NOTE.is_present())
             .and(!Employment::NOTE.starts_with("cross-")),
     );
@@ -41,7 +50,9 @@ pub fn step_join(width: u32) -> (Binding<PersonFamily>, Joined) {
                 let office = Office::where_(Office::SITE.contains("north"));
                 located = located.where_(Located::OFFICE.eq(&office));
                 let company_office = CompanyOffice::where_(
-                    CompanyOffice::COMPANY.eq(&company).and(CompanyOffice::OFFICE.eq(&office)),
+                    CompanyOffice::COMPANY
+                        .eq(&company)
+                        .and(CompanyOffice::OFFICE.eq(&office)),
                 );
                 joined = join(joined, company_office, &employment);
             }
@@ -52,17 +63,25 @@ pub fn step_join(width: u32) -> (Binding<PersonFamily>, Joined) {
     if width >= 10 {
         let project = Project::where_(Project::PRIORITY.ge(1));
         let assignment = Assignment::where_(
-            Assignment::WORKER.eq(&person).and(Assignment::PROJECT.eq(&project)),
+            Assignment::WORKER
+                .eq(&person)
+                .and(Assignment::PROJECT.eq(&project)),
         );
         joined = join(joined, assignment, &employment);
         person = person.where_(Person::SCORE.ge(project.priority()));
         if width >= 12 {
-            let task = Task::where_(Task::DONE.eq(false).or(Task::IDENTIFIER.starts_with("T0008")));
+            let task = Task::where_(
+                Task::DONE
+                    .eq(false)
+                    .or(Task::IDENTIFIER.starts_with("T0008")),
+            );
             let project_task = ProjectTask::where_(
-                ProjectTask::PROJECT.eq(&project).and(ProjectTask::TASK.eq(&task)),
+                ProjectTask::PROJECT
+                    .eq(&project)
+                    .and(ProjectTask::TASK.eq(&task)),
             );
             joined = join(joined, project_task, &employment);
         }
     }
-    (person, joined)
+    (person, employment, joined)
 }

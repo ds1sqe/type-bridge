@@ -108,13 +108,10 @@ refer to the canonical filter unless the compatibility lookup is named.
 | SDK and surface | Equality/range | String match | Finite membership | NOT / OR | Optional branch | Cross-field comparison | Order / offset / page / group |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Python typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
-| Rust typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
 | C typed query | Yes | Yes | Finite OR; IID set | Yes / Yes | Hydration only | Yes | Yes |
 | Python manager filter | Yes | No; compatibility string lookups only | Compatibility `__in` lookup | No / No | No | No | No |
-| Rust manager filter | Yes | No | No | No / No | No | No | No |
 | C manager filter | Yes | No | No | No / No | No | No | No |
 | Python generic Plan | Yes | Yes in context DSL | No | No / No | No | Yes | No |
-| Rust generic Plan | Yes | Yes | No | No / No | No | Yes | No |
 | C generic Plan | Yes | No | No | No / No | No | Yes | No |
 | Python raw TypeQL | Yes | Yes | Server capability | Yes / Yes | Yes | Yes | Yes |
 | Node raw TypeQL | Yes | Yes | Server capability | Yes / Yes | Yes | Yes | Yes |
@@ -123,11 +120,11 @@ refer to the canonical filter unless the compatibility lookup is named.
 
 Abstract managers and subtype bindings read descendants. Generic PlanBuilder reads
 require `subtypes` explicitly; `exact` on an abstract type fails at build with
-`query_plan_abstract_exact_read`. Rust typed query sessions refuse abstract
-`exact` at compile time, and C generates no `<m>_exact` for an abstract model.
+`query_plan_abstract_exact_read`. Rust generates no `exact()` and C generates
+no `<m>_exact` for an abstract model.
 The step programs read abstract models through their subtype bindings.
 
-| Comparison shape (all SDKs) | Typed query | Canonical manager | Generic Plan | Raw TypeQL |
+| Comparison shape | Typed query | Canonical manager | Generic Plan | Raw TypeQL |
 | --- | --- | --- | --- | --- |
 | Cross-numeric-type comparison | No | No | Yes; TypeDB semantics | Yes; TypeDB semantics |
 
@@ -165,10 +162,9 @@ remain available to the scaling plan through the standalone runner/data generato
 
 The correctness programs read through step values: `step_queries.ts`,
 `step_queries.py`, `step_queries.rs` and the `step_join` of `c.c` build the
-same join, and the scaling runner reads `step_queries.ts` too. A joined plan writes in Rust, so the Rust
-program reads the join in a write transaction that writes nothing.
+same join, and the scaling runner reads `step_queries.ts` too.
 `queries.py` and `queries.ts` keep the legacy session for perf scaling (and
-its 2.3.3 comparison); in Python and Rust the legacy session also serves the
+its 2.3.3 comparison). In Python the legacy session also serves the
 reads with no step spelling yet, each named where the program uses it: sorted
 tuple rows, counting the distinct models of one tuple column, grouping by a
 model, collecting the players of a row's relation, a statement limit and the
@@ -183,3 +179,16 @@ one tuple column, grouping by a model, collecting the players of a row's
 relation) in `c_legacy.c`, compiled with the legacy layers beside `c.c`. The Python files require a staged generated package; the runner explicitly
 invokes Pyright on `python.py` in its staged project. The Node and Rust
 runners copy their helpers alongside the program.
+
+Rust uses read steps throughout the join. It sorts the joined rows by person
+identifier and employment note before selecting the pair. Each matching
+person contributes one tuple, so counting the roots gives the distinct person
+count for this fixture. The abstract cases group relations by their player
+and stage a page of relations with collected players alongside a count of
+the relations in the same read transaction.
+
+At widths 2 and 10 the Rust program checks the executed tuple read against
+its explanation. One bound selection runs first. Each model column then
+needs IID hydration when the selection returns rows. An empty selection
+sends no hydration statements. At size 16 and width 2 a statement limit of
+one refuses the read with `statement_count_limit`.
