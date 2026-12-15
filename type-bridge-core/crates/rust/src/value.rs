@@ -35,9 +35,6 @@ impl Text {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    pub(crate) fn into_string(self) -> String {
-        self.0
-    }
 }
 
 /// A client-owned validated regular expression operand.
@@ -58,9 +55,6 @@ impl Regex {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-    pub(crate) fn into_string(self) -> String {
-        self.0
     }
 }
 
@@ -103,9 +97,6 @@ macro_rules! grammar_literal {
             #[must_use]
             pub fn as_str(&self) -> &str {
                 self.0.as_str()
-            }
-            pub(crate) fn into_string(self) -> String {
-                self.0.into_string()
             }
         }
         impl From<$name> for $inner {

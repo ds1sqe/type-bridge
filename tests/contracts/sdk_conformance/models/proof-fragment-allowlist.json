@@ -144,41 +144,37 @@
           "type-bridge-core/crates/orm/src/session/database.rs",
           "type-bridge-core/crates/orm/src/session/mod.rs",
           "type-bridge-core/crates/orm/src/session/transaction.rs",
-          "type-bridge-core/crates/rust/src/entity_manager.rs",
-          "type-bridge-core/crates/rust/src/relation_manager.rs",
+          "type-bridge-core/crates/rust/src/data_plane_proof.rs",
           "type-bridge-core/crates/rust/src/session.rs",
-          "type-bridge-core/crates/rust/src/transaction.rs",
-          "type-bridge-core/crates/rust/src/transaction/tests.rs",
           "type-bridge-core/crates/typedb-runtime/src/lib.rs"
         ],
         "results": [
           {
             "observation_ref": "complete_connection_policy",
             "proof_kind": "direct_runtime",
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment"
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment"
           },
           {
             "observation_ref": "data_operation_cancellation",
             "proof_kind": "direct_runtime",
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment"
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment"
           },
           {
             "observation_ref": "data_operation_resource_limits",
             "proof_kind": "direct_runtime",
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment"
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment"
           },
           {
             "observation_ref": "data_operation_structured_diagnostic",
             "proof_kind": "diagnostic",
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment"
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment"
           }
         ]
       },
       {
         "id": "type-bridge-rust.sdk-models-generated-package-proof",
         "sources": [
-          "type-bridge-core/crates/rust/src/entity_codec.rs",
-          "type-bridge-core/crates/rust/src/relation_codec.rs",
+          "type-bridge-core/crates/rust/src/__codegen.rs",
           "type-bridge-core/crates/rust/src/schema.rs",
           "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs"
         ],

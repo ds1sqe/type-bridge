@@ -192,19 +192,15 @@ EXPECTED_FRAGMENT_PRODUCERS: dict[str, dict[str, dict[str, Any]]] = {
         "type-bridge-rust.sdk-models-generated-data-proof": {
             "sources": COMMON_DATA_SOURCES
             | {
-                "type-bridge-core/crates/rust/src/entity_manager.rs",
-                "type-bridge-core/crates/rust/src/relation_manager.rs",
+                "type-bridge-core/crates/rust/src/data_plane_proof.rs",
                 "type-bridge-core/crates/rust/src/session.rs",
-                "type-bridge-core/crates/rust/src/transaction.rs",
-                "type-bridge-core/crates/rust/src/transaction/tests.rs",
             },
             "lanes": DATA_LANES,
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment",
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment",
         },
         "type-bridge-rust.sdk-models-generated-package-proof": {
             "sources": {
-                "type-bridge-core/crates/rust/src/entity_codec.rs",
-                "type-bridge-core/crates/rust/src/relation_codec.rs",
+                "type-bridge-core/crates/rust/src/__codegen.rs",
                 "type-bridge-core/crates/rust/src/schema.rs",
                 "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
             },

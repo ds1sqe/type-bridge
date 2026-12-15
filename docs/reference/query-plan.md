@@ -2149,20 +2149,7 @@ mismatches refuse with `query_stage_result_ref_rows`. Binding validates the
 resulting input rows under the plan's captured limits before that plan runs;
 a failure aborts the transaction. No cross product is implied.
 
-The Rust builder exposes `build_staged`. It returns immutable invocation
-templates for `Transaction.stage_stack`. Build each earlier
-entry through that same method, with an empty reference list where appropriate.
-Source indexes are relative to the whole block, even when other work was queued
-on the transaction before it. All pending answers resolve after commit. A read
-whose literals became parameters carries them in its own given rows; passing
-no rows runs it on those.
-
-Rust uses `builder.input::<String>("target_iid")`,
-`builder.by_iid_input::<Item>(iid)`, and
-`iid.result_ref::<Item>(0, 0)?` for the reference metadata. Its
-`builder.build_staged(&models::SCHEMA, vec![vec![iid.absent()]], vec![reference])?`
-returns a schema-branded `StagedPlan`; `tx.stage_stack(&[earlier, later])?`
-retains that schema brand. The C authoring surface accompanies ABI 3.0.
+The C authoring surface accompanies ABI 3.0.
 
 Connection options accept the full existing `QueryLimits`, with independent
 binding, Boolean-term, input-row, codec, and other ceilings. Python uses

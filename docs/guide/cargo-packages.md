@@ -1,6 +1,6 @@
 # Cargo package index
 
-TypeBridge publishes 15 first-party Rust packages as one lockstep product.
+TypeBridge publishes 14 first-party Rust packages as one lockstep product.
 This page is the maintained index for those public Cargo packages; the private
 Python, Node, and C native-binding crates are deliberately not part of the
 crates.io surface. The TypeDB runtime consumes the official crates.io
@@ -55,7 +55,6 @@ bindings. They are not separate products with independent version lines.
 | [`type-bridge-schema-migration`](https://crates.io/crates/type-bridge-schema-migration/3.0.0) · [rustdoc](https://docs.rs/type-bridge-schema-migration/3.0.0) | Provider-neutral schema migration manifests, profiles, and lowering | Migration planners and provider adapters |
 | [`type-bridge-schema-compat`](https://crates.io/crates/type-bridge-schema-compat/3.0.0) · [rustdoc](https://docs.rs/type-bridge-schema-compat/3.0.0) | One-way compatibility parsers into the schema fact graph | Importers for retained released schema formats |
 | [`type-bridge-schema-codegen`](https://crates.io/crates/type-bridge-schema-codegen/3.0.0) · [rustdoc](https://docs.rs/type-bridge-schema-codegen/3.0.0) | Python, TypeScript, Rust, and C source projection from compiled schema authority | Generators and build integrations |
-| [`type-bridge-orm-derive`](https://crates.io/crates/type-bridge-orm-derive/3.0.0) · [rustdoc](https://docs.rs/type-bridge-orm-derive/3.0.0) | Procedural derives for Rust ORM model metadata | Generated Rust model crates through re-exported derives |
 | [`type-bridge-typedb-runtime`](https://crates.io/crates/type-bridge-typedb-runtime/3.0.0) · [rustdoc](https://docs.rs/type-bridge-typedb-runtime/3.0.0) | TypeDB driver-band selection and provider execution primitives | TypeDB-backed executors and server integrations |
 | [`type-bridge-orm`](https://crates.io/crates/type-bridge-orm/3.0.0) · [rustdoc](https://docs.rs/type-bridge-orm/3.0.0) | Async model CRUD, transactions, hooks, and query execution | Generated Rust models and generated runtime integrations |
 | [`type-bridge-schema-migration-typedb`](https://crates.io/crates/type-bridge-schema-migration-typedb/3.0.0) · [rustdoc](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0) | TypeDB lowering and execution adapter for provider-neutral schema migrations | TypeDB migration runners |
@@ -86,7 +85,7 @@ and platform requirements.
 
 ## Release contract
 
-- All 15 first-party packages use Rust 1.88 or newer and release in dependency
+- All 14 first-party packages use Rust 1.88 or newer and release in dependency
   order under one TypeBridge version.
 - Every first-party library builds independently with all features and strict
   rustdoc coverage; changing a package's publish metadata cannot remove it from

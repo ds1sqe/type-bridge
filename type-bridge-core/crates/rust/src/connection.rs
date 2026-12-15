@@ -1,12 +1,11 @@
 //! One connection, direct or proxy, chosen by configuration.
 //!
-//! A program that opens a [`Connection`] and runs its queries through
-//! [`Connection::query`] runs unchanged against TypeDB or a TypeBridge server;
-//! only the [`ConnectionPolicy`] differs.
+//! A program that opens a [`Connection`] and fires its step statements on
+//! it runs unchanged against TypeDB or a TypeBridge server; only the
+//! [`ConnectionPolicy`] differs.
 
 use type_bridge_orm::{AnswerCancellation, QueryExecutionResourceLimits};
 
-use crate::query::QuerySession;
 use crate::remote::{ProxyConnectionPolicy, ProxyDatabase};
 use crate::schema::Schema;
 use crate::session::Database;
@@ -105,52 +104,5 @@ impl<S: Schema> Connection<S> {
         kind: crate::raw::TransactionKind,
     ) -> crate::Result<serde_json::Value> {
         self.raw_transaction(kind).await?.execute_one(query).await
-    }
-
-    /// Create an exact entity manager on the configured connection target.
-    #[doc(hidden)]
-    pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
-    where
-        M: crate::__codegen::EntityModel<Schema = S>,
-    {
-        match self {
-            Self::Direct(database) => database.entities(),
-            Self::Proxy(proxy) => proxy.entities(),
-        }
-    }
-
-    /// Create an exact relation manager on the configured connection target.
-    #[doc(hidden)]
-    pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
-    where
-        M: crate::__codegen::RelationModel<Schema = S>,
-    {
-        match self {
-            Self::Direct(database) => database.relations(),
-            Self::Proxy(proxy) => proxy.relations(),
-        }
-    }
-
-    /// Start one query session under this connection's answer-limit ceiling.
-    #[doc(hidden)]
-    pub fn query(&self) -> QuerySession<'_, S> {
-        self.query_with_resources(
-            QueryExecutionResourceLimits::default(),
-            AnswerCancellation::default(),
-        )
-    }
-
-    /// Start one query session whose resources are `resources` constrained by
-    /// this connection's answer-limit ceiling.
-    #[doc(hidden)]
-    pub fn query_with_resources(
-        &self,
-        resources: QueryExecutionResourceLimits,
-        cancellation: AnswerCancellation,
-    ) -> QuerySession<'_, S> {
-        match self {
-            Self::Direct(database) => database.query_with_resources(resources, cancellation),
-            Self::Proxy(proxy) => proxy.query_with_resources(resources, cancellation),
-        }
     }
 }

@@ -1599,7 +1599,6 @@ dependencies = [
  "tracing",
  "type-bridge-contract",
  "type-bridge-orm",
- "type-bridge-orm-derive",
  "type-bridge-schema",
  "type-bridge-schema-codegen",
  "type-bridge-schema-migration",
@@ -1674,15 +1673,6 @@ dependencies = [
  "type-bridge-schema-compat",
  "unicase",
  "uuid",
-]
-
-[[package]]
-name = "type-bridge-orm-derive"
-version = "3.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
 ]
 
 [[package]]

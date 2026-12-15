@@ -53,9 +53,8 @@ fn write_consumer(root: &Path, name: &str, source: &str) -> PathBuf {
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ntype-bridge-orm = {{ path = {:?}, default-features = false }}\ntype-bridge-orm-derive = {{ path = {:?} }}\ntype-bridge-core-lib = {{ path = {:?} }}\n\n[workspace]\n",
+            "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ntype-bridge-orm = {{ path = {:?}, default-features = false }}\ntype-bridge-core-lib = {{ path = {:?} }}\n\n[workspace]\n",
             crates.join("orm"),
-            crates.join("orm-derive"),
             crates.join("core"),
         ),
     )
@@ -159,30 +158,6 @@ fn main() {}
             "registry",
             "relation",
             "schema",
-        ],
-    );
-
-    assert_rejected(
-        &stage,
-        "removed-derive-macros",
-        r#"#[derive(type_bridge_orm_derive::TypeBridgeAttribute)]
-struct Name(String);
-
-#[derive(type_bridge_orm_derive::TypeBridgeEntity)]
-struct Person;
-
-#[derive(type_bridge_orm_derive::TypeBridgeRelation)]
-struct Membership;
-
-type_bridge_orm_derive::include_schema!("schema.tql");
-
-fn main() {}
-"#,
-        &[
-            "TypeBridgeAttribute",
-            "TypeBridgeEntity",
-            "TypeBridgeRelation",
-            "include_schema",
         ],
     );
 

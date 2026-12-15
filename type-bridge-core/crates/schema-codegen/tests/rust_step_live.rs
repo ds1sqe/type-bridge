@@ -554,8 +554,7 @@ async fn matched(
     db: &type_bridge::Connection<AppSchema>,
     step: &type_bridge::__steps::Step,
 ) -> type_bridge::Result<usize> {
-    use type_bridge::__legacy::staged::TransactionOptions;
-    use type_bridge::__steps::{self, StepOutcome};
+    use type_bridge::__steps::{self, StepOutcome, TransactionOptions};
     let program = __steps::program::<AppSchema>(step)?;
     let mut tx = match db {
         type_bridge::Connection::Direct(db) => db.transaction(TransactionOptions::default()),

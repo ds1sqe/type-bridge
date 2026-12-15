@@ -410,13 +410,6 @@ impl Error {
         }))
     }
 
-    /// A projected CRUD failure, as its core diagnostic reports it.
-    pub(crate) fn from_projected_crud(
-        error: type_bridge_orm::ProjectedCrudCompatibilityFailure,
-    ) -> Self {
-        Self::from_sdk(error.diagnostic().clone())
-    }
-
     /// A failed commit, naming how it ended.
     pub(crate) fn from_commit(error: type_bridge_orm::session::staged::CommitError) -> Self {
         let mut commit = Self::from_sdk(error.diagnostic());
@@ -463,14 +456,6 @@ impl Error {
         Self::from_sdk(type_bridge_orm::lower_execution_error(error, operation))
     }
 
-    pub(crate) fn from_hook(error: crate::hooks::HookError) -> Self {
-        let code = match error {
-            crate::hooks::HookError::Rejected { .. } => ErrorCode::LIFECYCLE_HOOK_REJECTED,
-            crate::hooks::HookError::Internal { .. } => ErrorCode::LIFECYCLE_HOOK_FAILED,
-        };
-        Self::coded(code, Vec::new(), error.to_string(), Some(Box::new(error)))
-    }
-
     pub(crate) fn projection_evidence_rejection(
         presence: SdkProjectionEvidenceSlotPresence,
     ) -> Self {
@@ -480,18 +465,22 @@ impl Error {
             ),
         )
     }
+}
 
-    /// Place this refusal under row `ordinal` of a projected batch.
-    pub(crate) fn with_projected_batch_row(mut self, ordinal: u64) -> Self {
-        self.0.path.splice(
-            0..0,
-            [
-                ErrorPathSegment::Argument("rows".to_owned()),
-                ErrorPathSegment::Index(ordinal),
-            ],
-        );
-        self
-    }
+/// A generated model's validation refusal as the SDK error of `phase`.
+pub(crate) fn map_validation_error(
+    error: crate::__codegen::ValidationError,
+    phase: ModelValidationPhase,
+) -> Error {
+    let code = error.code();
+    let field = error.field();
+    let path = if field.is_empty() {
+        Vec::new()
+    } else {
+        field.split('.').map(str::to_owned).collect()
+    };
+    let message = error.to_string();
+    Error::model_validation(phase, code, path, message, Some(Box::new(error)))
 }
 
 #[cfg(test)]
@@ -502,47 +491,6 @@ impl Error {
             Some(ErrorDetail::QueryIdentity(code)) => code,
             _ => self.0.code.as_str(),
         }
-    }
-
-    /// Whether this refuses `code` at `phase`: a stored value breaking an
-    /// input rule is `stored_value_constraint_violation` naming the rule.
-    pub(crate) fn is_model_refusal(&self, phase: ModelValidationPhase, code: &str) -> bool {
-        let input = ErrorCode::find(code)
-            .is_some_and(|known| known.category() == ErrorCategory::InvalidInput);
-        if phase == ModelValidationPhase::Hydration && input {
-            self.0.code == ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION
-                && self.0.details.get("rule") == Some(&ErrorDetail::Text(code.to_owned()))
-        } else {
-            self.reported_code() == code
-        }
-    }
-
-    /// The path as flat segments: a field's indexes stay on its name
-    /// (`children[2]`); other indexes are their own `[index]` segment.
-    pub(crate) fn flat_path(&self) -> Vec<String> {
-        let mut flat: Vec<String> = Vec::new();
-        let mut after_field = false;
-        for segment in &self.0.path {
-            match segment {
-                ErrorPathSegment::Index(index) if after_field => {
-                    flat.last_mut()
-                        .expect("a field precedes")
-                        .push_str(&format!("[{index}]"));
-                }
-                ErrorPathSegment::Index(index) => flat.push(format!("[{index}]")),
-                ErrorPathSegment::Field(name) => {
-                    flat.push(name.clone());
-                    after_field = true;
-                    continue;
-                }
-                ErrorPathSegment::Argument(name) | ErrorPathSegment::Identifier(name) => {
-                    flat.push(name.clone());
-                }
-                _ => {}
-            }
-            after_field = matches!(segment, ErrorPathSegment::Index(_)) && after_field;
-        }
-        flat
     }
 
     /// The refused rule: a stored value's `rule`, else the reported code.

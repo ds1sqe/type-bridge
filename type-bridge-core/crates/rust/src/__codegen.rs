@@ -332,10 +332,6 @@ macro_rules! canonical_scalar {
                 Ok(Self(s))
             }
 
-            pub(crate) fn into_string(self) -> String {
-                self.0
-            }
-
             /// Return the canonical scalar spelling.
             #[must_use]
             pub fn as_str(&self) -> &str {
@@ -406,10 +402,6 @@ impl std::fmt::Debug for DateTimeTz {
 }
 
 impl DateTimeTz {
-    pub(crate) fn into_string(self) -> String {
-        self.spelling
-    }
-
     /// Validate and wrap a canonical timezone-aware scalar spelling.
     ///
     /// # Errors
@@ -1063,7 +1055,6 @@ impl ConstraintDescriptor {
 #[derive(Clone, Default)]
 pub struct ReferenceOrigin {
     projected: Option<type_bridge_orm::ProjectedReferenceOrigin>,
-    detached_snapshot: bool,
 }
 
 impl ReferenceOrigin {
@@ -1079,28 +1070,12 @@ impl ReferenceOrigin {
     pub(crate) const fn from_projected(
         origin: Option<type_bridge_orm::ProjectedReferenceOrigin>,
     ) -> Self {
-        Self {
-            projected: origin,
-            detached_snapshot: false,
-        }
+        Self { projected: origin }
     }
 
     #[must_use]
     pub(crate) fn projected(&self) -> Option<type_bridge_orm::ProjectedReferenceOrigin> {
         self.projected.clone()
-    }
-
-    #[must_use]
-    pub(crate) const fn detached_snapshot() -> Self {
-        Self {
-            projected: None,
-            detached_snapshot: true,
-        }
-    }
-
-    #[must_use]
-    pub(crate) const fn is_detached_snapshot(&self) -> bool {
-        self.detached_snapshot
     }
 }
 
@@ -1459,8 +1434,10 @@ impl HydratedRow {
         }
     }
 
+    /// Drop the row's provider origin: a decoded record is detached from
+    /// the database it was read from.
     pub(crate) fn mark_detached_snapshot(&mut self) {
-        self.origin = ReferenceOrigin::detached_snapshot();
+        self.origin = ReferenceOrigin::default();
     }
 
     #[must_use]
@@ -1945,46 +1922,6 @@ impl<Player: Model, Owner: Model, Players> PlaysToken<Player, Owner, Players> {
         self.metadata_json
     }
 }
-
-/// A typed schema-function token branded by schema `S`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FunctionToken<S: Schema, Arguments, Output> {
-    function_id: &'static str,
-    metadata_json: &'static str,
-    marker: PhantomData<fn(Arguments) -> (S, Output)>,
-}
-
-impl<S: Schema, Arguments, Output> FunctionToken<S, Arguments, Output> {
-    /// Construct a token from a function identifier and canonical metadata JSON.
-    #[must_use]
-    pub const fn new(function_id: &'static str, metadata_json: &'static str) -> Self {
-        Self {
-            function_id,
-            metadata_json,
-            marker: PhantomData,
-        }
-    }
-
-    /// Return the schema function identifier to the generated query facade.
-    ///
-    /// Application code invokes the nominal generated function wrapper rather
-    /// than resolving a function by this provider-facing spelling.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn __function_id(self) -> &'static str {
-        self.function_id
-    }
-
-    /// Return the token's canonical metadata JSON.
-    #[must_use]
-    pub const fn metadata_json(self) -> &'static str {
-        self.metadata_json
-    }
-}
-
-/// A typed asynchronous stream result marker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Stream<T>(PhantomData<fn() -> T>);
 
 #[cfg(test)]
 mod tests {

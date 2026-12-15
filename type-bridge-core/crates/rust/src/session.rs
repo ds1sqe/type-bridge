@@ -327,14 +327,6 @@ impl<S: Schema> Database<S> {
     }
 
     #[cfg(test)]
-    pub(crate) fn from_test_parts(
-        inner: type_bridge_orm::Database,
-        installed: type_bridge_orm::InstalledRuntimeProjection,
-    ) -> Self {
-        Self::from_test_install(inner, Arc::new(installed))
-    }
-
-    #[cfg(test)]
     pub(crate) fn from_test_install(
         inner: type_bridge_orm::Database,
         installed: Arc<type_bridge_orm::InstalledRuntimeProjection>,
@@ -361,54 +353,20 @@ impl<S: Schema> Database<S> {
             marker: std::marker::PhantomData,
         }
     }
-    /// Create a lightweight client-owned exact entity manager.
-    #[doc(hidden)]
-    pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
-    where
-        M: crate::__codegen::EntityModel<Schema = S>,
-    {
-        crate::entity_manager::EntityManager::new(self)
-    }
-    /// Create a lightweight client-owned exact relation manager.
-    #[doc(hidden)]
-    pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
-    where
-        M: crate::__codegen::RelationModel<Schema = S>,
-    {
-        crate::relation_manager::RelationManager::new(self)
-    }
-    /// Create a staged transaction. Nothing opens until
-    /// [`commit`](crate::staged::Transaction::commit), which runs every
-    /// staged plan in order as one provider transaction.
-    ///
-    /// The kind is [`TransactionOptions::kind`](crate::staged::TransactionOptions),
-    /// or `Write` when a staged plan writes. A `Schema` transaction stages
-    /// no plans; schema changes go through migrations.
+    /// Create the staged transaction the native step layer
+    /// ([`crate::__steps::stage`]) queues statements on. Nothing opens
+    /// until its commit, which runs every staged statement in order as one
+    /// provider transaction. Step values fire through
+    /// [`Self::write_transaction`] and [`Self::read_transaction`].
     #[must_use]
     #[doc(hidden)]
     pub fn transaction(
         &self,
         options: crate::staged::TransactionOptions,
     ) -> crate::staged::Transaction<S> {
-        crate::staged::Transaction::new(self.inner.transaction(options))
-            .with_query_schema(self.installed_schema.clone(), self.match_registry.clone())
-            .with_origin(type_bridge_orm::ProjectedQueryOrigin::for_database(
-                &self.inner,
-            ))
-    }
-    /// Open one client-owned write transaction over this schema-bound
-    /// database. Operations on its borrowed managers never auto-commit;
-    /// the caller terminally commits or rolls back, and dropping the open
-    /// transaction releases the context without commit.
-    #[doc(hidden)]
-    pub async fn __eager_write(&self) -> Result<crate::transaction::WriteTransaction<'_, S>> {
-        crate::transaction::WriteTransaction::open(self).await
-    }
-    /// Open one reusable client-owned read transaction. Query terminals
-    /// borrow and reuse its retained context until explicit close or drop.
-    #[doc(hidden)]
-    pub async fn __eager_read(&self) -> Result<crate::transaction::ReadTransaction<'_, S>> {
-        crate::transaction::ReadTransaction::open(self).await
+        crate::staged::Transaction::new(self.inner.transaction(options)).with_origin(
+            type_bridge_orm::ProjectedQueryOrigin::for_database(&self.inner),
+        )
     }
     /// A handle over the same connection whose plans and transactions run
     /// under `limits`. Limits only tighten: a limit looser than this

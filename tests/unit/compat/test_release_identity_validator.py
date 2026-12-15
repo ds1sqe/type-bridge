@@ -288,7 +288,6 @@ def test_repository_cargo_graph_is_complete_and_ordered() -> None:
         "type-bridge-core-lib",
         "type-bridge-node",
         "type-bridge-orm",
-        "type-bridge-orm-derive",
         "type-bridge-perf",
         "type-bridge-perf-stages",
         "type-bridge-query",

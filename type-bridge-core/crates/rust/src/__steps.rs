@@ -9,9 +9,10 @@ pub use type_bridge_contract::query_steps::{
 };
 pub use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 
+pub use crate::staged::TransactionOptions;
+
 use crate::error::{Error, Result};
-use crate::plan::PlanSchema;
-use crate::schema::Schema;
+use crate::schema::{PlanSchema, Schema};
 use crate::staged::{PendingError, Transaction};
 
 /// The thing with this key, including subtypes of the named type.

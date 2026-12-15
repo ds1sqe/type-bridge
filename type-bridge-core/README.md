@@ -19,7 +19,7 @@ type-bridge-core/
     ├── contract/, schema/, query/          # canonical contracts and engines
     ├── schema-migration*/                  # offline and TypeDB migration execution
     ├── schema-compat/, schema-codegen/     # compatibility input and projections
-    ├── typedb-runtime/, orm/, orm-derive/  # TypeDB runtime and ORM
+    ├── typedb-runtime/, orm/               # TypeDB runtime and ORM
     ├── workspace/, cli/, server/, rust/    # workspace, server, and Rust SDK
     ├── python/, node/, c/                  # private native bindings
     ├── perf/, perf-stages/                 # private performance tooling
@@ -28,10 +28,10 @@ type-bridge-core/
 
 ## Crate groups
 
-The workspace has 20 first-party crates. `contract`, `schema`, `query`, and the
+The workspace has 19 first-party crates. `contract`, `schema`, `query`, and the
 schema-migration crates own the canonical semantics; `schema-compat` and
 `schema-codegen` project those semantics into released and generated surfaces;
-`typedb-runtime`, `orm`, and `orm-derive` own provider execution; and
+`typedb-runtime` and `orm` own provider execution; and
 `workspace`, `cli`, `server`, `rust`, `python`, `node`, and `c` expose the
 supported product surfaces. `perf` and `perf-stages` are private tooling.
 

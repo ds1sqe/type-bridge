@@ -58,9 +58,8 @@ use crate::__codegen::{
     RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
-use crate::entity_codec::map_validation_error;
 use crate::error::ModelValidationPhase;
-use crate::plan::recording::{Scalar, ScalarInput};
+use crate::error::map_validation_error;
 use crate::schema::PlanSchema;
 use sealed::PlanKind;
 
@@ -392,6 +391,56 @@ impl<D: Scalar, S> Arg<D, S> for Expr<Option<D>, S> {
 
 // Checked as construction checks it: a non-finite double is
 // `wrong_scalar_domain`. A field written with it names the field.
+#[doc(hidden)]
+pub enum ScalarInput {
+    Encoded(EncodedScalar),
+    Double(f64),
+}
+
+mod scalar_sealed {
+    pub trait Sealed {}
+}
+
+/// A language scalar a step literal is written in.
+pub trait Scalar: scalar_sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn into_plan_scalar(self) -> ScalarInput;
+}
+
+macro_rules! scalars {
+    ($($ty:ty),* $(,)?) => {$(
+        impl scalar_sealed::Sealed for $ty {}
+        impl Scalar for $ty {
+            fn into_plan_scalar(self) -> ScalarInput {
+                ScalarInput::Encoded(crate::__codegen::IntoEncodedScalar::into_encoded_scalar(&self))
+            }
+        }
+    )*};
+}
+scalars!(
+    i64,
+    bool,
+    CanonicalDouble,
+    Decimal,
+    Date,
+    DateTime,
+    DateTimeTz,
+    Duration,
+    Vec<f32>
+);
+impl scalar_sealed::Sealed for String {}
+impl Scalar for String {
+    fn into_plan_scalar(self) -> ScalarInput {
+        ScalarInput::Encoded(EncodedScalar::String(self))
+    }
+}
+impl scalar_sealed::Sealed for f64 {}
+impl Scalar for f64 {
+    fn into_plan_scalar(self) -> ScalarInput {
+        ScalarInput::Double(self)
+    }
+}
+
 fn literal(input: ScalarInput) -> (Value, Fault) {
     let root = ValidationPath::root();
     let refused = |error| map_validation_error(error, ModelValidationPhase::Input);

@@ -448,7 +448,7 @@ def model_proofs(directory: Path, environment: dict[str, str], nonce: str) -> No
             "type-bridge-node",
             "runtime_projection::tests::sdk_models_node_data_plane_fragment",
         ),
-        "rust": ("type-bridge", "transaction::tests::sdk_models_rust_data_plane_fragment"),
+        "rust": ("type-bridge", "data_plane_proof::sdk_models_rust_data_plane_fragment"),
         "c": ("type-bridge-c", "runtime::tests::sdk_models_c_data_plane_fragment"),
     }
     commands = {

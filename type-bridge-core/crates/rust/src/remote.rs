@@ -17,13 +17,11 @@ use type_bridge_orm::session::staged::TransactionOptions;
 use type_bridge_orm::{
     AnswerCancellation, AnswerTransport, InstalledRuntimeProjection, ProxyEndpoint,
     ProxyHttpTransport, ProxyQueryConnection, QueryExecutionDeadline, QueryExecutionResourceLimits,
-    QueryTarget, QueryTargetError, RemoteModelQueryError, ValidatedMatchRequest,
-    ValidatedMatchResult, lower_remote_query_diagnostic,
+    QueryTargetError, RemoteModelQueryError, lower_remote_query_diagnostic,
 };
 
 use crate::Result;
 use crate::error::Error;
-use crate::query::QuerySession;
 use crate::schema::{Schema, SchemaPackage, Unbound};
 use crate::staged::Transaction;
 
@@ -773,41 +771,11 @@ impl<S: Schema> ProxyDatabase<S> {
         }
     }
 
-    fn manager_target(&self) -> Option<crate::manager_target::ManagerTarget<'_>> {
-        self.installed
-            .as_deref()
-            .zip(self.runtime.as_deref())
-            .map(
-                |(installed, runtime)| crate::manager_target::ManagerTarget {
-                    installed,
-                    target: QueryTarget::Proxy(&runtime.connection),
-                },
-            )
-    }
-
-    /// Create a lightweight exact entity manager using this proxy connection.
-    #[doc(hidden)]
-    pub fn entities<M>(&self) -> crate::entity_manager::EntityManager<'_, S, M>
-    where
-        M: crate::__codegen::EntityModel<Schema = S>,
-    {
-        crate::entity_manager::EntityManager::for_target(self.manager_target())
-    }
-
-    /// Create a lightweight exact relation manager using this proxy connection.
-    #[doc(hidden)]
-    pub fn relations<M>(&self) -> crate::relation_manager::RelationManager<'_, S, M>
-    where
-        M: crate::__codegen::RelationModel<Schema = S>,
-    {
-        crate::relation_manager::RelationManager::for_target(self.manager_target())
-    }
-
     /// Open a staged transaction over this proxy.
     ///
-    /// It has the same API as a direct
-    /// [`Database::transaction`](crate::Database::transaction): `stage`
-    /// queues [`Plan`](crate::plan::Plan)s, and `commit` sends them as one
+    /// It is the proxy form of a direct
+    /// [`Database::transaction`](crate::Database::transaction): the native
+    /// step layer queues statements on it, and `commit` sends them as one
     /// signed `query-remote/v3` envelope with a fresh nonce and verifies the
     /// signed reply. A lost write reply is `commit_outcome_unknown` because the
     /// stack may have applied. A lost read reply reports a read failure.
@@ -853,73 +821,7 @@ impl<S: Schema> ProxyDatabase<S> {
             .connection
             .staged_transaction_on_target(options, &cancellation)
             .await
-            .map(|inner| {
-                Transaction::new(inner)
-                    .with_query_schema(self.installed.clone(), self.registry.clone())
-            })
-            .map_err(target_error)
-    }
-
-    /// Start one owner-branded query session over this proxy connection.
-    #[must_use]
-    #[doc(hidden)]
-    pub fn query(&self) -> QuerySession<'_, S> {
-        self.query_with_resources(self.answer_limits(), AnswerCancellation::default())
-    }
-
-    /// Start a query under this connection's resource ceiling.
-    #[must_use]
-    #[doc(hidden)]
-    pub fn query_with_resources(
-        &self,
-        resources: QueryExecutionResourceLimits,
-        cancellation: AnswerCancellation,
-    ) -> QuerySession<'_, S> {
-        let authority = self
-            .installed
-            .as_ref()
-            .zip(self.registry.as_ref())
-            .zip(self.runtime.as_ref());
-        let limits = if self.runtime.is_some() {
-            resources.constrained_by(self.answer_limits())
-        } else {
-            resources
-        };
-        QuerySession::remote(
-            authority.map(|((installed, registry), _)| (installed.clone(), registry.clone())),
-            self,
-            limits,
-            cancellation,
-        )
-    }
-
-    pub(crate) async fn execute_match(
-        &self,
-        registry: &DescriptorRegistry,
-        validated: ValidatedMatchRequest,
-        resources: QueryExecutionResourceLimits,
-        cancellation: AnswerCancellation,
-        deadline: QueryExecutionDeadline,
-    ) -> Result<(ValidatedMatchRequest, ValidatedMatchResult)> {
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        QueryTarget::Proxy(&runtime.connection)
-            .execute(registry, validated, resources, &cancellation, deadline)
-            .await
-            .map_err(target_error)
-    }
-}
-
-impl<S: Schema> ProxyDatabase<S> {
-    /// Inspect the program [`Self::execute_match`] would send, from cached policy.
-    pub(crate) fn explain_match(
-        &self,
-        registry: &DescriptorRegistry,
-        validated: &ValidatedMatchRequest,
-        resources: QueryExecutionResourceLimits,
-    ) -> Result<crate::plan::ExecutionProgramExplanation> {
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        QueryTarget::Proxy(&runtime.connection)
-            .explain_match(registry, validated, resources)
+            .map(Transaction::new)
             .map_err(target_error)
     }
 }
@@ -977,17 +879,6 @@ pub(crate) fn remote_not_bound() -> Error {
         "remote database is not schema-bound",
         None,
     )
-}
-
-/// Lower a read terminal's failure: a direct provider failure was a read.
-pub(crate) fn read_target_error(error: QueryTargetError) -> Error {
-    match error {
-        QueryTargetError::Direct(error) => Error::from_orm_at(
-            error,
-            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
-        ),
-        other => target_error(other),
-    }
 }
 
 /// Lower a terminal failure, keeping the phase it happened in.
@@ -1139,7 +1030,6 @@ mod tests {
     struct TestSchema;
     impl sealed::Sealed for TestSchema {}
     impl Schema for TestSchema {}
-    impl crate::plan::StageSchema<TestSchema> for TestSchema {}
 
     #[derive(Debug)]
     struct Person {

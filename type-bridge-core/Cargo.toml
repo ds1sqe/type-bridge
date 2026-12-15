@@ -16,7 +16,6 @@ members = [
     "crates/server",
     "crates/typedb-runtime",
     "crates/orm",
-    "crates/orm-derive",
     "crates/node",
     "crates/rust",
     "crates/perf",

@@ -25,7 +25,6 @@ test-harness = []
 [dependencies]
 type-bridge-contract = { path = "../contract", version = "3.0.0" }
 type-bridge-orm = { path = "../orm", version = "3.0.0", default-features = false }
-type-bridge-orm-derive = { path = "../orm-derive", version = "3.0.0" }
 type-bridge-schema = { path = "../schema", version = "3.0.0" }
 type-bridge-schema-codegen = { path = "../schema-codegen", version = "3.0.0" }
 type-bridge-schema-migration = { path = "../schema-migration", version = "3.0.0" }

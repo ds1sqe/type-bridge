@@ -53,8 +53,7 @@ fn publish_models_package_fragment(results: Vec<Value>) {
     );
     let root = repository_root();
     let sources = [
-        "type-bridge-core/crates/rust/src/entity_codec.rs",
-        "type-bridge-core/crates/rust/src/relation_codec.rs",
+        "type-bridge-core/crates/rust/src/__codegen.rs",
         "type-bridge-core/crates/rust/src/schema.rs",
         "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
     ];
@@ -3001,13 +3000,13 @@ fn sdk_models_generated_package_integrity() {
     let projected_model =
         fs::read_to_string(root.join("type-bridge-core/crates/orm/src/projected_model.rs"))
             .expect("shared projected input authority reads");
-    let relation_codec =
-        fs::read_to_string(root.join("type-bridge-core/crates/rust/src/relation_codec.rs"))
-            .expect("Rust relation codec reads");
+    let codegen_runtime =
+        fs::read_to_string(root.join("type-bridge-core/crates/rust/src/__codegen.rs"))
+            .expect("Rust generated-model runtime reads");
     assert!(schema_runtime.contains("projection_evidence_mismatch"));
     assert!(projected_model.contains("ErrorCode::DUPLICATE_FIELD_TOKEN"));
     assert!(projected_model.contains("ErrorCode::DUPLICATE_ROLE_TOKEN"));
-    assert!(relation_codec.contains("ErrorCode::DUPLICATE_ROLE_EVIDENCE"));
+    assert!(codegen_runtime.contains("ErrorCode::DUPLICATE_ROLE_EVIDENCE"));
 
     let rejection_families = [
         "abstract_constructibility",

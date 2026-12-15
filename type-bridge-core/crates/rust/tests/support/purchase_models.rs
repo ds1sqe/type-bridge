@@ -30,7 +30,6 @@ pub use purchase_plan::{PROFILE, SCOPE, keyed_source};
 pub struct Shop;
 impl sealed::Sealed for Shop {}
 impl Schema for Shop {}
-impl type_bridge::__legacy::plan::StageSchema<Shop> for Shop {}
 impl type_bridge::schema::PlanSchema for Shop {
     fn package() -> SchemaPackage<Self> {
         package()
@@ -140,50 +139,6 @@ impl PurchaseType {
         RoleToken::new(r#"{"declaring_relation":"purchase","label":"buyer"}"#, "{}");
     pub const item: RoleToken<Purchase, ItemPlayers> =
         RoleToken::new(r#"{"declaring_relation":"purchase","label":"item"}"#, "{}");
-}
-
-/// The purchase as the builder writes it, as in the Rust guide.
-pub fn purchase_plan(
-    package: &SchemaPackage<Shop>,
-    order: &str,
-    item_id: &str,
-    account_id: &str,
-) -> type_bridge::Result<
-    type_bridge::__legacy::plan::Plan<type_bridge::__legacy::staged::PlanAnswer, Shop>,
-> {
-    use type_bridge::__legacy::plan::Plan;
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_input = plan.input::<String>("item_id");
-    let account_input = plan.input::<String>("account_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    let balance = plan.field(buyer, AccountType::balance);
-    plan.where_(item_key.eq(item_input))
-        .where_(buyer_key.eq(account_input))
-        .where_(stock.gt(0_i64))
-        .where_(balance.ge(price));
-    let next_stock = plan.let_("next_stock", stock - 1_i64);
-    let next_balance = plan.let_("next_balance", balance - price);
-    plan.update(item, ItemType::stock, next_stock).update(
-        buyer,
-        AccountType::balance,
-        next_balance,
-    );
-    plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
-    plan.row([
-        order_input.value(order.to_owned()),
-        item_input.value(item_id.to_owned()),
-        account_input.value(account_id.to_owned()),
-    ]);
-    plan.build(package)
 }
 
 fn leak(bytes: Vec<u8>) -> &'static str {

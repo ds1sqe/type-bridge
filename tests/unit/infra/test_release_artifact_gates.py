@@ -73,10 +73,6 @@ def test_core_sdist_includes_optional_rust_path_dependency() -> None:
     )
     included = pyproject["tool"]["maturin"]["include"]
 
-    assert {
-        "path": "crates/orm-derive/**/*",
-        "format": "sdist",
-    } in included
     assert {"path": "crates/perf-stages/**/*", "format": "sdist"} in included
     assert {"path": "LICENSE", "format": "sdist"} in included
 

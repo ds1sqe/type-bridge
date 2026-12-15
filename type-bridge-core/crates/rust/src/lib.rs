@@ -12,13 +12,12 @@ extern crate self as type_bridge;
 
 pub mod __codegen;
 #[doc(hidden)]
-pub mod __legacy;
-#[doc(hidden)]
 pub mod __steps;
-mod aggregate;
 mod canonical_codec;
 mod connection;
 mod create;
+#[cfg(test)]
+mod data_plane_proof;
 /// Plan and IO tracing for an application without a subscriber of its own.
 pub mod debug {
     /// When `RUST_LOG` is set, install a stderr subscriber that prints each
@@ -30,9 +29,6 @@ pub mod debug {
         type_bridge_orm::debug::init();
     }
 }
-#[allow(dead_code)]
-mod entity_codec;
-mod entity_manager;
 pub mod error;
 /// Value-only provider failure vocabulary used by Error::failure.
 /// Diagnostic-only phase timestamps on one execution clock.
@@ -40,19 +36,10 @@ pub use type_bridge_contract::execution_timeline::{
     ExecutionPhase, ExecutionPhaseStamp, ExecutionTimeline,
 };
 pub use type_bridge_contract::failure;
-mod hooks;
-mod manager_target;
 pub mod migration;
 pub mod model;
-mod plan;
-mod projected_batch;
 mod projected_codec;
-mod projected_filter;
-mod query;
 pub mod raw;
-#[allow(dead_code)]
-mod relation_codec;
-mod relation_manager;
 mod remote;
 pub mod schema;
 #[cfg(test)]
@@ -62,19 +49,7 @@ mod sdk_profile_matrix;
 pub mod session;
 mod staged;
 pub mod step;
-mod transaction;
 pub mod value;
-
-// The legacy names stay reachable at the root inside the crate only.
-#[allow(unused_imports)]
-use __legacy::*;
-// Generated crates re-export these from the root in their fixed
-// `runtime.rs`, whose digest is part of the Rust projection fingerprint;
-// they leave with that line in 12.7, when the fingerprint moves once.
-#[doc(hidden)]
-pub use __legacy::{
-    FunctionArgument, FunctionCall, FunctionInput, FunctionScalarArgument, QuerySession,
-};
 
 pub use canonical_codec::{CanonicalCodecLimits, CanonicalCodecOptions};
 pub use connection::{Connection, ConnectionPolicy};

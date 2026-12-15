@@ -554,7 +554,7 @@ impl<S: Schema> SchemaPackage<S> {
         let mut row = crate::projected_codec::projected_to_hydrated_row(&value, &installed)?;
         row.mark_detached_snapshot();
         let decoded = T::materialize(&row, &HydrationCapability::new()).map_err(|error| {
-            crate::entity_codec::map_validation_error(error, ModelValidationPhase::Hydration)
+            crate::error::map_validation_error(error, ModelValidationPhase::Hydration)
         })?;
         control.check()?;
         Ok(decoded)
@@ -838,16 +838,6 @@ impl<S: Schema> SchemaPackage<S> {
         Ok(self
             .verify_embedded_authority()?
             .map(|authority| authority.authority_fingerprint().digest().to_hex()))
-    }
-
-    /// The verified compiled authority plans of this package are built under.
-    pub(crate) fn plan_authority(&self) -> Result<Arc<VerifiedSchemaAuthority>> {
-        self.verify_embedded_authority()?.ok_or_else(|| {
-            authority_error(
-                ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
-                "plans require a generated schema package with compiled authority",
-            )
-        })
     }
 
     pub(crate) const fn declared_schema_json(&self) -> Option<&'static str> {
@@ -1153,10 +1143,6 @@ fn classify_admission_error(
 /// `GET /v3/authority` (see
 /// [`ProxyDatabase::schema_authority`](crate::ProxyDatabase::schema_authority))
 /// or a package embeds.
-///
-/// Plans decoded under it with [`Plan::decode`](crate::plan::Plan::decode)
-/// carry the same managed semantics as plans built under the package that
-/// embeds the same bytes.
 #[derive(Clone)]
 pub struct SchemaAuthority {
     verified: Arc<VerifiedSchemaAuthority>,
@@ -1218,10 +1204,6 @@ impl SchemaAuthority {
     pub fn declared_schema_bytes(&self) -> Result<Vec<u8>> {
         encode_declared_schema(self.verified.declared_schema())
             .map_err(Error::from_contract_diagnostic)
-    }
-
-    pub(crate) fn verified(&self) -> &VerifiedSchemaAuthority {
-        &self.verified
     }
 }
 

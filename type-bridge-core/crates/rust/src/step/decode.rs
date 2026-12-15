@@ -252,7 +252,7 @@ impl<M: MaterializeModel> Cell for Vec<M> {
 }
 
 fn hydration(error: crate::__codegen::ValidationError) -> Error {
-    crate::entity_codec::map_validation_error(error, ModelValidationPhase::Hydration)
+    crate::error::map_validation_error(error, ModelValidationPhase::Hydration)
 }
 
 /// A scalar from its canonical value.
