@@ -1175,6 +1175,7 @@ def writes_programs(
             "-I",
             str(CORE / "crates/c/include"),
             *(["-DTYPE_BRIDGE_WRITES_CONSTRAINTS=1"] if suite == "constraints" else []),
+            *(["-DTYPE_BRIDGE_WRITES_SUBTYPES=1"] if suite == "subtypes" else []),
             str(programs / "c/program.c"),
             str(generated / "c/src/models.c"),
             "-L",
@@ -1621,7 +1622,8 @@ def writes_reports(
             )
         if "read_back" in output:
             report["read_back"] = output["read_back"]
-        if suite == "purchase":
+        # C carries none: its step explain answers TypeQL text.
+        if "explanation" in output:
             report["explanation"] = output["explanation"]
         path = reports / f"{binding}.json"
         path.write_bytes(writes_contract.canonical_json_bytes(report))
