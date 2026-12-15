@@ -279,10 +279,12 @@ impl ProjectedAttributeValue {
         attribute_type: TypeId,
         value: &AttributeValue,
     ) -> Result<Self, SdkExecutionDiagnostic> {
+        // A malformed provider scalar violates the stored domain even when
+        // its host constructor would report a canonical contract error.
         let canonical =
-            crate::runtime_projection::canonical_attribute_value(value).map_err(|code| {
+            crate::runtime_projection::canonical_attribute_value(value).map_err(|_| {
                 stored_value_at(
-                    code,
+                    ErrorCode::WRONG_SCALAR_DOMAIN,
                     "The provider scalar is outside its canonical domain",
                     type_path(&attribute_type),
                 )

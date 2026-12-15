@@ -1900,14 +1900,8 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
     );
 }
 
-/// A literal a statement writes is checked against its field's value type
-/// before anything is sent: a vector of another length is a value of
-/// another type, `wrong_scalar_domain` at the written thing and its field.
-#[test]
-fn a_written_vector_of_another_length_is_refused_at_its_field() {
-    use type_bridge_contract::query_steps::{Thing, Value, insert_many};
-    use type_bridge_contract::value::CanonicalVector;
-    let installed = installed(
+fn embedding_projection() -> InstalledRuntimeProjection {
+    installed(
         BindingTarget::Rust,
         r#"format: typebridge.schema/v2
 attributes:
@@ -1919,7 +1913,36 @@ entities:
       name: { key: true }
       embedding: { card: { min: 0, max: 1 } }
 "#,
-    );
+    )
+}
+
+#[test]
+fn a_noncanonical_stored_vector_is_an_integrity_failure() {
+    let installed = embedding_projection();
+    let embedding = type_id(TypeKind::Attribute, "embedding");
+    for elements in [vec![], vec![f32::NAN, 0.0, 0.0, 0.0], vec![0.0; 65536]] {
+        let refused = ProjectedAttributeValue::try_from_hydrated_attribute_value(
+            &installed,
+            embedding.clone(),
+            &AttributeValue::Vector(elements),
+        )
+        .unwrap_err();
+        assert_stored(&refused, "wrong_scalar_domain");
+        assert_eq!(
+            refused.path(),
+            [SdkDiagnosticPathSegment::Type(embedding.clone())]
+        );
+    }
+}
+
+/// A literal a statement writes is checked against its field's value type
+/// before anything is sent: a vector of another length is a value of
+/// another type, `wrong_scalar_domain` at the written thing and its field.
+#[test]
+fn a_written_vector_of_another_length_is_refused_at_its_field() {
+    use type_bridge_contract::query_steps::{Thing, Value, insert_many};
+    use type_bridge_contract::value::CanonicalVector;
+    let installed = embedding_projection();
     let item = type_id(TypeKind::Entity, "item");
     let embedding = field(&item, "embedding");
     let vector = |length: usize| {
