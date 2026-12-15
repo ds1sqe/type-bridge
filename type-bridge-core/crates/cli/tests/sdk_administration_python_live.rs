@@ -25,7 +25,7 @@ fn result(case: &str, capability: &str, proof: &str, observation: Value) -> Valu
 }
 
 #[test]
-#[ignore = "requires an isolated TypeDB server matching the administration profile matrix and maturin"]
+#[ignore = "requires an isolated TypeDB server matching the administration profile matrix and uv"]
 fn generated_python_emits_complete_administration_report() {
     let server_version = support::requested_administration_server_version_blocking();
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
@@ -84,7 +84,8 @@ fn generated_python_emits_complete_administration_report() {
         std::env::var("PATH").unwrap_or_default()
     );
     let root = repository_root().join("type-bridge-core");
-    let installation = Command::new("maturin")
+    let installation = Command::new("bash")
+        .arg(repository_root().join("scripts/ci/run_maturin.sh"))
         .current_dir(&root)
         .env("VIRTUAL_ENV", &environment)
         .env("PATH", path)
