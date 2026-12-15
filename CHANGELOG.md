@@ -1947,11 +1947,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   it as `Vec<f32>` (Rust), a `Vector` attribute of `tuple[float, ...]`
   (Python), `readonly number[]` (TypeScript) and a `const float *` with
   a length (C, which also gains `type_bridge_record_json_vector` for its
-  JSON loader). A vector of another length is refused with
-  `query_plan_write_value_type`; a reducer other than `count` over a
-  vector is refused with `query_plan_reduce_input_type`, as TypeDB
-  refuses it; a range comparison on a vector is sent and answers what
-  TypeDB answers. A vector in a schema function or struct signature is
+  JSON loader). A vector of another length is a value of another type,
+  refused before sending with `wrong_scalar_domain` at its field (at its
+  attribute when built alone) in every SDK; Python takes integer
+  elements as float32 elements, as TypeDB does. A reducer other than
+  `count` over a vector is refused with `query_plan_reduce_input_type`,
+  as TypeDB refuses it; a range comparison on a vector is sent and
+  answers what TypeDB answers. A vector in a schema function or struct signature is
   still refused with `vector_value_unsupported`.
 - Node: step `groupBy` takes several fields and keys each group by a
   tuple of their attributes, as TypeDB groups by several variables.
