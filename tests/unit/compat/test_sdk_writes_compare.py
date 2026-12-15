@@ -22,6 +22,7 @@ sys.modules[SPEC.name] = COMPARE
 SPEC.loader.exec_module(COMPARE)
 
 PROGRAM, EXPECTED = COMPARE.load_program()
+EXPLANATION = ROOT / "tests/contracts/plan/explain/purchase-sdk.typedb-3.13.6-v1.json"
 
 
 def report(binding: str, *, live: bool) -> dict[str, Any]:
@@ -38,8 +39,10 @@ def report(binding: str, *, live: bool) -> dict[str, Any]:
             if live
             else {}
         ),
-        "explanation": json.loads(
-            (ROOT / "tests/contracts/plan/explain/purchase-sdk.typedb-3.13.6-v1.json").read_text()
+        **(
+            {"explanation": json.loads(EXPLANATION.read_text())}
+            if binding in COMPARE.EXPLAINING_BINDINGS
+            else {}
         ),
         "results": (
             {transport: copy.deepcopy(EXPECTED["results"]) for transport in COMPARE.TRANSPORTS}
@@ -118,6 +121,11 @@ def test_four_matching_reports_compare_in_any_order(tmp_path: Path, live: bool) 
     assert summary["transports"] == (["direct", "proxy"] if live else [])
     assert summary.get("server_version") == ("3.16.0-rc0" if live else None)
     assert set(summary["plan_sha256"]) == set(EXPECTED["plans"])
+    # One digest per plan, in execution order.
+    assert all(
+        len(digests) == len(COMPARE.plan_list(EXPECTED["plans"][name]))
+        for name, digests in summary["plan_sha256"].items()
+    )
     assert set(summary["report_sha256"]) == set(COMPARE.BINDINGS)
 
 
@@ -132,8 +140,8 @@ def _set(path: tuple[str, ...], value: Any) -> Callable[[dict[str, Any]], None]:
 
 
 def _flip_plan(item: dict[str, Any]) -> None:
-    encoded = item["plans"]["batch"]
-    item["plans"]["batch"] = encoded[:-2] + ("00" if encoded[-2:] != "00" else "01")
+    *head, encoded = COMPARE.plan_list(item["plans"]["batch"])
+    item["plans"]["batch"] = [*head, encoded[:-2] + ("00" if encoded[-2:] != "00" else "01")]
 
 
 def reject_one_changed_report(
@@ -225,6 +233,40 @@ def test_explanation_drift_is_refused(tmp_path: Path) -> None:
     reports[0]["explanation"]["statements"][0] += " "
     with pytest.raises(COMPARE.ContractError, match="explanation"):
         COMPARE.compare_reports(write(tmp_path, reports), live=False)
+
+
+def test_only_python_node_and_rust_report_the_explanation(tmp_path: Path) -> None:
+    reports = [report(binding, live=False) for binding in COMPARE.BINDINGS]
+    assert "explanation" not in reports[-1]
+    reports[-1]["explanation"] = reports[0]["explanation"]
+    with pytest.raises(COMPARE.ContractError) as error:
+        COMPARE.compare_reports(write(tmp_path, reports), live=False)
+    assert error.value.code == "invalid_object_fields"
+    reports = [report(binding, live=False) for binding in COMPARE.BINDINGS]
+    del reports[1]["explanation"]
+    with pytest.raises(COMPARE.ContractError) as error:
+        COMPARE.compare_reports(write(tmp_path, reports), live=False)
+    assert error.value.code == "invalid_object_fields"
+
+
+def test_a_recorded_plan_string_reads_as_a_list_of_one(tmp_path: Path) -> None:
+    assert COMPARE.plan_list("ab") == ["ab"]
+    assert COMPARE.plan_list(["ab", "cd"]) == ["ab", "cd"]
+    reports = [report(binding, live=False) for binding in COMPARE.BINDINGS]
+    # Each one-plan entry in the other shape: a string as a list, a list as a string.
+    flip = {
+        name: [encoded]
+        if isinstance(encoded, str)
+        else encoded[0]
+        if len(encoded) == 1
+        else encoded
+        for name, encoded in EXPECTED["plans"].items()
+    }
+    assert flip != EXPECTED["plans"]
+    for item in reports:
+        item["plans"] = dict(flip)
+    summary = COMPARE.compare_reports(write(tmp_path, reports), live=False)
+    assert set(summary["bindings"]) == set(COMPARE.BINDINGS)
 
 
 ALICE = "alice_cannot_afford_a_coke"

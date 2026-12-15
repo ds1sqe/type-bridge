@@ -41,6 +41,8 @@ REPORT_FORMAT = "typebridge.sdk-writes-report/v1"
 SUMMARY_FORMAT = "typebridge.sdk-writes-comparison/v1"
 REPORT_KEYS = {"format", "binding", "program", "semantic_profile", "plans", "results", "observed"}
 OBSERVED_KEYS = {"proxy_commits", "direct_state", "proxy_state"}
+# C's step explain answers TypeQL text, not the program explanation.
+EXPLAINING_BINDINGS = {"python", "node", "rust"}
 
 
 def writes_profile(suite: str, *, root: Path = ROOT) -> str:
@@ -71,6 +73,11 @@ def load_program(name: str = "purchase", *, root: Path = ROOT) -> tuple[Any, Any
     return program, expected
 
 
+def plan_list(encoded: Any) -> Any:
+    """A statement's plans in execution order; a recorded string is a list of one."""
+    return [encoded] if isinstance(encoded, str) else encoded
+
+
 def _compare(label: str, actual: Any, expected: Any, code: str) -> None:
     if actual != expected:
         raise ContractError(code, f"{label} is {actual!r}, expected {expected!r}")
@@ -81,7 +88,13 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
         REPORT_KEYS
         | ({"server_version"} if live else set())
         | ({"read_back"} if "read_back" in expected else set())
-        | ({"explanation"} if expected["program"] == "purchase" else set())
+        | (
+            {"explanation"}
+            if expected["program"] == "purchase"
+            and type(report.value) is dict
+            and report.value.get("binding") in EXPLAINING_BINDINGS
+            else set()
+        )
     )
     value = _exact_object(report.value, keys, f"{report.path.name}")
     binding = value["binding"]
@@ -95,7 +108,7 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
         expected["semantic_profile"],
         "semantic_profile_mismatch",
     )
-    if expected["program"] == "purchase":
+    if "explanation" in value:
         profile = value["semantic_profile"].replace("/", "-")
         fixture = root / f"tests/contracts/plan/explain/purchase-sdk.{profile}.json"
         explanation = _load_json(fixture, "purchase explanation").value
@@ -104,7 +117,12 @@ def _validate(report: LoadedJson, expected: Any, *, live: bool, root: Path = ROO
         )
     plans = _exact_object(value["plans"], set(expected["plans"]), f"{binding} plans")
     for name, encoded in expected["plans"].items():
-        _compare(f"{binding} plan {name} bytes", plans[name], encoded, "plan_bytes_mismatch")
+        _compare(
+            f"{binding} plan {name} bytes",
+            plan_list(plans[name]),
+            plan_list(encoded),
+            "plan_bytes_mismatch",
+        )
     results = _exact_object(
         value["results"], set(TRANSPORTS) if live else set(), f"{binding} results"
     )
@@ -694,7 +712,7 @@ def compare_reports(paths: list[Path], *, live: bool, root: Path = ROOT) -> dict
         "bindings": list(BINDINGS),
         "transports": list(TRANSPORTS) if live else [],
         "plan_sha256": {
-            name: hashlib.sha256(bytes.fromhex(encoded)).hexdigest()
+            name: [hashlib.sha256(bytes.fromhex(plan)).hexdigest() for plan in plan_list(encoded)]
             for name, encoded in sorted(expected["plans"].items())
         },
         "report_sha256": {
