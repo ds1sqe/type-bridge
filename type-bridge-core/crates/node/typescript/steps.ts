@@ -433,11 +433,6 @@ function operand(
     const expr = inPackage(value, pkg);
     return (self) => expr.lower(self);
   }
-  // Vectors have no value constraints. Check the host domain here and let
-  // the plan compare the literal's length with the field's value type.
-  if (field?.check === "field" && kind.startsWith("vector(")) {
-    field = { spec: field.spec, check: "domain" };
-  }
   const literal = pkg.literal(kind, value, field);
   const lowered = call(() => native().NodeStepValue.literal(kind, literal));
   return () => lowered;

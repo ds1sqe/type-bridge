@@ -622,12 +622,16 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     let found = db.read(Item::where_(Item::EMBEDDING.eq(drink.clone()))).await?;
     assert_eq!(found, [read]);
 
-    // A length-3 embedding is a different value type: refused before sending.
+    // A length-3 embedding is a value of another type (TypeDB's DVL15):
+    // refused at Coke's field before sending, at the attribute built alone.
     let refused = db
         .write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0]))
         .await
         .expect_err("a length-3 embedding is refused");
-    assert_eq!(refused.code().as_str(), "query_plan_write_value_type", "{refused}");
+    assert_eq!(refused.code().as_str(), "wrong_scalar_domain", "{refused}");
+    assert_eq!(format!("{:?}", refused.path()), r#"[Identifier("entity:item"), Identifier("item:embedding")]"#);
+    let alone = Embedding::new(vec![1.0_f32, 0.0, 0.0]).expect_err("a length-3 embedding is refused");
+    assert_eq!((alone.field(), alone.code().as_str()), ("attribute:embedding", "wrong_scalar_domain"));
     assert_eq!(db.read(Item::get("Coke").one()).await?.embedding().map(|e| e.value().clone()), Some(drink));
 
     db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?;
@@ -786,8 +790,8 @@ fn a_multi_valued_sort_key_answers_one_row_per_value() {
 /// colours (a multi-valued vector): written by an insert, read back with
 /// the same float32 bits as a model field, a value column and a group key,
 /// found by equality, replaced by `set` and cleared by `set(None)`, on both
-/// routes. A length-3 embedding and a sort by the embedding are refused
-/// before anything is sent; a range comparison on the embedding is sent
+/// routes. A length-3 embedding (at its field, or built alone) and a sort
+/// by the embedding are refused before anything is sent; a range comparison on the embedding is sent
 /// and answers no rows, as TypeDB answers it.
 #[test]
 #[ignore = "requires a live TypeDB 3.16 (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]

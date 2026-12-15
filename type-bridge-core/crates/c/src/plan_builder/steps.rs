@@ -327,6 +327,11 @@ impl TypeBridgePlanBuilder {
         let recorded = statement
             .record_with_limits(self.core.limits())
             .map_err(|error| contract_error(&error, "the statement cannot be recorded"))?;
+        // A literal of another value type than its field (a vector of
+        // another length) is refused at the field, as a host value is.
+        package
+            .installed_projection
+            .validate_written_literals(&statement)?;
         let registry = package
             .installed_projection
             .shared_match_registry()

@@ -649,10 +649,14 @@ fn render_read(projection: &RuntimeProjection, ordered: bool) -> Result<String, 
             let scalar_t = scalar_type(value_type);
             // A wrapper's refusal names its attribute, as the core does.
             let path = format!("&ValidationPath::root().join({:?})", type_path(id));
-            let canonical_check = if value_type == ValueTypeTag::String {
-                format!("    validate_canonical_string(&value, {path})?;\n")
-            } else {
-                String::new()
+            let canonical_check = match value_type {
+                ValueTypeTag::String => {
+                    format!("    validate_canonical_string(&value, {path})?;\n")
+                }
+                ValueTypeTag::Vector { length } => {
+                    format!("    validate_vector_length(&value, {length}, {path})?;\n")
+                }
+                _ => String::new(),
             };
             let checks =
                 render_annotation_checks("value", &path, model.declaration().value_annotations());

@@ -154,9 +154,10 @@ cross-type comparator.
 A vector attribute (TypeDB 3.16, see [Attributes](attributes.md))
 is a Python field of floats, written, replaced and cleared like any other and
 read back as a tuple with the same float32 bits. TypeDB orders no vectors, so a
-vector field compares by `==` and `!=` only. A vector of another length is
-another value type: the plan is refused with `query_plan_write_value_type`
-before anything is sent. The shop's story, run live on TypeDB 3.16:
+vector field compares by `==` and `!=` only. Integers are taken as float32
+elements, as TypeDB takes them. A vector of another length is another value
+type: it is refused with `wrong_scalar_domain` at its field before anything
+is sent. The shop's story, run live on TypeDB 3.16:
 
 ```python
 from app_models import Item
@@ -169,7 +170,7 @@ assert coke.embedding.value == (0.0, 1.0, 0.0, 0.0)
 try:
     db.write(Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
 except TypeBridgeError as refused:
-    assert refused.code == "query_plan_write_value_type"
+    assert refused.code == "wrong_scalar_domain"
 else:
     raise AssertionError("a length-3 embedding is refused")
 db.write(Item.get("Coke").set(embedding=None))  # cleared

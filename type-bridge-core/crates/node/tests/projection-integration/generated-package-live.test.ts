@@ -2025,8 +2025,8 @@ test("generated step models hydrate concrete subtypes and role players directly 
 
 test("the shop's Coke embedding is written, replaced and cleared directly and over the proxy", { timeout: 360_000 }, async () => {
   // TypeDB 3.16: an embedding is a `readonly number[]` field, written and read
-  // as any value, compared by equality; a length-3 or an empty one is refused
-  // before sending.
+  // as any value, compared by equality; a length-3 one is a value of another
+  // type and an empty one no vector: both are refused before sending.
   const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-embedding-"));
   let database: ReturnType<typeof connectIntegration> | undefined;
   let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
@@ -2038,7 +2038,7 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
     await mkdir(scope, { recursive: true });
     await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
     run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
-    const { Item, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { Item, Embedding, connectProxy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
     database = connectIntegration();
     database.resetDatabase();
     await defineSchema(database, await readFile(resolve(ACCEPTANCE, "schema-shop-embedding.tql"), "utf8"));
@@ -2060,9 +2060,16 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
       // A vector compares by equality: only Coke has this one.
       assert.deepEqual(await target.read(Item.where(Item.embedding.eq(drink))), [read]);
 
-      // A length-3 embedding is a different value type: refused before sending.
-      await assert.rejects(target.write(Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] })),
-        { code: "query_plan_write_value_type" });
+      // A length-3 embedding is a value of another type (TypeDB's DVL15):
+      // refused at Coke's field as the statement is built, at the attribute
+      // when built alone.
+      const item = { kind: "entity", label: "item" };
+      const field = [{ kind: "type", value: item }, { kind: "field", value: { owner: item, attribute: "embedding" } }];
+      assert.throws(() => Item.get("Coke").set({ embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
+      assert.throws(() => Item.insert({ name_: "Pepsi", embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
+      assert.throws(() => Item.create({ name_: "Pepsi", embedding: [1.0, 0.0, 0.0] }), { code: "wrong_scalar_domain", path: field });
+      assert.throws(() => Embedding.create([1.0, 0.0, 0.0]),
+        { code: "wrong_scalar_domain", path: [{ kind: "type", value: { kind: "attribute", label: "embedding" } }] });
       assert.deepEqual(await target.read(Item.get("Coke")), [read]);
       // `[]` is one empty vector, not zero vectors: refused before sending.
       assert.throws(() => Item.insert({ name_: "Pepsi", embedding: [] }), { code: "invalid_canonical_scalar" });

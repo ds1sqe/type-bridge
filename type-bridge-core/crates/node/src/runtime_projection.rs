@@ -2579,7 +2579,14 @@ impl NodeRuntimeProjection {
                 .projection
                 .validate_attribute_value(&id, &value)
                 .map_err(|error| invalid_error(error.to_string()))?;
-            canonical_struct_scalar(&value)?
+            let canonical = canonical_struct_scalar(&value)?;
+            // The rules above skip the value type: a vector of another
+            // length is refused here, as the core refuses it.
+            self.package
+                .projection
+                .validate_canonical_value_type(&id, &canonical)
+                .map_err(|diagnostic| napi_sdk_diagnostic(replace_sdk_path(diagnostic, path)))?;
+            canonical
         };
         if let (true, Some(field)) = (ownership, &field) {
             self.package

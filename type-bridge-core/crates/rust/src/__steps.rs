@@ -34,6 +34,11 @@ pub fn get(
 pub fn program<S: PlanSchema>(step: &Step) -> Result<StepProgram> {
     let recorded = step.record().map_err(Error::from_contract_diagnostic)?;
     let installed = S::package().verify_and_install()?;
+    // A literal of another value type than its field (a vector of another
+    // length) is refused at the field, as a host value is.
+    installed
+        .validate_written_literals(step)
+        .map_err(Error::from_sdk)?;
     let registry = crate::session::build_match_registry(&installed)?;
     StepProgram::new(registry, recorded).map_err(Error::from_contract_diagnostic)
 }

@@ -2713,6 +2713,46 @@ impl Flatten {
 const HOIST_RUNS: usize = 4;
 
 impl Step {
+    /// Each literal the statement writes to a field: the written thing's
+    /// type, the field and the value. A binding checks them against the
+    /// fields before recording, as it checks a host value given for a
+    /// field.
+    #[must_use]
+    pub fn written_literals(&self) -> Vec<(&TypeId, &OwnsFactId, &CanonicalValue)> {
+        fn written<'a>(
+            stage: &'a Stage,
+            out: &mut Vec<(&'a TypeId, &'a OwnsFactId, &'a CanonicalValue)>,
+        ) {
+            let mut fields = |thing: &'a Thing, fields: &'a [(OwnsFactId, Value)]| {
+                for (field, value) in fields {
+                    if let ValueNode::Literal(literal) = value.0.as_ref() {
+                        out.push((thing.type_id(), field, literal));
+                    }
+                }
+            };
+            match stage {
+                Stage::Set(thing, values)
+                | Stage::Create {
+                    thing,
+                    fields: values,
+                    ..
+                } => {
+                    fields(thing, values);
+                }
+                Stage::CreateRows { thing, rows, .. } => {
+                    rows.iter().for_each(|row| fields(thing, &row.fields));
+                }
+                Stage::Optional(stage) => written(stage, out),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for stage in &self.0.stages {
+            written(stage, &mut out);
+        }
+        out
+    }
+
     /// Record the statement into one builder.
     ///
     /// # Errors

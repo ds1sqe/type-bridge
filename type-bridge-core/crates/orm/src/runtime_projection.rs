@@ -399,6 +399,32 @@ impl InstalledRuntimeProjection {
         id: &TypeId,
         value: &CanonicalValue,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        let model = self.value_type_model(id, value)?;
+        validate_canonical_annotations(
+            value,
+            model.declaration().value_annotations().values(),
+            vec![SdkDiagnosticPathSegment::Type(id.clone())],
+        )
+    }
+
+    /// Check that a canonical scalar has the value type of the projected
+    /// attribute `id`, a vector's length included; its rules are not
+    /// checked. A value of another type is `wrong_scalar_domain` at the
+    /// attribute.
+    pub fn validate_canonical_value_type(
+        &self,
+        id: &TypeId,
+        value: &CanonicalValue,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        self.value_type_model(id, value).map(|_| ())
+    }
+
+    /// The attribute `id`'s model, once `value` has its value type.
+    fn value_type_model(
+        &self,
+        id: &TypeId,
+        value: &CanonicalValue,
+    ) -> std::result::Result<&ModelProjection, SdkExecutionDiagnostic> {
         let path = vec![SdkDiagnosticPathSegment::Type(id.clone())];
         let model = self.projection.models().get(id).ok_or_else(|| {
             diagnostic_at(
@@ -438,11 +464,45 @@ impl InstalledRuntimeProjection {
             )
             .expect("the static scalar-domain details fit the contract"));
         }
-        validate_canonical_annotations(
-            value,
-            model.declaration().value_annotations().values(),
-            vec![SdkDiagnosticPathSegment::Type(id.clone())],
-        )
+        Ok(model)
+    }
+
+    /// Check each literal `step` writes against the value type of its
+    /// field, as a binding checks a host value given for a field: a value
+    /// of another type (a vector of another length) is `wrong_scalar_domain`
+    /// at the written thing's own type and the field. TypeDB names the
+    /// instance's type (DVL15); a field this projection does not hold is
+    /// left to plan validation.
+    pub fn validate_written_literals(
+        &self,
+        step: &type_bridge_contract::query_steps::Step,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        for (owner, field, value) in step.written_literals() {
+            let Ok(attribute) =
+                TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())
+            else {
+                continue;
+            };
+            if !self.projection.models().contains_key(&attribute) {
+                continue;
+            }
+            self.validate_canonical_value_type(&attribute, value)
+                .map_err(|diagnostic| {
+                    let field = type_bridge_contract::schema::OwnsFactId::new(
+                        owner.clone(),
+                        field.attribute().clone(),
+                    )
+                    .unwrap_or_else(|_| field.clone());
+                    replace_sdk_path(
+                        diagnostic,
+                        vec![
+                            SdkDiagnosticPathSegment::Type(owner.clone()),
+                            SdkDiagnosticPathSegment::Field(field),
+                        ],
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     /// Validate one canonical scalar against an exact owner-branded field token.

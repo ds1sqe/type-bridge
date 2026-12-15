@@ -222,7 +222,7 @@ its rows result. `tb_vector(view)` is a literal carrier, `tb_vector_none()`
 clears an optional one, and a vector compares only with `tb_vector_eq` and
 `tb_vector_ne`, as TypeDB compares vectors. A vector of another length is
 another value type: firing or explaining the statement refuses it with
-`query_plan_write_value_type` before anything is sent. This is the shop's
+`wrong_scalar_domain` at its field before anything is sent. This is the shop's
 Coke embedding, replaced and then cleared:
 
 ```c

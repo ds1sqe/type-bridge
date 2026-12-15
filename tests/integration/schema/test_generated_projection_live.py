@@ -2575,8 +2575,8 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
 ) -> None:
     """The shop's Coke carries an embedding (TypeDB 3.16): written by an
     insert, read back with the same float32 bits, found by equality, replaced
-    by `set` and cleared by `set(embedding=None)`. A length-3 embedding is
-    refused before anything is sent."""
+    by `set` and cleared by `set(embedding=None)`. A length-3 embedding is a
+    value of another type, refused at its field before anything is sent."""
 
     def float32_bits(values: tuple[float, ...] | list[float]) -> bytes:
         return struct.pack(f"<{len(values)}f", *values)
@@ -2590,7 +2590,9 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
         assert float32_bits(read.embedding.value) == float32_bits(coke)
 
         # TypeDB takes no vector in a `let`: the value is written as it is.
-        drink = [0.0, 1.0, 0.0, 0.0]
+        # Host integers are float32 elements, as in TypeDB's own
+        # `vector([0, 1, 0, 0], "float32")`.
+        drink = [0, 1, 0, 0]
         replace = m.Item.get("Coke").set(embedding=drink)
         assert "update $item has embedding == $embedding;" in str(replace.explain())
         db.write(replace)
@@ -2599,10 +2601,16 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
         # A vector compares by equality: only Coke has this one.
         assert db.read(m.Item.where(m.Item.embedding == drink)) == [read]
 
-        # A length-3 embedding is a different value type: refused before sending.
+        # A length-3 embedding is a value of another type (TypeDB's DVL15):
+        # refused at Coke's field before sending.
         with pytest.raises(TypeBridgeError) as refused:
             db.write(m.Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
-        assert refused.value.code == "query_plan_write_value_type", refused.value
+        assert refused.value.code == "wrong_scalar_domain", refused.value
+        item = {"kind": "entity", "label": "item"}
+        assert refused.value.path == [
+            {"kind": "type", "value": item},
+            {"kind": "field", "value": {"attribute": "embedding", "owner": item}},
+        ]
         assert db.read(m.Item.get("Coke")) == [read]
 
         db.write(m.Item.get("Coke").set(embedding=None))

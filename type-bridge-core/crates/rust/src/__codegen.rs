@@ -887,6 +887,29 @@ impl EncodedScalar {
     }
 }
 
+/// Validate a vector against its attribute's length: a vector of another
+/// length is another value type, `wrong_scalar_domain` at `path`, as the
+/// core refuses it. An empty or non-finite one keeps its canonical refusal.
+///
+/// # Errors
+///
+/// Returns the canonical vector refusal or `wrong_scalar_domain` at `path`.
+pub fn validate_vector_length(
+    value: &[f32],
+    length: u16,
+    path: &ValidationPath,
+) -> Result<(), ValidationError> {
+    let vector = type_bridge_contract::value::CanonicalVector::new(value.iter().copied())
+        .map_err(|source| ValidationError::new(path.path(), source.code()))?;
+    if vector.length() != length {
+        return Err(ValidationError::new(
+            path.path(),
+            crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+        ));
+    }
+    Ok(())
+}
+
 /// Validate a string against the shared canonical string ceiling.
 ///
 /// # Errors

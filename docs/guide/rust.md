@@ -661,8 +661,8 @@ A vector attribute (TypeDB 3.16, see [Attributes](attributes.md)) is a
 back with the same float32 bits, as a model field, a value column or a group
 key. TypeDB orders no vectors, so a vector field
 has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector of another length
-is another value type: the plan is refused with `query_plan_write_value_type`
-before anything is sent. The shop's story, run live on TypeDB 3.16:
+is another value type: it is refused with `wrong_scalar_domain` at its field
+(or, built alone, at its attribute) before anything is sent. The shop's story, run live on TypeDB 3.16:
 
 ```rust
 db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;
@@ -673,5 +673,5 @@ let groups: Vec<(Vec<f32>, (u64,))> =
     db.read(Item::all().group_by(Item::EMBEDDING).reduce((count(),))).await?;
 db.write(Item::get("Coke").set(Item::EMBEDDING, None)).await?; // cleared
 let refused = db.write(Item::get("Coke").set(Item::EMBEDDING, vec![1.0_f32, 0.0, 0.0])).await;
-assert_eq!(refused.unwrap_err().code().as_str(), "query_plan_write_value_type");
+assert_eq!(refused.unwrap_err().code().as_str(), "wrong_scalar_domain");
 ```
