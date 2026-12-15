@@ -304,8 +304,6 @@ typedef uint32_t type_bridge_generated_opaque_input_kind_t;
   ((type_bridge_generated_opaque_input_kind_t)4)
 #define TYPE_BRIDGE_GENERATED_INPUT_DATABASE                                  \
   ((type_bridge_generated_opaque_input_kind_t)5)
-#define TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION                          \
-  ((type_bridge_generated_opaque_input_kind_t)6)
 #define TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION                         \
   ((type_bridge_generated_opaque_input_kind_t)7)
 #define TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION                              \
@@ -328,38 +326,6 @@ typedef uint32_t type_bridge_generated_opaque_input_kind_t;
   ((type_bridge_generated_opaque_input_kind_t)16)
 #define TYPE_BRIDGE_GENERATED_INPUT_CREATE_ARGS_GRAPH                         \
   ((type_bridge_generated_opaque_input_kind_t)17)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_SESSION                             \
-  ((type_bridge_generated_opaque_input_kind_t)18)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_BINDING                             \
-  ((type_bridge_generated_opaque_input_kind_t)19)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FIELD                               \
-  ((type_bridge_generated_opaque_input_kind_t)20)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_ROLE                                \
-  ((type_bridge_generated_opaque_input_kind_t)21)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_PREDICATE                           \
-  ((type_bridge_generated_opaque_input_kind_t)22)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_ORDER                               \
-  ((type_bridge_generated_opaque_input_kind_t)23)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_SELECTION                           \
-  ((type_bridge_generated_opaque_input_kind_t)24)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY                                     \
-  ((type_bridge_generated_opaque_input_kind_t)25)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_TERMINAL                            \
-  ((type_bridge_generated_opaque_input_kind_t)26)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_RESULT                              \
-  ((type_bridge_generated_opaque_input_kind_t)27)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CONTEXT                      \
-  ((type_bridge_generated_opaque_input_kind_t)28)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_PENDING                      \
-  ((type_bridge_generated_opaque_input_kind_t)29)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CLAIM                        \
-  ((type_bridge_generated_opaque_input_kind_t)30)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION                            \
-  ((type_bridge_generated_opaque_input_kind_t)31)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_VALUE                      \
-  ((type_bridge_generated_opaque_input_kind_t)32)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_CALL                       \
-  ((type_bridge_generated_opaque_input_kind_t)33)
 
 #define TYPE_BRIDGE_GENERATED_CREATE_GRAPH_VERSION 1u
 #define TYPE_BRIDGE_GENERATED_CREATE_MEMBER_COUNT_MAX 1020u
@@ -861,11 +827,8 @@ type_bridge_runtime_close(
 
 /*
  * Cancellation is thread-safe and sticky. Every operation checks it before
- * provider dispatch. Typed-query execution additionally propagates it to the
- * provider's in-flight answer stream. Step statements answer to the
- * cancellation of the handle they run on (*_with_cancellation). CRUD
- * operations remain pre-dispatch only and never relabel a provider result
- * that won the dispatch race.
+ * provider dispatch. Step statements also propagate cancellation of their
+ * database or proxy handle to the provider during execution.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_cancellation_open(type_bridge_cancellation_t **out_cancellation);
@@ -934,57 +897,12 @@ type_bridge_staged_transaction_rollback(
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_staged_transaction_close(
     type_bridge_staged_transaction_t **transaction);
-typedef uint32_t type_bridge_value_kind_t;
-#define TYPE_BRIDGE_VALUE_ABSENT ((type_bridge_value_kind_t)0)
-#define TYPE_BRIDGE_VALUE_STRING ((type_bridge_value_kind_t)1)
-#define TYPE_BRIDGE_VALUE_INTEGER ((type_bridge_value_kind_t)2)
-#define TYPE_BRIDGE_VALUE_DOUBLE ((type_bridge_value_kind_t)3)
-#define TYPE_BRIDGE_VALUE_BOOLEAN ((type_bridge_value_kind_t)4)
-#define TYPE_BRIDGE_VALUE_DATE ((type_bridge_value_kind_t)5)
-#define TYPE_BRIDGE_VALUE_DATETIME ((type_bridge_value_kind_t)6)
-#define TYPE_BRIDGE_VALUE_DATETIME_TZ ((type_bridge_value_kind_t)7)
-#define TYPE_BRIDGE_VALUE_DECIMAL ((type_bridge_value_kind_t)8)
-#define TYPE_BRIDGE_VALUE_DURATION ((type_bridge_value_kind_t)9)
-#define TYPE_BRIDGE_VALUE_LIST ((type_bridge_value_kind_t)10)
-#define TYPE_BRIDGE_VALUE_THING ((type_bridge_value_kind_t)11)
-#define TYPE_BRIDGE_VALUE_VECTOR ((type_bridge_value_kind_t)12)
 
-/*
- * ABI 1.7: the plan builder. It forwards to the one core builder every SDK
- * uses, so a program gives the same canonical query-plan/v3 bytes in C,
- * Rust, Python and TypeScript:
- * - Binding ids are dense in creation order. exact, subtypes, field, links,
- *   compare and let add to the plan's single leading match in call order.
- * - Write calls append stages in call order; consecutive update, insert, put
- *   or delete calls share one stage.
- * - Derived variable names come from labels (item, item_stock) with _2, _3,
- *   ... on collision. input and let names are explicit and must be fresh.
- * - A plan with writes answers MATCHED, or ROWS once returning names
- *   columns. A read answers ROWS, or COUNT / EXISTS.
- *
- * Identities (types, owned fields, roles), values and expressions are
- * registered once and named by dense ids in their own spaces. Operands are
- * (kind, id) pairs: a binding, an input column, a registered value or, where
- * an expression is accepted (let, expr_arith, expr_call), a registered
- * expression. Labels, names and text values are UTF-8 views copied during
- * the call. Doubles use exact IEEE-754 bits, Booleans exactly zero or one,
- * and temporal and decimal values their canonical lexical forms.
- *
- * Calls never fail on content: an invalid label, constant, value or id still
- * returns an id, and build reports the first such argument, else the core
- * builder's first invalid call, else any plan validation failure, through
- * its diagnostics. A call returns TYPE_BRIDGE_STATUS_INVALID_ARGUMENT only
- * for a null builder or output slot, a view or array with null data and a
- * non-zero length, or an output that overlaps the builder handle or an
- * input. Output slots may be unaligned; a fenced output is cleared first.
- * build returns a plan handle and leaves the builder usable. Builders are
- * not thread-safe.
- */
+/* A plan builder owns registered types, fields, roles and immutable step
+ * values. Builders are single-threaded. Free a builder only after the last
+ * use of its borrowed carriers. */
 typedef struct type_bridge_plan_builder type_bridge_plan_builder_t;
-/* The spec's type_bridge_plan_open() is <package>_plan_open(options, out_builder),
- * for example shop_plan_open. It captures the verified package and limits once.
- * Generated initializers always check their projection brand; raw builder_new
- * stays unbound and is the explicit raw-build escape hatch. */
+/* Generated <package>_plan_open captures the verified package and limits. */
 #define TYPE_BRIDGE_PLAN_OPTIONS_VERSION 1u
 typedef struct type_bridge_plan_options {
   uint32_t struct_size;
@@ -1019,16 +937,6 @@ TYPE_BRIDGE_API uint32_t TYPE_BRIDGE_CALL
 type_bridge_plan_builder_model_role(type_bridge_plan_builder_t *builder,
                                     uint32_t model_ordinal, uint32_t role_index);
 
-
-#define TYPE_BRIDGE_PLAN_THING_ENTITY 1u
-#define TYPE_BRIDGE_PLAN_THING_RELATION 2u
-
-#define TYPE_BRIDGE_PLAN_OPERAND_NONE 0u
-#define TYPE_BRIDGE_PLAN_OPERAND_BINDING 1u
-#define TYPE_BRIDGE_PLAN_OPERAND_INPUT 2u
-#define TYPE_BRIDGE_PLAN_OPERAND_VALUE 3u
-#define TYPE_BRIDGE_PLAN_OPERAND_EXPR 4u
-
 #define TYPE_BRIDGE_PLAN_COMPARE_EQUAL 1u
 #define TYPE_BRIDGE_PLAN_COMPARE_NOT_EQUAL 2u
 #define TYPE_BRIDGE_PLAN_COMPARE_LESS 3u
@@ -1036,64 +944,11 @@ type_bridge_plan_builder_model_role(type_bridge_plan_builder_t *builder,
 #define TYPE_BRIDGE_PLAN_COMPARE_GREATER 5u
 #define TYPE_BRIDGE_PLAN_COMPARE_GE 6u
 
-#define TYPE_BRIDGE_PLAN_ARITH_ADD 1u
-#define TYPE_BRIDGE_PLAN_ARITH_SUB 2u
-#define TYPE_BRIDGE_PLAN_ARITH_MUL 3u
-#define TYPE_BRIDGE_PLAN_ARITH_DIV 4u
-#define TYPE_BRIDGE_PLAN_ARITH_MOD 5u
-#define TYPE_BRIDGE_PLAN_ARITH_POW 6u
-
-/* min and max take two arguments; the others take one and a second
- * argument of kind TYPE_BRIDGE_PLAN_OPERAND_NONE. */
-#define TYPE_BRIDGE_PLAN_CALL_ABS 1u
-#define TYPE_BRIDGE_PLAN_CALL_CEIL 2u
-#define TYPE_BRIDGE_PLAN_CALL_FLOOR 3u
-#define TYPE_BRIDGE_PLAN_CALL_ROUND 4u
-#define TYPE_BRIDGE_PLAN_CALL_MIN 5u
-#define TYPE_BRIDGE_PLAN_CALL_MAX 6u
-#define TYPE_BRIDGE_PLAN_CALL_LENGTH 7u
-
-/* An absent input cell, or the carrier kind of tb_<domain>_none() in a set. */
+/* The carrier kind of tb_<domain>_none() in a set. */
 #define TYPE_BRIDGE_PLAN_VALUE_ABSENT 0xFFFFFFFFu
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_plan_builder_free(type_bridge_plan_builder_t **builder);
 
-/* Constructors record nothing until consumed; operands are recorded
- * depth-first, left to right. Each by-value field/expression carrier borrows its builder
- * until builder_free, under the same lifetime rule as generated model plans. */
-/* Generated plan-value getters are <model>_plan_<field>, for example
- * shop_item_plan_stock(p, h). The spec's shop_item_stock(p, h) maps to this
- * name because shop_item_stock already reads a hydrated model attribute.
- * Match/set/insert keep their model names where free. Name collisions refuse
- * generation through the existing C symbol inventory. */
-/* A marker borrows its recording until that recording is freed. The first
- * typed stage freezes the recording. Pending handles retain the compiled source
- * and may outlive it. Stage only markers created by this recording.
- * Selection kinds: 0 matched, 1 count, 2 exists, 3 model. Model arguments are
- * ignored for kinds 0..2. Generated model factories supply kind 3 arguments. */
-typedef struct type_bridge_matched_plan {
-  type_bridge_plan_builder_t *recording;
-  uint32_t selection;
-  uint32_t _reserved;
-} type_bridge_matched_plan_t;
-typedef struct type_bridge_count_plan { type_bridge_plan_builder_t *recording; uint32_t selection; uint32_t _reserved; } type_bridge_count_plan_t;
-typedef struct type_bridge_exists_plan { type_bridge_plan_builder_t *recording; uint32_t selection; uint32_t _reserved; } type_bridge_exists_plan_t;
-
-#ifdef __cplusplus
-static_assert(sizeof(type_bridge_matched_plan_t) == 16u, "held scalar plan size");
-static_assert(alignof(type_bridge_matched_plan_t) == 8u, "held scalar plan alignment");
-static_assert(sizeof(type_bridge_count_plan_t) == 16u, "held scalar plan size");
-static_assert(alignof(type_bridge_count_plan_t) == 8u, "held scalar plan alignment");
-static_assert(sizeof(type_bridge_exists_plan_t) == 16u, "held scalar plan size");
-static_assert(alignof(type_bridge_exists_plan_t) == 8u, "held scalar plan alignment");
-#else
-_Static_assert(sizeof(type_bridge_matched_plan_t) == 16u, "held scalar plan size");
-_Static_assert(_Alignof(type_bridge_matched_plan_t) == 8u, "held scalar plan alignment");
-_Static_assert(sizeof(type_bridge_count_plan_t) == 16u, "held scalar plan size");
-_Static_assert(_Alignof(type_bridge_count_plan_t) == 8u, "held scalar plan alignment");
-_Static_assert(sizeof(type_bridge_exists_plan_t) == 16u, "held scalar plan size");
-_Static_assert(_Alignof(type_bridge_exists_plan_t) == 8u, "held scalar plan alignment");
-#endif
 /* Typed plan authoring. Values borrow their builder until it is freed.
  * Literal byte views remain readable until consumed by a condition or statement.
  * A zero value omits a field in a generated setter. Do not inspect or change
@@ -1292,27 +1147,7 @@ TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_mul(t
 static inline tb_double_64_t tb_double_64_mul(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_mul(left, right); }
 TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_div(tb_double_64_t left, tb_double_64_t right);
 static inline tb_double_64_t tb_double_64_div(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_div(left, right); }
-/* Generic tuple columns borrow their recording. Constructors record nothing;
- * returning consumes the array left to right. Scalar columns require bound
- * field/expression values. Do not modify the private representation. */
-typedef struct type_bridge_plan_column {
-  type_bridge_plan_value_base_t _value;
-  uint32_t _domain;
-  uint32_t _model_ordinal;
-} type_bridge_plan_column_t;
-typedef struct type_bridge_rows_plan { type_bridge_plan_builder_t *recording; uint32_t selection; uint32_t _reserved; } type_bridge_rows_plan_t;
 typedef struct type_bridge_rows_result type_bridge_rows_result_t;
-#ifdef __cplusplus
-static_assert(sizeof(type_bridge_plan_column_t) == 32u, "column size");
-static_assert(alignof(type_bridge_plan_column_t) == 8u, "column alignment");
-static_assert(sizeof(type_bridge_rows_plan_t) == 16u, "rows marker size");
-static_assert(alignof(type_bridge_rows_plan_t) == 8u, "rows marker alignment");
-#else
-_Static_assert(sizeof(type_bridge_plan_column_t) == 32u, "column size");
-_Static_assert(_Alignof(type_bridge_plan_column_t) == 8u, "column alignment");
-_Static_assert(sizeof(type_bridge_rows_plan_t) == 16u, "rows marker size");
-_Static_assert(_Alignof(type_bridge_rows_plan_t) == 8u, "rows marker alignment");
-#endif
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_rows_result_free(type_bridge_rows_result_t **result);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1357,10 +1192,8 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_rows_result_collect_view(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t index, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
 
 /*
- * ABI 1.7: the built-in proxy connection to a TypeBridge server. A terminal
- * runs on any connection type through that type's one *_query_execute_v1 call:
- * database, read transaction, or proxy, with the same result family and
- * diagnostics. Open and execute are synchronous and block the calling thread;
+ * A proxy connection runs steps on a TypeBridge server.
+ * Calls are synchronous and block the calling thread;
  * the connection owns its I/O and needs no runtime handle. Every byte view is
  * copied during open and need not be NUL terminated. `endpoint` is the server
  * base URL (https:// for TLS). `tls_mode` is one of TYPE_BRIDGE_TLS_DISABLED,
@@ -1370,9 +1203,8 @@ type_bridge_rows_result_collect_view(const type_bridge_rows_result_t *result, si
  * may be NULL when `header_count` is 0. An empty `pinned_advertisement`
  * fetches the server's capability advertisement during open; a nonempty one is
  * used instead. `connection_limits` bounds the open; `answer_limits` is the
- * ceiling every terminal on the connection is constrained by. NULL limits
- * select the defaults. Reserved words must be zero. Manager terminals run only
- * on a database or read transaction.
+ * ceiling for answers on the connection. NULL limits select the defaults.
+ * Reserved words must be zero.
  */
 #define TYPE_BRIDGE_PROXY_CONNECTION_OPTIONS_VERSION 1u
 #define TYPE_BRIDGE_PROXY_ENDPOINT_BYTES_MAX 4096u
@@ -1480,9 +1312,8 @@ type_bridge_proxy_connection_schema_authority(
 /* A package-less verified schema authority. Open verifies canonical
  * schema-authority bytes against their 64 lowercase hexadecimal fingerprint
  * (schema_authority_fingerprint_invalid, _mismatch, or the decode
- * diagnostic otherwise) and copies them. Its declared_schema view is the
- * canonical declared-schema input of type_bridge_plan_decode; plans decoded
- * under it are those decoded under the package embedding the same bytes.
+ * diagnostic otherwise) and copies them. Its declared_schema view returns
+ * the canonical schema embedded in the verified authority.
  * Views borrow the handle until close; close is idempotent for a NULL slot. */
 typedef struct type_bridge_schema_authority type_bridge_schema_authority_t;
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1513,42 +1344,6 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_thing_clone(const type_bridge_projected_thing_t *thing,
     type_bridge_projected_thing_t **out_thing,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * Generated-only exact entity CRUD SPI. Model arguments are generated model
- * tokens; mutation payloads are immutable projected-create handles. IID views
- * are copied during the call and must use canonical TypeDB `0x` identity text.
- * No function accepts a schema label or JSON model payload.
- * Insert, put, and update require the create model to equal the fixed generated
- * model token and reject an explicit cross-nominal cast before provider I/O.
- *
- * Database operations own their transaction. Successful database writes
- * rehydrate every returned root before one classified commit. Insert, put and
- * update return an owned projected batch result: count is the root count,
- * thing_at returns each root in answer order, and item is NULL unless count is
- * one. Close the result with type_bridge_projected_batch_result_close.
- * Borrowed transaction operations
- * never commit, roll back, close, or consume the caller's handle. A successful
- * get may return NULL to represent absence. Delete is one blind exact mutation
- * and absence is success. Cancellation is checked only before dispatch; once
- * dispatch begins, the provider's actual result wins.
- * A contained provider panic poisons a borrowed transaction as described by
- * the transaction lifecycle contract above.
- */
-
-
-
-/*
- * Generated-only exact relation CRUD SPI. Ownership, cancellation, nullable
- * get, blind-delete, count, panic containment, and classified-commit behavior
- * match the entity SPI above. Insert, put, and update require an exact relation
- * model token and an exact projected-create model. Every closed role-player
- * reference is revalidated for role domain/cardinality and package identity.
- * A known database origin is checked before a database-owned write opens its
- * transaction; borrowed operations check against the already-open transaction
- * and never terminally consume it. Relation references may be role players.
- */
-
 
 /*
  * Projected scalars are immutable and branded by an exact verified schema
@@ -1873,13 +1668,6 @@ type_bridge_projected_thing_close(type_bridge_projected_thing_t **thing);
 #define TYPE_BRIDGE_DATABASE_CUSTOM_ROOT_CA_BYTES_MAX 1048576u
 #define TYPE_BRIDGE_TLS_CUSTOM_ROOT_CA 2u
 
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER                  \
-  ((type_bridge_generated_opaque_input_kind_t)34)
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH                          \
-  ((type_bridge_generated_opaque_input_kind_t)35)
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT                   \
-  ((type_bridge_generated_opaque_input_kind_t)36)
-
 /*
  * Current direct database policy (layout version 2). All-zero embedded
  * connection and answer limits select direct defaults. Every byte view is
@@ -1966,8 +1754,6 @@ type_bridge_database_open_with_query_limits(
     const type_bridge_cancellation_t *cancellation,
     type_bridge_database_t **out_database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-#define TYPE_BRIDGE_GENERATED_INPUT_MANAGER_FILTER ((type_bridge_generated_opaque_input_kind_t)46)
-#define TYPE_BRIDGE_GENERATED_INPUT_MANAGER_RESULT ((type_bridge_generated_opaque_input_kind_t)47)
 #define TYPE_BRIDGE_GENERATED_INPUT_PROXY_CONNECTION ((type_bridge_generated_opaque_input_kind_t)48)
 
 #define TYPE_BRIDGE_MIGRATION_EXECUTION_OPTIONS_V1 1u
@@ -2078,8 +1864,8 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_migration_catalog_open(const type_bridge_schema_package_t *, type_bridge_byte_view_t, type_bridge_migration_catalog_t **, type_bridge_execution_diagnostics_t **);
 /* Register before previewing. Callbacks run synchronously on a worker thread.
  * context must remain live until the catalog and every derived plan close.
- * The write handle supports generated managers and typed queries. It is borrowed:
- * commit/rollback/close refuse it, and operations refuse after callback return.
+ * The write handle borrows the migration engine's transaction. Use it only
+ * for migration_transaction_read, _write or _execute_query during the callback.
  * Retained callback handles remain allocated until catalog/plan close; close those
  * owners before closing the database. Callbacks must not unwind and transfer any
  * non-null execution diagnostics to the engine. A non-OK return rolls back.
@@ -2254,7 +2040,7 @@ type_bridge_migration_verification_finding_close(type_bridge_migration_verificat
 #define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CODEC_OPTIONS                 \
   ((type_bridge_generated_opaque_input_kind_t)42u)
 
-/* Plan helpers fence the complete recording before writing nominal outputs. */
+/* Plan helpers fence the complete builder before writing nominal outputs. */
 #define TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER \
   ((type_bridge_generated_opaque_input_kind_t)43u)
 
@@ -2619,7 +2405,6 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_close(
  * comes from a *_step_field call, arithmetic and comparisons over it stay
  * step values and conditions, and *_step_value names a value by its id
  * (a literal is validated there). Conditions are always tb_cond_t.
- * Carriers of the recording and of steps never mix.
  * A thing's identity is its root call (thing, thing_key, or the thing an
  * insert creates); thing_and refines it without changing that identity.
  * Calls never fail on content: the first unknown id or constant surfaces
@@ -2982,11 +2767,6 @@ type_bridge_staged_step_free(type_bridge_staged_step_t **staged);
 
 #ifdef __cplusplus
 }
-#endif
-
-/* In-tree producers of the removed surfaces only, until they move to steps. */
-#if defined(TYPE_BRIDGE_C_LEGACY_V2)
-#include "type_bridge_legacy.h"
 #endif
 
 #endif /* TYPEBRIDGE_TYPE_BRIDGE_H */

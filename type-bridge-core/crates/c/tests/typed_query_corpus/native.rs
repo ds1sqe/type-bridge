@@ -557,12 +557,9 @@ const TYPED_QUERY_SKIPS: &[(&str, &str)] = &[
     ),
     (
         "binding.",
-        "success case; covered by the C query ABI unit tests",
+        "binding success case; C steps register model tokens on the plan",
     ),
-    (
-        "selection.",
-        "success or duplicate-handle case; C selections are opaque handles",
-    ),
+    ("selection.", "selection handles are outside the C step API"),
     (
         "topology.",
         "plan shape; covered by the core validator the C ABI calls",

@@ -40,7 +40,6 @@ ABI_ASSERT(offsetof(type_bridge_projected_codec_options_v1_t, cancellation) == 6
 ABI_ASSERT(sizeof(type_bridge_float_view_t) == sizeof(type_bridge_byte_view_t), "float view size");
 ABI_ASSERT(offsetof(type_bridge_float_view_t, length) == offsetof(type_bridge_byte_view_t, length), "float view length offset");
 #endif
-ABI_ASSERT(TYPE_BRIDGE_VALUE_VECTOR == 12u, "vector value kind drifted");
 ABI_ASSERT(TYPE_BRIDGE_PROJECTED_VALUE_VECTOR == 10, "vector projected kind drifted");
 
 ABI_ASSERT(TYPE_BRIDGE_C_ABI_MAJOR == 3u, "ABI major drifted");
@@ -51,12 +50,6 @@ ABI_ASSERT(TYPE_BRIDGE_DATABASE_CUSTOM_ROOT_CA_BYTES_MAX == 1048576u,
                     "custom-root ceiling drifted");
 ABI_ASSERT(TYPE_BRIDGE_TLS_CUSTOM_ROOT_CA == 2u,
                     "custom-root TLS tag drifted");
-ABI_ASSERT(TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER == 34,
-                    "batch-builder input tag drifted");
-ABI_ASSERT(TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH == 35,
-                    "batch input tag drifted");
-ABI_ASSERT(TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT == 36,
-                    "batch-result input tag drifted");
 ABI_ASSERT(sizeof(type_bridge_query_execution_limits_v1_t) == 104u,
                     "nested limits layout drifted");
 ABI_ASSERT(offsetof(type_bridge_database_config_t, struct_size) == 0u,

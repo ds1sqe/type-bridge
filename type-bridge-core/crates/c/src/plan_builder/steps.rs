@@ -372,9 +372,6 @@ unsafe fn run_two(
     guarded(|| {
         // SAFETY: a live handle, fenced against both output slots.
         let recorder = unsafe { &mut *builder };
-        if let Err(status) = recorder.require_open() {
-            return status;
-        }
         let (a, b) = call(recorder);
         // SAFETY: both slots were fenced and cleared above.
         unsafe {
@@ -386,7 +383,7 @@ unsafe fn run_two(
 }
 
 /// Run a call that gives a step condition as a typed condition. A null
-/// plan, a frozen recording or an invalid array poisons; content failures
+/// plan or invalid array poisons; content failures
 /// are kept on the plan and poison too.
 ///
 /// # Safety
@@ -405,9 +402,7 @@ unsafe fn condition(
     let _ = guarded(|| {
         // SAFETY: a live handle, exclusively borrowed by contract.
         let recorder = unsafe { &mut *builder };
-        if recorder.require_open().is_ok()
-            && let Some(condition) = call(recorder)
-        {
+        if let Some(condition) = call(recorder) {
             result =
                 TypeBridgePlanCondition::step(builder, recorder.push_condition(Some(condition)));
         }

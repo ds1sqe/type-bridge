@@ -4,9 +4,7 @@ use std::mem::size_of;
 
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
-use type_bridge_orm::{
-    AnswerCancellation, AnswerTransport, QueryExecutionDeadline, QueryExecutionResourceLimits,
-};
+use type_bridge_orm::{AnswerTransport, QueryExecutionResourceLimits};
 
 use crate::abi::TypeBridgeByteView;
 use crate::query::TypeBridgeQueryExecutionLimitsV1;
@@ -57,12 +55,6 @@ pub struct TypeBridgeDatabaseConfig {
     pub answer_limits: TypeBridgeQueryExecutionLimitsV1,
     /// Reserved zero words for compatible growth.
     pub reserved: [u64; 4],
-}
-
-/// One parsed resource ceiling and the absolute deadline captured from it.
-pub(crate) struct ParsedLimits {
-    pub(crate) resources: QueryExecutionResourceLimits,
-    pub(crate) deadline: QueryExecutionDeadline,
 }
 
 fn invalid_limits() -> SdkExecutionDiagnostic {
@@ -120,22 +112,6 @@ pub(crate) fn parse_common_limits(
     }
     .validate()
     .map_err(|_| invalid_limits())
-}
-
-/// Parse one optional per-call limits descriptor and capture its absolute
-/// deadline. A missing descriptor takes the direct defaults; a proxy target
-/// constrains them by its connection ceiling at execution.
-pub(crate) fn parse_limits(
-    value: Option<TypeBridgeQueryExecutionLimitsV1>,
-    cancellation: &AnswerCancellation,
-) -> Result<ParsedLimits, SdkExecutionDiagnostic> {
-    let resources = parse_common_limits(value, AnswerTransport::Direct)?;
-    let deadline = QueryExecutionDeadline::for_limits(resources);
-    deadline.check(cancellation)?;
-    Ok(ParsedLimits {
-        resources,
-        deadline,
-    })
 }
 
 #[cfg(test)]
@@ -198,9 +174,6 @@ mod tests {
         assert_eq!(proxy.items, type_bridge_orm::DEFAULT_PROXY_QUERY_ITEMS);
         assert_eq!(proxy.bytes, type_bridge_orm::DEFAULT_PROXY_QUERY_BYTES);
         assert_ne!(direct, proxy);
-        // A direct session's per-call limits default to the direct policy.
-        let call = parse_limits(None, &AnswerCancellation::default()).expect("call defaults");
-        assert_eq!(call.resources, direct);
     }
 
     #[cfg(target_pointer_width = "64")]

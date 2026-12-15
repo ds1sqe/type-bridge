@@ -257,10 +257,6 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --no-default-features --test projected_parity
 
-    run_step "C runtime as shipped, without the removed surfaces" \
-        cargo clippy --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --lib --no-default-features -- -D warnings
-
     run_step "C foundation on MSRV 1.88" \
         cargo +1.88.0 check --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --all-targets

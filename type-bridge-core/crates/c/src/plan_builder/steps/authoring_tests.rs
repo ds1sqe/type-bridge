@@ -2,6 +2,8 @@
 use super::*;
 use crate::plan_builder::idioms::*;
 use crate::test_support::{byte_view, model_token, package, package_from_source};
+use type_bridge_contract::id::{AttributeId, TypeKind};
+use type_bridge_contract::migration_assertion::BindingId;
 
 fn root(b: &mut TypeBridgePlanBuilder, name: &str, attribute: &str) -> (u32, u32) {
     let p = if name == "item" {

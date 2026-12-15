@@ -701,13 +701,6 @@ jobs:
           --locked --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-schema-codegen --test c_projection_live
 
-      # query_consumer.c uses the legacy batch API alongside the shipped
-      # step API. The transaction smoke above builds the shipped library only.
-      - name: Build C runtime with legacy batch exports
-        run: >-
-          cargo build --locked --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge-c --features legacy-v2 --lib
-
       - name: Run generated C17 and C++17 ordered live smoke
         env:
           TYPEDB_ADDRESS: localhost:1729

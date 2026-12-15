@@ -53,6 +53,7 @@ use crate::plan_builder::steps::{
     type_bridge_proxy_connection_read,
 };
 use crate::plan_results::rows::TypeBridgeRowsResult;
+use crate::runtime::TypeBridgeDatabase;
 use crate::runtime::{
     type_bridge_cancellation_close, type_bridge_cancellation_open,
     type_bridge_cancellation_request, type_bridge_database_close,

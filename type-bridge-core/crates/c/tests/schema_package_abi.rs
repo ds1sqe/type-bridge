@@ -721,7 +721,6 @@ fn rust_abi_layout() -> Vec<usize> {
         3,  // schema package
         4,  // runtime
         5,  // database
-        6,  // read transaction
         7,  // write transaction
         8,  // cancellation
         9,  // projected value
@@ -733,22 +732,6 @@ fn rust_abi_layout() -> Vec<usize> {
         15, // schema diagnostics
         16, // execution diagnostics
         17, // complete generated create-args graph
-        18, // query session
-        19, // query binding
-        20, // query field
-        21, // query role
-        22, // query predicate
-        23, // query order
-        24, // query selection
-        25, // query
-        26, // query terminal
-        27, // query result
-        28, // query remote context
-        29, // query remote pending request
-        30, // query remote claim
-        31, // query function
-        32, // query function value
-        33, // query function call
         1,  // generated create graph version
         1020,
         65_535,
@@ -1610,7 +1593,6 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_SCHEMA_PACKAGE);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_RUNTIME);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_DATABASE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_VALUE);
@@ -1622,22 +1604,6 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_DIAGNOSTICS);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_EXECUTION_DIAGNOSTICS);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_CREATE_ARGS_GRAPH);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_SESSION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_BINDING);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FIELD);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_ROLE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_PREDICATE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_ORDER);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_SELECTION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_TERMINAL);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_RESULT);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CONTEXT);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_PENDING);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CLAIM);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_VALUE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_CALL);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_GRAPH_VERSION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_MEMBER_COUNT_MAX);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_HOSTED_OBJECT_BYTES_MAX);
@@ -2081,7 +2047,7 @@ fn shared_library_exports_the_current_abi() {
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let actual = expected_exported_symbols();
 
-    // The shipped runtime (built without legacy-v2) exports exactly the ABI.
+    // The runtime exports exactly the ABI.
     assert_eq!(
         actual,
         expected_exported_symbols(),

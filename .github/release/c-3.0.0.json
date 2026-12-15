@@ -416,7 +416,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "61d41489f18f786b218f3faf402e347581f29a8c7452c34bd1080c21b3a1e829"
+    "header_sha256": "3c5df3f9f9c242a38009ee7b737bb47e8c73678a6cf476e09fbcd8143c9ef0b0"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",
@@ -858,7 +858,6 @@
       "Validate first-party public Cargo docs": "success"
     },
     "Rust integration (typedb/typedb:3.16.0-rc1)": {
-      "Build C runtime with legacy batch exports": "success",
       "Checkout code": "success",
       "Emit C queries deterministic proof fragment": "success",
       "Emit Rust queries deterministic proof fragment": "success",
@@ -1191,7 +1190,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "a52002fd7157cb8839cdfd9aecc01b5c5b111ab91361238bad5c720d40031341",
+  "ci_workflow_sha256": "13896f082ce2d06b9984891aae8960ea4724ffc26b7b71db9c28a05055528e82",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

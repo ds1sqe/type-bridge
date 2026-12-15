@@ -1,10 +1,9 @@
-//! Built-in proxy connection: terminals run against a TypeBridge server
-//! through the same execute call shape as a database or read transaction.
+//! Built-in proxy connection for staged and raw transactions.
 
 use std::path::PathBuf;
 use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_orm::{ProxyEndpoint, ProxyQueryConnection, QueryTarget, TlsPolicy};
+use type_bridge_orm::{ProxyEndpoint, ProxyQueryConnection, TlsPolicy};
 
 use super::*;
 use crate::policy::parse_common_limits;
@@ -97,16 +96,6 @@ impl StagedProxyGuard {
 }
 
 impl TypeBridgeProxyConnection {
-    pub(crate) fn package_state(&self) -> &Arc<SchemaPackageState> {
-        &self.package
-    }
-    pub(crate) fn manager_target(&self) -> type_bridge_orm::QueryTarget<'_> {
-        type_bridge_orm::QueryTarget::Proxy(&self.connection)
-    }
-    pub(crate) fn manager_block_on<F: std::future::Future>(&self, future: F) -> F::Output {
-        self.runtime.block_on(future)
-    }
-
     pub(super) fn new(
         package: Arc<SchemaPackageState>,
         connection: ProxyQueryConnection,
@@ -711,159 +700,6 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_close(
 ) -> TypeBridgeStatus {
     // SAFETY: ownership follows the public pointer-to-pointer close contract.
     unsafe { close_box(connection) }
-}
-
-/// Execute one reusable terminal on a TypeBridge server.
-#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
-pub unsafe extern "C" fn type_bridge_proxy_query_execute(
-    proxy: *const TypeBridgeProxyConnection,
-    terminal: *const TypeBridgeQueryTerminal,
-    expected_terminal_kind: u32,
-    limits: *const TypeBridgeQueryExecutionLimitsV1,
-    cancellation: *const TypeBridgeCancellation,
-    out_result: *mut *mut TypeBridgeQueryResult,
-    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus {
-    // SAFETY: shared execution preflight checks every complete active input.
-    let invocation = match unsafe {
-        execute_preflight(
-            proxy,
-            |preflight, proxy: &TypeBridgeProxyConnection| {
-                preflight.check_package_borrowed_ranges(&proxy.package)
-            },
-            terminal,
-            limits,
-            cancellation,
-            out_result,
-            out_diagnostics,
-        )
-    } {
-        Ok(value) => value,
-        Err(status) => return status,
-    };
-    let ExecuteInvocationPreflight {
-        outputs: _preflight,
-        answer,
-        parsed,
-    } = invocation;
-    // SAFETY: full alias preflight precedes independent output initialization.
-    if let Err(status) = unsafe { initialize_execution_outputs(out_result, out_diagnostics) } {
-        return status;
-    }
-    guarded(|| {
-        if proxy.is_null() || terminal.is_null() {
-            return TypeBridgeStatus::InvalidArgument;
-        }
-        // SAFETY: caller retains both immutable handles through the call.
-        let proxy = unsafe { &*proxy };
-        // SAFETY: caller retains the immutable terminal.
-        let terminal = unsafe { &*terminal };
-        let parsed = match parsed {
-            Ok(value) => value,
-            Err(error) => return return_execution_error(error, out_diagnostics),
-        };
-        if let Err(error) = parsed.deadline.check(&answer) {
-            return return_execution_error(error, out_diagnostics);
-        }
-        if terminal.kind != expected_terminal_kind {
-            return return_execution_error(nominal_mismatch(), out_diagnostics);
-        }
-        if !Arc::ptr_eq(&proxy.package, &terminal.state.package) {
-            return return_execution_error(package_mismatch(), out_diagnostics);
-        }
-        let request = match &terminal.spec {
-            TerminalSpec::Manager { .. } => None,
-            _ => match validate_terminal(&terminal.query, &terminal.spec) {
-                Ok(value) => Some(value),
-                Err(error) => return return_execution_error(lower(error), out_diagnostics),
-            },
-        };
-        let reservation = match ReservedBox::try_new(AllocationSite::QueryResultHandle) {
-            Ok(value) => value,
-            Err(_) => return return_execution_error(allocation_exhausted(), out_diagnostics),
-        };
-        let outcome = catch_unwind(AssertUnwindSafe(|| match &terminal.spec {
-            TerminalSpec::Manager { operation, filter } => {
-                proxy.runtime.block_on(execute_manager_on_target(
-                    terminal,
-                    QueryTarget::Proxy(&proxy.connection),
-                    *operation,
-                    filter,
-                    parsed.resources,
-                    parsed.deadline,
-                    answer.clone(),
-                ))
-            }
-            _ => proxy.runtime.block_on(execute_validated_on_target(
-                QueryTarget::Proxy(&proxy.connection),
-                terminal,
-                request.expect("non-manager terminal was validated"),
-                ProjectedQueryOrigin::remote_unbound(),
-                parsed.resources,
-                parsed.deadline,
-                &answer,
-            )),
-        }));
-        let value = match outcome {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => {
-                return return_query_failure(
-                    QueryExecutionFailure::Diagnostic(error),
-                    out_diagnostics,
-                );
-            }
-            Err(_) => return return_query_failure(QueryExecutionFailure::Panic, out_diagnostics),
-        };
-        let result = reservation.initialize(value);
-        // SAFETY: output slot was initialized and remains caller-writable.
-        unsafe { out_result.write_unaligned(Box::into_raw(result)) };
-        TypeBridgeStatus::Ok
-    })
-}
-
-fn proxy_explain_target<'a>(
-    proxy: &'a TypeBridgeProxyConnection,
-    terminal: &TypeBridgeQueryTerminal,
-) -> Result<QueryTarget<'a>, SdkExecutionDiagnostic> {
-    if !Arc::ptr_eq(&proxy.package, &terminal.state.package) {
-        return Err(package_mismatch());
-    }
-    Ok(QueryTarget::Proxy(&proxy.connection))
-}
-
-/// Explain one reusable terminal as `type_bridge_proxy_query_execute` would
-/// send it, from the connection's cached policy: no request is sent and an
-/// uncached server policy marks the explanation `provisional`.
-///
-/// # Safety
-/// As `type_bridge_proxy_query_execute`, with `out_bytes` in place of
-/// `out_result`.
-#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
-pub unsafe extern "C" fn type_bridge_proxy_query_explain(
-    proxy: *const TypeBridgeProxyConnection,
-    terminal: *const TypeBridgeQueryTerminal,
-    expected_terminal_kind: u32,
-    limits: *const TypeBridgeQueryExecutionLimitsV1,
-    cancellation: *const TypeBridgeCancellation,
-    out_bytes: *mut *mut crate::canonical_archive::TypeBridgeCanonicalBytes,
-    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus {
-    // SAFETY: forwarded caller contract.
-    unsafe {
-        query_explain(
-            proxy,
-            |preflight, proxy: &TypeBridgeProxyConnection| {
-                preflight.check_package_borrowed_ranges(&proxy.package)
-            },
-            proxy_explain_target,
-            terminal,
-            expected_terminal_kind,
-            limits,
-            cancellation,
-            out_bytes,
-            out_diagnostics,
-        )
-    }
 }
 
 /// Fetch the server's schema-authority fingerprint on demand.

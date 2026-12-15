@@ -98,6 +98,7 @@ impl ViewStorage {
             self.data.len() * size_of::<u64>(),
         )
     }
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     pub(super) fn row(&self, row: usize) -> Option<&[u8]> {
         self.row_slot(row, 0)
     }

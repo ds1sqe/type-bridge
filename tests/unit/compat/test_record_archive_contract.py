@@ -89,17 +89,6 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     )
     assert contract["exports"] == sorted(exports)
     assert len(exports) == 412
-    # ABI 3.0 removes the 2.x surfaces (managers, CRUD, the query session,
-    # the recording, ...): their declarations move to the in-tree legacy
-    # header, which the shipped runtime does not export.
-    legacy_header = header.with_name("type_bridge_legacy.h")
-    removed = set(
-        re.findall(r"TYPE_BRIDGE_CALL\s+(type_bridge_[a-z0-9_]+)\s*\(", legacy_header.read_text())
-    )
-    assert len(removed) == 352
-    assert "type_bridge_plan_builder_check_handle" in removed
-    assert "type_bridge_plan_step_iid" not in exports | removed
-    assert not removed & exports
     previous = ROOT / "type-bridge-core/crates/c/tests/fixtures/abi-1.6/typebridge/type_bridge.h"
     assert hashlib.sha256(previous.read_bytes()).hexdigest() == (
         "fa990bf4e896948f104645e343131ac81be958069b3741a2691672aebd888fbb"
@@ -107,18 +96,19 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     previous_exports: set[str] = set(
         re.findall(r"\b(type_bridge_[a-z0-9_]+)\s*\(", previous.read_text())
     )
-    # ABI 3.0 renames the typed query entry points retained from ABI 1.6.
-    previous_exports = {
-        name.removesuffix("_v1")
-        if name.startswith("type_bridge_query_") or "_query_execute_" in name
-        else name
-        for name in previous_exports
-    }
-    query_names = {
-        "type_bridge_query_add_hidden": "type_bridge_query_match",
-        "type_bridge_query_role_connects": "type_bridge_query_role_links",
-    }
-    previous_exports = {query_names.get(name, name) for name in previous_exports}
+    # ABI 3.0 retires query sessions, eager transactions, exact CRUD and batches.
+    retired = (
+        "type_bridge_query_",
+        "type_bridge_read_transaction_",
+        "type_bridge_write_transaction_",
+        "type_bridge_database_entity_",
+        "type_bridge_database_relation_",
+        "type_bridge_database_projected_",
+        "type_bridge_database_query_",
+        "type_bridge_projected_batch_",
+    )
+    previous_exports = {name for name in previous_exports if not name.startswith(retired)}
+    assert not any(name.startswith(retired) for name in exports)
     # ABI 3.0 consolidates old package/database openers into current signatures.
     opener_names = {
         "type_bridge_schema_package_open_v1": "type_bridge_schema_package_open",
@@ -129,25 +119,6 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         "type_bridge_database_open_v2": "type_bridge_database_open",
         "type_bridge_database_config_validate_v2": "type_bridge_database_config_validate",
     }
-    opener_names.update(
-        {
-            f"type_bridge_{name}_v2": f"type_bridge_{name}"
-            for name in (
-                "read_transaction_open",
-                "write_transaction_open",
-                "write_transaction_commit",
-            )
-        }
-    )
-    opener_names.update(
-        {
-            f"type_bridge_{target}_{kind}_{operation}_v2": f"type_bridge_{target}_{kind}_{operation}"
-            for target in ("database", "read_transaction", "write_transaction")
-            for kind in ("entity", "relation")
-            for operation in ("insert", "put", "get_by_iid", "update", "delete_by_iid", "count")
-            if target != "read_transaction" or operation in ("get_by_iid", "count")
-        }
-    )
     previous_exports = {opener_names.get(name, name) for name in previous_exports}
     # ABI 3.0 names integer and double accessors with their width.
     previous_exports = {
@@ -156,75 +127,21 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
     previous_exports = {
         re.sub(r"_long(_open)?$", r"_integer_64\1", name) for name in previous_exports
     }
-    builder = {
-        f"type_bridge_plan_builder_{name}"
-        for name in (
-            "new free type owns role exact subtypes field links compare input let "
-            "expr_arith expr_call update update_player insert put thing_field "
-            "thing_player delete delete_field delete_player row returning count "
-            "exists fetch build value_string value_integer_64 value_double_64 value_boolean "
-            "value_date value_datetime value_datetime_tz value_decimal value_duration"
-        ).split()
-    }
-    cursors = {
-        f"type_bridge_{prefix}_{suffix}"
-        for prefix in ("document_attribute", "row_value")
-        for suffix in (
-            "string",
-            "integer_64",
-            "double_64",
-            "boolean",
-            "date",
-            "datetime",
-            "datetime_tz",
-            "decimal",
-            "duration",
-        )
-    }
-    cursors |= {
-        "type_bridge_pending_document_count",
-        "type_bridge_pending_document",
-        "type_bridge_pending_row_count",
-        "type_bridge_pending_row",
-        "type_bridge_document_iid",
-        "type_bridge_document_type",
-        "type_bridge_document_role",
-        "type_bridge_document_attribute_count",
-        "type_bridge_document_attribute_kind",
-        "type_bridge_row_value_kind",
-    }
-    retained = (
-        previous_exports
-        | builder
-        | cursors
-        | {
-            "type_bridge_write_transaction_rollback_keep",
-            "type_bridge_plan_builder_selection_plan",
-            "type_bridge_plan_decode",
-            "type_bridge_plan_canonical_bytes",
-            "type_bridge_plan_explain",
-            "type_bridge_plan_free",
-            "type_bridge_database_transaction",
-            "type_bridge_debug_listener_set",
-            "type_bridge_proxy_connection_transaction",
-            "type_bridge_staged_transaction_stage",
-            "type_bridge_staged_transaction_commit",
-            "type_bridge_staged_transaction_rollback",
-            "type_bridge_staged_transaction_close",
-            "type_bridge_pending_answer",
-            "type_bridge_pending_free",
-            "type_bridge_execution_diagnostics_failure_get_v1",
-            "type_bridge_proxy_connection_open_v1",
-            "type_bridge_database_open_with_query_limits",
-            "type_bridge_proxy_connection_open_with_query_limits_v1",
-            "type_bridge_proxy_connection_close",
-            "type_bridge_proxy_query_execute",
-            "type_bridge_query_session_open_with_limits",
-        }
-    )
-    # Every ABI 1.6 export, renamed, is either kept or removed by 3.0.
-    assert retained <= exports | removed
+    assert len(previous_exports) == 196
+    assert previous_exports <= exports
     assert {
+        "type_bridge_plan_builder_free",
+        "type_bridge_database_transaction",
+        "type_bridge_debug_listener_set",
+        "type_bridge_proxy_connection_transaction",
+        "type_bridge_staged_transaction_commit",
+        "type_bridge_staged_transaction_rollback",
+        "type_bridge_staged_transaction_close",
+        "type_bridge_execution_diagnostics_failure_get_v1",
+        "type_bridge_proxy_connection_open_v1",
+        "type_bridge_database_open_with_query_limits",
+        "type_bridge_proxy_connection_open_with_query_limits_v1",
+        "type_bridge_proxy_connection_close",
         "type_bridge_database_read",
         "type_bridge_database_write",
         "type_bridge_database_with_limits",
@@ -240,6 +157,7 @@ def test_current_abi_has_one_complete_header_and_export_inventory() -> None:
         "type_bridge_migration_transaction_read",
         "type_bridge_migration_transaction_write",
     } <= exports
+    assert "type_bridge_plan_step_iid" not in exports
     assert "type_bridge_rows_stage" not in exports
     assert contract["options"]["size_64_bit"] == 72
     assert contract["options"]["alignment_64_bit"] == 8

@@ -549,10 +549,6 @@ case "$(uname -s)" in
     *) c_shared_filename=libtype_bridge_c.so ;;
 esac
 export TYPE_BRIDGE_C_SHARED_LIBRARY="$target_directory/debug/$c_shared_filename"
-# build_c_library [--no-default-features]: the library that path names is the
-# last one built. Consumers on step statements link it as shipped (without
-# default features); the legacy consumers link the default build until they
-# move to steps.
 build_c_library() {
     cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --lib "$@"
@@ -858,7 +854,6 @@ run_live_lane() {
 
     if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         printf "${BOLD}━━━ Projected exact-live parity (integration) ━━━${RESET}\n\n"
-        run_step "C library with the legacy surfaces" build_c_library
         run_step "four-binding exact-TypeDB-$typedb_server_version Projected live fan-in" \
             env TYPE_BRIDGE_PROJECTED_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
                 TYPE_BRIDGE_PROJECTED_LIVE_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -1114,7 +1109,6 @@ run_live_lane() {
                     query::queries_proof::sdk_queries_c_deterministic_proof_fragment \
                     -- --exact
         fi
-        run_step "C library with the legacy surfaces" build_c_library
         run_step "compiled generated C17 Person and Membership CRUD lifecycle" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \

@@ -4,6 +4,7 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::atomic::AtomicUsize;
+use std::sync::{Mutex, atomic::Ordering};
 use type_bridge_contract::error_code::ErrorCode;
 
 use super::*;
@@ -106,82 +107,6 @@ unsafe fn authority_view(
     view_of(view)
 }
 
-unsafe fn decode(schema: &[u8], plan: &[u8]) -> Vec<u8> {
-    let mut decoded = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: retained inputs and independent outputs.
-    let status = unsafe {
-        crate::staged::type_bridge_plan_decode(
-            schema.as_ptr(),
-            schema.len(),
-            plan.as_ptr(),
-            plan.len(),
-            &mut decoded,
-            &mut diagnostics,
-        )
-    };
-    assert_eq!(status, TypeBridgeStatus::Ok);
-    let mut length = 0usize;
-    // SAFETY: a null buffer is a length query on the live plan.
-    unsafe {
-        crate::staged::type_bridge_plan_canonical_bytes(decoded, ptr::null_mut(), 0, &mut length)
-    };
-    let mut canonical = vec![0u8; length];
-    // SAFETY: the buffer holds exactly the reported length.
-    let status = unsafe {
-        crate::staged::type_bridge_plan_canonical_bytes(
-            decoded,
-            canonical.as_mut_ptr(),
-            canonical.len(),
-            &mut length,
-        )
-    };
-    assert_eq!(status, TypeBridgeStatus::Ok);
-    // SAFETY: the slot uniquely owns the plan.
-    unsafe { crate::staged::type_bridge_plan_free(&mut decoded) };
-    canonical
-}
-
-unsafe fn decode_under(
-    authority: *const TypeBridgeSchemaAuthority,
-    plan: &[u8],
-) -> Result<Vec<u8>, String> {
-    let mut decoded = ptr::null_mut();
-    let mut diagnostics = ptr::null_mut();
-    // SAFETY: a live authority, retained plan bytes and independent outputs.
-    let status = unsafe {
-        type_bridge_schema_authority_decode_plan(
-            authority,
-            plan.as_ptr(),
-            plan.len(),
-            &mut decoded,
-            &mut diagnostics,
-        )
-    };
-    if status != TypeBridgeStatus::Ok {
-        // SAFETY: a failure returns one owned diagnostics handle.
-        return Err(unsafe { take_code(&mut diagnostics) });
-    }
-    let mut length = 0usize;
-    // SAFETY: a null buffer is a length query on the live plan.
-    unsafe {
-        crate::staged::type_bridge_plan_canonical_bytes(decoded, ptr::null_mut(), 0, &mut length)
-    };
-    let mut canonical = vec![0u8; length];
-    // SAFETY: the buffer holds exactly the reported length.
-    unsafe {
-        crate::staged::type_bridge_plan_canonical_bytes(
-            decoded,
-            canonical.as_mut_ptr(),
-            canonical.len(),
-            &mut length,
-        )
-    };
-    // SAFETY: the slot uniquely owns the plan.
-    unsafe { crate::staged::type_bridge_plan_free(&mut decoded) };
-    Ok(canonical)
-}
-
 /// A TypeDB rejection naming a type the schema lacks reaches C callers as
 /// `stale_schema`, with the provider code kept.
 #[test]
@@ -207,67 +132,6 @@ fn unknown_schema_rejections_surface_as_stale_schema() {
         );
         // SAFETY: a returned error fills the diagnostics slot.
         assert_eq!(unsafe { take_code(&mut diagnostics) }, code, "{message}");
-    }
-}
-
-/// The parity fixture: downloaded purchase-authority bytes verify against
-/// their fingerprint without a package, and the purchase plan decodes under
-/// their declared schema to the package plan's exact bytes.
-#[test]
-fn downloaded_authority_verifies_and_decodes_the_package_plan() {
-    let authority_fixture = fixture("purchase_authority.json");
-    let purchase = fixture("purchase.json");
-    let text = |value: &serde_json::Value, key: &str| value[key].as_str().unwrap().to_owned();
-    let bytes = unhex(&text(&authority_fixture, "authority_hex"));
-    let fingerprint = text(&authority_fixture, "fingerprint");
-    let plan = unhex(&text(&purchase, "purchase_hex"));
-    // SAFETY: every input is retained for each call.
-    unsafe {
-        let mut handle = open(&bytes, fingerprint.as_bytes()).expect("verified authority");
-        assert_eq!(
-            authority_view(handle, type_bridge_schema_authority_fingerprint),
-            fingerprint.as_bytes()
-        );
-        assert_eq!(
-            authority_view(handle, type_bridge_schema_authority_bytes),
-            bytes
-        );
-        let declared = authority_view(handle, type_bridge_schema_authority_declared_schema);
-        let packaged = decode(&unhex(&text(&purchase, "declared_hex")), &plan);
-        assert_eq!(decode(&declared, &plan), packaged);
-        assert_eq!(packaged, plan);
-        assert_eq!(decode_under(handle, &plan).unwrap(), plan);
-        // A plan built under another authority is refused, as the server
-        // and the Rust SDK refuse it.
-        let mut foreign: serde_json::Value = serde_json::from_slice(&plan).unwrap();
-        foreign["managed_semantics"]["digest"] = "0".repeat(64).into();
-        let foreign = type_bridge_contract::codec::to_canonical_json(&foreign).unwrap();
-        assert_eq!(
-            decode_under(handle, &foreign).unwrap_err(),
-            "query_plan_managed_semantic_mismatch"
-        );
-        assert_eq!(
-            type_bridge_schema_authority_close(&mut handle),
-            TypeBridgeStatus::Ok
-        );
-        assert!(handle.is_null());
-        assert_eq!(
-            type_bridge_schema_authority_close(&mut handle),
-            TypeBridgeStatus::Ok
-        );
-
-        let mismatched = text(&authority_fixture, "mismatched_fingerprint");
-        assert_eq!(
-            open(&bytes, mismatched.as_bytes()).unwrap_err(),
-            "schema_authority_fingerprint_mismatch"
-        );
-        for invalid in [String::new(), fingerprint.to_uppercase()] {
-            assert_eq!(
-                open(&bytes, invalid.as_bytes()).unwrap_err(),
-                "schema_authority_fingerprint_invalid"
-            );
-        }
-        assert!(open(b"{}", fingerprint.as_bytes()).is_err());
     }
 }
 

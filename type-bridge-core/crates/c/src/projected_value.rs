@@ -985,3 +985,23 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
     }
     Ok(output)
 }
+
+#[test]
+fn the_header_spells_the_projected_value_kinds_and_vector_takes_the_next_number() {
+    use TypeBridgeProjectedValueKind as Projected;
+    let header = include_str!("../include/typebridge/type_bridge.h")
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(Projected::Duration as i32 + 1, 10);
+    for (name, number) in [
+        ("STRING", Projected::String as i32),
+        ("DURATION", Projected::Duration as i32),
+        ("VECTOR", Projected::Vector as i32),
+    ] {
+        let define = format!(
+            "#defineTYPE_BRIDGE_PROJECTED_VALUE_{name}\\((type_bridge_projected_value_kind_t){number})"
+        );
+        assert!(header.contains(&define), "{define}");
+    }
+    assert_eq!(Projected::Vector as i32, 10);
+}

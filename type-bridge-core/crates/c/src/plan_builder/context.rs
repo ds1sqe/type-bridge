@@ -59,8 +59,7 @@ impl TypeBridgePlanOptionsV1 {
 /// # Safety
 /// Package/options are live and immutable during the call. The owner output is
 /// writable, possibly unaligned, and may not overlap any input or retained bytes.
-#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
-pub unsafe extern "C" fn type_bridge_plan_builder_new_with_package(
+unsafe fn new_with_package(
     package: *const TypeBridgeSchemaPackage,
     options: *const TypeBridgePlanOptionsV1,
     out_builder: *mut *mut TypeBridgePlanBuilder,
@@ -160,9 +159,6 @@ pub unsafe extern "C" fn type_bridge_plan_builder_type_token(
     guarded(|| {
         // SAFETY: the live builder was fenced and is exclusively borrowed.
         let builder = unsafe { &mut *builder };
-        if let Err(status) = builder.require_open() {
-            return status;
-        }
         let Some(package) = &builder.package else {
             // SAFETY: the opener name view is readable and only copied on this error path.
             let opener = if opener.length <= 255 {
@@ -388,8 +384,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_new_with_layout(
         }
         // SAFETY: original inputs and output were fully fenced above; the house
         // constructor still owns option validation and captured package/limit setup.
-        let status =
-            unsafe { type_bridge_plan_builder_new_with_package(package, options, out_builder) };
+        let status = unsafe { new_with_package(package, options, out_builder) };
         if status == TypeBridgeStatus::Ok {
             // SAFETY: successful constructor returned one exclusively owned live builder.
             unsafe { &mut *out_builder.read_unaligned() }.view_layouts = Some(Arc::new(layouts));
@@ -493,119 +488,6 @@ mod layout_tests {
             assert!(diagnostics.is_null());
             assert!((*builder).view_layouts.is_some());
             type_bridge_plan_builder_free(&mut builder);
-        }
-    }
-    #[test]
-    fn subtype_insert_update_and_filter_use_declaring_field_tokens() {
-        use crate::plan_builder::idioms::*;
-        use crate::plan_builder::selections::Selection;
-        use type_bridge_contract::query_plan::QueryPlan;
-        let package = crate::test_support::package_from_source(
-            "inherited",
-            "format: typebridge.schema/v2\nattributes:\n  doc-id: { value: string }\n  status: { value: string }\nentities:\n  document:\n    abstract: true\n    owns:\n      doc-id: { key: true }\n      status: { card: 1 }\n  report:\n    sub: document\n",
-        );
-        let report = TypeId::new(TypeKind::Entity, "report").unwrap();
-        let document = TypeId::new(TypeKind::Entity, "document").unwrap();
-        let token = crate::test_support::model_token(&package, report);
-        let bytes = crate::test_support::byte_view;
-        for operation in ["insert", "update", "filter"] {
-            let mut builder = TypeBridgePlanBuilder::new();
-            builder.package = Some(Arc::clone(package.state()));
-            let (mut model, mut binding) = (0, 0);
-            // SAFETY: the recording, token and output slots are live and disjoint.
-            unsafe {
-                assert_eq!(
-                    type_bridge_plan_builder_type_token(
-                        &mut builder,
-                        &token,
-                        bytes(b"inherited_plan_open"),
-                        &mut model
-                    ),
-                    TypeBridgeStatus::Ok
-                );
-                let key = type_bridge_plan_builder_model_field(&mut builder, token.ordinal, 0);
-                let status = type_bridge_plan_builder_model_field(&mut builder, token.ordinal, 1);
-                assert_eq!(builder.field_id(key).unwrap().owner(), &document);
-                assert_eq!(builder.field_id(status).unwrap().owner(), &document);
-                let key_value = type_bridge_plan_string_literal(bytes(b"R1"));
-                let status_value = type_bridge_plan_string_literal(bytes(b"archived"));
-                if operation == "insert" {
-                    assert_eq!(
-                        type_bridge_plan_builder_insert(&mut builder, model, &mut binding),
-                        TypeBridgeStatus::Ok
-                    );
-                    assert_eq!(
-                        type_bridge_plan_string_create_field(&mut builder, binding, key, key_value),
-                        TypeBridgeStatus::Ok
-                    );
-                    assert_eq!(
-                        type_bridge_plan_string_create_field(
-                            &mut builder,
-                            binding,
-                            status,
-                            status_value
-                        ),
-                        TypeBridgeStatus::Ok
-                    );
-                } else {
-                    assert_eq!(
-                        type_bridge_plan_builder_exact(&mut builder, model, &mut binding),
-                        TypeBridgeStatus::Ok
-                    );
-                    let condition = type_bridge_plan_string_eq(
-                        type_bridge_plan_string_field(&mut builder, binding, key),
-                        key_value,
-                    );
-                    assert_eq!(
-                        type_bridge_plan_require(&mut builder, condition),
-                        TypeBridgeStatus::Ok
-                    );
-                    if operation == "update" {
-                        assert_eq!(
-                            type_bridge_plan_string_set(
-                                &mut builder,
-                                binding,
-                                status,
-                                status_value
-                            ),
-                            TypeBridgeStatus::Ok
-                        );
-                    } else {
-                        let condition = type_bridge_plan_string_eq(
-                            type_bridge_plan_string_field(&mut builder, binding, status),
-                            status_value,
-                        );
-                        assert_eq!(
-                            type_bridge_plan_require(&mut builder, condition),
-                            TypeBridgeStatus::Ok
-                        );
-                    }
-                }
-            }
-            let selected = builder
-                .hold(if operation == "filter" {
-                    Selection::Count
-                } else {
-                    Selection::Matched
-                })
-                .unwrap();
-            let compiled = builder.finish_selection(selected).unwrap();
-            let [plan] = AsRef::<[QueryPlan]>::as_ref(compiled.as_ref()) else {
-                panic!("one plan");
-            };
-            let explanation = type_bridge_orm::plan_explain::explain(plan).unwrap();
-            assert!(
-                explanation
-                    .statements
-                    .iter()
-                    .any(|text| text.contains("report"))
-            );
-            assert!(
-                explanation
-                    .statements
-                    .iter()
-                    .any(|text| text.contains("status"))
-            );
         }
     }
 }

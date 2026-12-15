@@ -1,7 +1,6 @@
 //! Generic typed tuple cells over the shared scalar answer or published model proof.
 use super::*;
 use crate::abi::TypeBridgeFloatView;
-use crate::staged_answers::PendingSource;
 use std::ffi::{c_char, c_void};
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_remote::{RemoteValue, StagedAnswer};
@@ -148,67 +147,6 @@ fn cell_kind() -> SdkExecutionDiagnostic {
     )
 }
 impl RowsResultState {
-    fn build(pending: &AuthoredPending) -> Result<Self, SdkExecutionDiagnostic> {
-        let mut layout = Vec::new();
-        let (models, cells, columns) = match &pending.answers {
-            AuthoredAnswers::Models(_) => {
-                let models = pending.model_result()?;
-                let proof = &models.proof;
-                let cells = (0..proof.row_count())
-                    .map(|row| {
-                        proof
-                            .columns()
-                            .iter()
-                            .map(|binding| match proof.cell(row, *binding) {
-                                Some(PlanFetchCell::Scalar(value)) => Cell::scalar(value),
-                                Some(PlanFetchCell::Model { .. }) => Ok(Cell::Models),
-                                None => Err(SdkExecutionDiagnostic::internal_failure()),
-                            })
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let columns = proof.columns().len();
-                layout = proof
-                    .columns()
-                    .iter()
-                    .copied()
-                    .map(ColumnLayout::Own)
-                    .collect();
-                (Some(models), cells, columns)
-            }
-            AuthoredAnswers::Raw(_) => {
-                let answer = pending
-                    .answer()
-                    .map_err(|error| crate::staged::pending_diagnostic(&error))?;
-                let plan = pending.selection_plan();
-                let type_bridge_contract::query_plan::QueryOutput::Rows { columns } = plan.output()
-                else {
-                    return Err(SdkExecutionDiagnostic::internal_failure());
-                };
-                let cells = answer
-                    .scalar_rows(plan)
-                    .map_err(|error| {
-                        crate::staged::contract_error(
-                            &error,
-                            "The scalar rows do not match the selected columns",
-                        )
-                    })?
-                    .iter()
-                    .map(|row| row.iter().map(Cell::scalar).collect::<Result<Vec<_>, _>>())
-                    .collect::<Result<Vec<_>, _>>()?;
-                (None, cells, columns.len())
-            }
-        };
-        Ok(Self {
-            package: Arc::clone(&pending.source.package),
-            models,
-            members: Vec::new(),
-            layout,
-            cells,
-            columns,
-            retained_index: OnceLock::new(),
-        })
-    }
     /// The rows of a committed step outcome. A count or existence answer is
     /// one row of one integer or boolean cell. Only scalar rows need the
     /// statement's last plan to decode their values.
@@ -355,7 +293,7 @@ impl RowsResultState {
                             .ok_or_else(SdkExecutionDiagnostic::internal_failure)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let models = ModelResultState::build(source, proof, &declared, None)?;
+                let models = ModelResultState::build(source, proof, &declared)?;
                 (Some(Arc::new(models)), cells, columns)
             }
         };
@@ -425,78 +363,6 @@ impl RowsResultState {
     }
 }
 
-/// Publish a typed rows owner after successful commit. Repeated snapshots share its cache.
-/// # Safety
-/// Pending is live. Both writable, possibly unaligned owner slots are disjoint from inputs.
-#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
-pub unsafe extern "C" fn type_bridge_rows_pending_result(
-    pending: *const TypeBridgePending,
-    output: *mut *mut TypeBridgeRowsResult,
-    diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus {
-    let mut tag = None;
-    let inputs = |outputs: &DirectOutputPreflight| {
-        // SAFETY: a nonnull input borrows a live cursor.
-        tag = unsafe {
-            crate::staged_answers::check_cursor_ranges(
-                outputs,
-                pending.cast(),
-                size_of::<TypeBridgePending>(),
-            )
-        }?;
-        Ok(())
-    };
-    // SAFETY: every input and retained range is checked before clearing either owner slot.
-    if let Err(status) = unsafe { prepare_handle_outputs(output, diagnostics, inputs) } {
-        return status;
-    }
-    if tag != Some(crate::staged_answers::PENDING_TAG) {
-        return TypeBridgeStatus::InvalidArgument;
-    }
-    guarded(|| {
-        // SAFETY: the actual complete pending cursor was fenced above.
-        let PendingSource::Authored(pending) = &unsafe { &*pending }.state.pending else {
-            return TypeBridgeStatus::InvalidArgument;
-        };
-        if !pending.source.rows {
-            return return_execution_error(
-                invalid(
-                    ErrorCode::PLAN_RESULT_NOT_ROWS,
-                    "This terminal does not select tuple rows",
-                ),
-                diagnostics,
-            );
-        }
-        if let Err(error) = pending.answer() {
-            let status = crate::staged::answer_status(&error);
-            let _ = return_execution_error(crate::staged::pending_diagnostic(&error), diagnostics);
-            return status;
-        }
-        let state = match pending
-            .rows_result
-            .get_or_init(|| RowsResultState::build(pending).map(Arc::new))
-            .clone()
-        {
-            Ok(state) => state,
-            Err(error) => return return_execution_error(error, diagnostics),
-        };
-        let handle = match crate::allocation::try_box(
-            crate::allocation::AllocationSite::PlanRowsResultHandle,
-            TypeBridgeRowsResult { state },
-        ) {
-            Ok(handle) => handle,
-            Err(_) => {
-                return return_execution_error(
-                    crate::allocation::allocation_exhausted(),
-                    diagnostics,
-                );
-            }
-        };
-        // SAFETY: the writable owner slot was fenced and initialized above.
-        unsafe { output.write_unaligned(Box::into_raw(handle)) };
-        TypeBridgeStatus::Ok
-    })
-}
 /// Free a rows owner, invalidating every borrowed string and model view from it.
 /// # Safety
 /// Slot is writable and owns null or a rows result returned by this library.

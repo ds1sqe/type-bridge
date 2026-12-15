@@ -319,7 +319,7 @@ fn staged_reads_inherit_limits_and_retain_cancellation_after_handle_close() {
 #[test]
 fn provider_failure_beats_close_failure_and_allows_reuse() {
     let p = package("closefailure");
-    let db = mock::fake_database_with_close_failure(&p, vec![mock::Response::Error], vec![], true);
+    let db = mock::fake_database_with_close_failure(&p, true);
     assert_eq!(
         read(
             &db.value,

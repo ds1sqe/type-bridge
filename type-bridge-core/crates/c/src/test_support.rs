@@ -7,18 +7,22 @@ pub(crate) mod query;
 use crate::abi::TypeBridgeByteView;
 use crate::abi::TypeBridgeStatus;
 use crate::execution_diagnostic::TypeBridgeExecutionDiagnostics;
-use crate::projected_model::TypeBridgeProjectedCreate;
 use crate::projected_token::TypeBridgeProjectedTokenV1;
 use crate::runtime::TypeBridgeDatabase;
-mod native_batch_answer_item {
-    pub use type_bridge_orm::session::backend::{AnswerItem, QueryResult};
-}
-#[allow(dead_code)]
-mod native_batch {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../orm/tests/support/native_batch.rs"
-    ));
+
+fn step_result(source: &str, result: QueryResult) -> QueryResult {
+    if let QueryResult::Rows(rows) | QueryResult::Documents(rows) = &result
+        && source.contains("$PlanCount = count")
+    {
+        let count = rows
+            .iter()
+            .find_map(|row| row.get("$count").and_then(serde_json::Value::as_i64))
+            .unwrap_or(rows.len() as i64);
+        return QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+            "kind": "value", "value": type_bridge_contract::value::CanonicalValue::Long(count)
+        }})]);
+    }
+    result
 }
 
 use std::collections::VecDeque;
@@ -30,23 +34,19 @@ use std::sync::{Arc, Mutex};
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
-use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
+use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ProjectedTokenIdentity, ProjectedTokenKind, ProjectionConfig,
     TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
-use type_bridge_contract::schema::{DocumentId, OwnsFactId, encode_declared_schema};
-use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
 use type_bridge_core_lib::version::Version;
 use type_bridge_orm::session::backend::{
     AnswerConsumer, AnswerControl, AnswerItem, BoundedAnswerLimits, BoundedAnswerReader,
     BoundedAnswerStats, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TransactionOps,
 };
-use type_bridge_orm::{
-    ClassifiedCommitError, CommitFailureCertainty, OrmError, ProjectedAttributeValue,
-    ProjectedCreate, TxType,
-};
+use type_bridge_orm::{ClassifiedCommitError, CommitFailureCertainty, OrmError, TxType};
 use type_bridge_schema::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, SchemaDocumentSet, build_schema_authority,
     encode_schema_authority, normalize_documents, project, resolve,
@@ -109,7 +109,6 @@ pub(crate) enum Response {
     Error,
     Panic,
     Pending,
-    Delayed(QueryResult),
 }
 
 pub(crate) struct FakeState {
@@ -197,7 +196,7 @@ impl TransactionOps for FakeTransaction {
     }
 
     fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-        panic!("entity CRUD must use canonical query execution")
+        panic!("step transactions must use canonical query execution")
     }
 
     fn query_canonical(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
@@ -208,12 +207,10 @@ impl TransactionOps for FakeTransaction {
             .lock()
             .unwrap()
             .pop_front()
-            .expect("the C entity CRUD test issued an unexpected provider query");
+            .expect("the C step test issued an unexpected provider query");
         let source = typeql.to_owned();
         match response {
-            Response::Result(value) => {
-                Box::pin(async move { Ok(native_batch::result(&source, value)) })
-            }
+            Response::Result(value) => Box::pin(async move { Ok(step_result(&source, value)) }),
             Response::Error => Box::pin(async {
                 Err(OrmError::QueryExecution(
                     "provider-secret-query-shape".to_owned(),
@@ -221,10 +218,6 @@ impl TransactionOps for FakeTransaction {
             }),
             Response::Panic => panic!("fake provider query panic"),
             Response::Pending => Box::pin(std::future::pending()),
-            Response::Delayed(value) => Box::pin(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                Ok(native_batch::result(&source, value))
-            }),
         }
     }
 
@@ -240,12 +233,10 @@ impl TransactionOps for FakeTransaction {
             .lock()
             .unwrap()
             .pop_front()
-            .expect("the C entity CRUD test issued an unexpected provider query");
+            .expect("the C step test issued an unexpected provider query");
         let source = typeql.to_owned();
         match response {
-            Response::Result(value) => {
-                Box::pin(async move { Ok(native_batch::result(&source, value)) })
-            }
+            Response::Result(value) => Box::pin(async move { Ok(step_result(&source, value)) }),
             Response::Error => Box::pin(async {
                 Err(OrmError::QueryExecution(
                     "provider-secret-query-shape".to_owned(),
@@ -253,10 +244,6 @@ impl TransactionOps for FakeTransaction {
             }),
             Response::Panic => panic!("fake provider query panic"),
             Response::Pending => Box::pin(std::future::pending()),
-            Response::Delayed(value) => Box::pin(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                Ok(native_batch::result(&source, value))
-            }),
         }
     }
 
@@ -338,7 +325,7 @@ impl TransactionOps for FakeTransaction {
     }
 
     fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
-        Box::pin(async { panic!("entity CRUD must use classified commit") })
+        Box::pin(async { panic!("step transactions must use classified commit") })
     }
 
     fn commit_classified(&mut self) -> BoxFuture<'_, Result<(), ClassifiedCommitError>> {
@@ -415,15 +402,6 @@ pub(crate) fn package(prefix: &str) -> TypeBridgeSchemaPackage {
     package_from_source(prefix, SCHEMA)
 }
 
-pub(crate) fn ordered_package(prefix: &str) -> TypeBridgeSchemaPackage {
-    let source = SCHEMA.replace(
-        "department: { card: { min: 0, max: 1 } }",
-        "department:\n        card: { min: 0, max: 3 }\n        ordered: true",
-    );
-    assert_ne!(source, SCHEMA);
-    package_from_source(prefix, &source)
-}
-
 pub(crate) fn package_from_source(prefix: &str, source: &str) -> TypeBridgeSchemaPackage {
     let documents =
         SchemaDocumentSet::parse([(DocumentId::new("entity-crud.yaml").unwrap(), source)]).unwrap();
@@ -487,36 +465,6 @@ pub(crate) fn model_token(
     }
 }
 
-pub(crate) fn person_create(package: &TypeBridgeSchemaPackage) -> Box<TypeBridgeProjectedCreate> {
-    entity_create(package, "person")
-}
-
-pub(crate) fn entity_create(
-    package: &TypeBridgeSchemaPackage,
-    entity: &str,
-) -> Box<TypeBridgeProjectedCreate> {
-    let person = TypeId::new(TypeKind::Entity, entity).unwrap();
-    let attribute = TypeId::new(TypeKind::Attribute, "identifier").unwrap();
-    let field = OwnsFactId::new(person.clone(), AttributeId::new("identifier").unwrap()).unwrap();
-    let value = ProjectedAttributeValue::try_new(
-        &package.state.installed_projection,
-        attribute,
-        CanonicalValue::String(CanonicalString::new("ada").unwrap()),
-    )
-    .unwrap();
-    let value = ProjectedCreate::try_new(
-        &package.state.installed_projection,
-        person,
-        vec![(field, vec![value])],
-        vec![],
-    )
-    .unwrap();
-    Box::new(TypeBridgeProjectedCreate {
-        package: Arc::clone(&package.state),
-        value,
-    })
-}
-
 pub(crate) fn person_document(iid: &str) -> serde_json::Value {
     serde_json::json!({
         "_iid": iid,
@@ -533,7 +481,6 @@ pub(crate) struct Fixture {
     pub(crate) database: Box<TypeBridgeDatabase>,
     pub(crate) package: TypeBridgeSchemaPackage,
     pub(crate) token: TypeBridgeProjectedTokenV1,
-    pub(crate) create: Box<TypeBridgeProjectedCreate>,
     pub(crate) state: Arc<FakeState>,
 }
 
@@ -567,7 +514,6 @@ fn fixture_on_package(
     answer_ceiling: Option<type_bridge_orm::QueryExecutionResourceLimits>,
 ) -> Fixture {
     let token = model_token(&package, TypeId::new(TypeKind::Entity, "person").unwrap());
-    let create = person_create(&package);
     let state = FakeState::new(responses, commit);
     let database = crate::runtime::test_orm_database(
         Box::new(FakeBackend {
@@ -584,7 +530,6 @@ fn fixture_on_package(
         database,
         package,
         token,
-        create,
         state,
     }
 }

@@ -2,13 +2,11 @@
 //!
 //! A caller that downloads a proxy's canonical schema-authority bytes (or
 //! holds them from elsewhere) verifies them against their 64-hex fingerprint
-//! and obtains the canonical declared-schema bytes `type_bridge_plan_decode`
-//! validates plans under, without a generated package.
+//! and obtains the canonical declared schema without a generated package.
 
 use std::mem::size_of;
 
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 use crate::abi::{TypeBridgeByteView, TypeBridgeStatus, borrowed_view, close_box, guarded};
@@ -21,8 +19,6 @@ pub struct TypeBridgeSchemaAuthority {
     canonical: Vec<u8>,
     fingerprint: Vec<u8>,
     declared: Vec<u8>,
-    schema: std::sync::Arc<type_bridge_contract::schema::DeclaredSchema>,
-    semantics: type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint,
 }
 
 /// Lower a verification refusal, keeping its stable code.
@@ -121,8 +117,6 @@ pub unsafe extern "C" fn type_bridge_schema_authority_open(
                 canonical: bytes.to_vec(),
                 fingerprint: fingerprint.as_bytes().to_vec(),
                 declared,
-                schema: verified.shared_declared_schema(),
-                semantics: verified.managed_state().managed_semantic_schema().clone(),
             },
         ) {
             Ok(value) => value,
@@ -181,80 +175,13 @@ authority_view!(
 authority_view!(
     type_bridge_schema_authority_declared_schema,
     declared,
-    "Borrow the canonical declared-schema bytes `type_bridge_plan_decode` takes."
+    "Borrow the canonical declared-schema bytes."
 );
 authority_view!(
     type_bridge_schema_authority_bytes,
     canonical,
     "Borrow the exact verified canonical schema-authority bytes."
 );
-
-/// Decode one canonical plan under the authority, refusing a plan built
-/// under another authority (`query_plan_managed_semantic_mismatch`), as the
-/// Rust `Plan::decode` does. An opt-in client check: a proxy does not
-/// compare authority fingerprints.
-///
-/// # Safety
-/// The authority is live; the plan range is readable for the call; output
-/// slots are writable, distinct and do not overlap the inputs.
-#[cfg_attr(feature = "legacy-v2", unsafe(no_mangle))]
-pub unsafe extern "C" fn type_bridge_schema_authority_decode_plan(
-    authority: *const TypeBridgeSchemaAuthority,
-    plan: *const u8,
-    plan_len: usize,
-    out_plan: *mut *mut crate::staged::TypeBridgePlan,
-    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus {
-    // SAFETY: outputs are fenced against the handle and the plan bytes.
-    if let Err(status) = unsafe {
-        prepare_handle_outputs(out_plan, out_diagnostics, |outputs| {
-            if !authority.is_null() {
-                outputs.check_bytes(authority.cast(), size_of::<TypeBridgeSchemaAuthority>())?;
-            }
-            if !plan.is_null() {
-                outputs.check_bytes(plan.cast(), plan_len)?;
-            }
-            Ok(())
-        })
-    } {
-        return status;
-    }
-    guarded(|| {
-        if authority.is_null() {
-            return TypeBridgeStatus::InvalidArgument;
-        }
-        // SAFETY: caller retains a live immutable authority and the plan bytes.
-        let (authority, Some(plan)) = (unsafe { &*authority }, unsafe { input(plan, plan_len) })
-        else {
-            return TypeBridgeStatus::InvalidArgument;
-        };
-        let decoded = type_bridge_contract::query_plan::decode_query_plan(plan, &authority.schema)
-            .and_then(|plan| plan.canonical_bytes().map(|canonical| (plan, canonical)));
-        let (plan, canonical) = match decoded {
-            Ok(value) => value,
-            Err(error) => {
-                return return_execution_error(
-                    crate::staged::contract_error(&error, "the plan bytes are invalid"),
-                    out_diagnostics,
-                );
-            }
-        };
-        if plan.managed_semantics() != &authority.semantics {
-            return return_execution_error(
-                SdkExecutionDiagnostic::new(
-                    ErrorCode::QUERY_PLAN_MANAGED_SEMANTIC_MISMATCH,
-                    SdkDiagnosticMessage::new("The plan was built under another schema authority")
-                        .expect("static message"),
-                ),
-                out_diagnostics,
-            );
-        }
-        let handle = Box::new(crate::staged::TypeBridgePlan::new(plan, canonical));
-        // SAFETY: the output slot was fenced and cleared above.
-        unsafe { out_plan.write_unaligned(Box::into_raw(handle)) };
-        TypeBridgeStatus::Ok
-    })
-}
 
 /// Close one package-less authority and clear the caller's slot.
 ///
