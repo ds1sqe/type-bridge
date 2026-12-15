@@ -1899,3 +1899,60 @@ fn hydrated_member_counts_refuse_as_integrity_with_the_encoder_codes() {
         "hydrated_member_unknown",
     );
 }
+
+/// A literal a statement writes is checked against its field's value type
+/// before anything is sent: a vector of another length is a value of
+/// another type, `wrong_scalar_domain` at the written thing and its field.
+#[test]
+fn a_written_vector_of_another_length_is_refused_at_its_field() {
+    use type_bridge_contract::query_steps::{Thing, Value, insert_many};
+    use type_bridge_contract::value::CanonicalVector;
+    let installed = installed(
+        BindingTarget::Rust,
+        r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: { type: 'vector(4, "float32")' } }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      embedding: { card: { min: 0, max: 1 } }
+"#,
+    );
+    let item = type_id(TypeKind::Entity, "item");
+    let embedding = field(&item, "embedding");
+    let vector = |length: usize| {
+        Value::literal(CanonicalValue::Vector(
+            CanonicalVector::new(vec![1.0; length]).unwrap(),
+        ))
+    };
+    let coke = Thing::get(
+        item.clone(),
+        AttributeId::new("name").unwrap(),
+        Value::literal(CanonicalValue::String(
+            CanonicalString::new("Coke").unwrap(),
+        )),
+    );
+    installed
+        .validate_written_literals(&coke.set(vec![(embedding.clone(), vector(4))]))
+        .unwrap();
+    let at_field = [
+        SdkDiagnosticPathSegment::Type(item.clone()),
+        SdkDiagnosticPathSegment::Field(embedding.clone()),
+    ];
+    for step in [
+        coke.set(vec![(embedding.clone(), vector(3))]),
+        insert_many(
+            item.clone(),
+            vec![
+                vec![(embedding.clone(), vector(4))].into(),
+                vec![(embedding.clone(), vector(3))].into(),
+            ],
+        ),
+    ] {
+        let refused = installed.validate_written_literals(&step).unwrap_err();
+        assert_code(&refused, ErrorCategory::InvalidInput, "wrong_scalar_domain");
+        assert_eq!(refused.path(), at_field);
+    }
+}

@@ -4063,3 +4063,48 @@ fn an_empty_set_of_iids_matches_nothing_and_is_not_sent() {
     );
     assert_eq!(refusal(&total), "query_plan_step_empty_set");
 }
+
+#[test]
+fn each_literal_written_to_a_field_is_listed_with_its_things_type() {
+    use type_bridge_contract::query_steps::{insert_many, optional};
+    let written = |step: &Step| {
+        step.written_literals()
+            .into_iter()
+            .map(|(thing, field, value)| (thing.clone(), field.clone(), value.clone()))
+            .collect::<Vec<_>>()
+    };
+    let stock = owns(entity("item"), "stock");
+    let item_id = owns(entity("item"), "item-id");
+    let (item, buyer) = purchase_things();
+    let restock = item.set(vec![(stock.clone(), long(3))]);
+    let set = vec![(entity("item"), stock.clone(), CanonicalValue::Long(3))];
+    assert_eq!(written(&restock), set);
+    // An optional write's literals are written too.
+    assert_eq!(written(&optional(&restock)), set);
+    // A computed value is no literal: the plan types it.
+    let charge = buyer.set(vec![(
+        owns(entity("account"), "balance"),
+        Value::arith(ArithOp::Sub, buyer.field(attribute("balance")), long(1)),
+    )]);
+    assert_eq!(written(&charge), []);
+    // A created thing's fields, after the steps before it.
+    let (created, _) = insert(
+        entity("item"),
+        vec![(item_id.clone(), Value::literal(text("item-2")))],
+        vec![],
+    );
+    let both = plan(&[charge, created]);
+    assert_eq!(
+        written(&both),
+        [(entity("item"), item_id.clone(), text("item-2"))]
+    );
+    // Each row's fields, in row order.
+    let row = |stock: i64| vec![(owns(entity("item"), "stock"), long(stock))].into();
+    assert_eq!(
+        written(&insert_many(entity("item"), vec![row(4), row(5)])),
+        [
+            (entity("item"), stock.clone(), CanonicalValue::Long(4)),
+            (entity("item"), stock, CanonicalValue::Long(5)),
+        ]
+    );
+}
