@@ -56,9 +56,8 @@ pub(crate) fn insert_people(
 ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
     let mut b = Box::new(TypeBridgePlanBuilder::new());
     b.package = Some(Arc::clone(package.state()));
-    let model = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".into()));
-    let fields =
-        ["identifier", "department"].map(|name| b.register_field(model, Some(name.into())));
+    let (model, fields) =
+        super::tests::model(&mut b, package, "person", ["identifier", "department"]);
     let values = if empty {
         vec![]
     } else {
@@ -272,9 +271,9 @@ fn later_insert_rows_chunk_refusal_leaves_no_staged_write() {
 #[test]
 fn ten_thousand_step_rows_reuse_three_fields_and_literal_ids() {
     let mut b = TypeBridgePlanBuilder::new();
-    let model = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("item".into()));
-    let fields =
-        ["item-id", "price", "stock"].map(|name| b.register_field(model, Some(name.into())));
+    let p = super::tests::item_package();
+    b.package = Some(Arc::clone(p.state()));
+    let (model, fields) = super::tests::model(&mut b, &p, "item", ["item-id", "price", "stock"]);
     let [price, stock] = [3, 10].map(|n| {
         let mut id = u32::MAX;
         // SAFETY: the literal is owned and the slots are disjoint.
@@ -305,8 +304,9 @@ fn ten_thousand_step_rows_reuse_three_fields_and_literal_ids() {
 fn step_rows_distinguish_absent_empty_and_invalid_text() {
     for length in [None, Some(0), Some(1)] {
         let mut b = TypeBridgePlanBuilder::new();
-        let model = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".into()));
-        let field = b.register_field(model, Some("department".into()));
+        let p = package("rowtext");
+        b.package = Some(Arc::clone(p.state()));
+        let (model, [field]) = super::tests::model(&mut b, &p, "person", ["department"]);
         let mut id = TYPE_BRIDGE_PLAN_STEP_NO_VALUE;
         if let Some(length) = length {
             let literal = type_bridge_plan_string_literal(TypeBridgeByteView {
@@ -374,8 +374,7 @@ fn insert_person(
 ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
     let mut b = Box::new(TypeBridgePlanBuilder::new());
     b.package = Some(Arc::clone(package.state()));
-    let model = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".into()));
-    let field = b.register_field(model, Some("identifier".into()));
+    let (model, [field]) = super::tests::model(&mut b, package, "person", ["identifier"]);
     let value = string(&mut b, "Ada");
     let mut step = TypeBridgePlanStep::default();
     let mut owner = u32::MAX;

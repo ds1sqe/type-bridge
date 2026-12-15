@@ -4,8 +4,13 @@ use crate::plan_builder::idioms::*;
 use crate::test_support::{byte_view, model_token, package, package_from_source};
 
 fn root(b: &mut TypeBridgePlanBuilder, name: &str, attribute: &str) -> (u32, u32) {
-    let model = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some(name.into()));
-    let field = b.register_field(model, Some(attribute.into()));
+    let p = if name == "item" {
+        super::tests::item_package()
+    } else {
+        package("condition")
+    };
+    b.package = Some(Arc::clone(p.state()));
+    let (model, [field]) = super::tests::model(b, &p, name, [attribute]);
     let mut thing = u32::MAX;
     // SAFETY: the plan and output are disjoint and live.
     assert_eq!(

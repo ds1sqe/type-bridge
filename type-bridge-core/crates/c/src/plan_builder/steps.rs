@@ -1882,14 +1882,65 @@ pub(crate) mod tests {
             .program
     }
 
+    /// Use the generated names' ordinals, just as the package header does.
+    pub(super) fn model<const N: usize>(
+        b: &mut TypeBridgePlanBuilder,
+        p: &TypeBridgeSchemaPackage,
+        name: &str,
+        fields: [&str; N],
+    ) -> (u32, [u32; N]) {
+        use crate::plan_builder::context::{
+            type_bridge_plan_builder_model_field, type_bridge_plan_builder_type_token,
+        };
+        let (id, model) = p
+            .state()
+            ._projection
+            .models()
+            .iter()
+            .find(|(id, _)| id.label().as_str() == name)
+            .unwrap();
+        let token = crate::test_support::model_token(p, id.clone());
+        let mut model_id = u32::MAX;
+        // SAFETY: the token, captured package and output slot live for the call.
+        unsafe {
+            assert_eq!(
+                type_bridge_plan_builder_type_token(
+                    b,
+                    &token,
+                    crate::test_support::byte_view(b"model_open"),
+                    &mut model_id
+                ),
+                TypeBridgeStatus::Ok
+            );
+            let ids = fields.map(|name| {
+                let index = model
+                    .query_tokens()
+                    .fields()
+                    .keys()
+                    .position(|field| field.attribute().label().as_str() == name)
+                    .unwrap();
+                let field = type_bridge_plan_builder_model_field(b, token.ordinal, index as u32);
+                assert_ne!(field, u32::MAX);
+                field
+            });
+            (model_id, ids)
+        }
+    }
+
+    pub(super) fn item_package() -> TypeBridgeSchemaPackage {
+        crate::test_support::package_from_source(
+            "shop",
+            &crate::test_support::purchase_package::keyed_source(),
+        )
+    }
+
     /// Rows of every person, on a plan captured under `package`.
     pub(crate) fn people(
         package: &crate::abi::TypeBridgeSchemaPackage,
     ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
         let mut builder = Box::new(TypeBridgePlanBuilder::new());
         builder.package = Some(Arc::clone(package.state()));
-        let person =
-            builder.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".to_owned()));
+        let (person, []) = model(&mut builder, package, "person", []);
         let (mut thing, mut rows) = (u32::MAX, TypeBridgePlanStep::default());
         // SAFETY: a live builder and one writable slot per call.
         unsafe {
@@ -1915,7 +1966,7 @@ pub(crate) mod tests {
     pub(crate) fn identifiers(p: &TypeBridgeSchemaPackage) -> (Statement, u32) {
         use crate::plan_builder::idioms::*;
         let (mut b, mut step) = people(p);
-        let field = b.register_field(0, Some("identifier".into()));
+        let (_, [field]) = model(&mut b, p, "person", ["identifier"]);
         let mut value = u32::MAX;
         // SAFETY: people records the root at index zero and all carriers live here.
         unsafe {
@@ -2150,14 +2201,32 @@ plays:
     ) -> (Box<TypeBridgePlanBuilder>, TypeBridgePlanStep) {
         let mut b = Box::new(TypeBridgePlanBuilder::new());
         b.package = Some(Arc::clone(package.state()));
-        let person = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".to_owned()));
-        let company = b.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("company".to_owned()));
-        let employment = b.register_type(
-            TYPE_BRIDGE_PLAN_THING_RELATION,
-            Some("employment".to_owned()),
-        );
-        let employee = b.register_role(employment, Some("employee".to_owned()));
-        let employer = b.register_role(employment, Some("employer".to_owned()));
+        let (person, []) = model(&mut b, package, "person", []);
+        let (company, []) = model(&mut b, package, "company", []);
+        let (employment, []) = model(&mut b, package, "employment", []);
+        let relation = type_bridge_contract::id::TypeId::new(
+            type_bridge_contract::id::TypeKind::Relation,
+            "employment",
+        )
+        .unwrap();
+        let roles = package.state()._projection.models()[&relation]
+            .query_tokens()
+            .roles();
+        let token = crate::test_support::model_token(package, relation);
+        let [employee, employer] = ["employee", "employer"].map(|label| {
+            let index = roles
+                .keys()
+                .position(|role| role.label().as_str() == label)
+                .unwrap();
+            // SAFETY: employment was admitted under this token above.
+            unsafe {
+                crate::plan_builder::context::type_bridge_plan_builder_model_role(
+                    &mut *b,
+                    token.ordinal,
+                    index as u32,
+                )
+            }
+        });
         let (mut worker, mut firm, mut job) = (u32::MAX, u32::MAX, u32::MAX);
         let mut rows = TypeBridgePlanStep::default();
         // SAFETY: a live builder and one writable slot per call.
@@ -2408,9 +2477,7 @@ entities:
         let builder = || {
             let mut builder = Box::new(TypeBridgePlanBuilder::new());
             builder.package = Some(Arc::clone(package.state()));
-            let gauge = builder.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("gauge".into()));
-            let level = builder.register_field(gauge, Some("level".into()));
-            let flag = builder.register_field(gauge, Some("flag".into()));
+            let (gauge, [level, flag]) = model(&mut builder, &package, "gauge", ["level", "flag"]);
             (builder, gauge, level, flag)
         };
         // The statement's refusal, read through explain.
