@@ -1,9 +1,7 @@
-"""Commit the purchase plan and recover from its typed failures.
+"""Recover from typed commit failures in the conformance purchase.
 
-These are the recovery paths for the recorded conformance purchase;
-tests/unit/docs/test_docs_concurrency_guide.py runs them. `plan` is the
-purchase built by `program.purchase`; `placed` reads whether its order
-exists, as `program.removed` does for order O1.
+Pass program.purchase() as the statement and program.removed() as the
+existence check for the same order, O1.
 """
 
 from __future__ import annotations
@@ -11,24 +9,21 @@ from __future__ import annotations
 import random
 import time
 
-from purchase_models._legacy._adapters import Database, Exists, Matched, Plan, ProxyConnection
-
 from type_bridge import CommitConflict, CommitOutcomeUnknown
+from type_bridge.steps import Plan, ReadPlan, StepConnection
 
 
 # --8<-- [start:direct]
-def buy(db: Database, plan: Plan, *, attempts: int = 5) -> bool:
-    """Commit the purchase; True when it bought, False when a condition failed."""
+def buy(db: StepConnection, statement: Plan[int], *, attempts: int = 5) -> bool:
+    """Return whether the purchase succeeded, retrying only commit conflicts."""
     for attempt in range(attempts):
         try:
-            with db.staged_transaction("write") as tx:
-                bought = tx.stage(plan)  # nothing is sent yet
-            # Committed on exit. Zero matched rows: out of stock or short of
-            # funds, and nothing was written.
-            return bought.result() == Matched(1)
+            with db.write() as tx:
+                bought = tx.stage(statement)
+            # A zero count means stock or funds were insufficient.
+            return bought.result() == 1
         except CommitConflict:
-            # Another buyer committed first and nothing was stored. Run the
-            # whole plan again on a fresh snapshot, after a jittered backoff.
+            # Nothing was stored. Retry the whole statement on a fresh snapshot.
             if attempt + 1 == attempts:
                 raise
             time.sleep(random.uniform(0, 0.01 * 2**attempt))
@@ -39,22 +34,17 @@ def buy(db: Database, plan: Plan, *, attempts: int = 5) -> bool:
 
 
 # --8<-- [start:proxy]
-def buy_over_proxy(proxy: ProxyConnection, plan: Plan, placed: Plan) -> bool:
-    """Commit once over the proxy; after a lost reply, read whether it applied."""
-    tx = proxy.transaction("write")
+def buy_over_proxy(proxy: StepConnection, statement: Plan[int], placed: ReadPlan[bool]) -> bool:
+    """Commit once over the proxy. After a lost reply, check whether the order exists."""
     try:
-        bought = tx.stage(plan)
-        try:
-            tx.commit()
-        except CommitOutcomeUnknown:
-            # The reply was lost and the purchase may have applied: the
-            # database decides, by whether the order now exists.
-            with proxy.transaction("read") as check:
-                found = check.stage(placed)
-            return found.result() == Exists(True)
-        return bought.result() == Matched(1)
-    finally:
-        tx.close()
+        with proxy.write() as tx:
+            bought = tx.stage(statement)
+    except CommitOutcomeUnknown:
+        # Replaying the write could charge the buyer twice.
+        with proxy.read() as check:
+            found = check.stage(placed)
+        return found.result()
+    return bought.result() == 1
 
 
 # --8<-- [end:proxy]

@@ -93,7 +93,7 @@ async fn one_query_purchase_and_write_plans_resolve_at_commit() {
     ))
     .unwrap();
     assert_eq!(
-        serde_json::json!(["matched", count]),
+        serde_json::json!(["count", count]),
         expected["results"]["program"]["purchase"]
     );
 

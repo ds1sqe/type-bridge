@@ -1,12 +1,12 @@
 //! The Rust guide examples compile together. The guide's purchase
-//! lowers to the native step purchase; the recorded plans of the generated
-//! legacy layer build the hand-built purchase's bytes.
+//! lowers to the native step purchase. The writes suite records the same
+//! plans and explanation as the purchase built with core steps.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use type_bridge_contract::query_steps::Step;
-
+use type_bridge_orm::step_program::StepProgram;
 use type_bridge_schema_codegen::RustEmitter;
 
 mod support;
@@ -63,13 +63,16 @@ fn wrap_guide_example(path: &str, code: String) -> String {
         if path.ends_with("concurrency.md")
             && reference == "examples/purchase/rust/main.rs:purchase"
         {
-            context.push_str("use models::__legacy::Plan; use type_bridge::__legacy::plan::Recording; use type_bridge::{Result, __legacy::staged::PlanAnswer}; type Built = Plan<PlanAnswer>;\n");
+            context.push_str("use type_bridge::step::{Plan, Write};\n");
         }
         guide_include(reference)
     } else {
         code
     };
-    if path.ends_with("worked-examples.md") || path.ends_with("typed-queries.md") {
+    if path.ends_with("worked-examples.md")
+        || path.ends_with("typed-queries.md")
+        || path.ends_with("concurrency.md")
+    {
         for hidden in [
             "__legacy",
             "Plan::build",
@@ -288,18 +291,83 @@ fn writes_suite_purchase_bytes_are_the_hand_built_purchase() {
         &fs::read_to_string(suite.join("expected.json")).expect("expected results read"),
     )
     .expect("expected results parse");
-    let authority = support::authority_with(&source, scope, purchase_plan::PROFILE);
-    let bytes = purchase_plan::authored_purchase(
-        authority.declared_schema(),
-        authority.managed_state().managed_semantic_schema().clone(),
-        "O1",
-        "I1",
-        "A1",
-    )
-    .canonical_bytes()
-    .unwrap();
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(expected["plans"]["purchase"], hex);
+    assert_eq!(expected["semantic_profile"], purchase_plan::PROFILE);
+    let registry = writes_registry(&source, "purchase.yaml", scope);
+    let program = StepProgram::new(registry, buys_an_item().record().unwrap()).unwrap();
+    assert_eq!(
+        expected["plans"]["purchase"],
+        serde_json::json!(plan_hex(&program))
+    );
+
+    let profile = purchase_plan::PROFILE.replace('/', "-");
+    let fixture = repository_root().join(format!(
+        "tests/contracts/plan/explain/purchase-sdk.{profile}.json"
+    ));
+    let bytes = program.explain().unwrap().canonical_bytes().unwrap();
+    if std::env::var_os("UPDATE_EXPECT").is_some() {
+        fs::write(&fixture, &bytes).unwrap();
+    }
+    assert_eq!(bytes, fs::read(fixture).unwrap());
+}
+
+fn buys_an_item() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, RoleId, TypeId, TypeKind},
+        migration_assertion::ValueComparator,
+        query_plan::ArithOp,
+        query_steps::{Thing, Value, insert, plan},
+        schema::OwnsFactId,
+        value::{CanonicalString, CanonicalValue},
+    };
+
+    let attribute = |name| AttributeId::new(name).unwrap();
+    let owns = |model: &TypeId, field| OwnsFactId::new(model.clone(), attribute(field)).unwrap();
+    let text =
+        |word: &str| Value::literal(CanonicalValue::String(CanonicalString::new(word).unwrap()));
+    let number = |n| Value::literal(CanonicalValue::Long(n));
+    let matching = |model, field, value| {
+        let thing = Thing::subtypes(TypeId::new(TypeKind::Entity, model).unwrap());
+        thing.and(
+            thing
+                .field(attribute(field))
+                .compare(ValueComparator::Equal, &text(value)),
+        )
+    };
+    let item = matching("item", "item-id", "I1");
+    let item = item.and(
+        item.field(attribute("stock"))
+            .compare(ValueComparator::Greater, &number(0)),
+    );
+    let buyer = matching("account", "account-id", "A1");
+    let buyer = buyer.and(buyer.field(attribute("balance")).compare(
+        ValueComparator::GreaterOrEqual,
+        &item.field(attribute("price")),
+    ));
+
+    // Match the funded buyer before taking stock so both checks gate all three writes.
+    let matched = buyer.step();
+    let take = item.set(vec![(
+        owns(item.type_id(), "stock"),
+        Value::arith(ArithOp::Sub, item.field(attribute("stock")), number(1)),
+    )]);
+    let charge = buyer.set(vec![(
+        owns(buyer.type_id(), "balance"),
+        Value::arith(
+            ArithOp::Sub,
+            buyer.field(attribute("balance")),
+            item.field(attribute("price")),
+        ),
+    )]);
+    let purchase = TypeId::new(TypeKind::Relation, "purchase").unwrap();
+    let (record, _) = insert(
+        purchase.clone(),
+        vec![(owns(&purchase, "order-id"), text("O1"))],
+        vec![
+            (RoleId::new("purchase", "buyer").unwrap(), buyer),
+            (RoleId::new("purchase", "item").unwrap(), item),
+        ],
+    );
+    plan(&[matched, take, charge, record]).count()
 }
 
 fn purchase_steps(buyer: &str, staged: bool) -> [Step; 4] {
@@ -407,24 +475,44 @@ fn cancels_an_order(buyer: &str) -> Step {
     .delete()
 }
 
-/// The writes suite's shop, as the Rust SDK installs it.
-fn shop_registry() -> std::sync::Arc<type_bridge_orm::_registry::DescriptorRegistry> {
+/// Install the suite's schema and managed scope as the generated SDK does.
+fn writes_registry(
+    source: &str,
+    file: &str,
+    scope: &str,
+) -> std::sync::Arc<type_bridge_orm::_registry::DescriptorRegistry> {
     use type_bridge_orm::InstalledRuntimeProjection;
 
-    let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
-    let source = fs::read_to_string(suite.join("schema/fragments/shelf.yaml")).unwrap();
     let profile = purchase_plan::PROFILE;
-    let authority = support::authority_with(&source, "sdk-writes-scenarios", profile);
-    InstalledRuntimeProjection::try_new(support::rust_projection_on(&source, "shelf.yaml", profile))
+    let authority = support::authority_with(source, scope, profile);
+    InstalledRuntimeProjection::try_new(support::rust_projection_on(source, file, profile))
         .unwrap()
         .with_schema_authority(&authority)
         .shared_match_registry()
         .unwrap()
 }
 
-fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> [Step; N]) {
-    use type_bridge_orm::step_program::StepProgram;
+fn shop_registry() -> std::sync::Arc<type_bridge_orm::_registry::DescriptorRegistry> {
+    let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
+    let source = fs::read_to_string(suite.join("schema/fragments/shelf.yaml")).unwrap();
+    writes_registry(&source, "shelf.yaml", "sdk-writes-scenarios")
+}
 
+fn plan_hex(program: &StepProgram) -> Vec<String> {
+    program
+        .plans()
+        .iter()
+        .map(|plan| {
+            plan.canonical_bytes()
+                .unwrap()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+        .collect()
+}
+
+fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> [Step; N]) {
     let suite = repository_root().join("tests/contracts/sdk_conformance/writes/scenarios");
     let registry = shop_registry();
     let stories: serde_json::Value =
@@ -437,13 +525,7 @@ fn check_shop_plan<const N: usize>(scenario: &str, statements: impl Fn(&str) -> 
         let mut plans = Vec::new();
         for statement in statements(actor) {
             let program = StepProgram::new(registry.clone(), statement.record().unwrap()).unwrap();
-            plans.extend(program.plans().iter().map(|plan| {
-                plan.canonical_bytes()
-                    .unwrap()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
-            }));
+            plans.extend(plan_hex(&program));
         }
         actors.insert(actor.to_owned(), serde_json::json!(plans));
     }
@@ -725,8 +807,6 @@ fn stocks_two_books() -> Step {
 /// nothing.
 #[test]
 fn every_shop_statement_explains_its_lints() {
-    use type_bridge_orm::step_program::StepProgram;
-
     let registry = shop_registry();
     let lints = |statement: Step| -> Vec<String> {
         StepProgram::new(registry.clone(), statement.record().unwrap())
