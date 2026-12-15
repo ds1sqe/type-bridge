@@ -2276,12 +2276,19 @@ mod native_input_tests {
                 )
                 .unwrap()
                 .with_schema_authority(&authority);
-                for (kind, label, scenario, record) in [
-                    (TypeKind::Entity, "person", "entity_delete", "data-ada"),
+                // SDK step deletes fetch snapshots. These manager plans retain matched
+                // answers for single deletes and ordinal rows for batches.
+                for (kind, label, single_plan, record) in [
+                    (
+                        TypeKind::Entity,
+                        "person",
+                        include_str!("../tests/fixtures/native_batch/ordered_entity_delete.json"),
+                        "data-ada",
+                    ),
                     (
                         TypeKind::Relation,
                         "network-link",
-                        "role_delete",
+                        include_str!("../tests/fixtures/native_batch/ordered_relation_delete.json"),
                         "link-forward",
                     ),
                 ] {
@@ -2333,13 +2340,7 @@ mod native_input_tests {
                             actual["bindings"][0]["variable"] = serde_json::json!("b0");
                             actual["pipeline"][0]["patterns"][1]["iid"] =
                                 serde_json::json!(format!("@record/{record}"));
-                            let path = format!(
-                                "{}/../../../tests/contracts/sdk_conformance/models/plans/{}/ordered_distinct_collections.{scenario}.json",
-                                env!("CARGO_MANIFEST_DIR"),
-                                profile.replace('/', "_")
-                            );
-                            let expected: Value =
-                                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                            let expected: Value = serde_json::from_str(single_plan).unwrap();
                             assert_eq!(
                                 serde_json::json!([{ "plan": actual, "rows": [] }]),
                                 expected
@@ -2362,13 +2363,10 @@ mod native_input_tests {
                                         serde_json::json!(format!("@record/{record}"));
                                 }
                                 let rows = actual["given_rows"].clone();
-                                let path = format!(
-                                    "{}/../../../tests/contracts/sdk_conformance/models/plans/{}/relation_batch_update_delete_atomic.delete.json",
-                                    env!("CARGO_MANIFEST_DIR"),
-                                    profile.replace('/', "_")
-                                );
-                                let expected: Value =
-                                    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                                let expected: Value = serde_json::from_str(include_str!(
+                                    "../tests/fixtures/native_batch/ordered_relation_batch_delete.json"
+                                ))
+                                .unwrap();
                                 assert_eq!(
                                     serde_json::json!([{ "plan": actual, "rows": rows }]),
                                     expected
