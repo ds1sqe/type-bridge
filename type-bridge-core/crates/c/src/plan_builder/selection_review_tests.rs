@@ -1,7 +1,7 @@
 use super::*;
-use crate::entity_crud::tests::{COMMIT_SUCCESS, Response, fixture};
 use crate::staged::*;
 use crate::staged_terminals::type_bridge_matched_pending_result;
+use crate::test_support::{COMMIT_SUCCESS, Response, fixture};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use type_bridge_contract::value::CanonicalString;
 use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, TransactionOps};
@@ -60,7 +60,7 @@ fn empty_bulk_is_a_commit_barrier_and_obeys_write_admission() {
             if outcome == "read" {
                 assert_ne!(status, TypeBridgeStatus::Ok);
                 assert!(pending.is_null());
-                crate::entity_crud::tests::close_diagnostics(&mut diagnostics);
+                crate::test_support::close_diagnostics(&mut diagnostics);
             } else {
                 assert_eq!(status, TypeBridgeStatus::Ok);
                 let mut value = u64::MAX;
@@ -95,7 +95,7 @@ fn empty_bulk_is_a_commit_barrier_and_obeys_write_admission() {
                             type_bridge_staged_transaction_commit(tx, &mut diagnostics),
                             TypeBridgeStatus::Ok
                         );
-                        crate::entity_crud::tests::close_diagnostics(&mut diagnostics);
+                        crate::test_support::close_diagnostics(&mut diagnostics);
                     }
                     "rollback" => assert_eq!(
                         type_bridge_staged_transaction_rollback(tx),
@@ -156,7 +156,7 @@ impl DriverBackend for RefuseSecondChunk {
 
 #[test]
 fn later_chunk_admission_failure_leaves_no_unobserved_staged_write() {
-    let package = crate::entity_crud::tests::package("atomic_chunks");
+    let package = crate::test_support::package("atomic_chunks");
     let owner = TypeId::new(TypeKind::Entity, "person").unwrap();
     let field = |name| OwnsFactId::new(owner.clone(), AttributeId::new(name).unwrap()).unwrap();
     let text = |value| CanonicalValue::String(CanonicalString::new(value).unwrap());
@@ -210,7 +210,7 @@ fn later_chunk_admission_failure_leaves_no_unobserved_staged_write() {
             TypeBridgeStatus::Ok
         );
         assert!(pending.is_null());
-        crate::entity_crud::tests::close_diagnostics(&mut diagnostics);
+        crate::test_support::close_diagnostics(&mut diagnostics);
         assert_eq!(admissions.load(Ordering::Relaxed), 2);
         assert_eq!(
             type_bridge_staged_transaction_commit(tx, &mut diagnostics),
@@ -223,7 +223,7 @@ fn later_chunk_admission_failure_leaves_no_unobserved_staged_write() {
 
 #[test]
 fn failed_unbound_selection_does_not_freeze_or_cache_its_failure() {
-    let package = crate::entity_crud::tests::package("retry_selection");
+    let package = crate::test_support::package("retry_selection");
     let mut builder = TypeBridgePlanBuilder::new();
     builder
         .core
@@ -256,8 +256,8 @@ fn failed_unbound_selection_does_not_freeze_or_cache_its_failure() {
 
 #[test]
 fn frozen_unbound_raw_cache_refuses_another_package_brand() {
-    let first = crate::entity_crud::tests::package("cache_first");
-    let second = crate::entity_crud::tests::package_from_source(
+    let first = crate::test_support::package("cache_first");
+    let second = crate::test_support::package_from_source(
         "cache_second",
         "format: typebridge.schema/v2\nentities:\n  other: {}\n",
     );
@@ -283,11 +283,11 @@ fn frozen_unbound_raw_cache_refuses_another_package_brand() {
             assert!(wrong.is_null());
             if frozen {
                 assert_eq!(
-                    crate::entity_crud::tests::diagnostic(diagnostics).1,
+                    crate::test_support::diagnostic(diagnostics).1,
                     "generated_token_package_mismatch"
                 );
             }
-            crate::entity_crud::tests::close_diagnostics(&mut diagnostics);
+            crate::test_support::close_diagnostics(&mut diagnostics);
             type_bridge_plan_free(&mut plan);
         }
     }

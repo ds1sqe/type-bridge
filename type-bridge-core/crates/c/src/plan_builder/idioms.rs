@@ -1411,7 +1411,7 @@ mod tests {
     }
     #[test]
     fn string_conditions_equal_the_core_builder_comparisons() {
-        let package = crate::entity_crud::tests::package("string_ops");
+        let package = crate::test_support::package("string_ops");
         let authority = &package.state()._authority;
         let functions = [
             (

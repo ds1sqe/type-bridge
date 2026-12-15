@@ -138,7 +138,7 @@ pub unsafe extern "C" fn type_bridge_iid_close(iid: *mut *mut TypeBridgeIid) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity_crud::tests::byte_view;
+    use crate::test_support::byte_view;
 
     #[test]
     fn construction_validates_and_preserves_spelling() {

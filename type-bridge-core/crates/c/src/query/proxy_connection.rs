@@ -982,7 +982,7 @@ mod query_policy_tests {
 
     #[test]
     fn connection_query_limits_intersect_pinned_server_policy_without_io() {
-        let package = crate::entity_crud::tests::package("proxyquerypolicy");
+        let package = crate::test_support::package("proxyquerypolicy");
         let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
         capabilities.insert(
             CapabilityId::new(type_bridge_contract::query_remote::CAP_QUERY_REMOTE_STAGED).unwrap(),
@@ -999,7 +999,7 @@ mod query_policy_tests {
         .unwrap()
         .encode()
         .unwrap();
-        let mut options = crate::query::tests::proxy_options("http://127.0.0.1:9");
+        let mut options = crate::test_support::query::proxy_options("http://127.0.0.1:9");
         options.pinned_advertisement = TypeBridgeByteView {
             data: advertisement.as_ptr(),
             length: advertisement.len(),
@@ -1147,7 +1147,7 @@ mod cancellation_tests {
     /// the proxy's reply is pending, answers `provider_cancelled`.
     #[test]
     fn a_proxy_step_read_cancelled_while_pending_answers_provider_cancelled() {
-        let package = crate::entity_crud::tests::package("proxycancel");
+        let package = crate::test_support::package("proxycancel");
         let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
         for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
             capabilities.insert(CapabilityId::new(capability).unwrap());

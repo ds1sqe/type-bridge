@@ -36,7 +36,6 @@ use super::proxy_connection::{
 };
 use super::*;
 use crate::abi::TypeBridgeSchemaPackage;
-use crate::entity_crud::tests::package;
 use crate::execution_diagnostic::{
     TypeBridgeExecutionDiagnosticCategory, TypeBridgeExecutionDiagnosticDetailViewV1,
     TypeBridgeExecutionDiagnosticPathKind, TypeBridgeExecutionDiagnosticPathViewV1,
@@ -59,6 +58,7 @@ use crate::runtime::{
     type_bridge_cancellation_request, type_bridge_database_close,
     type_bridge_database_with_cancellation,
 };
+use crate::test_support::package;
 
 /// What one step COUNT read answered: its status, the first diagnostic's
 /// category and code, and whether a result was published.

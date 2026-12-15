@@ -354,7 +354,7 @@ unsafe fn fetched(proxy: *const TypeBridgeProxyConnection, getter: ProxyGetter) 
 /// downloaded bytes open as the package's own authority.
 #[test]
 fn proxy_authority_is_fetched_only_on_demand_and_matches_the_package() {
-    let package = crate::entity_crud::tests::package("proxyauthority");
+    let package = crate::test_support::package("proxyauthority");
     let state = package.state();
     let bytes = state.authority_json.clone();
     let fingerprint = String::from_utf8(state.authority_fingerprint.clone()).unwrap();
@@ -370,7 +370,8 @@ fn proxy_authority_is_fetched_only_on_demand_and_matches_the_package() {
     )
     .encode()
     .unwrap();
-    let mut options = crate::query::tests::proxy_options(Box::leak(endpoint.into_boxed_str()));
+    let mut options =
+        crate::test_support::query::proxy_options(Box::leak(endpoint.into_boxed_str()));
     options.pinned_advertisement = TypeBridgeByteView {
         data: advertisement.as_ptr(),
         length: advertisement.len(),
@@ -439,7 +440,7 @@ fn proxy_authority_is_fetched_only_on_demand_and_matches_the_package() {
 /// refusal; the C accessors return its code, never the envelope as bytes.
 #[test]
 fn unpublished_proxy_authority_surfaces_the_signed_refusal() {
-    let package = crate::entity_crud::tests::package("proxyunpublished");
+    let package = crate::test_support::package("proxyunpublished");
     let signer = type_bridge_orm::remote_signing::RemoteReplySigningKey::from_secret_bytes([9; 32]);
     let mut capabilities = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
     capabilities.insert(
@@ -461,7 +462,8 @@ fn unpublished_proxy_authority_surfaces_the_signed_refusal() {
     );
     let advertisement = advertisement.encode().unwrap();
     let (endpoint, _, _) = serve_bodies(refusal.clone(), refusal);
-    let mut options = crate::query::tests::proxy_options(Box::leak(endpoint.into_boxed_str()));
+    let mut options =
+        crate::test_support::query::proxy_options(Box::leak(endpoint.into_boxed_str()));
     options.pinned_advertisement = TypeBridgeByteView {
         data: advertisement.as_ptr(),
         length: advertisement.len(),

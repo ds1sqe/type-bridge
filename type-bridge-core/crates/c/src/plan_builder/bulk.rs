@@ -388,8 +388,7 @@ pub unsafe extern "C" fn type_bridge_plan_builder_model_host_rows(
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/purchase_package.rs"]
-pub(crate) mod purchase_package;
+use crate::test_support::purchase_package;
 
 #[cfg(test)]
 mod tests {

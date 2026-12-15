@@ -710,7 +710,7 @@ pub unsafe extern "C" fn type_bridge_migration_transaction_execute_query(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity_crud::tests::{byte_view, package};
+    use crate::test_support::{byte_view, package};
     use std::sync::{Arc, Mutex};
     use type_bridge_orm::OrmError;
     use type_bridge_orm::session::backend::{

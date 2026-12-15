@@ -2875,9 +2875,9 @@ entities:
     #[test]
     fn derived_databases_only_tighten_their_parents_limits() {
         let ceiling = QueryExecutionResourceLimits::tightened(9_000, 11, 101, 13, 17, 19, 23, 2);
-        let fixture = crate::entity_crud::tests::fixture_with_answer_ceiling(
+        let fixture = crate::test_support::fixture_with_answer_ceiling(
             vec![],
-            crate::entity_crud::tests::COMMIT_SUCCESS,
+            crate::test_support::COMMIT_SUCCESS,
             Some(ceiling),
         );
         let derive = |parent: *const TypeBridgeDatabase, limits| {

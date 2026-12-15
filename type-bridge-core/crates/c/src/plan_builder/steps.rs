@@ -1829,11 +1829,11 @@ pub unsafe extern "C" fn type_bridge_staged_step_free(staged: *mut *mut TypeBrid
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::entity_crud::tests::{COMMIT_SUCCESS, fixture, package};
     use crate::execution_diagnostic::{
         TypeBridgeExecutionDiagnosticViewV1, type_bridge_execution_diagnostics_close,
         type_bridge_execution_diagnostics_get_v1,
     };
+    use crate::test_support::{COMMIT_SUCCESS, fixture, package};
     use std::mem::MaybeUninit;
 
     #[test]
@@ -2078,11 +2078,11 @@ plays:
             (0, true),
         ] {
             // No employment matches; the fetches answer nothing.
-            let none = || crate::entity_crud::tests::documents(vec![]);
-            let fixture = crate::entity_crud::tests::fixture_from_source(
+            let none = || crate::test_support::documents(vec![]);
+            let fixture = crate::test_support::fixture_from_source(
                 EMPLOYMENT,
                 vec![
-                    crate::entity_crud::tests::Response::Result(
+                    crate::test_support::Response::Result(
                         type_bridge_orm::session::backend::QueryResult::Rows(vec![]),
                     ),
                     none(),
@@ -2238,7 +2238,7 @@ plays:
             type_bridge_plan_double_64_gt, type_bridge_plan_double_64_literal,
             type_bridge_plan_double_64_step_field, type_bridge_plan_double_64_step_value,
         };
-        let package = crate::entity_crud::tests::package_from_source(
+        let package = crate::test_support::package_from_source(
             "hostvalue",
             "format: typebridge.schema/v2
 attributes:
@@ -2346,7 +2346,7 @@ entities:
         assert_eq!(explained(&mut b, step), named("level"), "comparison");
 
         for (attribute, open) in [("level", f64::NAN.to_bits()), ("flag", 2)] {
-            let token = crate::entity_crud::tests::model_token(
+            let token = crate::test_support::model_token(
                 &package,
                 type_bridge_contract::id::TypeId::new(
                     type_bridge_contract::id::TypeKind::Attribute,
@@ -2469,7 +2469,7 @@ entities:
     /// refusal.
     #[test]
     fn staged_rows_after_a_rollback_or_a_failed_commit_say_what_happened() {
-        use crate::entity_crud::tests::Response;
+        use crate::test_support::Response;
         let fixture = fixture(vec![Response::Error], COMMIT_SUCCESS);
         let (mut builder, rows) = people(&fixture.package);
         let mut stage = |tx| {

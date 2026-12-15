@@ -1217,16 +1217,16 @@ mod tests {
 
     use super::*;
     use crate::TypeBridgeByteView;
-    use crate::entity_crud::tests::{
-        COMMIT_CONFLICT, COMMIT_CONFLICT_MESSAGE, COMMIT_PANIC, COMMIT_SUCCESS, COMMIT_UNKNOWN,
-        Fixture, Response, close_diagnostics, diagnostic, fixture,
-    };
     use crate::execution_diagnostic::{
         empty_detail_view, empty_diagnostic_view, execution_diagnostics_handle,
         type_bridge_execution_diagnostics_close, type_bridge_execution_diagnostics_detail_get_v1,
         type_bridge_execution_diagnostics_get_v1,
     };
     use crate::runtime::type_bridge_database_close;
+    use crate::test_support::{
+        COMMIT_CONFLICT, COMMIT_CONFLICT_MESSAGE, COMMIT_PANIC, COMMIT_SUCCESS, COMMIT_UNKNOWN,
+        Fixture, Response, close_diagnostics, diagnostic, fixture,
+    };
 
     const SCHEMA: &[u8] = include_bytes!("../../../../tests/contracts/plan/schema.json");
     const PURCHASE: &[u8] = include_bytes!("../../../../tests/contracts/plan/purchase.json");

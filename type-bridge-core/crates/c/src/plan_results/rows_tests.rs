@@ -3,10 +3,10 @@ use crate::abi::{
     ABI_MAJOR, ABI_MINOR, TypeBridgeByteView, TypeBridgeSchemaPackage,
     TypeBridgeSchemaPackageDescriptorV1,
 };
-use crate::entity_crud::tests::{COMMIT_SUCCESS, Response, fixture, model_token};
-use crate::plan_builder::bulk::purchase_package;
 use crate::plan_builder::{columns::*, context::*, idioms::*, terminals::TypeBridgeHeldPlan, *};
 use crate::staged::*;
+use crate::test_support::purchase_package;
+use crate::test_support::{COMMIT_SUCCESS, Response, fixture, model_token};
 use type_bridge_contract::id::{AttributeId, TypeKind};
 use type_bridge_contract::query_plan::{PlanBuilder, QueryPlan};
 use type_bridge_orm::session::backend::QueryResult;
@@ -104,7 +104,7 @@ fn error(
     code: &str,
 ) {
     assert_ne!(status, TypeBridgeStatus::Ok);
-    assert_eq!(crate::entity_crud::tests::diagnostic(*diagnostics).1, code);
+    assert_eq!(crate::test_support::diagnostic(*diagnostics).1, code);
     // SAFETY: this helper owns the diagnostic returned by the failed read.
     unsafe { crate::execution_diagnostic::type_bridge_execution_diagnostics_close(diagnostics) };
 }
@@ -290,7 +290,7 @@ fn model_scalar_rows_share_core_bytes_ordinals_and_owner_with_checked_getters() 
                 if diagnostics.is_null() {
                     String::new()
                 } else {
-                    crate::entity_crud::tests::diagnostic(diagnostics).1
+                    crate::test_support::diagnostic(diagnostics).1
                 }
             );
             type_bridge_staged_transaction_close(&mut transaction);
@@ -527,7 +527,7 @@ fn all_scalar_getters(package: Arc<SchemaPackageState>) {
             type_bridge_rows_result_string(&result, 0, absent_column, &mut text, &mut diagnostics);
         assert!(text.is_null());
         assert_eq!(
-            crate::entity_crud::tests::diagnostic(diagnostics).2,
+            crate::test_support::diagnostic(diagnostics).2,
             "The selected cell is absent"
         );
         error(status, &mut diagnostics, "plan_cell_kind_mismatch");
@@ -727,7 +727,7 @@ fn repeated_model_rows_use_proof_ordinals_after_materialization() {
             type_bridge_staged_transaction_commit(tx, &mut diagnostics),
             TypeBridgeStatus::Ok,
             "{:?}",
-            crate::entity_crud::tests::diagnostic(diagnostics)
+            crate::test_support::diagnostic(diagnostics)
         );
         let (mut rows, mut models) = (ptr::null_mut(), ptr::null_mut());
         assert_eq!(

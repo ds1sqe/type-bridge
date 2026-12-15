@@ -423,7 +423,7 @@ mod tests {
         use crate::execution_diagnostic::{
             type_bridge_execution_diagnostics_close, type_bridge_execution_diagnostics_get_v1,
         };
-        let package = crate::entity_crud::tests::package("inspect_bulk");
+        let package = crate::test_support::package("inspect_bulk");
         for count in [0, 10_000] {
             let mut recording = TypeBridgePlanBuilder::new();
             recording.package = Some(Arc::clone(package.state()));
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn held_terminals_compile_once_in_any_order_and_keep_the_source_alive() {
-        let package = crate::entity_crud::tests::package("held");
+        let package = crate::test_support::package("held");
         let mut recording = TypeBridgePlanBuilder::new();
         recording.package = Some(Arc::clone(package.state()));
         let model = recording.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".into()));
@@ -569,8 +569,8 @@ mod tests {
     }
     #[test]
     fn typed_stage_reuses_original_source_and_pending_outlives_recording() {
-        use crate::entity_crud::tests::{COMMIT_SUCCESS, Response, fixture};
         use crate::staged::*;
+        use crate::test_support::{COMMIT_SUCCESS, Response, fixture};
         use type_bridge_orm::session::backend::QueryResult;
         let response = || Response::Result(QueryResult::Rows(vec![serde_json::json!({"row": 0})]));
         let fixture = fixture(vec![response(), response(), response()], COMMIT_SUCCESS);

@@ -149,7 +149,7 @@ plays:
 
 #[test]
 fn c_and_cpp_read_every_scalar_polymorphic_nested_and_empty_role_view() {
-    let package = crate::entity_crud::tests::package_from_source("cv", SOURCE);
+    let package = crate::test_support::package_from_source("cv", SOURCE);
     let state = package.state();
     let layouts = CViewLayouts::for_projection(&state._projection).unwrap();
     let sample = TypeId::new(TypeKind::Entity, "sample").unwrap();

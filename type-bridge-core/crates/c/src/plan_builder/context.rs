@@ -410,7 +410,7 @@ mod layout_tests {
     )))]
     #[test]
     fn view_layouts_are_refused_off_the_native_view_target() {
-        let package = crate::entity_crud::tests::package("view_digest");
+        let package = crate::test_support::package("view_digest");
         let digest = type_bridge_contract::projection::c_view::CViewLayouts::for_projection(
             &package.state()._projection,
         )
@@ -434,7 +434,7 @@ mod layout_tests {
                 TypeBridgeStatus::Unsupported
             );
             assert!(builder.is_null());
-            let (_, code, _) = crate::entity_crud::tests::diagnostic(diagnostics);
+            let (_, code, _) = crate::test_support::diagnostic(diagnostics);
             assert_eq!(code, "c_plan_view_abi_unsupported");
             crate::execution_diagnostic::type_bridge_execution_diagnostics_close(&mut diagnostics);
         }
@@ -448,7 +448,7 @@ mod layout_tests {
     ))]
     #[test]
     fn layout_digest_mismatch_opens_nothing_and_returns_a_typed_diagnostic() {
-        let package = crate::entity_crud::tests::package("view_digest");
+        let package = crate::test_support::package("view_digest");
         let mut digest = type_bridge_contract::projection::c_view::CViewLayouts::for_projection(
             &package.state()._projection,
         )
@@ -473,7 +473,7 @@ mod layout_tests {
                 TypeBridgeStatus::Ok
             );
             assert!(builder.is_null());
-            let (_, code, _) = crate::entity_crud::tests::diagnostic(diagnostics);
+            let (_, code, _) = crate::test_support::diagnostic(diagnostics);
             assert_eq!(code, "c_plan_view_layout_mismatch");
             crate::execution_diagnostic::type_bridge_execution_diagnostics_close(&mut diagnostics);
             digest[0] ^= 1;
@@ -500,14 +500,14 @@ mod layout_tests {
         use crate::plan_builder::idioms::*;
         use crate::plan_builder::selections::Selection;
         use type_bridge_contract::query_plan::QueryPlan;
-        let package = crate::entity_crud::tests::package_from_source(
+        let package = crate::test_support::package_from_source(
             "inherited",
             "format: typebridge.schema/v2\nattributes:\n  doc-id: { value: string }\n  status: { value: string }\nentities:\n  document:\n    abstract: true\n    owns:\n      doc-id: { key: true }\n      status: { card: 1 }\n  report:\n    sub: document\n",
         );
         let report = TypeId::new(TypeKind::Entity, "report").unwrap();
         let document = TypeId::new(TypeKind::Entity, "document").unwrap();
-        let token = crate::entity_crud::tests::model_token(&package, report);
-        let bytes = crate::entity_crud::tests::byte_view;
+        let token = crate::test_support::model_token(&package, report);
+        let bytes = crate::test_support::byte_view;
         for operation in ["insert", "update", "filter"] {
             let mut builder = TypeBridgePlanBuilder::new();
             builder.package = Some(Arc::clone(package.state()));

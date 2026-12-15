@@ -48,6 +48,8 @@ mod sdk_profile_matrix;
 mod staged;
 mod staged_answers;
 mod staged_terminals;
+#[cfg(test)]
+mod test_support;
 mod thing_crud;
 
 pub use abi::{

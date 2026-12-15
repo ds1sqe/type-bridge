@@ -1530,9 +1530,9 @@ mod frozen_tests {
     };
     #[test]
     fn frozen_mutations_preserve_the_cached_raw_source_and_diagnostic_snapshot() {
-        let package = crate::entity_crud::tests::package("frozen");
-        let matching = crate::entity_crud::tests::package("frozen");
-        let foreign = crate::entity_crud::tests::package("foreign_frozen");
+        let package = crate::test_support::package("frozen");
+        let matching = crate::test_support::package("frozen");
+        let foreign = crate::test_support::package("foreign_frozen");
         let mut builder = TypeBridgePlanBuilder::new();
         builder.package = Some(Arc::clone(package.state()));
         let model = builder.register_type(TYPE_BRIDGE_PLAN_THING_ENTITY, Some("person".into()));

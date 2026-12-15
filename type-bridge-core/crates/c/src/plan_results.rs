@@ -559,9 +559,9 @@ pub unsafe extern "C" fn type_bridge_plan_result_view(
 ))]
 mod tests {
     use super::*;
-    use crate::entity_crud::tests::{COMMIT_SUCCESS, documents, fixture, person_document};
     use crate::plan_builder::{context::*, selections::*, *};
     use crate::staged::*;
+    use crate::test_support::{COMMIT_SUCCESS, documents, fixture, person_document};
     use std::ffi::{CStr, c_char};
 
     #[test]

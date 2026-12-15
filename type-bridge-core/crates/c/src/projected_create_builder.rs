@@ -674,12 +674,12 @@ mod tests {
     use super::*;
     use crate::abi::TypeBridgeByteView;
     use crate::allocation::inject_failure;
-    use crate::entity_crud::tests::{model_token, package};
     use crate::execution_diagnostic::{
         TypeBridgeExecutionDiagnosticViewV1, type_bridge_execution_diagnostics_close,
         type_bridge_execution_diagnostics_get_v1,
     };
     use crate::projected_value::type_bridge_projected_value_text;
+    use crate::test_support::{model_token, package};
 
     fn field_token(
         package: &TypeBridgeSchemaPackage,
