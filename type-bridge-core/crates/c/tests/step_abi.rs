@@ -305,6 +305,7 @@ impl Drop for B<'_> {
 
 /// The shared library the compiled consumers link, when the run asks for
 /// them (`TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1`).
+#[cfg(unix)]
 fn native_library() -> Option<PathBuf> {
     match std::env::var("TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER").as_deref() {
         Ok("1") => {}
@@ -1329,12 +1330,14 @@ relation purchase, relates buyer, relates item, owns order-id;",
 }
 
 /// The `shop` writes suite's schema, with keys, for the generated step layer.
+#[cfg(unix)]
 const SHOP_SOURCE: &str = include_str!(
     "../../../../tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml"
 );
 
 /// A fresh `shop` database holding item I1 (stock 2, price 40) and account
 /// A1 (balance 100) and A2 (no orders).
+#[cfg(unix)]
 async fn live_shop_database(
     address: &str,
     http_port: u32,
@@ -1358,6 +1361,7 @@ relation order-line, relates buyer, relates item, owns order-id @card(0..1), own
     .await
 }
 
+#[cfg(unix)]
 const FAMILY_SCHEMA: &str = "define
 attribute code, value string; attribute tag, value string; attribute score, value integer;
 attribute title, value string; attribute weight, value double; attribute active, value boolean;
@@ -1374,6 +1378,7 @@ entity timed sub asset, owns zone @key;
 entity ticket sub asset, owns zone @key, owns code @key, owns title @card(0..1);
 relation team, relates member @card(0..6), owns code @key;
 relation visit, relates host @card(1), relates guest @card(0..1);";
+#[cfg(unix)]
 const FAMILY_DATA: &str = r#"insert
 $p isa person, has code "P";
 $s isa staff, has code "S", has tag "second";

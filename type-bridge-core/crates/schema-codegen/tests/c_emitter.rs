@@ -20,9 +20,7 @@ use type_bridge_schema::{
     SchemaDocumentSet, VerifiedSchemaAuthority, encode_schema_authority, normalize_documents,
     project, resolve,
 };
-use type_bridge_schema_codegen::CEmitter;
-#[cfg(unix)]
-use type_bridge_schema_codegen::GeneratedPackage;
+use type_bridge_schema_codegen::{CEmitter, GeneratedPackage};
 
 mod support;
 use support::{
@@ -3916,6 +3914,7 @@ fn header_text(package: &GeneratedPackage, prefix: &str) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
 const STEP_SHOP_SOURCE: &str = include_str!(
     "../../../../tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml"
 );
