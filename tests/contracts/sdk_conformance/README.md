@@ -43,7 +43,7 @@ queries, models, administration and serialization for the same binding.
 
 ## TypeDB profiles
 
-Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.16.0-rc0; the
+Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.16.0-rc1; the
 catalogs use it as their default identity. The matrix keeps its shape so a
 later TypeDB line can add a profile. Producers select
 `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the runner's

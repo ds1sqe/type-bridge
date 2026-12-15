@@ -10,7 +10,7 @@ separate per-binding witnesses. It compares the four witnesses with each
 other and with these committed bytes. Answer observations must still equal
 both `journey.json` and the frozen oracle answers.
 
-Each profile has its own directory. TypeDB 3.16.0-rc0 uses
+Each profile has its own directory. TypeDB 3.16.0-rc1 uses
 `typedb-3.13.6/v1`. The shared server/profile selector requires exactly that
 measured pair.
 

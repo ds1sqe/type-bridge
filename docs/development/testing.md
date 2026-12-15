@@ -116,7 +116,7 @@ or release artifact.
 ```
 
 The live tier creates and removes its own isolated TypeDB 3.16 (today
-`3.16.0-rc0`) and runs under the semantic profile `typedb-3.13.6/v1`; see
+`3.16.0-rc1`) and runs under the semantic profile `typedb-3.13.6/v1`; see
 [TypeDB integration](typedb.md#server-and-driver-compatibility) for the
 supported window. The offline tiers run once.
 `--no-integration` runs offline Rust, Python, Node, and C SDK and runtime

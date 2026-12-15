@@ -51,7 +51,7 @@ import { Person } from "./generated/index.js";
 
 const db = Database.connect("127.0.0.1:1729", "example", {
   httpPort: 8000,
-  serverVersion: "3.16.0-rc0",
+  serverVersion: "3.16.0-rc1",
 });
 await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
 const adults = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]

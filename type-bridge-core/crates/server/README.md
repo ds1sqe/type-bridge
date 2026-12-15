@@ -104,7 +104,7 @@ database = "my_database"
 username = "admin"
 password = "password"
 http_port = 8000              # default; used for connect-time version probing
-server_version = "3.16.0-rc0" # optional exact version for gRPC-only TypeDB
+server_version = "3.16.0-rc1" # optional exact version for gRPC-only TypeDB
 tls = true
 tls-root-ca = "certs/root.pem" # optional; omit for native trust roots
 

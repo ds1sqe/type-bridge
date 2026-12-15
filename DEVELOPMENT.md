@@ -137,7 +137,7 @@ checkout:
 
 ```bash
 uv run python scripts/ci/run_sdk_conformance.py models \
-  --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.16.0-rc0 \
+  --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.16.0-rc1 \
   --address localhost:1729 --http-port 8000 \
   --record-plan-candidates --output "$HOME/.cache/typebridge-model-plan-candidates"
 ```

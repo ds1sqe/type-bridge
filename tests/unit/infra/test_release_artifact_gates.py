@@ -1080,7 +1080,7 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert needs_line(acceptance) == (
         "    needs: [build-core-wheels, build-python, pack-node-package, build-staged-smoke-server]"
     )
-    assert "image: typedb/typedb:3.16.0-rc0@sha256:" in acceptance
+    assert "image: typedb/typedb:3.16.0-rc1@sha256:" in acceptance
     assert 'python-version: "3.13.5"' in acceptance
     assert "- 1729:1729" in acceptance
     assert "- 8000:8000" in acceptance

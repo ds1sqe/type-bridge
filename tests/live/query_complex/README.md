@@ -38,7 +38,7 @@ TMPDIR="$HOME/.cache/type-bridge-complex/tmp" \
 CARGO_TARGET_DIR="$PWD/target" \
 CARGO_BUILD_JOBS=24 RUSTUP_TOOLCHAIN=1.94.1 \
 uv run --no-sync python tests/live/query_complex/run.py \
-  --server '3.16.0-rc0,127.0.0.1:1730,8001' \
+  --server '3.16.0-rc1,127.0.0.1:1730,8001' \
   --database-prefix type_bridge_complex_ \
   --size 16 --output tmp/complex-query
 ```

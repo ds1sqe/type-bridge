@@ -6,7 +6,7 @@ hide:
 # Performance
 
 The `Perf` workflow records benchmark history after successful `master` CI
-runs. The live SDK pipelines use TypeDB `3.16.0-rc0`. Each chart plots one
+runs. The live SDK pipelines use TypeDB `3.16.0-rc1`. Each chart plots one
 metric over the recorded commits. Dashed lines mark the first commit of
 each package version. On GitHub-hosted runners, instruction counts are
 more stable than wall times.

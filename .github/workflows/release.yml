@@ -1169,8 +1169,8 @@ jobs:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:76ad341f260fee644c145b818cc6c267856af93fb60345c0e879fc446ce052eb.
-        image: typedb/typedb:3.16.0-rc0@sha256:7e4235b8e2669351b8cef1689a1579d04a5c50f982b5445baec1e317080ec4ff
+        # sha256:778e70918a721622e15b6177692f917754dfa34b84a10451ef826e55d4206219.
+        image: typedb/typedb:3.16.0-rc1@sha256:ab8eafe9b57e8299832e4bc3b5e9c9f845dca090f70fa24f49ac79aa6c525bb8
         ports:
           - 1729:1729
           - 8000:8000
@@ -1402,8 +1402,8 @@ jobs:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:76ad341f260fee644c145b818cc6c267856af93fb60345c0e879fc446ce052eb.
-        image: typedb/typedb:3.16.0-rc0@sha256:7e4235b8e2669351b8cef1689a1579d04a5c50f982b5445baec1e317080ec4ff
+        # sha256:778e70918a721622e15b6177692f917754dfa34b84a10451ef826e55d4206219.
+        image: typedb/typedb:3.16.0-rc1@sha256:ab8eafe9b57e8299832e4bc3b5e9c9f845dca090f70fa24f49ac79aa6c525bb8
         ports:
           - 1729:1729
           - 8000:8000
@@ -1650,7 +1650,7 @@ jobs:
         env:
           # The service is the tested TypeDB server, on typedb-3.13.6/v1.
           TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
-          TYPEDB_VERSION: 3.16.0-rc0
+          TYPEDB_VERSION: 3.16.0-rc1
         run: >-
           node --test --test-concurrency=1
           "$TYPE_BRIDGE_GENERATED_NODE_STAGE/harness/tests/projection-integration/generated-package-live.test.js"

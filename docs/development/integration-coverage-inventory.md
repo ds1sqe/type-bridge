@@ -77,9 +77,9 @@ schema-authoring examples and are not imported by generated packages.
 
 ## Provider and TLS Coverage
 
-Live conformance runs on TypeDB `3.16.0-rc0`, the first supported
-release of the 3.16 line. Dedicated
-TLS lanes run generated Python, Node, and Rust applications with a verified
+Live conformance runs on TypeDB `3.16.0-rc1`. Support for the 3.16 line
+starts at `3.16.0-rc0`. Dedicated TLS lanes run generated Python, Node,
+and Rust applications with a verified
 custom root, alongside the server TLS transport probes.
 
 Connection tests verify that the runtime refuses older, unsupported servers.

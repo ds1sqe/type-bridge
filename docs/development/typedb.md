@@ -3,7 +3,7 @@
 ## Server and driver compatibility
 
 TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
-Use `typedb/typedb:3.16.0-rc0` for the tested server. TypeBridge embeds
+Use `typedb/typedb:3.16.0-rc1` for the tested server. TypeBridge embeds
 one driver, `typedb-driver` 3.16.0-rc0, which speaks protocol 8.3 (band 10).
 
 The connection checks the server version before opening an application
@@ -20,7 +20,7 @@ share this check. To move an existing database, follow the
 | Dimension | Supported value |
 | --- | --- |
 | Supported TypeDB window | 3.16 (from `3.16.0-rc0`) |
-| Tested server | `3.16.0-rc0` |
+| Tested server | `3.16.0-rc1` |
 | Admitted, untested | newer than 3.16, with a warning |
 | Refused at connect | below 3.16.0-rc0 |
 | Semantic profile | `typedb-3.13.6/v1` (identifier, not a server requirement) |
@@ -30,7 +30,7 @@ share this check. To move an existing database, follow the
 | Public Rust SDK | Rust 1.88+ |
 
 CI, the local harness and the live SDK performance pipelines use TypeDB
-`3.16.0-rc0`. The separate [released-version comparison](performance.md#released-versions)
+`3.16.0-rc1`. The separate [released-version comparison](performance.md#released-versions)
 still configures TypeDB 3.14.0, which head refuses at connect. Released
 2.3.x packages cannot parse `3.16.0-rc0`, so the comparison has no common
 server and is skipped until the final performance pass.
@@ -112,7 +112,7 @@ import { Database } from "@type-bridge/node";
 
 const pinned = Database.connect("localhost:1729", "application", {
   httpPort: 9000,
-  serverVersion: "3.16.0-rc0",
+  serverVersion: "3.16.0-rc1",
 });
 ```
 

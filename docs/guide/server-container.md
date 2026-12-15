@@ -14,7 +14,7 @@ V1 and V2 route answers HTTP 404 with
 
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
-Supply TypeDB separately, for example with `typedb/typedb:3.16.0-rc0`.
+Supply TypeDB separately, for example with `typedb/typedb:3.16.0-rc1`.
 The generated Rust SDK ships as source code.
 
 ## Pull by immutable digest

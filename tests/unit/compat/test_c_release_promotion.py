@@ -65,20 +65,20 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     assert frozen == selected
     # V1/V2 server probes are replaced by the staged binary and raw gates.
     assert (
-        selected["ci_jobs"]["Rust integration (typedb/typedb:3.16.0-rc0)"][
+        selected["ci_jobs"]["Rust integration (typedb/typedb:3.16.0-rc1)"][
             "Run production staged server live smoke"
         ]
         == "success"
     )
     assert len(selected["ci_jobs"]) == 52
     assert (
-        selected["ci_jobs"]["Four-SDK walkthrough (TypeDB 3.16.0-rc0)"][
+        selected["ci_jobs"]["Four-SDK walkthrough (TypeDB 3.16.0-rc1)"][
             "Compare all SDKs, page blocks and captured statements"
         ]
         == "success"
     )
     # One server: every staged-live step runs on it.
-    staged = selected["ci_jobs"]["Staged plans live (typedb/typedb:3.16.0-rc0)"]
+    staged = selected["ci_jobs"]["Staged plans live (typedb/typedb:3.16.0-rc1)"]
     assert set(staged.values()) == {"success"}
     for step in (
         "Run raw TypeQL HTTP parity and host policy",
@@ -112,14 +112,14 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         == "skipped"
     )
     assert (
-        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.16.0-rc0)"][
+        selected["ci_jobs"]["Python Integration (schema, typedb/typedb:3.16.0-rc1)"][
             "Upload Python queries report"
         ]
         == "success"
     )
     assert not any("3.11.5" in job for job in selected["ci_jobs"])
     assert not any("3.12." in job for job in selected["ci_jobs"])
-    assert selected["typedb"] == "3.16.0-rc0"
+    assert selected["typedb"] == "3.16.0-rc1"
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])

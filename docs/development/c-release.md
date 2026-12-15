@@ -20,10 +20,10 @@ separate archives. Application owners generate and distribute their own
 schema packages. Static libraries, macOS, Windows and other architectures
 are outside this release's selected C distribution matrix.
 
-Release acceptance runs on TypeDB `3.16.0-rc0`. TypeBridge 3.0 supports
-only the 3.16 line from this release candidate and refuses older servers
-at connect. The canonical schema and query semantic profile is `typedb-3.13.6/v1`; that
-profile identifier is not a server requirement.
+Release acceptance runs on TypeDB `3.16.0-rc1`. TypeBridge 3.0 supports
+only the 3.16 line starting with `3.16.0-rc0` and refuses older servers
+at connect. The canonical schema and query semantic profile
+`typedb-3.13.6/v1` is independent of the server version.
 
 ## Source and artifact acceptance
 

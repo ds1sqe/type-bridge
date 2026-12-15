@@ -462,9 +462,9 @@ jobs:
       fail-fast: false
       matrix:
         typedb-server:
-          - "typedb/typedb:3.16.0-rc0"
+          - "typedb/typedb:3.16.0-rc1"
         include:
-          - typedb-server: "typedb/typedb:3.16.0-rc0"
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
             semantic-profile: "typedb-3.13.6/v1"
 
     services:
@@ -573,7 +573,7 @@ jobs:
       - name: Run negated given role IID regression
         env:
           TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
-          TYPE_BRIDGE_TRANSACTION_LIVE_VERSION: "3.16.0-rc0"
+          TYPE_BRIDGE_TRANSACTION_LIVE_VERSION: "3.16.0-rc1"
           TYPEDB_HTTP_PORT: "8000"
         run: >-
           cargo test --manifest-path type-bridge-core/Cargo.toml --locked
@@ -882,7 +882,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        typedb: ["3.16.0-rc0"]
+        typedb: ["3.16.0-rc1"]
     services:
       typedb:
         image: typedb/typedb:${{ matrix.typedb }}
@@ -1000,7 +1000,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        typedb: ["3.16.0-rc0"]
+        typedb: ["3.16.0-rc1"]
 
     services:
       typedb:
@@ -1503,12 +1503,12 @@ jobs:
           npm run smoke:packed-package -- --artifact-directory tmp/packed-node
 
   projected-live:
-    name: Exact-TypeDB-3.16.0-rc0 Projected live parity
+    name: Exact-TypeDB-3.16.0-rc1 Projected live parity
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.16.0-rc0
+        image: typedb/typedb:3.16.0-rc1
         ports:
           - 1729:1729
           - 8000:8000
@@ -1569,7 +1569,7 @@ jobs:
               http://localhost:8000/v1/version 2>/dev/null || true)"
             if nc -z localhost 1729 2>/dev/null \
               && python3 -c \
-                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc0" else 1)' \
+                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc1" else 1)' \
                 "$version"; then
               exit 0
             fi
@@ -1657,10 +1657,10 @@ jobs:
           [queries, schema, session]
         # Exercise the retained provider on the tested server.
         typedb-server:
-          - "typedb/typedb:3.16.0-rc0"
+          - "typedb/typedb:3.16.0-rc1"
         include:
           # The band-10 installed driver a user of this server has.
-          - typedb-server: "typedb/typedb:3.16.0-rc0"
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
             python-driver: "3.16.0rc0"
             semantic-profile: "typedb-3.13.6/v1"
 
@@ -1843,10 +1843,10 @@ jobs:
     strategy:
       matrix:
         typedb-server:
-          - "typedb/typedb:3.16.0-rc0"
+          - "typedb/typedb:3.16.0-rc1"
         include:
-          - typedb-server: "typedb/typedb:3.16.0-rc0"
-            typedb-version: "3.16.0-rc0"
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
+            typedb-version: "3.16.0-rc1"
             semantic-profile: "typedb-3.13.6/v1"
 
     services:
@@ -2019,7 +2019,7 @@ jobs:
       matrix:
         include:
           - cell: NEG-http-discovery
-            typedb-server: "typedb/typedb:3.16.0-rc0"
+            typedb-server: "typedb/typedb:3.16.0-rc1"
             python-driver: "3.16.0rc0"
             probe: connect
             http-port: 1
@@ -2031,7 +2031,7 @@ jobs:
             http-port: 8000
             expect: window
           - cell: NEG-driver-window
-            typedb-server: "typedb/typedb:3.16.0-rc0"
+            typedb-server: "typedb/typedb:3.16.0-rc1"
             python-driver: "3.10.0"
             probe: driver
             http-port: 8000
@@ -2110,8 +2110,8 @@ jobs:
       matrix:
         include:
           - lane: band10-upstream
-            typedb-server: "typedb/typedb:3.16.0-rc0"
-            server-version: "3.16.0-rc0"
+            typedb-server: "typedb/typedb:3.16.0-rc1"
+            server-version: "3.16.0-rc1"
             semantic-profile: "typedb-3.13.6/v1"
             driver-band: "10"
             driver-version: "3.16.0-rc0"
@@ -2792,7 +2792,7 @@ jobs:
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.16.0-rc0
+        image: typedb/typedb:3.16.0-rc1
         ports:
           - 1729:1729
           - 8000:8000
@@ -2858,7 +2858,7 @@ jobs:
               http://localhost:8000/v1/version 2>/dev/null || true)"
             if nc -z localhost 1729 2>/dev/null \
               && python3 -c \
-                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc0" else 1)' \
+                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc1" else 1)' \
                 "$version"; then
               exit 0
             fi
@@ -3154,7 +3154,7 @@ jobs:
 
       - name: Start isolated plaintext and TLS TypeDB fixture
         env:
-          TYPEDB_IMAGE: typedb/typedb:3.16.0-rc0
+          TYPEDB_IMAGE: typedb/typedb:3.16.0-rc1
           TYPEDB_PORT: "1729"
           TYPEDB_HTTP_PORT: "8000"
           TYPEDB_TLS_PORT: "1730"
@@ -3171,7 +3171,7 @@ jobs:
               --cacert tests/fixtures/tls/root-ca.pem \
               https://localhost:8001/v1/version || true)"
             if python3 -c \
-              'import json,sys; values=[json.loads(value) for value in sys.argv[1:]]; raise SystemExit(0 if all(value.get("version")=="3.16.0-rc0" for value in values) else 1)' \
+              'import json,sys; values=[json.loads(value) for value in sys.argv[1:]]; raise SystemExit(0 if all(value.get("version")=="3.16.0-rc1" for value in values) else 1)' \
               "$version" "$tls_version"; then
               exit 0
             fi

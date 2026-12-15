@@ -81,9 +81,9 @@ release notes; `3.0`, `3`, and `latest` alias that accepted manifest.
 Candidate workflow downloads are not public-registry evidence. The
 `accept-live-artifact-parity` job in `release.yml` supplies the Python/Node
 consumer tests on candidate bytes. The commands below reuse those tests with
-public PyPI/npm bytes on TypeDB `3.16.0-rc0`. TypeBridge 3.0 supports
-only the 3.16 line from this version and refuses older servers at connect.
-They require the tagged checkout, its documented developer tools, an
+public PyPI/npm bytes on TypeDB `3.16.0-rc1`. TypeBridge 3.0 supports
+only the 3.16 line starting with `3.16.0-rc0` and refuses older servers
+at connect. The commands require the tagged checkout, its documented developer tools, an
 already-running server, and assigned database names and proxy ports.
 
 Use a new disk-backed evidence directory outside the checkout. Set
@@ -133,7 +133,7 @@ export TYPEDB_DATABASE=release_300_python
 export TYPE_BRIDGE_NODE_INTG_DATABASE=release_300_node
 export TB_STAGED_PROXY_PORT_RANGE=41550-41599
 for entry in \
-  '3.16.0-rc0 43127 43129 typedb-3.13.6/v1'; do
+  '3.16.0-rc1 43127 43129 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
   export TYPEDB_VERSION="$version" TYPEDB_ADDRESS="127.0.0.1:$grpc" TYPEDB_HTTP_PORT="$http"
   export TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="$profile"
@@ -218,7 +218,7 @@ test "${#runtimes[@]}" -eq 1 && test "${#generated[@]}" -eq 1 && test "${#cli[@]
 python scripts/ci/c_artifact_journey.py provider-free \
   "${cli[0]}" "${runtimes[0]}" "${generated[0]}" > "$PUBLIC_CHECK_ROOT/c-provider-free.json"
 for entry in \
-  '3.16.0-rc0 43127 43129 typedb-3.13.6/v1'; do
+  '3.16.0-rc1 43127 43129 typedb-3.13.6/v1'; do
   read -r version grpc http profile <<< "$entry"
   TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="$profile" \
   TYPE_BRIDGE_EXPECTED_SERVER_VERSION="$version" \

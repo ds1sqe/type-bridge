@@ -65,7 +65,7 @@ subscriber at `INFO` sees them as ordinary spans.
 ## Live pipelines
 
 The `pipeline` job measures the Rust, Python, Node and C SDKs against the
-same image as CI, `typedb/typedb:3.16.0-rc0`, with data on tmpfs. The
+same image as CI, `typedb/typedb:3.16.0-rc1`, with data on tmpfs. The
 `binding` job measures [binding overhead](#binding-overhead) offline.
 Both build their drivers with
 `python -m perf.drivers.build --out DIR` (Linux), which builds each binding
@@ -139,14 +139,14 @@ the latest run's stages as one bar per pipeline.
 
 ```bash
 docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.16.0-rc0
+  -p 1729:1729 -p 8000:8000 typedb/typedb:3.16.0-rc1
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \
   -p type-bridge-perf --bin type-bridge-perf-pipelines
 TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password \
   type-bridge-core/target/release/type-bridge-perf-pipelines \
   --out tmp/perf/pipelines-report.json --work-dir tmp/perf/pipelines
 uv run python -m perf.harness.pipeline --report tmp/perf/pipelines-report.json \
-  --typedb 3.16.0-rc0 --out tmp/perf/pipeline.json
+  --typedb 3.16.0-rc1 --out tmp/perf/pipeline.json
 docker rm -f -v perf-typedb
 ```
 
@@ -299,7 +299,7 @@ managers' own paths. The comparison is of the API an application of each
 version calls, not of one internal code path.
 
 To run the Python release workload for head alone, use a running TypeDB
-`3.16.0-rc0` server on the default ports. The `--typedb` argument records
+`3.16.0-rc1` server on the default ports. The `--typedb` argument records
 the server version in the result. Set `TYPEDB_ADDRESS` and
 `TYPEDB_HTTP_PORT` to select a different endpoint.
 
@@ -307,7 +307,7 @@ the server version in the result. Set `TYPEDB_ADDRESS` and
 (cd type-bridge-core && uvx --from maturin==1.14.1 maturin build --release \
   -o ../tmp/perf/core-wheel)
 TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
-  --version head --typedb 3.16.0-rc0 \
+  --version head --typedb 3.16.0-rc1 \
   --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
   --out tmp/perf/release-python-head.json
 ```

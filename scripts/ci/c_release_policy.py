@@ -172,7 +172,7 @@ def selected_policy() -> dict[str, Any]:
         "target": TARGET,
         "runner": "ubuntu-24.04",
         "linkage": "shared",
-        "typedb": "3.16.0-rc0",
+        "typedb": "3.16.0-rc1",
         "semantic_profile": "typedb-3.13.6/v1",
         "workflow": WORKFLOW,
         "certificate_identity": IDENTITY,

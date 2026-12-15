@@ -552,7 +552,7 @@
       "Set up Python": "success",
       "Upload immutable non-publishing C artifact evidence": "success"
     },
-    "Exact-TypeDB-3.16.0-rc0 Projected live parity": {
+    "Exact-TypeDB-3.16.0-rc1 Projected live parity": {
       "Checkout code": "success",
       "Compare all four exact-live Projected reports": "success",
       "Install Python and Node dependencies": "success",
@@ -565,7 +565,7 @@
       "Show TypeDB logs after failure": "skipped",
       "Wait for exact TypeDB fixture": "success"
     },
-    "Four-SDK walkthrough (TypeDB 3.16.0-rc0)": {
+    "Four-SDK walkthrough (TypeDB 3.16.0-rc1)": {
       "Checkout code": "success",
       "Compare all SDKs, page blocks and captured statements": "success",
       "Fetch the locked Rust graph": "success",
@@ -578,7 +578,7 @@
       "Set up Node.js": "success",
       "Set up Python": "success",
       "Upload walkthrough transcripts": "success",
-      "Wait for TypeDB 3.16.0-rc0": "success"
+      "Wait for TypeDB 3.16.0-rc1": "success"
     },
     "Generated cross-language parity inventory": {
       "Audit generated successors and removed-source mapping": "success",
@@ -610,7 +610,7 @@
       "Unit tests": "success",
       "Verify native module built": "success"
     },
-    "Node integration (typedb/typedb:3.16.0-rc0)": {
+    "Node integration (typedb/typedb:3.16.0-rc1)": {
       "Build package": "success",
       "Checkout code": "success",
       "Emit Node direct-cancellation queries proof fragment": "success",
@@ -679,7 +679,7 @@
       "Run isolated generated-package compatibility": "success",
       "Set up Python": "success"
     },
-    "Python Integration (queries, typedb/typedb:3.16.0-rc0)": {
+    "Python Integration (queries, typedb/typedb:3.16.0-rc1)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "skipped",
       "Emit Python generated-remote queries proof fragment": "skipped",
@@ -696,7 +696,7 @@
       "Upload Python queries report": "skipped",
       "Wait for TypeDB server to be ready": "success"
     },
-    "Python Integration (schema, typedb/typedb:3.16.0-rc0)": {
+    "Python Integration (schema, typedb/typedb:3.16.0-rc1)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "success",
       "Emit Python generated-remote queries proof fragment": "success",
@@ -713,7 +713,7 @@
       "Upload Python queries report": "success",
       "Wait for TypeDB server to be ready": "success"
     },
-    "Python Integration (session, typedb/typedb:3.16.0-rc0)": {
+    "Python Integration (session, typedb/typedb:3.16.0-rc1)": {
       "Checkout code": "success",
       "Emit Python direct-cancellation queries proof fragment": "skipped",
       "Emit Python generated-remote queries proof fragment": "skipped",
@@ -852,7 +852,7 @@
       "Set up Python": "success",
       "Validate first-party public Cargo docs": "success"
     },
-    "Rust integration (typedb/typedb:3.16.0-rc0)": {
+    "Rust integration (typedb/typedb:3.16.0-rc1)": {
       "Checkout code": "success",
       "Emit C queries deterministic proof fragment": "success",
       "Emit Rust queries deterministic proof fragment": "success",
@@ -1084,7 +1084,7 @@
       "Download Rust queries report": "success",
       "Set up Python": "success"
     },
-    "Staged plans live (typedb/typedb:3.16.0-rc0)": {
+    "Staged plans live (typedb/typedb:3.16.0-rc1)": {
       "Apply and verify the unchanged documented initial constraints": "success",
       "Checkout code": "success",
       "Compare staged writes with the oracle": "success",
@@ -1113,7 +1113,7 @@
       "Upload SDK administration reports": "success",
       "Upload SDK serialization reports": "success",
       "Upload SDK writes reports": "success",
-      "Wait for TypeDB 3.16.0-rc0": "success"
+      "Wait for TypeDB 3.16.0-rc1": "success"
     },
     "Standalone CLI artifact (Linux x86_64 GNU)": {
       "Apply, verify, roll back, and reapply exact sdk history": "success",
@@ -1178,7 +1178,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "b91324c38929ab6822422c3ff482104b3203feeee08a07fb12017d8b84151132",
+  "ci_workflow_sha256": "94ce38d7ad1b356bba107b9b4019f59524cb14c27272edb3574d42268f31a638",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0.tar.gz",
   "format": "typebridge.c-release-policy/v1",
@@ -1196,7 +1196,7 @@
   "semantic_profile": "typedb-3.13.6/v1",
   "tag": "v3.0.0",
   "target": "x86_64-unknown-linux-gnu",
-  "typedb": "3.16.0-rc0",
+  "typedb": "3.16.0-rc1",
   "verification_artifact": "c-verified-release-3.0.0",
   "verification_receipt": "type-bridge-c-verification-3.0.0.json",
   "verification_steps": {

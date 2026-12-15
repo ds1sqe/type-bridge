@@ -181,7 +181,7 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
 def test_raw_parity_uses_exact_selection_on_the_tested_server() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["staged-live"]
-    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc0"]}
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc1"]}
     steps = {step["name"]: step for step in job["steps"]}
     step = steps["Run raw TypeQL HTTP parity and host policy"]
     assert "if" not in step
@@ -275,7 +275,7 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["staged-live"]
     # One leg: the tested server, on the typedb-3.13.6/v1 profile.
-    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc0"]}
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc1"]}
     assert job["services"]["typedb"]["image"] == "typedb/typedb:${{ matrix.typedb }}"
     assert job["services"]["typedb"]["options"] == "--tmpfs /var/lib/typedb/data:rw"
     assert job["env"] == {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"}
