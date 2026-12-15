@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh maintained consumer locks offline without silently changing registry pins."""
+"""Refresh consumer locks offline or fetch their pinned dependencies for offline tests."""
 
 from __future__ import annotations
 
@@ -179,17 +179,25 @@ def cargo(toolchain: str, arguments: list[str]) -> None:
         raise ValueError(completed.stderr.strip())
 
 
-def refresh(*, check: bool, updates: list[str], toolchain: str) -> int:
+def refresh(
+    *, check: bool, updates: list[str], toolchain: str, fetch: list[str] | None = None
+) -> int:
     allowed = {spec.split("@", 1)[0] for spec in updates}
     present: set[str] = set()
     results: list[tuple[Path, bytes, bytes]] = []
     with tempfile.TemporaryDirectory(prefix="typebridge-consumer-locks-") as temporary:
         for number, (relative, name, kind) in enumerate(FIXTURES):
+            if fetch and kind not in fetch:
+                continue
             path = ROOT / relative
             original = path.read_bytes()
             manifest = stage_manifest(Path(temporary) / str(number), name, kind)
             staged = manifest.with_name("Cargo.lock")
             staged.write_bytes(original)
+            if fetch:
+                cargo(toolchain, ["fetch", "--locked", "--manifest-path", str(manifest)])
+                print(f"fetched: {relative}")
+                continue
             metadata = ["metadata", "--offline", "--format-version=1", "--manifest-path"]
             try:
                 cargo(toolchain, [*metadata, str(manifest)])
@@ -264,10 +272,17 @@ def refresh(*, check: bool, updates: list[str], toolchain: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--fetch",
+        nargs="+",
+        choices=[kind for _, _, kind in FIXTURES],
+        help="download the selected locked consumer graphs without refreshing them",
+    )
+    mode.add_argument(
         "--check", action="store_true", help="refuse stale locks without writing them"
     )
-    parser.add_argument(
+    mode.add_argument(
         "--update",
         action="append",
         default=[],
@@ -280,14 +295,14 @@ def main() -> int:
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.toolchain):
         parser.error("--toolchain must be an exact numeric Rust version")
-    if args.check and args.update:
-        parser.error("--check cannot update registry packages")
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+(?:@[A-Za-z0-9.+_-]+)?", spec) for spec in args.update):
         parser.error("--update requires a Cargo package name, optionally followed by @VERSION")
     try:
-        return refresh(check=args.check, updates=args.update, toolchain=args.toolchain)
+        return refresh(
+            check=args.check, updates=args.update, toolchain=args.toolchain, fetch=args.fetch
+        )
     except (OSError, ValueError) as error:
-        print(f"consumer lock refresh refused: {error}", file=sys.stderr)
+        print(f"consumer lock operation failed: {error}", file=sys.stderr)
         return 2
 
 

@@ -107,3 +107,18 @@ def test_every_maintained_consumer_lock_is_covered() -> None:
         "type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.lock",
     }
     assert {entry[0] for entry in FIXTURES} == maintained
+
+
+def test_fetch_uses_only_selected_staged_locks(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched = []
+
+    def fetch(_toolchain: str, arguments: list[str]) -> None:
+        assert arguments[:-1] == ["fetch", "--locked", "--manifest-path"]
+        staged = Path(arguments[-1]).with_name("Cargo.lock")
+        fetched.append(staged.read_bytes())
+
+    monkeypatch.setattr(consumer_locks, "cargo", fetch)
+    assert (
+        consumer_locks.refresh(check=False, updates=[], toolchain="1.94.1", fetch=["offline"]) == 0
+    )
+    assert fetched == [(consumer_locks.ROOT / "tests/support/rust-offline/Cargo.lock").read_bytes()]

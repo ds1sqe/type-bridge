@@ -538,3 +538,16 @@ def test_writes_suite_is_listed_and_its_producers_exist() -> None:
         assert (ROOT / "examples/shop/scenarios" / binding / filename).is_file()
         directory = "ts" if binding == "node" else binding
         assert (ROOT / "examples/purchase" / directory / filename).is_file()
+
+
+def test_offline_rust_producers_prefetch_their_own_locks() -> None:
+    jobs = _jobs()
+    for job, graphs in {
+        "rust-codegen-tests": "offline live",
+        "projected-live": "live",
+        "projected-parity": "offline",
+        "staged-live": "offline live",
+        "test-integration": "offline",
+    }.items():
+        commands = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
+        assert f"refresh_rust_consumer_locks.py --fetch {graphs}" in commands, job
