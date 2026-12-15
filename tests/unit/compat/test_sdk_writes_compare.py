@@ -85,18 +85,18 @@ def test_the_program_contract_names_every_step_plan_and_answer() -> None:
     rolled_back = {step["name"]: step.get("rolled_back", []) for step in PROGRAM["steps"]}
     assert {step: plans for step, plans in rolled_back.items() if plans} == {"rollback": ["ghost"]}
     assert {"ghost", "kept"} <= set(EXPECTED["plans"])
-    assert EXPECTED["results"]["rollback"] == {"kept": ["matched", 1]}
+    assert EXPECTED["results"]["rollback"] == {"kept": ["count", 1]}
     assert EXPECTED["results"]["program"] == {
-        "purchase": ["matched", 1],
-        "touch": ["matched", 1],
-        "batch": ["matched", 50],
+        "purchase": ["count", 1],
+        "touch": ["count", 1],
+        "batch": ["count", 50],
     }
     # Put, update answering rows, insert with inserted players, delete.
     assert EXPECTED["results"]["journeys"] == {
-        "put_doctor": ["matched", 1],
+        "put_doctor": ["count", 1],
         "returns": ["rows", 1],
-        "refer": ["matched", 1],
-        "remove": ["matched", 1],
+        "refer": ["count", 1],
+        "remove": ["count", 1],
     }
     assert EXPECTED["results"]["after"] == {
         "doctors_on_call": ["count", 2],
@@ -158,7 +158,7 @@ def reject_one_changed_report(
     [
         (_flip_plan, "plan_bytes_mismatch"),
         (_set(("read_back", "proxy", "buyer"), "A1"), "read_back_mismatch"),
-        (_set(("results", "proxy", "program", "batch"), ["matched", 49]), "answer_mismatch"),
+        (_set(("results", "proxy", "program", "batch"), ["count", 49]), "answer_mismatch"),
         (_set(("results", "direct", "read", "on_call"), ["exists", 0]), "answer_mismatch"),
         (lambda item: item["results"].pop("proxy"), "invalid_object_fields"),
         (_set(("observed", "proxy_state", "orders"), 50), "state_mismatch"),
@@ -230,7 +230,7 @@ def test_reports_naming_no_single_program_are_refused(tmp_path: Path) -> None:
 
 def test_explanation_drift_is_refused(tmp_path: Path) -> None:
     reports = [report(binding, live=False) for binding in COMPARE.BINDINGS]
-    reports[0]["explanation"]["statements"][0] += " "
+    reports[0]["explanation"]["fingerprint"]["digest"] = "0" * 64
     with pytest.raises(COMPARE.ContractError, match="explanation"):
         COMPARE.compare_reports(write(tmp_path, reports), live=False)
 
