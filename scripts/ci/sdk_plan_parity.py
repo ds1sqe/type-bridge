@@ -1,9 +1,7 @@
-"""Compare actual SDK plan stacks with committed twins and retained V2 answers."""
+"""Compare native SDK plan traces with committed twins and check frozen answers."""
 
 from __future__ import annotations
 
-import hashlib
-import os
 import re
 from collections.abc import Callable
 from operator import itemgetter
@@ -21,96 +19,9 @@ from sdk_conformance_common import (
 ROOT = Path(__file__).resolve().parents[2]
 BINDINGS = ("python", "node", "rust", "c")
 FORMAT = "typebridge.sdk-plan-witness/v1"
-DEFAULT_ADMISSION_WINDOW_MILLISECONDS = 60_000
 IID = re.compile(r"0x(?:[0-9a-f]{2})+\Z")
 IID_SHAPED = re.compile(r"0[xX][0-9a-fA-F]+\Z")
 CALL = re.compile(r"[a-z][a-z0-9_.-]{0,159}\Z")
-
-
-class WitnessRecorder:
-    """Fixture-only recorder attached to the existing Python exchange."""
-
-    def __init__(
-        self,
-        destination: Path,
-        suite: str,
-        binding: str,
-        profile: str,
-        *,
-        advertisement: bytes = b"",
-        caller: dict[str, Any] | None = None,
-        session: dict[str, Any] | None = None,
-        proxy_defaults: dict[str, Any] | None = None,
-    ) -> None:
-        if destination.exists():
-            _fail("plan_witness_destination", "the witness destination must be new")
-        self.destination = destination
-        self.allowed_records = named_records(suite)
-        self.value: dict[str, Any] = {
-            "format": FORMAT,
-            "suite": suite,
-            "binding": binding,
-            "semantic_profile": profile,
-            "records": {},
-            "calls": {},
-        }
-        self.advertisement = advertisement
-        self.caller = caller or {}
-        self.session = session or {}
-        self.defaults = proxy_defaults or {}
-        self.active: str | None = None
-
-    @classmethod
-    def requested(
-        cls, suite: str, binding: str, profile: str, **options: Any
-    ) -> WitnessRecorder | None:
-        raw = os.environ.get("TYPE_BRIDGE_SDK_PLAN_WITNESS")
-        return None if raw is None else cls(Path(raw), suite, binding, profile, **options)
-
-    def record(self, name: str, iid: str) -> None:
-        if name not in self.allowed_records or not IID.fullmatch(iid):
-            _fail(
-                "plan_record_identity", "the fixture must record the IID of a named journey record"
-            )
-        history = self.value["records"].setdefault(name, [])
-        if iid not in history:
-            history.append(iid)
-
-    def mark(self, name: str) -> None:
-        if not CALL.fullmatch(name) or name in self.value["calls"]:
-            _fail("plan_witness_call", "fixture call labels must be unique canonical identifiers")
-        self.value["calls"][name] = {"source": "exchange", "requests": []}
-        self.active = name
-
-    def exchange(self, request: bytes) -> None:
-        if self.active is not None:
-            name = self.active
-            if self.value["calls"][name]["requests"]:
-                _fail("plan_extra_exchange", "a selected typed terminal sent an extra exchange")
-            self.value["calls"][name]["requests"].append(
-                {
-                    "request_hex": request.hex(),
-                    "advertisement_hex": self.advertisement.hex(),
-                    "caller": self.caller,
-                    "session": self.session,
-                    "proxy_defaults": self.defaults,
-                    "caller_deadline_ms": min(
-                        self.caller["timeout_milliseconds"], self.session["timeout_milliseconds"]
-                    ),
-                }
-            )
-
-    def stop(self) -> None:
-        self.active = None
-
-    def finish(self) -> None:
-        self.stop()
-        # Reuse the same validation before publishing a write-once witness.
-        witness_calls(
-            self.value, self.value["suite"], self.value["semantic_profile"], self.value["binding"]
-        )
-        with self.destination.open("xb") as output:
-            output.write(canonical_json_bytes(self.value))
 
 
 def _fail(code: str, message: str) -> Never:
@@ -257,192 +168,8 @@ def checked_hydration(dep: Any, index: int) -> dict[str, int]:
             and (type(dep["provider_bytes"]) is not int or not 0 <= dep["provider_bytes"] < 2**64)
         )
     ):
-        _fail("plan_exchange_shape", "hydration requires a bounded earlier row dependency")
+        _fail("plan_trace_frame", "hydration requires a bounded earlier row dependency")
     return dep
-
-
-def exchange_stack(request: bytes) -> list[dict[str, Any]]:
-    """Select ordered plan content; retain the full request separately as witness evidence."""
-    wire = _json_value(request, "staged exchange request")
-    required = {
-        "advertisement",
-        "expires_at_unix_ms",
-        "format",
-        "limits",
-        "nonce",
-        "plans",
-        "prepared_at_unix_ms",
-    }
-    if (
-        type(wire) is not dict
-        or not required <= set(wire) <= required | {"kind"}
-        or wire["format"] != "typebridge.query-remote-request/v3"
-        or type(wire["limits"]) is not dict
-        or type(wire["plans"]) is not list
-        or not wire["plans"]
-    ):
-        _fail("plan_exchange_shape", "plan witness requires an actual staged request")
-    plans = []
-    for entry in wire["plans"]:
-        if type(entry) is not dict or set(entry) not in (
-            {"plan_bytes", "rows"},
-            {"plan_bytes", "rows", "hydration"},
-        ):
-            _fail("plan_exchange_shape", "staged plan entry has the wrong shape")
-        encoded = entry["plan_bytes"]
-        if type(encoded) is not str:
-            _fail("plan_exchange_bytes", "canonical plan bytes must be lowercase hexadecimal")
-        try:
-            raw = bytes.fromhex(encoded)
-        except ValueError:
-            _fail("plan_exchange_bytes", "canonical plan bytes are not hexadecimal")
-        if raw.hex() != encoded:
-            _fail("plan_exchange_bytes", "canonical plan bytes must be lowercase hexadecimal")
-        plan = _json_value(raw, "canonical staged plan")
-        if canonical_json_bytes(plan).removesuffix(b"\n") != raw:
-            _fail("plan_exchange_bytes", "embedded plan bytes must be exactly canonical")
-        captured = {"plan": plan, "rows": entry["rows"]}
-        if "hydration" in entry:
-            captured["hydration"] = checked_hydration(entry["hydration"], len(plans))
-        plans.append(captured)
-    return plans
-
-
-def advertisement_digest(raw: bytes) -> str:
-    """Independently check the contract's domain-separated advertisement identity."""
-    value = _json_value(raw, "advertisement witness")
-    if canonical_json_bytes(value).removesuffix(b"\n") != raw:
-        _fail("plan_advertisement", "advertisement witness must retain the canonical bytes")
-    digest = hashlib.sha256(b"typebridge.fingerprint/v1\0")
-    for field in (
-        b"typebridge.query.remote-capabilities",
-        b"typebridge.query-remote-capabilities/v1",
-    ):
-        digest.update(len(field).to_bytes(8, "big"))
-        digest.update(field)
-    digest.update(b"\0")
-    digest.update(len(raw).to_bytes(8, "big"))
-    digest.update(raw)
-    return digest.hexdigest()
-
-
-def checked_exchange(evidence: Any) -> list[dict[str, Any]]:
-    """Check the excluded envelope against the run's actual advertisement and public policies."""
-    if type(evidence) is not dict or set(evidence) != {
-        "request_hex",
-        "advertisement_hex",
-        "caller",
-        "session",
-        "proxy_defaults",
-        "caller_deadline_ms",
-    }:
-        _fail(
-            "plan_envelope_shape", "exchange evidence must retain raw bytes and all policy inputs"
-        )
-    try:
-        request = bytes.fromhex(evidence["request_hex"])
-        advertisement = bytes.fromhex(evidence["advertisement_hex"])
-    except (ValueError, TypeError):
-        _fail("plan_envelope_shape", "raw exchange evidence must be hexadecimal")
-    plans = exchange_stack(request)
-    wire = _json_value(request, "request witness")
-    advertised = _json_value(advertisement, "advertisement witness")
-    if wire.get("kind") != "read" or wire["advertisement"] != advertisement_digest(advertisement):
-        _fail(
-            "plan_envelope_identity",
-            "request kind or advertisement identity differs from its owner",
-        )
-    capabilities = advertised.get("capabilities")
-    if any("hydration" in plan for plan in plans) and (
-        type(capabilities) is not list or "query.stage.hydration-v1" not in capabilities
-    ):
-        _fail("plan_envelope_capability", "the peer must advertise IID hydration")
-    dimensions = {
-        "timeout_milliseconds": "deadline_ms",
-        "items": "max_items",
-        "bytes": "max_bytes",
-        "graph_nodes": "max_graph_nodes",
-        "attribute_values": "max_attribute_values",
-        "collection_members": "max_collection_members",
-        "role_players": "max_role_players",
-        "statements": "max_read_statements",
-    }
-    defaults, caller, session = (evidence[name] for name in ("proxy_defaults", "caller", "session"))
-    if any(
-        type(policy) is not dict or set(policy) != set(dimensions)
-        for policy in (defaults, caller, session)
-    ):
-        _fail("plan_envelope_policy", "each public policy must retain every resource dimension")
-    advertised_limits = advertised.get("answer_limits", {})
-    if type(advertised_limits) is not dict or not set(advertised_limits) <= set(dimensions):
-        _fail("plan_envelope_policy", "advertised limits contain an unknown dimension")
-
-    def bound(policy: dict[str, Any], name: str) -> int:
-        value = policy[name]
-        if value is None and name == "statements":
-            return 4096 if any("hydration" in plan for plan in plans) else max(3, len(plans))
-        if type(value) is not int or value < 0:
-            _fail("plan_envelope_policy", "resource policies must contain unsigned integer bounds")
-        return value
-
-    advertised_policy = defaults | advertised_limits
-    limits = wire["limits"]
-    required_limits = set(dimensions.values()) | {"max_staged_plans", "max_write_statements"}
-    if not required_limits <= set(limits) <= required_limits | {"admission_window_milliseconds"}:
-        _fail("plan_envelope_budget", "request limits must retain exactly the known dimensions")
-    for name, field in dimensions.items():
-        expected = min(bound(policy, name) for policy in (caller, session, advertised_policy))
-        actual = limits.get(field)
-        if type(actual) is not int:
-            _fail("plan_envelope_budget", f"{field} is not an integer budget")
-        if name == "timeout_milliseconds":
-            deadline = evidence["caller_deadline_ms"]
-            if type(deadline) is not int or not 0 < actual <= min(expected, deadline):
-                _fail(
-                    "plan_envelope_deadline",
-                    "request deadline exceeds its caller or negotiated policy",
-                )
-        elif actual != expected:
-            _fail(
-                "plan_envelope_budget", f"{field} differs from min(caller, advertisement, session)"
-            )
-    if limits.get("max_staged_plans") != 64 or limits.get("max_write_statements") != 256:
-        _fail(
-            "plan_envelope_budget",
-            "request must retain the staged protocol's plan and write ceilings",
-        )
-    admission_window = limits.get(
-        "admission_window_milliseconds", DEFAULT_ADMISSION_WINDOW_MILLISECONDS
-    )
-    advertised_window = advertised.get(
-        "admission_window_milliseconds", DEFAULT_ADMISSION_WINDOW_MILLISECONDS
-    )
-    if (
-        type(admission_window) is not int
-        or type(advertised_window) is not int
-        or not 0 < admission_window <= advertised_window < 2**64
-    ):
-        _fail("plan_envelope_deadline", "request admission window exceeds its advertised ceiling")
-    if (
-        any(
-            type(wire[field]) is not int or not 0 <= wire[field] < 2**64
-            for field in ("prepared_at_unix_ms", "expires_at_unix_ms")
-        )
-        or wire["expires_at_unix_ms"] != wire["prepared_at_unix_ms"] + admission_window
-    ):
-        _fail(
-            "plan_envelope_deadline",
-            "request expiry must retain its exact preparation-time admission window",
-        )
-    for entry in plans:
-        if "hydration" in entry:
-            # The template and its source are plan content. Each fixture caller
-            # chooses its own byte policy, retained in the raw request evidence.
-            dependency = entry["hydration"]
-            if dependency.get("provider_bytes") != limits["max_bytes"]:
-                _fail("plan_envelope_budget", "hydration must carry the negotiated byte ceiling")
-            entry["hydration"] = {k: v for k, v in dependency.items() if k != "provider_bytes"}
-    return plans
 
 
 def witness_calls(
@@ -465,39 +192,19 @@ def witness_calls(
     calls: dict[str, Any] = {}
     for name, call in value["calls"].items():
         if (
-            call.get("source") == "exchange"
-            and set(call) == {"source", "requests"}
-            and type(call["requests"]) is list
-            and len(call["requests"]) == 1
+            set(call) != {"source", "plans"}
+            or call["source"] != "trace"
+            or type(call["plans"]) is not list
+            or not call["plans"]
         ):
-            calls[name] = [
-                entry for request in call["requests"] for entry in checked_exchange(request)
-            ]
-        elif (
-            call.get("source") == "trace"
-            and set(call) == {"source", "plans"}
-            and type(call["plans"]) is list
-        ):
-            entries = []
-            for index, captured in enumerate(call["plans"]):
-                plan = captured
-                dependency = {}
-                if type(captured) is dict and set(captured) == {"plan", "hydration"}:
-                    plan = captured["plan"]
-                    dependency["hydration"] = checked_hydration(captured["hydration"], index)
-                rows = plan.get("given_rows", []) if type(plan) is dict else []
-                entries.append({"plan": plan, "rows": rows, **dependency})
-            calls[name] = entries
-        else:
-            _fail(
-                "plan_witness_call",
-                "each call requires actual exchange bytes or the internal trace",
-            )
-    for entries in calls.values():
-        if not entries:
-            _fail("plan_witness_call", "each selected call must retain its actual native plans")
-        for entry in entries:
-            plan = entry["plan"]
+            _fail("plan_witness_call", "each selected call requires a nonempty native trace")
+        entries = []
+        for index, captured in enumerate(call["plans"]):
+            plan = captured
+            dependency = {}
+            if type(captured) is dict and set(captured) == {"plan", "hydration"}:
+                plan = captured["plan"]
+                dependency["hydration"] = checked_hydration(captured["hydration"], index)
             if (
                 type(plan) is not dict
                 or plan.get("format") != "typebridge.query-plan/v3"
@@ -508,6 +215,8 @@ def witness_calls(
                     "plan_witness_profile",
                     "each captured canonical plan must use the selected profile",
                 )
+            entries.append({"plan": plan, "rows": plan.get("given_rows", []), **dependency})
+        calls[name] = entries
     calls = logical_iids(calls, iid_records(value["records"], named_records(suite, root=root)))
     return {
         name: [entry | {"plan": alpha_bindings(entry["plan"])} for entry in entries]
@@ -524,13 +233,9 @@ def native_witness(
     *,
     identities: Path | None = None,
 ) -> None:
-    """Publish the exact selected native lowerings from the private conformance sink.
-
-    A trace no selected call wrote is empty.
-    """
+    """Group the native trace by call and validate it before writing a new witness."""
     calls: dict[str, Any] = {}
     records: dict[str, list[str]] = {}
-    traced: dict[str, Any] = {}
     lines = (
         _regular_bytes(trace, "native trace", 16 * 1024 * 1024).splitlines()
         if trace.exists()
@@ -546,14 +251,13 @@ def native_witness(
             or type(frame["plans"]) is not list
         ):
             _fail("plan_trace_frame", "native trace must retain named calls and ordered plans")
-        plans = traced.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
+        plans = calls.setdefault(frame["call"], {"source": "trace", "plans": []})["plans"]
         if "hydration" in frame:
             if len(frame["plans"]) != 1:
                 _fail("plan_trace_frame", "a hydration dependency belongs to one native plan")
             plans.append({"plan": frame["plans"][0], "hydration": frame["hydration"]})
         else:
             plans.extend(frame["plans"])
-    calls |= traced
     if identities is not None:
         for line in _regular_bytes(identities, "named native identities", 1024 * 1024).splitlines():
             identity = _json_value(line, "named native identity")

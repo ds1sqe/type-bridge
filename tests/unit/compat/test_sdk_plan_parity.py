@@ -1,4 +1,4 @@
-"""Only run-recorded IIDs may vary in cross-binding canonical plan twins."""
+"""Native plan traces, logical identities and cross-binding plan twins."""
 
 from __future__ import annotations
 
@@ -12,27 +12,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 from scripts.ci import sdk_plan_parity as parity  # noqa: E402
-
-
-def test_exchange_recorder_rejects_duplicate_calls_and_extra_io(tmp_path: Path) -> None:
-    policy = {"timeout_milliseconds": 10}
-    recorder = parity.WitnessRecorder(
-        tmp_path / "witness.json",
-        "queries",
-        "python",
-        "typedb-3.13.6/v1",
-        caller=policy,
-        session=policy,
-    )
-    recorder.mark("terminals.one")
-    recorder.exchange(b"actual-first-request")
-    with pytest.raises(parity.ContractError, match="plan_extra_exchange"):
-        recorder.exchange(b"unexpected-second-request")
-    with pytest.raises(parity.ContractError, match="plan_witness_call"):
-        recorder.mark("terminals.one")
-    recorder.stop()
-    recorder.exchange(b"unselected-cleanup")
-    assert len(recorder.value["calls"]["terminals.one"]["requests"]) == 1
 
 
 def test_only_run_recorded_named_iids_change_and_reincarnations_keep_their_identity() -> None:
@@ -60,170 +39,60 @@ def test_only_run_recorded_named_iids_change_and_reincarnations_keep_their_ident
         )
 
 
-def test_exchange_capture_keeps_plan_content_and_statement_order() -> None:
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"source": "exchange", "requests": [{}]},
+        {"source": "exchange", "plans": [{}]},
+        {"source": "trace", "plans": []},
+        {"source": "trace", "plans": [{}], "requests": []},
+    ],
+)
+def test_query_witness_rejects_invalid_trace_calls(call: dict[str, object]) -> None:
+    profile = "typedb-3.13.6/v1"
+    witness = {
+        "format": parity.FORMAT,
+        "suite": "queries",
+        "binding": "python",
+        "semantic_profile": profile,
+        "records": {},
+        "calls": {"terminals.one": call},
+    }
+    with pytest.raises(parity.ContractError, match="plan_witness_call"):
+        parity.witness_calls(witness, "queries", profile, "python")
+
+
+def test_query_trace_keeps_plan_content_and_checks_hydration_before_publication(
+    tmp_path: Path,
+) -> None:
+    profile = "typedb-3.13.6/v1"
     plan = {
         "format": "typebridge.query-plan/v3",
+        "managed_semantics": {"semantic_profile": profile},
+        "bindings": [],
         "pipeline": [{"kind": "match"}, {"kind": "fetch"}],
         "required_capabilities": ["query.given"],
-        "given_rows": [[{"kind": "string", "value": "0x01"}]],
+        "given_rows": [[{"kind": "string", "value": "Ada"}]],
     }
-    request = {
-        "advertisement": "transport-identity",
-        "expires_at_unix_ms": 2,
-        "format": "typebridge.query-remote-request/v3",
-        "kind": "read",
-        "limits": {"max_items": 23},
-        "nonce": "transport-nonce",
-        "prepared_at_unix_ms": 1,
-        "plans": [
-            {"plan_bytes": parity.canonical_json_bytes(plan).removesuffix(b"\n").hex(), "rows": []}
-        ],
-    }
-    stack = parity.exchange_stack(json.dumps(request).encode())
-    assert stack == [{"plan": plan, "rows": []}]
-    logical = parity.logical_iids(stack, {"0x01": "query-ada"})
-    reordered = copy.deepcopy(logical)
-    reordered[0]["plan"]["pipeline"].reverse()
-    assert parity.canonical_json_bytes(reordered) != parity.canonical_json_bytes(logical)
-    changed = copy.deepcopy(logical)
-    changed[0]["plan"]["required_capabilities"] = ["query.other"]
-    assert parity.canonical_json_bytes(changed) != parity.canonical_json_bytes(logical)
-    hydration = {"source_plan": 0, "source_column": 0, "provider_bytes": 4096}
-    request["plans"].append(request["plans"][0] | {"hydration": hydration})
-    captured = parity.exchange_stack(json.dumps(request).encode())
-    assert captured[1]["hydration"] == hydration
-    request["plans"][1]["hydration"] = hydration | {"source_plan": 1}
-    with pytest.raises(parity.ContractError, match="plan_exchange_shape"):
-        parity.exchange_stack(json.dumps(request).encode())
-    request["plans"].pop()
-    request["plans"][0]["plan_bytes"] = "7B7D"
-    with pytest.raises(parity.ContractError, match="plan_exchange_bytes"):
-        parity.exchange_stack(json.dumps(request).encode())
+    source = {"call": "terminals.one", "plans": [plan]}
+    dependency = {"source_plan": 0, "source_column": 0, "provider_bytes": 4096}
+    trace = tmp_path / "native.jsonl"
+    output = tmp_path / "witness.json"
 
+    def capture(hydration: dict[str, int]) -> None:
+        trace.write_text(json.dumps(source) + "\n" + json.dumps(source | {"hydration": hydration}))
+        parity.native_witness("queries", profile, "python", trace, output)
 
-def test_advertisement_identity_matches_the_retained_core_capture() -> None:
-    directory = ROOT / "tests/contracts/sdk_conformance/parity/oracle-answers/wire/page-with-total"
-    advertisement = (directory / "advertisement.json").read_bytes().removesuffix(b"\n")
-    request = json.loads((directory / "request.json").read_bytes())
-    assert parity.advertisement_digest(advertisement) == request["advertisement"]
+    for invalid in ({"source_plan": 1}, {"source_column": 2**16}, {"provider_bytes": -1}):
+        with pytest.raises(parity.ContractError, match="plan_trace_frame"):
+            capture(dependency | invalid)
+        assert not output.exists()
 
-
-def test_transport_budgets_are_checked_independently_from_the_plan_twin() -> None:
-    policy = {
-        "timeout_milliseconds": 30,
-        "items": 10,
-        "bytes": 1000,
-        "graph_nodes": 20,
-        "attribute_values": 30,
-        "collection_members": 40,
-        "role_players": 50,
-        "statements": None,
-    }
-    advertisement = parity.canonical_json_bytes({"answer_limits": {"items": 7}}).removesuffix(b"\n")
-    plan = {"format": "typebridge.query-plan/v3", "pipeline": []}
-    limits = {
-        "deadline_ms": 25,
-        "max_items": 7,
-        "max_bytes": 1000,
-        "max_graph_nodes": 20,
-        "max_attribute_values": 30,
-        "max_collection_members": 40,
-        "max_role_players": 50,
-        "max_read_statements": 3,
-        "max_staged_plans": 64,
-        "max_write_statements": 256,
-    }
-    request = {
-        "format": "typebridge.query-remote-request/v3",
-        "kind": "read",
-        "advertisement": parity.advertisement_digest(advertisement),
-        "nonce": "test-nonce-00000001",
-        "prepared_at_unix_ms": 1000,
-        "expires_at_unix_ms": 61_000,
-        "limits": limits,
-        "plans": [
-            {"plan_bytes": parity.canonical_json_bytes(plan).removesuffix(b"\n").hex(), "rows": []}
-        ],
-    }
-
-    def evidence(value: dict, advertisement_bytes: bytes = advertisement) -> dict:
-        return {
-            "request_hex": json.dumps(value).encode().hex(),
-            "advertisement_hex": advertisement_bytes.hex(),
-            "caller": policy,
-            "session": policy,
-            "proxy_defaults": policy,
-            "caller_deadline_ms": 27,
-        }
-
-    assert parity.checked_exchange(evidence(request)) == [{"plan": plan, "rows": []}]
-    hydration_advertisement = parity.canonical_json_bytes(
-        {"answer_limits": {"items": 7}, "capabilities": ["query.stage.hydration-v1"]}
-    ).removesuffix(b"\n")
-    hydrated = copy.deepcopy(request)
-    hydrated["advertisement"] = parity.advertisement_digest(hydration_advertisement)
-    hydrated["limits"]["max_read_statements"] = 4096
-    source = {"source_plan": 0, "source_column": 0}
-    hydrated["plans"].append(
-        hydrated["plans"][0] | {"hydration": source | {"provider_bytes": 1000}}
-    )
-    assert (
-        parity.checked_exchange(evidence(hydrated, hydration_advertisement))[1]["hydration"]
-        == source
-    )
-    unadvertised = hydrated | {"advertisement": parity.advertisement_digest(advertisement)}
-    with pytest.raises(parity.ContractError, match="plan_envelope_capability"):
-        parity.checked_exchange(evidence(unadvertised))
-    hydrated["plans"][1]["hydration"]["provider_bytes"] = 999
-    with pytest.raises(parity.ContractError, match="plan_envelope_budget"):
-        parity.checked_exchange(evidence(hydrated, hydration_advertisement))
-    shorter_admission = copy.deepcopy(request)
-    shorter_admission["limits"]["admission_window_milliseconds"] = 17
-    shorter_admission["expires_at_unix_ms"] = 1017
-    assert parity.checked_exchange(evidence(shorter_admission)) == [{"plan": plan, "rows": []}]
-    tighter_advertisement = parity.canonical_json_bytes(
-        {"answer_limits": {"items": 7}, "admission_window_milliseconds": 16}
-    ).removesuffix(b"\n")
-    shorter_admission["advertisement"] = parity.advertisement_digest(tighter_advertisement)
-    with pytest.raises(parity.ContractError, match="plan_envelope_deadline"):
-        parity.checked_exchange(evidence(shorter_admission, tighter_advertisement))
-    shorter_admission["limits"]["admission_window_milliseconds"] = 16
-    shorter_admission["expires_at_unix_ms"] = 1016
-    assert parity.checked_exchange(evidence(shorter_admission, tighter_advertisement)) == [
-        {"plan": plan, "rows": []}
-    ]
-    for window in (0, -1, False, "17", 60_001, 2**64):
-        changed = copy.deepcopy(request)
-        changed["limits"]["admission_window_milliseconds"] = window
-        if type(window) is int:
-            changed["expires_at_unix_ms"] = 1000 + window
-        with pytest.raises(parity.ContractError, match="plan_envelope_deadline"):
-            parity.checked_exchange(evidence(changed))
-    for expiry in (1025, 60_999, 61_001):
-        changed = copy.deepcopy(request)
-        changed["expires_at_unix_ms"] = expiry
-        with pytest.raises(parity.ContractError, match="plan_envelope_deadline"):
-            parity.checked_exchange(evidence(changed))
-    for field, value, code in [
-        ("max_items", 8, "plan_envelope_budget"),
-        ("deadline_ms", 0, "plan_envelope_deadline"),
-        ("deadline_ms", 28, "plan_envelope_deadline"),
-    ]:
-        changed = copy.deepcopy(request)
-        changed["limits"][field] = value
-        with pytest.raises(parity.ContractError, match=code):
-            parity.checked_exchange(evidence(changed))
-    for field, value in [("kind", "write"), ("advertisement", "0" * 64)]:
-        changed = copy.deepcopy(request)
-        changed[field] = value
-        with pytest.raises(parity.ContractError, match="plan_envelope_identity"):
-            parity.checked_exchange(evidence(changed))
-    for field in ("prepared_at_unix_ms", "expires_at_unix_ms"):
-        for value in ("1000", False, -1, 2**64):
-            changed = copy.deepcopy(request)
-            changed[field] = value
-            with pytest.raises(parity.ContractError, match="plan_envelope_deadline"):
-                parity.checked_exchange(evidence(changed))
+    capture(dependency)
+    witness = json.loads(output.read_text())
+    calls = parity.witness_calls(witness, "queries", profile, "python")
+    entry = {"plan": plan, "rows": plan["given_rows"]}
+    assert calls["terminals.one"] == [entry, entry | {"hydration": dependency}]
 
 
 def test_binding_alpha_renaming_is_bijective_and_keeps_all_semantic_values() -> None:
