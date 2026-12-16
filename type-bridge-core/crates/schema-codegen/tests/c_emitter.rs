@@ -28,16 +28,6 @@ use support::{
     runtime_include, write_package,
 };
 
-// Mach-O records dead-strippable symbol atoms without ELF-style section splitting.
-#[cfg(all(unix, target_os = "macos"))]
-const DEAD_STRIP_COMPILE_FLAGS: &[&str] = &[];
-#[cfg(all(unix, not(target_os = "macos")))]
-const DEAD_STRIP_COMPILE_FLAGS: &[&str] = &["-ffunction-sections", "-fdata-sections"];
-#[cfg(all(unix, target_os = "macos"))]
-const DEAD_STRIP_LINK_FLAG: &str = "-Wl,-dead_strip";
-#[cfg(all(unix, not(target_os = "macos")))]
-const DEAD_STRIP_LINK_FLAG: &str = "-Wl,--gc-sections";
-
 const SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
   display-name:
@@ -1104,15 +1094,16 @@ int main(void) {
                 "-Wextra",
                 "-Werror",
                 "-pedantic-errors",
+                "-ffunction-sections",
+                "-fdata-sections",
             ])
-            .args(DEAD_STRIP_COMPILE_FLAGS)
             .arg("-I")
             .arg(&runtime_include)
             .arg("-I")
             .arg(&generated_include)
             .arg(&generated_source)
             .arg(&consumer)
-            .arg(DEAD_STRIP_LINK_FLAG)
+            .arg("-Wl,--gc-sections")
             .arg("-o")
             .arg(&executable)
             .output()
